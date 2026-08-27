@@ -1,0 +1,126 @@
+/* Утилиты MAXandra */
+
+export function uid(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return "id-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+}
+export function b64encode(bytes: Uint8Array): string {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunk)));
+  return btoa(bin);
+}
+export function b64decode(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/* ---------- время ---------- */
+const timeFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
+const dayFmt = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" });
+const dateFmt = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit" });
+export function formatTime(ts: number): string { return timeFmt.format(new Date(ts)); }
+function isSameDay(a: Date, b: Date) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+export function formatDayLabel(ts: number): string {
+  const d = new Date(ts); const now = new Date(); const yest = new Date(now.getTime() - 86400000);
+  if (isSameDay(d, now)) return "Сегодня";
+  if (isSameDay(d, yest)) return "Вчера";
+  return dayFmt.format(d);
+}
+export function formatListTime(ts: number): string {
+  const d = new Date(ts); const now = new Date();
+  if (isSameDay(d, now)) return timeFmt.format(d);
+  const yest = new Date(now.getTime() - 86400000);
+  if (isSameDay(d, yest)) return "Вчера";
+  return dateFmt.format(d);
+}
+export function formatDuration(sec: number): string {
+  if (sec < 60) return `0:${String(sec).padStart(2, "0")}`;
+  const m = Math.floor(sec / 60); const s = sec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+export function plural(n: number, one: string, few: string, many: string): string {
+  const m10 = n % 10; const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} Б`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} КБ`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} МБ`;
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} ГБ`;
+}
+
+/* ---------- аватары ---------- */
+export function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  const a = parts[0]?.[0] ?? "?";
+  const b = parts.length > 1 ? parts[parts.length - 1][0] : "";
+  return (a + b).toUpperCase();
+}
+const AVATAR_GRADIENTS: Array<[string, string]> = [
+  ["#2dd4a8", "#1583c8"], ["#4fb8f0", "#7c5cf0"], ["#f0719a", "#f0a35c"], ["#f0c25c", "#e0685c"],
+  ["#5ce0d8", "#4a7cf0"], ["#c07cf0", "#f07ca8"], ["#7ce08a", "#2db8a0"], ["#f08a5c", "#d85c90"],
+];
+export function gradientFor(seed: string): [string, string] {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  return AVATAR_GRADIENTS[h % AVATAR_GRADIENTS.length];
+}
+
+/* ---------- изображения / файлы ---------- */
+export function fileToDataURL(file: File | Blob, onProgress?: (p: number) => void): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error("Не удалось прочитать файл"));
+    if (onProgress) r.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
+    r.readAsDataURL(file);
+  });
+}
+export function compressImage(file: File, maxSide = 1920, quality = 0.85): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return reject(new Error("Canvas недоступен"));
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL("image/jpeg", quality));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Не удалось обработать изображение")); };
+    img.src = url;
+  });
+}
+
+/* ---------- звук ---------- */
+let audioCtx: AudioContext | null = null;
+export function playPing(kind: "msg" | "call" = "msg") {
+  try {
+    audioCtx = audioCtx ?? new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+    const ctx = audioCtx;
+    if (ctx.state === "suspended") void ctx.resume();
+    const t = ctx.currentTime;
+    const notes = kind === "msg" ? [880, 1318] : [660, 880, 660];
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.type = "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t + i * 0.11);
+      g.gain.exponentialRampToValueAtTime(0.09, t + i * 0.11 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.11 + 0.22);
+      o.connect(g).connect(ctx.destination);
+      o.start(t + i * 0.11); o.stop(t + i * 0.11 + 0.26);
+    });
+  } catch { /* без звука */ }
+}

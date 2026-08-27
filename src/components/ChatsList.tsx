@@ -1,0 +1,492 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import * as db from "../lib/db";
+import * as net from "../lib/net";
+import { useApp } from "../state/store";
+import { formatListTime, plural } from "../lib/utils";
+import {
+  Avatar, ConfirmModal, EmptyState, GlassButton, IconArchive, IconBellOff, IconBookmark, IconChats, IconCheck,
+  IconClose, IconMegaphone, IconPin, IconPlus, IconSearch, IconTrash, IconUsers, MenuRow, Spinner,
+} from "./ui";
+import { StoriesBar } from "./Stories";
+
+type Folder = "all" | "direct" | "group" | "channel";
+
+export default function ChatsList() {
+  const { user, tick, chatId, openChat, presence, pushToast, setTab } = useApp();
+  const [query, setQuery] = useState("");
+  const [folder, setFolder] = useState<Folder>("all");
+  const [showNew, setShowNew] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [chatMenu, setChatMenu] = useState<{
+    id: string; pinned: boolean; archived: boolean; muted: boolean;
+    type: "direct" | "group" | "channel"; saved: boolean; title: string; x: number; y: number;
+  } | null>(null);
+  const [confirmDel, setConfirmDel] = useState<{ id: string; title: string; type: string } | null>(null);
+
+  const chats = useMemo(() => (user ? db.listChats(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setChatMenu(null); }, [chats.length]);
+
+  if (!user) return null;
+
+  const visible = chats.filter((c) => !c.archived);
+  const archived = chats.filter((c) => c.archived);
+  const q = query.trim().toLowerCase();
+  const inFolder = (c: db.ChatListItem) => (folder === "all" ? true : c.type === folder);
+  const filtered = visible.filter((c) => {
+    if (!inFolder(c)) return false;
+    if (!q) return true;
+    const name = c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other?.name ?? "") : c.title;
+    const uname = c.type === "direct" ? (c.other?.username ?? "") : "";
+    return name.toLowerCase().includes(q) || uname.toLowerCase().includes(q);
+  });
+
+  const folders: Array<{ id: Folder; label: string; count: number }> = [
+    { id: "all", label: "Все", count: visible.length },
+    { id: "direct", label: "Личные", count: visible.filter((c) => c.type === "direct").length },
+    { id: "group", label: "Группы", count: visible.filter((c) => c.type === "group").length },
+    { id: "channel", label: "Каналы", count: visible.filter((c) => c.type === "channel").length },
+  ];
+
+  const openMenuFor = (c: db.ChatListItem, x: number, y: number) =>
+    setChatMenu({
+      id: c.id, pinned: c.pinned, archived: c.archived, muted: c.muted, type: c.type,
+      saved: c.type === "direct" && !c.other,
+      title: c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other?.name ?? "Диалог") : c.title,
+      x, y,
+    });
+
+  return (
+    <div className="flex flex-col h-full min-h-0" onClick={() => { setChatMenu(null); }}>
+      {/* Шапка */}
+      <div className="px-5 pt-5 pb-2 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <motion.button whileTap={{ scale: 0.92 }} onClick={() => setTab("profile")}
+            aria-label="Мой профиль" title="Мой профиль"
+            className="shrink-0 rounded-full cursor-pointer transition-shadow hover:shadow-[0_0_0_2.5px_var(--acc)]">
+            <Avatar name={user.name} avatar={user.avatar} size={34} />
+          </motion.button>
+          <h2 className="font-display font-bold text-[21px] text-[var(--tx)] truncate">Чаты</h2>
+        </div>
+        <motion.button whileTap={{ scale: 0.92 }} whileHover={{ rotate: 90 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
+          onClick={() => setShowNew(true)} aria-label="Новый чат"
+          className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)]">
+          <IconPlus size={20} sw={2.2} />
+        </motion.button>
+      </div>
+
+      {/* Поиск */}
+      <div className="px-4 pb-2">
+        <div className="relative">
+          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={17} /></span>
+          <input className="field pl-10" placeholder="Поиск чатов и людей" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </div>
+      </div>
+
+      {/* Папки */}
+      <div className="px-4 pb-2 flex gap-1.5 overflow-x-auto scroll-slim">
+        {folders.map((f) => (
+          <button key={f.id} onClick={() => setFolder(f.id)}
+            className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-bold transition-all cursor-pointer border ${
+              folder === f.id
+                ? "text-[var(--acc-ink)] border-transparent [text-shadow:0_1px_2px_rgba(0,0,0,0.15)]"
+                : "glass-soft text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}
+            style={folder === f.id ? { background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.3)" } : undefined}>
+            {f.label}{f.count > 0 && <span className="ml-1.5 opacity-70">{f.count}</span>}
+          </button>
+        ))}
+      </div>
+
+      {/* Истории */}
+      <StoriesBar />
+
+      {/* Список */}
+      <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-2.5 pb-4">
+        {filtered.length === 0 ? (
+          visible.length === 0 ? (
+            <EmptyState icon={<IconChats size={34} />} title="Пока нет чатов"
+              text="Найдите пользователя по имени или логину — или создайте группу либо канал.">
+              <GlassButton variant="primary" size="md" onClick={() => setShowNew(true)}>
+                <IconSearch size={17} /> Начать общение
+              </GlassButton>
+            </EmptyState>
+          ) : (
+            <EmptyState icon={<IconSearch size={32} />} title="Ничего не найдено" text={`По запросу «${query}» чатов нет.`} />
+          )
+        ) : (
+          <div className="space-y-1">
+            <AnimatePresence initial={false}>
+              {filtered.map((c, i) => (
+                <ChatRow key={c.id} c={c} meId={user.id} active={chatId === c.id}
+                  online={c.type === "direct" && !!c.other && presence[c.other.id] !== undefined}
+                  index={i}
+                  onOpen={() => openChat(c.id)}
+                  onMenu={(x, y) => openMenuFor(c, x, y)} />
+              ))}
+            </AnimatePresence>
+          </div>
+        )}
+
+        {/* Архив */}
+        {archived.length > 0 && (
+          <div className="mt-2">
+            <button onClick={() => setArchiveOpen((v) => !v)}
+              className="w-full flex items-center gap-2.5 rounded-2xl px-3 py-2.5 text-[13px] font-bold text-[var(--tx-dim)] hover:bg-[rgba(255,255,255,0.06)] transition-colors cursor-pointer">
+              <IconArchive size={17} /> Архив · {archived.length}
+              <span className="ml-auto text-[11px]">{archiveOpen ? "свернуть" : "показать"}</span>
+            </button>
+            <AnimatePresence>
+              {archiveOpen && (
+                <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+                  {archived.map((c) => (
+                    <ChatRow key={c.id} c={c} meId={user.id} active={chatId === c.id} dimmed index={0}
+                      online={c.type === "direct" && !!c.other && presence[c.other.id] !== undefined}
+                      onOpen={() => openChat(c.id)}
+                      onMenu={(x, y) => openMenuFor(c, x, y)} />
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
+      </div>
+
+      {/* Контекстное меню чата */}
+      <AnimatePresence>
+        {chatMenu && (
+          <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.92 }}
+            transition={{ duration: 0.14 }} className="fixed z-50 glass-deep rounded-2xl p-1.5 w-56"
+            style={{ left: chatMenu.x, top: chatMenu.y }} onClick={(e) => e.stopPropagation()}>
+            <MenuRow icon={<IconPin size={16} />} label={chatMenu.pinned ? "Открепить" : "Закрепить"}
+              onClick={() => { db.togglePin(user.id, chatMenu.id); setChatMenu(null); }} />
+            <MenuRow icon={<IconBellOff size={16} />} label={chatMenu.muted ? "Включить звук" : "Без звука"}
+              onClick={() => { db.setMuted(user.id, chatMenu.id, !chatMenu.muted); setChatMenu(null); }} />
+            <MenuRow icon={<IconArchive size={16} />} label={chatMenu.archived ? "Вернуть из архива" : "В архив"}
+              onClick={() => { db.setArchived(user.id, chatMenu.id, !chatMenu.archived); setChatMenu(null); }} />
+            {!chatMenu.saved && (
+              <MenuRow danger icon={<IconTrash size={16} />}
+                label={chatMenu.type === "channel" ? "Удалить канал" : chatMenu.type === "group" ? "Удалить группу" : "Удалить чат"}
+                onClick={() => { setConfirmDel({ id: chatMenu.id, title: chatMenu.title, type: chatMenu.type }); setChatMenu(null); }} />
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Подтверждение удаления чата */}
+      <AnimatePresence>
+        {confirmDel && (
+          <ConfirmModal
+            title={confirmDel.type === "channel" ? "Удалить канал?" : confirmDel.type === "group" ? "Удалить группу?" : "Удалить чат?"}
+            text={`«${confirmDel.title}» и вся история сообщений будут удалены без возможности восстановления.`}
+            confirmLabel="Удалить"
+            onCancel={() => setConfirmDel(null)}
+            onConfirm={() => {
+              db.deleteChat(confirmDel.id);
+              pushToast("info", confirmDel.type === "channel" ? "Канал удалён" : confirmDel.type === "group" ? "Группа удалена" : "Чат удалён");
+              setConfirmDel(null);
+            }} />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>{showNew && <NewChatModal onClose={() => setShowNew(false)} />}</AnimatePresence>
+    </div>
+  );
+}
+
+/* ================= СТРОКА ЧАТА ================= */
+function ChatRow({ c, meId, active, online, index, onOpen, onMenu, dimmed = false }: {
+  c: db.ChatListItem; meId: string; active: boolean; online: boolean; index: number;
+  onOpen: () => void; onMenu: (x: number, y: number) => void; dimmed?: boolean;
+}) {
+  const longPress = useRef<number | null>(null);
+  const moved = useRef(false);
+  const isDirect = c.type === "direct";
+  const saved = isDirect && !c.other;
+  const name = saved ? "Избранное" : isDirect ? (c.other?.name ?? "Диалог") : c.title;
+  const avatar = isDirect ? c.other?.avatar : c.avatar;
+  const hasDraft = c.draft.length > 0;
+  const preview = hasDraft
+    ? `Черновик: ${c.draft}`
+    : c.last
+      ? (c.last.sender_id === meId ? "Вы: " : "") +
+        (c.last.kind === "image" ? "Фотография" : c.last.kind === "voice" ? "Голосовое" : c.last.kind === "video" ? "Видеосообщение" : c.last.kind === "poll" ? "Опрос" : c.last.kind === "file" ? `Файл · ${c.last.file_name}` : c.last.text)
+      : "Нет сообщений";
+
+  return (
+    <motion.button
+      initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96 }}
+      transition={{ delay: Math.min(index * 0.03, 0.25), duration: 0.3, ease: "easeOut" }}
+      onClick={() => { if (!moved.current) onOpen(); }}
+      onContextMenu={(e) => { e.preventDefault(); onMenu(Math.min(e.clientX, window.innerWidth - 230), Math.min(e.clientY, window.innerHeight - 190)); }}
+      onPointerDown={(e) => {
+        if (e.pointerType === "mouse") return;
+        moved.current = false;
+        longPress.current = window.setTimeout(() => {
+          moved.current = true;
+          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          onMenu(Math.min(r.left + 40, window.innerWidth - 230), Math.min(r.top + 10, window.innerHeight - 190));
+          try { navigator.vibrate?.(30); } catch { /* нет вибрации */ }
+        }, 480);
+      }}
+      onPointerMove={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; moved.current = true; } }}
+      onPointerUp={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; } }}
+      className={`w-full text-left rounded-2xl px-3 py-3 flex items-center gap-3 transition-all duration-200 cursor-pointer select-none touch-none ${
+        active ? "glass" : "hover:bg-[rgba(255,255,255,0.06)]"} ${dimmed ? "opacity-70" : ""}`}>
+      {saved ? (
+        <span className="w-[50px] h-[50px] rounded-full flex items-center justify-center text-white shrink-0"
+          style={{ background: "var(--acc-grad)", border: "1.5px solid rgba(255,255,255,0.35)", boxShadow: "0 4px 14px rgba(0,0,0,0.3)" }}>
+          <IconBookmark size={22} sw={2} />
+        </span>
+      ) : (
+        <Avatar name={name} avatar={avatar} size={50} online={online} layoutId={active ? `avatar-${c.id}` : undefined} />
+      )}
+      <span className="flex-1 min-w-0 block">
+        <span className="flex items-baseline justify-between gap-2">
+          <span className="font-bold text-[15px] text-[var(--tx)] truncate inline-flex items-center gap-1.5">
+            {c.pinned && <IconPin size={13} className="text-[var(--acc)] shrink-0" />}
+            {c.type === "channel" && <IconMegaphone size={13} className="text-[var(--acc-2)] shrink-0" />}
+            {name}
+          </span>
+          {c.last && <span className="text-[11.5px] text-[var(--tx-faint)] shrink-0">{formatListTime(c.last.created_at)}</span>}
+        </span>
+        <span className="flex items-center justify-between gap-2 mt-0.5">
+          <span className={`text-[13.5px] truncate ${hasDraft ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-dim)]"}`}>{preview}</span>
+          <span className="flex items-center gap-1.5 shrink-0">
+            {c.muted && <IconBellOff size={14} className="text-[var(--tx-faint)]" />}
+            {c.unread > 0 && (
+              <motion.span initial={{ scale: 0.6 }} animate={{ scale: 1 }}
+                className={`min-w-[22px] h-[22px] px-1.5 rounded-full text-[11.5px] font-extrabold flex items-center justify-center ${c.muted ? "bg-[rgba(255,255,255,0.14)] text-[var(--tx-dim)]" : "text-[var(--acc-ink)]"}`}
+                style={c.muted ? undefined : { background: "var(--acc-grad)", boxShadow: "0 2px 10px rgba(0,0,0,0.3)" }}>
+                {c.unread}
+              </motion.span>
+            )}
+          </span>
+        </span>
+      </span>
+    </motion.button>
+  );
+}
+
+/* ================= НОВЫЙ ЧАТ / ГРУППА / КАНАЛ ================= */
+function NewChatModal({ onClose }: { onClose: () => void }) {
+  const { user, tick, openChat, pushToast } = useApp();
+  const [mode, setMode] = useState<"direct" | "group" | "channel">("direct");
+  const [query, setQuery] = useState("");
+  const [title, setTitle] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [inviteLink, setInviteLink] = useState("");
+  const [joining, setJoining] = useState(false);
+  const channels = useMemo(() => (user ? db.listChannels(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!user) return null;
+  const people = useMemo(() => db.searchUsers(query, user.id), [query, user.id, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const startDirect = (otherId: string) => {
+    const id = db.openDirectChat(user.id, otherId);
+    openChat(id);
+    onClose();
+  };
+  const makeGroup = () => {
+    try {
+      const id = db.createGroup(user.id, title, picked);
+      openChat(id);
+      pushToast("success", "Группа создана", `«${title.trim()}» · ${picked.length + 1} ${plural(picked.length + 1, "участник", "участника", "участников")}`);
+      onClose();
+    } catch (e) { pushToast("error", "Не получилось", e instanceof Error ? e.message : undefined); }
+  };
+  const joinByLink = async () => {
+    if (!inviteLink || !user) return;
+    setJoining(true);
+    try {
+      let chatId: string | null = null;
+      let name = "";
+      if (db.isServer()) {
+        const r = await net.apiJoinChannel(inviteLink);
+        if (r) { chatId = r.chatId; name = r.title; await db.resyncNow(); }
+      } else {
+        chatId = db.joinChannelByLinkLocal(inviteLink, user.id);
+        if (chatId) name = db.getChatMeta(chatId, user.id)?.title ?? "";
+      }
+      if (chatId) {
+        pushToast("success", "Вы подписались", name || "Канал");
+        openChat(chatId);
+        onClose();
+      } else {
+        pushToast("error", "Канал не найден", "Проверьте ссылку — возможно, она устарела");
+      }
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  const makeChannel = () => {
+    try {
+      const id = db.createChannel(user.id, title);
+      openChat(id);
+      pushToast("success", "Канал создан", `«${title.trim()}» · писать можете только вы`);
+      onClose();
+    } catch (e) { pushToast("error", "Не получилось", e instanceof Error ? e.message : undefined); }
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+      transition={{ duration: 0.22, ease: "easeOut" }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: "rgba(3,9,17,0.55)", backdropFilter: "blur(10px)" }} onClick={onClose}>
+      <motion.div initial={{ opacity: 0, y: 26, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.96, pointerEvents: "none" }}
+        transition={{ type: "spring", stiffness: 380, damping: 32 }} onClick={(e) => e.stopPropagation()}
+        className="glass-deep rounded-[26px] w-full max-w-[440px] max-h-[82vh] flex flex-col overflow-hidden">
+        <div className="px-6 pt-5 pb-4 flex items-center justify-between">
+          <h3 className="font-display font-bold text-[18px] text-[var(--tx)]">Новое сообщение</h3>
+          <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-faint)] hover:text-[var(--tx)] transition-colors cursor-pointer"><IconClose size={20} /></button>
+        </div>
+
+        <div className="px-6">
+          <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5">
+            {([["direct", "Чат"], ["group", "Группа"], ["channel", "Канал"]] as const).map(([m, label]) => (
+              <button key={m} onClick={() => setMode(m)}
+                className={`relative rounded-xl py-2 text-[13.5px] font-bold transition-colors cursor-pointer ${mode === m ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                {mode === m && (
+                  <motion.span layoutId="newchat-tab" className="absolute inset-0 rounded-xl"
+                    style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />
+                )}
+                <span className="relative z-10 [text-shadow:0_1px_2px_rgba(0,0,0,0.15)]">{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="px-6 py-4 flex-1 min-h-0 overflow-y-auto scroll-slim">
+          {mode === "direct" ? (
+            <>
+              <div className="relative mb-3">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={16} /></span>
+                <input autoFocus className="field pl-10" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
+              </div>
+              {people.length === 0 ? (
+                <div className="text-center py-8">
+                  <div className="glass-soft w-14 h-14 rounded-2xl mx-auto flex items-center justify-center text-[var(--acc)] mb-3"><IconUsers size={26} /></div>
+                  <p className="text-[14px] text-[var(--tx-dim)] max-w-[260px] mx-auto leading-relaxed">
+                    {query ? "Пользователи не найдены." : "Других пользователей пока нет — зарегистрируйте второй аккаунт, и он появится здесь."}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {people.map((p) => (
+                    <motion.button key={p.id} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }}
+                      onClick={() => startDirect(p.id)}
+                      className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+                      <Avatar name={p.name} avatar={p.avatar} size={42} />
+                      <span className="flex-1 min-w-0">
+                        <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{p.name}</span>
+                        <span className="block text-[12.5px] text-[var(--tx-faint)]">@{p.username}{p.status ? ` · ${p.status}` : ""}</span>
+                      </span>
+                    </motion.button>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : mode === "group" ? (
+            <>
+              <label className="block text-[12.5px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">НАЗВАНИЕ ГРУППЫ</label>
+              <input autoFocus className="field mb-4" placeholder="Например, Команда мечты" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
+              <label className="block text-[12.5px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">
+                УЧАСТНИКИ {picked.length > 0 && <span className="text-[var(--acc)]">· {picked.length}</span>}
+              </label>
+              {people.length === 0 ? (
+                <p className="text-[13.5px] text-[var(--tx-dim)] text-center py-6">Нет пользователей для добавления.</p>
+              ) : (
+                <div className="space-y-1">
+                  {people.map((p) => {
+                    const on = picked.includes(p.id);
+                    return (
+                      <button key={p.id} onClick={() => setPicked((arr) => (on ? arr.filter((x) => x !== p.id) : [...arr, p.id]))}
+                        className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+                        <Avatar name={p.name} avatar={p.avatar} size={40} />
+                        <span className="flex-1 min-w-0">
+                          <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{p.name}</span>
+                          <span className="block text-[12.5px] text-[var(--tx-faint)]">@{p.username}</span>
+                        </span>
+                        <span className={`w-[22px] h-[22px] rounded-md flex items-center justify-center transition-all ${on ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
+                          style={on ? { background: "var(--acc-grad)" } : undefined}>
+                          <IconCheck size={14} sw={3} />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-3 mb-4">
+                <span className="glass-soft rounded-2xl p-3 text-[var(--acc)]"><IconMegaphone size={26} /></span>
+                <div>
+                  <div className="font-bold text-[15px] text-[var(--tx)]">Канал</div>
+                  <div className="text-[12.5px] text-[var(--tx-dim)]">Публикуйте посты — подписчики читают</div>
+                </div>
+              </div>
+              {/* Вход по ссылке-приглашению */}
+              <div className="glass-soft rounded-2xl p-3.5 mb-4">
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ЕСТЬ ССЫЛКА НА КАНАЛ?</label>
+                <div className="flex gap-2">
+                  <div className="field flex items-center gap-1 !py-2.5 flex-1">
+                    <span className="text-[var(--tx-faint)] font-bold text-[14px] shrink-0">/+</span>
+                    <input className="bg-transparent outline-none w-full text-[14px] text-[var(--tx)]" placeholder="ссылка_или_приглашение"
+                      value={inviteLink} onChange={(e) => setInviteLink(e.target.value.trim().replace(/^\+/, ""))} maxLength={24} />
+                  </div>
+                  <GlassButton variant="primary" size="md" disabled={!inviteLink || joining} onClick={() => void joinByLink()}>
+                    {joining ? <Spinner size={16} /> : "Войти"}
+                  </GlassButton>
+                </div>
+              </div>
+
+              <label className="block text-[12.5px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">НАЗВАНИЕ КАНАЛА</label>
+              <input autoFocus className="field" placeholder="Например, Новости MAXandra" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
+              <p className="text-[12.5px] text-[var(--tx-faint)] mt-3 leading-relaxed">
+                В канале писать можете только вы и админы. Подписчики найдут канал в каталоге ниже или по вашей ссылке.
+              </p>
+              {channels.length > 0 && (
+                <div className="mt-4">
+                  <label className="block text-[12.5px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">КАТАЛОГ КАНАЛОВ</label>
+                  <div className="space-y-1">
+                    {channels.map((ch) => (
+                      <div key={ch.id} className="flex items-center gap-3 rounded-2xl px-3 py-2.5 glass-soft">
+                        <span className="w-10 h-10 rounded-full flex items-center justify-center text-white shrink-0" style={{ background: "var(--acc-grad)" }}>
+                          <IconMegaphone size={18} />
+                        </span>
+                        <span className="flex-1 font-bold text-[14px] text-[var(--tx)] truncate">{ch.title}</span>
+                        {ch.subscribed ? (
+                          <button onClick={() => { openChat(ch.id); onClose(); }}
+                            className="text-[12px] font-bold text-[var(--acc)] cursor-pointer">Открыть</button>
+                        ) : (
+                          <button onClick={() => { db.joinChannel(ch.id, user.id); pushToast("success", "Вы подписались", ch.title); }}
+                            className="text-[12px] font-bold text-[var(--acc)] glass-soft rounded-lg px-2.5 py-1 cursor-pointer">Подписаться</button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {mode === "group" && (
+          <div className="px-6 pb-5">
+            <GlassButton variant="primary" size="lg" className="w-full" onClick={makeGroup} disabled={picked.length === 0 || title.trim().length < 2}>
+              <IconUsers size={18} /> Создать группу
+            </GlassButton>
+          </div>
+        )}
+        {mode === "channel" && (
+          <div className="px-6 pb-5">
+            <GlassButton variant="primary" size="lg" className="w-full" onClick={makeChannel} disabled={title.trim().length < 2}>
+              <IconMegaphone size={18} /> Создать канал
+            </GlassButton>
+          </div>
+        )}
+      </motion.div>
+    </motion.div>
+  );
+}

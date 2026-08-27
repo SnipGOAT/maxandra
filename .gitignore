@@ -1,0 +1,2 @@
+Nothing should be ignored based on the provided file changes. The only modified file is `server/index.js`, which is a source code file and should not be added to .gitignore.
+node_modules

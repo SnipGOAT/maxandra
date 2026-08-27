@@ -1,0 +1,595 @@
+/**
+ * Видеозвонки MAXandra — WebRTC без регистрации, аккаунтов и ключей.
+ *
+ * Архитектура:
+ *  - WebRTC для прямого P2P-соединения (видео + аудио).
+ *  - Сигнализация через существующий WebSocket сервер (call.offer/answer/ice).
+ *  - Публичные STUN-серверы Google (бесплатно, без ключей).
+ *  - В локальном режиме (без сервера) — BroadcastChannel для сигнализации.
+ *
+ * Сценарий:
+ *  1. Абонент A нажимает «Позвонить» → создаёт RTCPeerConnection, получает
+ *     локальный поток с камеры/микрофона, создаёт offer, отправляет через
+ *     сигнализацию абоненту B.
+ *  2. Абонент B видит входящий звонок → принимает → создаёт answer,
+ *     отправляет обратно.
+ *  3. Обмен ICE-кандидатами → P2P-соединение установлено → видео идёт.
+ *  4. Любой может завершить звонок (send call.end).
+ */
+
+import * as net from "./net";
+import * as callNotifs from "./callNotifications";
+import * as db from "./db";
+
+/** Публичные STUN-серверы — бесплатно, без ключей. */
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun2.l.google.com:19302" },
+];
+
+export type CallType = "video" | "audio";
+export type CallState = "idle" | "outgoing" | "incoming" | "connected" | "ended";
+
+export interface CallEvent {
+  state: CallState;
+  from?: string;
+  to?: string;
+  callId?: string;
+  callType?: CallType;
+}
+
+type CallListener = (ev: CallEvent) => void;
+
+let pc: RTCPeerConnection | null = null;
+let localStream: MediaStream | null = null;
+let remoteStream: MediaStream | null = null;
+let currentState: CallState = "idle";
+let currentCallId: string | null = null;
+let currentPeerId: string | null = null;
+let isCaller = false;
+let listeners = new Set<CallListener>();
+let callTimeout: number | null = null;
+let bcChannel: BroadcastChannel | null = null;
+let currentPeerName: string = ""; // имя собеседника
+let pendingOffer: RTCSessionDescriptionInit | null = null; // сохранённый offer для входящего звонка
+let currentCallType: CallType = "video"; // тип текущего звонка
+
+function notify(state: CallState, extra?: Partial<CallEvent>) {
+  console.log(`[call] notify() state: ${state}`, extra);
+  currentState = state;
+  const ev: CallEvent = { state, ...extra };
+  listeners.forEach((fn) => {
+    try {
+      console.log(`[call] Calling listener for state: ${state}`);
+      fn(ev);
+    } catch (e) {
+      console.error(`[call] Error in call listener:`, e);
+    }
+  });
+}
+
+/** Подписка на события звонка. */
+export function onCallEvent(fn: CallListener): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+/** Локальный поток (камера + микрофон). */
+export function getLocalStream(): MediaStream | null { return localStream; }
+/** Удалённый поток (видео + аудио собеседника). */
+export function getRemoteStream(): MediaStream | null { return remoteStream; }
+/** Текущее состояние звонка. */
+export function getCallState(): CallState { return currentState; }
+/** ID текущего звонка. */
+export function getCurrentCallId(): string | null { return currentCallId; }
+/** ID собеседника в текущем звонке. */
+export function getCurrentPeerId(): string | null { return currentPeerId; }
+/** Имя собеседника. */
+export function getCurrentPeerName(): string { return currentPeerName; }
+/** Тип текущего звонка (video/audio). */
+export function getCallType(): CallType { return currentCallType; }
+
+/** Инициализация модуля — подписка на входящие сигнальные сообщения. */
+export function initCalls(): void {
+  /* BroadcastChannel для локального режима */
+  if (typeof BroadcastChannel !== "undefined") {
+    bcChannel = new BroadcastChannel("maxandra-calls");
+    bcChannel.onmessage = (ev: MessageEvent) => {
+      const d = ev.data as Record<string, unknown> | null;
+      if (d && d.t === "call") handleSignal(d);
+    };
+  }
+  
+  // Инициализация уведомлений
+  callNotifs.initCallNotifications().catch(() => undefined);
+  
+  // Регистрируем обработчик сигналов из WebSocket СРАЗУ при инициализации
+  ensureSignalHandler();
+}
+
+/** Отправка сигнального сообщения через WebSocket или BroadcastChannel. */
+function sendSignal(to: string, data: unknown, callId: string): void {
+  console.log(`[call] Sending signal to ${to}, callId: ${callId}, type:`, typeof data === "object" && data ? (data as any).type : "unknown");
+  
+  // Сериализация SDP данных для отправки
+  let serializedData: unknown = data;
+  if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    console.log(`[call] sendSignal: obj.callType = ${obj.callType}, obj.sdp type = ${typeof obj.sdp}`);
+    
+    // RTCSessionDescription имеет type и sdp (строку)
+    if (obj.type && typeof obj.sdp === "string" && obj.sdp.startsWith("v=0")) {
+      // Это RTCSessionDescription в строковом формате (SDP-line)
+      serializedData = {
+        type: String(obj.type),
+        sdp: obj.sdp,
+        callType: obj.callType as string | undefined,
+      };
+      console.log(`[call] sendSignal: serialized SDP string with callType = ${(serializedData as Record<string, unknown>).callType}`);
+    } else if (obj.type && obj.sdp && typeof obj.sdp === "object") {
+      // Это RTCSessionDescription в формате объекта — сериализуем
+      serializedData = {
+        type: String(obj.type),
+        sdp: JSON.stringify(obj.sdp),
+        callType: obj.callType as string | undefined,
+      };
+      console.log(`[call] sendSignal: serialized SDP object with callType = ${(serializedData as Record<string, unknown>).callType}`);
+    } else if (obj.type && obj.sdp) {
+      // Уже сериализовано или другой формат
+      serializedData = data;
+    }
+  }
+  
+  const msg = { t: "call", to, data: serializedData, callId };
+  if (net.isServer()) {
+    console.log(`[call] Using WebSocket for signal delivery`);
+    net.rtCall(to, msg);
+  } else {
+    console.log(`[call] Using BroadcastChannel for signal delivery`);
+    bcChannel?.postMessage(msg);
+  }
+}
+
+/** Десериализация SDP данных при получении */
+function deserializeSDPData(data: unknown): unknown {
+  if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    
+    // Формат 1: sdp — объект { type: "offer", sdp: "v=0..." }
+    // (WebSocket автоматически десериализует JSON)
+    if (obj.type && obj.sdp && typeof obj.sdp === "object") {
+      // Это десериализованный RTCSessionDescription — возвращаем как есть
+      return {
+        type: String(obj.type),
+        sdp: obj.sdp,
+        callType: obj.callType as CallType | undefined,
+      };
+    }
+    
+    // Формат 2: sdp — строка JSON '{"type":"offer","sdp":"v=0..."}'
+    if (obj.type && obj.sdp && typeof obj.sdp === "string" && obj.sdp.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(obj.sdp);
+        return {
+          type: String(obj.type),
+          sdp: parsed.sdp as string,
+          callType: obj.callType as CallType | undefined,
+        };
+      } catch {
+        return data;
+      }
+    }
+    
+    // Формат 3: sdp — SDP-строка "v=0\r\no=- ..."
+    if (obj.type && obj.sdp && typeof obj.sdp === "string" && obj.sdp.startsWith("v=0")) {
+      return {
+        type: String(obj.type),
+        sdp: obj.sdp as string,
+        callType: obj.callType as CallType | undefined,
+      };
+    }
+  }
+  return data;
+}
+
+/** Загрузка имени пользователя по ID. */
+async function loadPeerName(peerId: string): Promise<string> {
+  try {
+    const user = db.getUser(peerId);
+    return user?.name || "Абонент";
+  } catch {
+    return "Абонент";
+  }
+}
+
+/** Обработка входящего сигнального сообщения. */
+async function handleSignal(d: Record<string, unknown>): Promise<void> {
+  console.log(`[call] Received signal:`, d);
+  const from = String(d.from ?? "");
+  let data = d.data as Record<string, unknown> | null;
+  const callId = String(d.callId ?? "");
+  if (!data || !from) {
+    console.warn(`[call] Invalid signal: missing data or from`);
+    return;
+  }
+  
+  // Десериализация SDP данных
+  data = deserializeSDPData(data) as Record<string, unknown>;
+  console.log(`[call] Processing signal: type=${data.type}, from=${from}, callId=${callId}`);
+  
+  // Защита от обработки сигналов от текущего пользователя
+  if (from === db.getCurrentUser()) {
+    console.log(`[call] Ignoring signal from self: ${from}`);
+    return;
+  }
+
+  if (data.type === "offer") {
+    /* Входящий звонок */
+    if (currentState !== "idle") {
+      /* Уже в звонке — отклоняем */
+      sendSignal(from, { type: "reject", reason: "busy" }, callId);
+      return;
+    }
+    currentPeerId = from;
+    currentCallId = callId;
+    isCaller = false;
+    currentCallType = (data.callType as CallType) || "video";
+    console.log(`[call] Call type from signal: ${data.callType}, set to: ${currentCallType}`);
+    
+    // Сохраняем offer для использования в acceptCall()
+    // data.sdp может быть объектом { type, sdp } или строкой "v=0..."
+    const sdpValue = (typeof data.sdp === "object") 
+      ? (data.sdp as RTCSessionDescriptionInit).sdp 
+      : (data.sdp as string);
+    pendingOffer = { type: data.type as RTCSdpType, sdp: sdpValue };
+    console.log(`[call] Saved incoming offer for call ${callId}, type=${currentCallType}, sdp starts with: ${String(sdpValue).substring(0, 10)}`);
+    
+    // Загрузить имя собеседника
+    currentPeerName = await loadPeerName(from);
+    
+    notify("incoming", { from, callId, callType: currentCallType });
+    
+    // Показать уведомление
+    await callNotifs.showCallNotification(currentPeerName, callId, from);
+    
+    /* авто-сброс через 45 секунд без ответа */
+    if (callTimeout) window.clearTimeout(callTimeout);
+    callTimeout = window.setTimeout(() => {
+      if (currentState === "incoming") {
+        sendSignal(from, { type: "reject", reason: "timeout" }, callId);
+        notify("idle");
+        cleanup();
+      }
+    }, 45000);
+    return;
+  }
+
+  if (data.type === "answer") {
+    if (currentState !== "outgoing" || callId !== currentCallId) {
+      console.log(`[call] Ignoring answer: state=${currentState}, callId=${callId}, currentCallId=${currentCallId}`);
+      return;
+    }
+    console.log(`[call] Received answer, setting remote description`);
+    // data — это { type: "answer", sdp: "...", callType: ... }
+    void pc?.setRemoteDescription(new RTCSessionDescription({
+      type: data.type as RTCSdpType,
+      sdp: data.sdp as string,
+    }))
+      .then(() => {
+        console.log(`[call] Remote description (answer) set successfully`);
+      })
+      .catch((e) => {
+        console.error(`[call] Error setting remote description (answer):`, e);
+      });
+    return;
+  }
+
+  if (data.type === "ice") {
+    if (callId !== currentCallId) {
+      console.log(`[call] Ignoring ICE: callId=${callId}, currentCallId=${currentCallId}`);
+      return;
+    }
+    console.log(`[call] Received ICE candidate`);
+    void pc?.addIceCandidate(new RTCIceCandidate(data.candidate as RTCIceCandidateInit)).catch((e) => {
+      console.error(`[call] Error adding ICE candidate:`, e);
+    });
+    return;
+  }
+
+  if (data.type === "reject" || data.type === "end") {
+    if (callId !== currentCallId && data.type === "end") return;
+    if (data.type === "reject" && callId !== currentCallId) return;
+    notify("ended", { from });
+    cleanup();
+    return;
+  }
+}
+
+/** Регистрация обработчика сигналов из WebSocket (вызывается из net.ts). */
+let signalHandlerRegistered = false;
+export function ensureSignalHandler(): void {
+  if (signalHandlerRegistered) {
+    console.log(`[call] Signal handler already registered`);
+    return;
+  }
+  signalHandlerRegistered = true;
+  console.log(`[call] Registering signal handler`);
+  net.setCallHandler((msg: Record<string, unknown>) => {
+    console.log(`[call] Signal handler called with:`, msg);
+    if (msg.t === "call") {
+      handleSignal(msg);
+    }
+  });
+}
+
+function createPeerConnection(): RTCPeerConnection {
+  const config: RTCConfiguration = { iceServers: ICE_SERVERS };
+  pc = new RTCPeerConnection(config);
+
+  pc.ontrack = (ev: RTCTrackEvent) => {
+    console.log(`[call] Remote track received: ${ev.track.kind}`);
+    remoteStream = ev.streams[0] ?? remoteStream;
+    console.log(`[call] Remote stream set:`, remoteStream);
+    if (remoteStream) {
+      console.log(`[call] Remote stream tracks: video=${remoteStream.getVideoTracks().length}, audio=${remoteStream.getAudioTracks().length}`);
+    }
+    // Уведомляем UI об обновлении
+    notify("connected");
+  };
+
+  pc.onicecandidate = (ev: { candidate: RTCIceCandidate | null }) => {
+    if (ev.candidate && currentPeerId && currentCallId) {
+      console.log(`[call] ICE candidate ready, sending to ${currentPeerId}`);
+      sendSignal(currentPeerId, { type: "ice", candidate: ev.candidate.toJSON() }, currentCallId);
+    }
+  };
+
+  pc.onconnectionstatechange = () => {
+    const st = pc?.connectionState;
+    console.log(`[call] Connection state changed: ${st}`);
+    if (st === "connected") {
+      console.log(`[call] ✅ WebRTC connection established!`);
+    }
+    if (st === "failed" || st === "disconnected") {
+      /* даём секунду на восстановление, потом завершаем */
+      window.setTimeout(() => {
+        if (pc && (pc.connectionState === "failed" || pc.connectionState === "disconnected")) {
+          console.log(`[call] Connection failed/disconnected, ending call`);
+          endCall();
+        }
+      }, 3000);
+    }
+  };
+
+  return pc;
+}
+
+function cleanup(): void {
+  if (callTimeout) { window.clearTimeout(callTimeout); callTimeout = null; }
+  localStream?.getTracks().forEach((t) => t.stop());
+  localStream = null;
+  remoteStream = null;
+  pendingOffer = null;
+  currentCallType = "video";
+  pc?.close();
+  pc = null;
+  currentCallId = null;
+  currentPeerId = null;
+  currentPeerName = "";
+  isCaller = false;
+  if (currentState !== "ended") notify("idle");
+  else window.setTimeout(() => notify("idle"), 200);
+}
+
+/** Инициировать исходящий звонок. */
+export async function startCall(myId: string, peerId: string, callType: CallType = "video"): Promise<void> {
+  console.log(`[call] Starting call: me=${myId}, peer=${peerId}, type=${callType}`);
+  
+  // Защита от двойного вызова
+  if (currentState !== "idle") {
+    console.warn(`[call] Cannot start call: current state is ${currentState}`);
+    return;
+  }
+  if (isCaller) {
+    console.warn(`[call] Call already initiated by this user, skipping`);
+    return;
+  }
+  
+  ensureSignalHandler();
+  currentPeerId = peerId;
+  currentCallId = myId + "-" + Date.now();
+  isCaller = true;
+  currentCallType = callType;
+  
+  // Загрузить имя собеседника
+  currentPeerName = await loadPeerName(peerId);
+  console.log(`[call] Peer name: ${currentPeerName}`);
+  
+  notify("outgoing", { to: peerId, callId: currentCallId, callType });
+
+  /* таймаут — если никто не ответил за 45 секунд, сбрасываем */
+  callTimeout = window.setTimeout(() => {
+    if (currentState === "outgoing") {
+      sendSignal(peerId, { type: "end" }, currentCallId!);
+      notify("ended");
+      cleanup();
+    }
+  }, 45000);
+
+  const mediaConstraints: MediaStreamConstraints = callType === "video"
+    ? {
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+        audio: true,
+      }
+    : { audio: true };
+
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia(mediaConstraints);
+  } catch {
+    /* фолбэк — только аудио если видео недоступно */
+    if (callType === "video") {
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        console.log(`[call] Video unavailable, falling back to audio-only`);
+      } catch {
+        notify("idle");
+        cleanup();
+        throw new Error("Нет доступа к камере и микрофону");
+      }
+    } else {
+      notify("idle");
+      cleanup();
+      throw new Error("Нет доступа к микрофону");
+    }
+  }
+
+  const conn = createPeerConnection();
+  localStream.getTracks().forEach((t) => conn.addTrack(t, localStream!));
+
+  const offer = await conn.createOffer({ offerToReceiveVideo: callType === "video", offerToReceiveAudio: true });
+  await conn.setLocalDescription(offer);
+  console.log(`[call] Created and set local offer`);
+  sendSignal(peerId, { type: "offer", sdp: offer, callType }, currentCallId);
+  console.log(`[call] Offer sent to ${peerId}`);
+}
+
+/** Инициировать исходящий аудиозвонок. */
+export async function startAudioCall(myId: string, peerId: string): Promise<void> {
+  return startCall(myId, peerId, "audio");
+}
+
+/** Принять входящий звонок. */
+export async function acceptCall(): Promise<void> {
+  if (currentState !== "incoming" || !currentPeerId || !currentCallId) return;
+  if (callTimeout) { window.clearTimeout(callTimeout); callTimeout = null; }
+
+  // Проверяем, что есть offer
+  if (!pendingOffer) {
+    console.error(`[call] No pending offer for incoming call`);
+    sendSignal(currentPeerId, { type: "reject", reason: "no_offer" }, currentCallId);
+    notify("idle");
+    cleanup();
+    return;
+  }
+
+  const mediaConstraints: MediaStreamConstraints = currentCallType === "video"
+    ? {
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+        audio: true,
+      }
+    : { audio: true };
+
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia(mediaConstraints);
+  } catch {
+    /* фолбэк — только аудио если видео недоступно */
+    if (currentCallType === "video") {
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        console.log(`[call] Video unavailable, falling back to audio-only`);
+      } catch {
+        sendSignal(currentPeerId, { type: "reject", reason: "media" }, currentCallId);
+        notify("idle");
+        cleanup();
+        return;
+      }
+    } else {
+      sendSignal(currentPeerId, { type: "reject", reason: "media" }, currentCallId);
+      notify("idle");
+      cleanup();
+      return;
+    }
+  }
+
+  console.log(`[call] Creating peer connection and setting remote description`);
+  const conn = createPeerConnection();
+  localStream.getTracks().forEach((t) => conn.addTrack(t, localStream!));
+
+  // Устанавливаем удалённое описание (offer от звонящего)
+  // pendingOffer уже десериализован в handleSignal как { type, sdp }
+  console.log(`[call] pendingOffer type:`, typeof pendingOffer, pendingOffer);
+  console.log(`[call] pendingOffer.sdp type:`, typeof pendingOffer?.sdp);
+  console.log(`[call] pendingOffer.sdp starts with:`, String(pendingOffer?.sdp).substring(0, 10));
+  
+  try {
+    await conn.setRemoteDescription(new RTCSessionDescription(pendingOffer!));
+    console.log(`[call] Remote description (offer) set successfully`);
+  } catch (e) {
+    console.error(`[call] Error setting remote description:`, e);
+    console.error(`[call] pendingOffer content:`, pendingOffer);
+    sendSignal(currentPeerId, { type: "reject", reason: "sdp_error" }, currentCallId);
+    notify("idle");
+    cleanup();
+    return;
+  }
+
+  // Создаём ответ (answer)
+  console.log(`[call] Creating answer`);
+  const answer = await conn.createAnswer();
+  await conn.setLocalDescription(answer);
+  console.log(`[call] Answer created and set locally`);
+  
+  sendSignal(currentPeerId, { type: "answer", sdp: answer, callType: currentCallType }, currentCallId);
+  console.log(`[call] Answer sent to ${currentPeerId}`);
+  
+  notify("connected");
+}
+
+/** Отклонить входящий звонок. */
+export function rejectCall(): void {
+  if (currentState !== "incoming" || !currentPeerId || !currentCallId) return;
+  sendSignal(currentPeerId, { type: "reject", reason: "declined" }, currentCallId);
+  notify("idle");
+  cleanup();
+}
+
+/** Завершить активный звонок (исходящий или подключённый). */
+export function endCall(): void {
+  if (!currentPeerId || !currentCallId) { cleanup(); return; }
+  sendSignal(currentPeerId, { type: "end" }, currentCallId);
+  notify("ended");
+  cleanup();
+}
+
+/** Включить/выключить микрофон. */
+export function toggleMute(): boolean {
+  console.log(`[call] toggleMute() called, localStream:`, !!localStream);
+  if (!localStream) return false;
+  const track = localStream.getAudioTracks()[0];
+  console.log(`[call] Audio track:`, !!track);
+  if (!track) return false;
+  track.enabled = !track.enabled;
+  console.log(`[call] Microphone ${track.enabled ? 'enabled' : 'muted'}`);
+  return !track.enabled; // true = замьючено
+}
+
+/** Включить/выключить видео. */
+export function toggleVideo(): boolean {
+  console.log(`[call] toggleVideo() called, localStream:`, !!localStream);
+  if (!localStream) return false;
+  const track = localStream.getVideoTracks()[0];
+  console.log(`[call] Video track:`, !!track);
+  if (!track) return false;
+  track.enabled = !track.enabled;
+  console.log(`[call] Video ${track.enabled ? 'enabled' : 'disabled'}`);
+  return !track.enabled; // true = выключено
+}
+
+/** Переключить камеру (только для мобильных — facingMode). */
+export async function switchCamera(): Promise<void> {
+  if (!localStream) return;
+  const videoTrack = localStream.getVideoTracks()[0];
+  if (!videoTrack) return;
+  const sender = pc?.getSenders().find((s) => s.track === videoTrack);
+  if (!sender) return;
+  const newFacing = videoTrack.getSettings().facingMode === "user" ? "environment" : "user";
+  try {
+    const newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: newFacing }, audio: false });
+    const newTrack = newStream.getVideoTracks()[0];
+    await sender.replaceTrack(newTrack);
+    videoTrack.stop();
+    localStream.removeTrack(videoTrack);
+    localStream.addTrack(newTrack);
+  } catch { /* игнорируем */ }
+}

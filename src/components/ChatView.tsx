@@ -1,0 +1,1697 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import * as db from "../lib/db";
+import * as net from "../lib/net";
+import { useApp } from "../state/store";
+import { compressImage, fileToDataURL, formatDayLabel, formatDuration, formatTime, plural } from "../lib/utils";
+import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
+import {
+  Avatar, GlassButton, IconAttach, IconBack, IconCamera, IconCheck, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
+  IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconPhone, IconPin, IconPoll, IconReply, IconSearch,
+  IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, MenuRow, Spinner,
+} from "./ui";
+import { Bubble, DangerConfirm, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
+
+const INPUT_EMOJIS = ["😀", "😂", "🥰", "😎", "🤔", "😅", "👍", "🙏", "👏", "💪", "❤️", "🔥", "🎉", "✨", "🌊", "☕", "🍕", "⚽", "🚀", "😴", "🤝", "💡", "🎵", "🌸"];
+
+interface MenuState { msg: db.MessageRow; x: number; y: number }
+
+export default function ChatView({ chatId }: { chatId: string }) {
+  const { user, tick, closeChat, presence, lastSeen, typing, sendTyping, pushToast, settings, highlight, clearHighlight, openUserProfile } = useApp();
+
+  const [text, setText] = useState("");
+  const [replyTo, setReplyTo] = useState<db.MessageRow | null>(null);
+  const [editing, setEditing] = useState<db.MessageRow | null>(null);
+  const [editReplace, setEditReplace] = useState<{ kind: "image" | "file"; b64: string; name: string; mime: string } | null>(null);
+  const editReplaceRef = useRef(false);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [pendingImage, setPendingImage] = useState<{ b64: string; name: string } | null>(null);
+  const [caption, setCaption] = useState("");
+  const [sendingFile, setSendingFile] = useState(false);
+  const [fileProgress, setFileProgress] = useState(0);
+  const [pendingFile, setPendingFile] = useState<{ b64: string; name: string; mime: string; size: number } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQ, setSearchQ] = useState("");
+  const [headMenu, setHeadMenu] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [forwardMsg, setForwardMsg] = useState<db.MessageRow | null>(null);
+  const [confirmDel, setConfirmDel] = useState<db.MessageRow | null>(null);
+  const [pinnedIndex, setPinnedIndex] = useState(0);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [dividerId, setDividerId] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<db.MessageRow | null>(null);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [scheduleText, setScheduleText] = useState<string | null>(null);
+  /* голос */
+  const [recording, setRecording] = useState(false);
+  const [recSec, setRecSec] = useState(0);
+  const [pendingVoice, setPendingVoice] = useState<{ src: string; dur: number; mime: string } | null>(null);
+  /* видео */
+  const [videoRecording, setVideoRecording] = useState(false);
+  const [vidSec, setVidSec] = useState(0);
+  const [pendingVideo, setPendingVideo] = useState<{ src: string; dur: number; poster: string | null } | null>(null);
+  const [videoProcessing, setVideoProcessing] = useState(false);
+  const [videoProgress, setVideoProgress] = useState(0);
+  const [calling, setCalling] = useState(false); // состояние вызова
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const fileImgRef = useRef<HTMLInputElement>(null);
+  const fileDocRef = useRef<HTMLInputElement>(null);
+  /* чаты, для которых уже пробовали «долечить» битые вложения — чтобы не зациклиться */
+  const healTried = useRef<Set<string>>(new Set());
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef("");
+  const msgEls = useRef<Map<string, HTMLDivElement>>(new Map());
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recSecRef = useRef(0);
+  const chunksRef = useRef<Blob[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
+  const recTimerRef = useRef<number | null>(null);
+  const videoRecRef = useRef<MediaRecorder | null>(null);
+  const vidTimerRef = useRef<number | null>(null);
+  const vidPreviewRef = useRef<HTMLVideoElement>(null);
+  const vidSecRef = useRef(0);
+  const videoMimeRef = useRef("video/mp4");
+  const longPressRef = useRef<number | null>(null);
+  const longPressedRef = useRef(false);
+  textRef.current = text;
+  recSecRef.current = recSec;
+  vidSecRef.current = vidSec;
+
+  const meta = useMemo(() => (user ? db.getChatMeta(chatId, user.id) : null), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const messages = useMemo(() => db.listMessages(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reactions = useMemo(() => db.reactionsForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const readSet = useMemo(() => (user ? db.readsByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pinnedMsgs = useMemo(() => db.pinnedMessagesForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const votes = useMemo(() => db.pollVotesForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const votesFor = useCallback((msgId: string) => votes.filter((v) => v.message_id === msgId), [votes]);
+  const pinnedIds = useMemo(() => new Set(pinnedMsgs.map((p) => p.message_id)), [pinnedMsgs]);
+  const searchResults = useMemo(() => (searchQ.trim() ? db.searchInChat(chatId, searchQ) : []), [chatId, searchQ, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const msgById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+  const reactionArr = useCallback((msgId: string) => reactions.filter((r) => r.message_id === msgId), [reactions]);
+
+  const typingInfo = typing[chatId];
+  const pendingScheduled = useMemo(
+    () => messages.filter((m) => m.sender_id === user?.id && db.isScheduledPending(m)),
+    [messages, user]
+  );
+
+  if (!user || !meta) return null;
+  const saved = db.isSavedChat(meta);
+  const isDirect = meta.type === "direct";
+  const myRole = db.myRole(chatId, user.id);
+  /* В личных чатах имя — у собеседника (meta.title пустое), иначе — название чата/группы/канала */
+  const title = isDirect ? (meta.other ? db.displayName(meta.other) : "Диалог") : (meta.title || "Чат");
+  const otherSeenTs = isDirect && meta.other ? Math.max(meta.other.last_seen ?? 0, lastSeen[meta.other.id] ?? 0) : 0;
+  /* если собеседник скрывает время входа — показываем «был(а) недавно» */
+  const otherHideSeen = isDirect && meta.other ? db.getSettings(meta.other.id).prefs.hideLastSeen : false;
+  const subtitle = saved
+    ? "ваши заметки и пересланные сообщения"
+    : isDirect
+      ? meta.other
+        ? presence[meta.other.id] !== undefined
+          ? "в сети"
+          : otherHideSeen
+            ? "был(а) недавно"
+            : otherSeenTs > 0
+              ? `был(а) ${formatLastSeen(otherSeenTs)}`
+              : `@${meta.other.username}`
+        : ""
+      : meta.type === "channel"
+        ? `${meta.members.length} ${plural(meta.members.length, "подписчик", "подписчика", "подписчиков")}${meta.description ? " · " + meta.description : ""}`
+        : `${meta.members.length} ${plural(meta.members.length, "участник", "участника", "участников")}${meta.description ? " · " + meta.description : ""}`;
+  const memberById = new Map(meta.members.map((m) => [m.id, m]));
+  const isManager = myRole === "owner" || myRole === "admin";
+  const canPost = isDirect || isManager;
+  const isChannelReader = meta.type === "channel" && !myRole;
+
+  /* ---------- эффекты ---------- */
+  useEffect(() => {
+    if (!user) return;
+    const rs = db.readsByOthers(chatId, user.id);
+    const first = db.listMessages(chatId).find((m) => m.sender_id !== user.id && !rs.has(m.id));
+    setDividerId(first ? first.id : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatId]);
+  useEffect(() => {
+    /* «Отчёты о прочтении» выключены — не отправляем галочки собеседнику */
+    if (user && db.hasUnread(chatId, user.id) && settings.prefs.readReceipts) db.markChatRead(chatId, user.id);
+  }, [chatId, user, tick, settings.prefs.readReceipts]);
+  /* «Долечивание» вложений: если у сообщения нет ни данных, ни ссылки на серверный
+     файл (остаток от старых сбоев), один раз перезапрашиваем снапшот — серверная
+     копия почти всегда содержит file_ref, и вложение снова становится видимым. */
+  useEffect(() => {
+    if (!user || !db.isServer() || healTried.current.has(chatId)) return;
+    const broken = messages.some((m) =>
+      (m.kind === "image" || m.kind === "file" || m.kind === "voice" || m.kind === "video") && !m.file_data && !m.file_ref);
+    if (broken) {
+      healTried.current.add(chatId);
+      void db.resyncNow();
+    }
+  }, [messages, user, chatId]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    // если чат короткий и прокрутка не нужна — разделитель не нужен
+    window.setTimeout(() => {
+      const e2 = scrollRef.current;
+      if (e2 && e2.scrollHeight - e2.clientHeight < 60) setDividerId(null);
+    }, 300);
+  }, [chatId, messages.length]);
+  const handleFeedScroll = useCallback(() => {
+    if (!dividerId) return;
+    const el = scrollRef.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 150) setDividerId(null);
+  }, [dividerId]);
+  useEffect(() => {
+    setText(""); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); setPendingImage(null);
+    setCaption(""); setPendingVoice(null); setPendingFile(null); setEditReplace(null);
+    editReplaceRef.current = false; setPinnedIndex(0); setReplyTo(null); setEditing(null);
+  }, [chatId]);
+  useEffect(() => {
+    if (!highlight || highlight.chatId !== chatId) return;
+    const t = window.setTimeout(() => { scrollToMessage(highlight.msgId); clearHighlight(); }, 350);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [highlight, chatId, tick]);
+  useEffect(() => {
+    // восстановление черновика
+    const d = db.getDraftSafe(user.id, chatId);
+    if (d) setText(d);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatId]);
+  useEffect(() => () => { stopRecorder(false); stopVideoRec(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ---------- действия ---------- */
+  const scrollToMessage = (id: string) => {
+    const el = msgEls.current.get(id);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightId(id);
+      window.setTimeout(() => setHighlightId(null), 1600);
+    }
+    setMenu(null); setSearchOpen(false);
+  };
+  const clearComposer = () => { setReplyTo(null); setEditing(null); setEditReplace(null); editReplaceRef.current = false; };
+  const send = () => {
+    const t = text.trim();
+    if (editing) {
+      const hasChange = t !== (editing.text ?? "") || !!editReplace;
+      if (!hasChange) { setText(""); clearComposer(); return; }
+      db.updateMessage(editing.id, {
+        text: t,
+        ...(editReplace ? { fileName: editReplace.name, fileMime: editReplace.mime, fileData: editReplace.b64 } : {}),
+      });
+      pushToast("success", "Сообщение изменено");
+    } else {
+      if (!t) return;
+      db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "text", text: t, replyTo: replyTo?.id ?? null });
+    }
+    setText(""); setEditReplace(null); editReplaceRef.current = false; clearComposer();
+    db.setDraft(user.id, chatId, "");
+    if (taRef.current) taRef.current.style.height = "auto";
+  };
+  const startEdit = (m: db.MessageRow) => {
+    setEditing(m); setReplyTo(null); setText(m.text); setMenu(null);
+    window.setTimeout(() => taRef.current?.focus(), 50);
+  };
+  const copyMsg = (m: db.MessageRow) => {
+    navigator.clipboard?.writeText(m.text).then(() => pushToast("success", "Скопировано"), () => pushToast("error", "Не удалось скопировать"));
+    setMenu(null);
+  };
+  /* Скачивание любого вложения (фото/видео/голос/файл) — через blob, чтобы
+     браузер именно сохранял файл, а не открывал его в новой вкладке. */
+  const downloadAttachment = async (m: db.MessageRow) => {
+    const url = db.attachmentUrl(m);
+    if (!url) { pushToast("error", "Вложение недоступно"); return; }
+    const defName = m.kind === "image" ? "photo.jpg" : m.kind === "voice" ? "voice.webm" : m.kind === "video" ? "video.mp4" : "file";
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = u;
+      a.download = m.file_name || defName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(u), 5000);
+      pushToast("success", "Скачивание началось", m.file_name ?? "");
+    } catch {
+      /* фолбэк — открыть напрямую (для фото/видео браузер предложит сохранить) */
+      window.open(url, "_blank");
+    }
+  };
+  const doForward = (targetChatId: string) => {
+    if (!forwardMsg) return;
+    const fromName = memberById.get(forwardMsg.sender_id)?.name ?? "…";
+    const tmeta = db.getChatMeta(targetChatId, user.id);
+    db.sendMessage({
+      chatId: targetChatId, senderId: user.id, senderName: user.name, kind: forwardMsg.kind, text: forwardMsg.text,
+      fileName: forwardMsg.file_name ?? undefined, fileMime: forwardMsg.file_mime ?? undefined,
+      fileData: forwardMsg.file_data ?? undefined,
+      forwardedFrom: db.isSavedChat(tmeta) ? null : fromName,
+      extra: forwardMsg.kind === "poll" ? forwardMsg.extra : null,
+    });
+    pushToast("success", db.isSavedChat(tmeta) ? "Сохранено в «Избранное»" : "Сообщение переслано");
+    setForwardMsg(null);
+  };
+  const exportChat = () => {
+    const lines = messages.map((m) => `[${new Date(m.created_at).toLocaleString("ru-RU")}] ${memberById.get(m.sender_id)?.name ?? m.sender_id}: ${m.text || `[${m.kind}]`}`);
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${title || "chat"}-история.txt`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    setHeadMenu(false);
+    pushToast("success", "История экспортирована");
+  };
+
+  /* ---------- голосовые ---------- */
+  const startRecording = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      pushToast("error", "Запись недоступна", "Браузер не поддерживает запись звука");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const rec = new MediaRecorder(stream);
+      chunksRef.current = [];
+      rec.ondataavailable = (e) => { if (e.data.size) chunksRef.current.push(e.data); };
+      recorderRef.current = rec;
+      rec.start();
+      setRecording(true);
+      setRecSec(0);
+      recTimerRef.current = window.setInterval(() => setRecSec((s) => s + 1), 1000);
+    } catch {
+      pushToast("error", "Нет доступа к микрофону", "Разрешите доступ в настройках браузера");
+    }
+  };
+  const stopRecorder = (save: boolean) => {
+    if (recTimerRef.current) { window.clearInterval(recTimerRef.current); recTimerRef.current = null; }
+    const rec = recorderRef.current;
+    if (rec && rec.state !== "inactive") {
+      rec.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
+        chunksRef.current = [];
+        streamRef.current?.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        if (save && blob.size > 0) {
+          void fileToDataURL(blob).then((d) => setPendingVoice({ src: d, dur: recSecRef.current, mime: blob.type }));
+        }
+      };
+      rec.stop();
+    }
+    recorderRef.current = null;
+    setRecording(false);
+  };
+  const sendVoice = () => {
+    if (!pendingVoice) return;
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "voice", fileMime: pendingVoice.mime, fileData: pendingVoice.src, extra: JSON.stringify({ dur: pendingVoice.dur }) });
+    setPendingVoice(null);
+    db.setDraft(user.id, chatId, "");
+  };
+
+  /* ---------- видеосообщения (только с микрофоном) ---------- */
+  const startVideoRec = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      pushToast("error", "Запись недоступна", "Браузер не поддерживает запись видео");
+      return;
+    }
+    const fmt = pickRecorderFormat();
+    const constraintsList: MediaStreamConstraints[] = [
+      { video: { width: { ideal: 480 }, height: { ideal: 480 } }, audio: true },
+      { video: { facingMode: "user" }, audio: true },
+    ];
+    let stream: MediaStream | null = null;
+    for (const c of constraintsList) {
+      try { stream = await navigator.mediaDevices.getUserMedia(c); break; } catch { /* пробуем проще */ }
+    }
+    if (!stream) {
+      pushToast("error", "Нет доступа к камере и микрофону", "Видеосообщения записываются только со звуком — разрешите доступ и к камере, и к микрофону");
+      return;
+    }
+    if (stream.getAudioTracks().length === 0) {
+      stream.getTracks().forEach((t) => t.stop());
+      pushToast("error", "Микрофон не захвачен", "Видеосообщения записываются только со звуком — разрешите доступ к микрофону в браузере");
+      return;
+    }
+    try {
+      streamRef.current = stream;
+      videoMimeRef.current = fmt.mime || "video/webm";
+      const recOptions: MediaRecorderOptions = { videoBitsPerSecond: 900_000, audioBitsPerSecond: 64_000 };
+      if (fmt.mime) recOptions.mimeType = fmt.mime;
+      const rec = new MediaRecorder(stream, recOptions);
+      chunksRef.current = [];
+      rec.ondataavailable = (e) => { if (e.data.size) chunksRef.current.push(e.data); };
+      videoRecRef.current = rec;
+      rec.start();
+      setVideoRecording(true);
+      setVidSec(0);
+      vidTimerRef.current = window.setInterval(() => {
+        setVidSec((s) => {
+          if (s + 1 >= 30) { stopVideoRec(true); return s; }
+          return s + 1;
+        });
+      }, 1000);
+      window.setTimeout(() => {
+        const pv = vidPreviewRef.current;
+        if (pv) { pv.srcObject = stream; void pv.play().catch(() => undefined); }
+      }, 60);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      pushToast("error", "Не удалось начать запись", "Попробуйте ещё раз");
+    }
+  };
+  const stopVideoRec = (sendIt: boolean) => {
+    if (vidTimerRef.current) { window.clearInterval(vidTimerRef.current); vidTimerRef.current = null; }
+    const rec = videoRecRef.current;
+    if (rec && rec.state !== "inactive") {
+      rec.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || "video/webm" });
+        chunksRef.current = [];
+        streamRef.current?.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        if (sendIt && blob.size > 0) void finalizeVideo(blob, vidSecRef.current);
+      };
+      rec.stop();
+    }
+    videoRecRef.current = null;
+    setVideoRecording(false);
+    setVidSec(0);
+  };
+  const finalizeVideo = async (blob: Blob, dur: number) => {
+    setVideoProcessing(true);
+    setVideoProgress(0);
+    try {
+      const result = await processRecordedVideo(blob, dur, setVideoProgress);
+      if (!result) {
+        pushToast("error", "Не удалось получить видео", "Не получилось подготовить ролик со звуком. Обновите браузер (Chrome/Edge/Safari) и попробуйте снова.");
+        return;
+      }
+      videoMimeRef.current = result.mime;
+      const b64 = await fileToDataURL(new File([result.blob], "circle.mp4", { type: result.mime }));
+      setPendingVideo({ src: b64, dur: result.duration, poster: result.poster });
+    } catch {
+      pushToast("error", "Не удалось обработать видео", "Попробуйте записать ещё раз");
+    } finally {
+      setVideoProcessing(false);
+      setVideoProgress(0);
+    }
+  };
+  const sendVideo = () => {
+    if (!pendingVideo) return;
+    db.sendMessage({
+      chatId, senderId: user.id, senderName: user.name, kind: "video",
+      fileMime: videoMimeRef.current || "video/mp4", fileData: pendingVideo.src,
+      extra: JSON.stringify({ dur: pendingVideo.dur, poster: pendingVideo.poster }),
+    });
+    setPendingVideo(null);
+    db.setDraft(user.id, chatId, "");
+  };
+
+  /* ---------- файлы / фото ---------- */
+  const onPickImage = async (f: File | undefined) => {
+    if (!f) return;
+    if (!f.type.startsWith("image/")) { pushToast("error", "Это не изображение", "Выберите файл картинки"); return; }
+    setSendingFile(true);
+    try {
+      const imgB64 = await compressImage(f, 1920, 0.85);
+      if (editReplaceRef.current) setEditReplace({ kind: "image", b64: imgB64, name: f.name, mime: "image/jpeg" });
+      else setPendingImage({ b64: imgB64, name: f.name });
+    } catch (e) { pushToast("error", "Ошибка", e instanceof Error ? e.message : undefined); }
+    finally { setSendingFile(false); }
+  };
+  const onPickDoc = async (f: File | undefined) => {
+    if (!f) return;
+    setSendingFile(true);
+    setFileProgress(0);
+    try {
+      const docB64 = await fileToDataURL(f, setFileProgress);
+      if (editReplaceRef.current) setEditReplace({ kind: "file", b64: docB64, name: f.name, mime: f.type || "application/octet-stream" });
+      else setPendingFile({ b64: docB64, name: f.name, mime: f.type || "application/octet-stream", size: f.size });
+    } catch (e) { pushToast("error", "Не удалось прочитать файл", e instanceof Error ? e.message : "Файл не поместился в память устройства"); }
+    finally { setSendingFile(false); setFileProgress(0); }
+  };
+  const sendImage = () => {
+    if (!pendingImage) return;
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null });
+    setPendingImage(null); setCaption(""); clearComposer();
+    db.setDraft(user.id, chatId, "");
+  };
+  const sendFile = () => {
+    if (!pendingFile) return;
+    /* размер сохраняем в extra — он останется виден и после того, как
+       тяжёлый file_data будет заменён ссылкой file_ref на сервере */
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "file", fileName: pendingFile.name, fileMime: pendingFile.mime, fileData: pendingFile.b64, replyTo: replyTo?.id ?? null, extra: JSON.stringify({ size: pendingFile.size }) });
+    setPendingFile(null);
+    db.setDraft(user.id, chatId, "");
+  };
+
+  /* ---------- лента ---------- */
+  const feed: Array<{ type: "day"; label: string; key: string } | { type: "unread"; key: string } | { type: "msg"; m: db.MessageRow }> = [];
+  let lastDay = "";
+  for (const m of messages) {
+    if (db.isScheduledPending(m)) continue;
+    const day = formatDayLabel(m.created_at);
+    if (day !== lastDay) { lastDay = day; feed.push({ type: "day", label: day, key: "day-" + m.id }); }
+    if (dividerId === m.id) feed.push({ type: "unread", key: "unread-" + m.id });
+    feed.push({ type: "msg", m });
+  }
+
+  const pinnedCur = pinnedMsgs.length ? pinnedMsgs[Math.min(pinnedIndex, pinnedMsgs.length - 1)] : null;
+
+  return (
+    <div className="flex flex-col h-full min-h-0" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
+      {/* ======= Шапка ======= */}
+      <div className="glass-soft border-x-0 border-t-0 rounded-none px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
+        <button onClick={closeChat} className="md:hidden text-[var(--tx-dim)] hover:text-[var(--tx)] p-1 cursor-pointer" aria-label="Назад">
+          <IconBack size={22} />
+        </button>
+        {isDirect && !saved && meta.other ? (
+          <button onClick={() => openUserProfile(meta.other!.id)} className="flex items-center gap-3 min-w-0 cursor-pointer group text-left">
+            <Avatar name={title} avatar={meta.other.avatar} size={42} online={presence[meta.other.id] !== undefined} layoutId={`avatar-${chatId}`} />
+            <span className="min-w-0">
+              <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] transition-colors">{title}</span>
+              <span className={`text-[12.5px] truncate block ${presence[meta.other.id] !== undefined ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-faint)]"}`}>{subtitle}</span>
+            </span>
+          </button>
+        ) : saved ? (
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-[42px] h-[42px] rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
+              <IconPin size={19} />
+            </span>
+            <span className="min-w-0">
+              <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block">Избранное</span>
+              <span className="text-[12.5px] text-[var(--tx-faint)] truncate block">{subtitle}</span>
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-3 min-w-0">
+            <Avatar name={title} avatar={meta.avatar} size={42} layoutId={`avatar-${chatId}`} />
+            <span className="min-w-0">
+              <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] transition-colors">{title}</span>
+              <span className={`text-[12.5px] truncate block ${presence[meta.members[0]?.id] !== undefined ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-faint)]"}`}>
+                {meta.members.length} {plural(meta.members.length, "участник", "участника", "участников")}
+              </span>
+            </span>
+          </div>
+        )}
+
+        {/* кнопки звонков — только для личных чатов */}
+        {isDirect && !saved && meta.other && (
+          <div className="flex items-center gap-1">
+            {/* аудиозвонок */}
+            <button
+              onClick={() => {
+                if (!user || calling) return;
+                setCalling(true);
+                import("../lib/calls").then((calls) => {
+                  void calls.startAudioCall(user.id, meta.other!.id).catch((e) => {
+                    pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
+                  }).finally(() => {
+                    setTimeout(() => setCalling(false), 2000);
+                  });
+                });
+              }}
+              className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              title="Аудиозвонок"
+            >
+              <IconPhone size={20} />
+            </button>
+            {/* видеозвонок */}
+            <button
+              onClick={() => {
+                if (!user || calling) return;
+                setCalling(true);
+                import("../lib/calls").then((calls) => {
+                  void calls.startCall(user.id, meta.other!.id).catch((e) => {
+                    pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
+                  }).finally(() => {
+                    setTimeout(() => setCalling(false), 2000);
+                  });
+                });
+              }}
+              className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              title="Видеозвонок"
+            >
+              <IconVideo size={20} />
+            </button>
+          </div>
+        )}
+
+        <div className="ml-auto flex items-center gap-1 shrink-0">
+          <button onClick={(e) => { e.stopPropagation(); setSearchOpen((v) => !v); }} aria-label="Поиск"
+            className={`p-2.5 rounded-xl transition-colors cursor-pointer ${searchOpen ? "text-[var(--acc)] bg-[rgba(255,255,255,0.07)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)]"}`}>
+            <IconSearch size={19} />
+          </button>
+          <div className="relative">
+            <button onClick={(e) => { e.stopPropagation(); setHeadMenu((v) => !v); }} aria-label="Меню"
+              className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
+              <IconDots size={19} />
+            </button>
+            <AnimatePresence>
+              {headMenu && (
+                <motion.div initial={{ opacity: 0, y: 6, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                  className="absolute right-0 top-12 glass-deep rounded-2xl p-1.5 w-56 z-30" onClick={(e) => e.stopPropagation()}>
+                  {!isDirect && isManager && (
+                    <MenuRow icon={<IconGear size={16} />} label={meta.type === "channel" ? "Управление каналом" : "Управление группой"}
+                      onClick={() => { setGroupOpen(true); setHeadMenu(false); }} />
+                  )}
+                  {isChannelReader && (
+                    <MenuRow icon={<IconMegaphone size={16} />} label="Подписаться" onClick={() => { db.joinChannel(chatId, user.id); setHeadMenu(false); pushToast("success", "Вы подписались", title); }} />
+                  )}
+                  <MenuRow icon={<IconFileText size={16} />} label="Экспорт истории (.txt)" onClick={exportChat} />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+      </div>
+
+      {/* поиск по чату */}
+      <AnimatePresence>
+        {searchOpen && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden shrink-0">
+            <div className="mx-3 sm:mx-6 mb-1.5 relative">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={15} /></span>
+              <input autoFocus className="field pl-9 !py-2" placeholder="Поиск по сообщениям" value={searchQ} onChange={(e) => setSearchQ(e.target.value)} />
+              {searchQ.trim() && (
+                <div className="absolute left-0 right-0 top-full mt-1 z-30 glass-deep rounded-2xl p-1.5 max-h-[240px] overflow-y-auto scroll-slim">
+                  {searchResults.length === 0 ? (
+                    <div className="px-3 py-2 text-[12.5px] text-[var(--tx-faint)]">Ничего не найдено</div>
+                  ) : (
+                    searchResults.map((r) => (
+                      <button key={r.id} onClick={() => scrollToMessage(r.id)}
+                        className="w-full text-left rounded-xl px-3 py-2 hover:bg-[rgba(255,255,255,0.07)] cursor-pointer">
+                        <span className="block text-[12.5px] text-[var(--tx)] truncate">{r.text || "[вложение]"}</span>
+                        <span className="block text-[10.5px] text-[var(--tx-faint)]">{formatDayLabel(r.created_at)}, {formatTime(r.created_at)}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ======= Закреплённые ======= */}
+      <AnimatePresence>
+        {pinnedCur && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden shrink-0">
+            <div className="mx-3 sm:mx-6 mb-1.5 glass rounded-2xl px-3.5 py-2 flex items-center gap-2.5">
+              <span className="text-[var(--acc)] shrink-0"><IconPin size={16} /></span>
+              <button className="flex-1 min-w-0 text-left cursor-pointer" onClick={() => scrollToMessage(pinnedCur.message_id)}>
+                <div className="text-[11px] font-extrabold text-[var(--acc)]">
+                  Закреплено{pinnedMsgs.length > 1 ? ` · ${Math.min(pinnedIndex, pinnedMsgs.length - 1) + 1} из ${pinnedMsgs.length}` : ""}
+                </div>
+                <div className="text-[13px] text-[var(--tx-dim)] truncate">
+                  {(() => {
+                    const pm = msgById.get(pinnedCur.message_id);
+                    return pm ? (pm.text || (pm.kind === "poll" ? "Опрос" : pm.kind === "image" ? "Фотография" : pm.kind === "video" ? "Видеосообщение" : "Вложение")) : "Сообщение";
+                  })()}
+                </div>
+              </button>
+              {pinnedMsgs.length > 1 && (
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button onClick={(e) => { e.stopPropagation(); setPinnedIndex((i) => { const n = (i - 1 + pinnedMsgs.length) % pinnedMsgs.length; scrollToMessage(pinnedMsgs[n].message_id); return n; }); }}
+                    aria-label="Предыдущее" className="p-1 rounded-lg text-[var(--tx-faint)] hover:text-[var(--acc)] cursor-pointer"><IconBack size={15} /></button>
+                  <button onClick={(e) => { e.stopPropagation(); setPinnedIndex((i) => { const n = (i + 1) % pinnedMsgs.length; scrollToMessage(pinnedMsgs[n].message_id); return n; }); }}
+                    aria-label="Следующее" className="p-1 rounded-lg text-[var(--tx-faint)] hover:text-[var(--acc)] cursor-pointer"><IconBack size={15} className="rotate-180" /></button>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ======= Лента ======= */}
+      <div ref={scrollRef} onScroll={handleFeedScroll} className="flex-1 min-h-0 overflow-y-auto scroll-slim px-3 sm:px-6 py-4">
+        {feed.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-center gap-3">
+            <div className="glass rounded-3xl px-6 py-5 max-w-[320px]">
+              <div className="font-display font-semibold text-[15px] text-[var(--tx)]">{saved ? "Это ваше «Избранное»" : "Сообщений пока нет"}</div>
+              <p className="text-[13.5px] text-[var(--tx-dim)] mt-1.5 leading-relaxed">
+                {saved ? "Сохраняйте сюда заметки, ссылки и пересылайте важные сообщения." : "Напишите первым — сообщение мгновенно появится у собеседника на всех его устройствах."}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="max-w-[860px] mx-auto flex flex-col gap-1.5">
+            {feed.map((item) =>
+              item.type === "day" ? (
+                <div key={item.key} className="flex justify-center my-3">
+                  <span className="glass-soft rounded-full px-3.5 py-1 text-[12px] font-bold text-[var(--tx-dim)]">{item.label}</span>
+                </div>
+              ) : item.type === "unread" ? (
+                <div key={item.key} className="flex items-center gap-3 my-2.5">
+                  <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, transparent, color-mix(in srgb, var(--acc) 50%, transparent))" }} />
+                  <span className="text-[11.5px] font-extrabold tracking-wide text-[var(--acc)] glass-soft rounded-full px-3 py-1">НОВЫЕ СООБЩЕНИЯ</span>
+                  <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, color-mix(in srgb, var(--acc) 50%, transparent), transparent)" }} />
+                </div>
+              ) : (
+                <div key={item.m.id} ref={(el) => { if (el) msgEls.current.set(item.m.id, el); }}>
+                  <Bubble
+                    m={item.m}
+                    mine={item.m.sender_id === user.id}
+                    showSender={!isDirect && item.m.sender_id !== user.id}
+                    senderName={memberById.get(item.m.sender_id)?.name ?? "…"}
+                    read={readSet.has(item.m.id)}
+                    reactions={reactionArr(item.m.id)}
+                    meId={user.id}
+                    highlighted={highlightId === item.m.id}
+                    replyToMsg={item.m.reply_to ? msgById.get(item.m.reply_to) ?? null : null}
+                    replyToSender={item.m.reply_to && msgById.get(item.m.reply_to) ? (msgById.get(item.m.reply_to)!.sender_id === user.id ? "Вы" : memberById.get(msgById.get(item.m.reply_to)!.sender_id)?.name ?? "…") : null}
+                    votes={votesFor(item.m.id)}
+                    onVote={(optId) => db.vote(item.m.id, user.id, optId)}
+                    pinned={pinnedIds.has(item.m.id)}
+                    sendState={db.getSendState(item.m.id)}
+                    onRetry={() => db.retrySend(item.m.id)}
+                    pickerOpen={pickerFor === item.m.id}
+                    onTogglePicker={() => setPickerFor((p) => (p === item.m.id ? null : item.m.id))}
+                    onReact={(e) => db.toggleReaction(item.m.id, user.id, e)}
+                    onImage={() => setLightbox(db.attachmentUrl(item.m))}
+                    onReplyClick={item.m.reply_to ? () => scrollToMessage(item.m.reply_to!) : undefined}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setMenu({ msg: item.m, x: Math.min(e.clientX, window.innerWidth - 210), y: Math.min(e.clientY, window.innerHeight - 280) });
+                    }}
+                    onDelete={() => setConfirmDel(item.m)}
+                    onSenderClick={openUserProfile}
+                  />
+                </div>
+              )
+            )}
+            <AnimatePresence>
+              {typingInfo && (
+                <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex justify-start mt-1">
+                  <div className="bubble-other rounded-2xl rounded-bl-md px-4 py-3 flex items-center gap-1.5">
+                    <span className="typing-dot w-[7px] h-[7px] rounded-full bg-[var(--acc)] inline-block" />
+                    <span className="typing-dot w-[7px] h-[7px] rounded-full bg-[var(--acc)] inline-block" />
+                    <span className="typing-dot w-[7px] h-[7px] rounded-full bg-[var(--acc)] inline-block" />
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
+      </div>
+
+      {/* ======= Отложенные ======= */}
+      <AnimatePresence>
+        {pendingScheduled.length > 0 && (
+          <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} className="shrink-0 mx-3 sm:mx-6 mb-1.5">
+            <div className="glass rounded-2xl px-3.5 py-2.5 flex items-center gap-3">
+              <span className="text-[var(--tx-faint)] shrink-0"><IconInfo size={17} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12px] font-extrabold text-[var(--tx-dim)]">Отложено · {pendingScheduled.length}</div>
+                <div className="text-[12px] text-[var(--tx-faint)] truncate">
+                  Ближайшее — {new Date(Math.min(...pendingScheduled.map((m) => db.parseExtra(m).scheduledAt ?? 0))).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                </div>
+              </div>
+              <button onClick={() => { pendingScheduled.forEach((m) => db.deleteMessage(m.id)); pushToast("info", "Отложенные сообщения отменены"); }}
+                className="text-[12px] font-bold text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer shrink-0">Отменить</button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ======= Панель ответа / правки ======= */}
+      <AnimatePresence>
+        {(replyTo || editing) && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} className="shrink-0 mx-3 sm:mx-6 mb-1.5 max-w-[860px]">
+            <div className="glass rounded-2xl px-3.5 py-2.5 flex items-center gap-3">
+              <span className="text-[var(--acc)]">{editing ? <IconEdit size={17} /> : <IconReply size={17} />}</span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[12px] font-extrabold text-[var(--acc)]">{editing ? "Редактирование" : `Ответ: ${memberById.get(replyTo!.sender_id)?.name ?? "…"}`}</div>
+                <div className="text-[13px] text-[var(--tx-dim)] truncate">{(editing ?? replyTo)!.text || "[вложение]"}</div>
+              </div>
+              {editing && (editing.kind === "image" || editing.kind === "file") && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {editReplace ? (
+                    <span className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc)]">
+                      {editReplace.kind === "image" && editReplace.b64 && (
+                        <img src={editReplace.b64} alt="" className="w-7 h-7 rounded-md object-cover border border-[var(--g-border)]" />
+                      )}
+                      {editReplace.kind === "image" ? <IconImage size={15} /> : <IconFileText size={15} />} новое
+                      <button onClick={() => { setEditReplace(null); editReplaceRef.current = false; }} aria-label="Убрать замену" className="text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={13} /></button>
+                    </span>
+                  ) : (
+                    <button onClick={() => { editReplaceRef.current = true; if (editing.kind === "image") fileImgRef.current?.click(); else fileDocRef.current?.click(); }}
+                      className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc)] glass-soft rounded-lg px-2 py-1 hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
+                      {editing.kind === "image" ? <IconImage size={14} /> : <IconFileText size={14} />} Заменить
+                    </button>
+                  )}
+                </div>
+              )}
+              <button onClick={() => { setReplyTo(null); setEditing(null); if (editing) setText(""); }} aria-label="Отмена" className="text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={17} /></button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ======= Композер ======= */}
+      {isChannelReader ? (
+        <div className="shrink-0 px-3 sm:px-6 pb-4 pt-1">
+          <GlassButton variant="primary" size="lg" className="w-full max-w-[860px] mx-auto flex"
+            onClick={() => { db.joinChannel(chatId, user.id); pushToast("success", "Вы подписались", title); }}>
+            <IconMegaphone size={18} /> Подписаться на канал
+          </GlassButton>
+        </div>
+      ) : !canPost ? (
+        <div className="shrink-0 text-center text-[13px] text-[var(--tx-faint)] font-semibold py-3.5 glass-soft border-x-0 border-b-0">
+          Писать могут только администраторы
+        </div>
+      ) : (
+        <div className="shrink-0 px-3 sm:px-6 pb-3 pt-1 relative z-20" onClick={(e) => e.stopPropagation()}>
+          <div className="max-w-[860px] mx-auto">
+            <AnimatePresence>
+              {emojiOpen && (
+                <motion.div initial={{ opacity: 0, y: 10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                  className="glass-deep rounded-2xl p-3 mb-2 grid grid-cols-8 gap-1">
+                  {INPUT_EMOJIS.map((e) => (
+                    <button key={e} onClick={() => { setText((t) => t + e); taRef.current?.focus(); }}
+                      className="text-[20px] rounded-lg py-1 hover:bg-[rgba(255,255,255,0.1)] transition-colors cursor-pointer">{e}</button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {pendingVoice ? (
+              <VoicePreviewPanel src={pendingVoice.src} dur={pendingVoice.dur} onSend={sendVoice} onCancel={() => setPendingVoice(null)}
+                onRerecord={() => { setPendingVoice(null); void startRecording(); }} />
+            ) : videoRecording ? (
+              <div className="glass rounded-[22px] p-3 flex items-center gap-3">
+                <motion.span animate={{ scale: [1, 1.3, 1] }} transition={{ repeat: Infinity, duration: 1 }} className="w-3 h-3 rounded-full bg-[#ff5c7a] shrink-0" />
+                <span className="flex-1 text-[14.5px] text-[var(--tx)] font-semibold">Запись видео… {formatDuration(vidSec)} / 0:30</span>
+                <GlassButton variant="ghost" size="sm" onClick={() => stopVideoRec(false)}>Отмена</GlassButton>
+                <GlassButton variant="primary" size="sm" onClick={() => stopVideoRec(true)}><IconCheck size={15} /> Готово</GlassButton>
+              </div>
+            ) : recording ? (
+              <div className="glass rounded-[22px] p-3 flex items-center gap-3">
+                <motion.span animate={{ scale: [1, 1.3, 1] }} transition={{ repeat: Infinity, duration: 1 }} className="w-3 h-3 rounded-full bg-[#ff5c7a] shrink-0" />
+                <span className="flex-1 text-[14.5px] text-[var(--tx)] font-semibold">Запись голосового… {formatDuration(recSec)}</span>
+                <GlassButton variant="ghost" size="sm" onClick={() => stopRecorder(false)}>Отмена</GlassButton>
+                <GlassButton variant="primary" size="sm" onClick={() => stopRecorder(true)}><IconCheck size={15} /> Готово</GlassButton>
+              </div>
+            ) : (
+              <div className="glass rounded-[22px] p-2 flex items-end gap-1.5">
+                <div className="relative">
+                  <button onClick={() => { setEmojiOpen(false); setAttachOpen((v) => !v); }} aria-label="Вложения" title="Вложения"
+                    className={`p-2.5 rounded-xl transition-colors cursor-pointer ${attachOpen ? "text-[var(--acc)] bg-[rgba(255,255,255,0.07)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)]"}`}>
+                    <IconAttach size={21} />
+                  </button>
+                  <AnimatePresence>
+                    {attachOpen && (
+                      <>
+                        <div className="fixed inset-0 z-20" onClick={() => setAttachOpen(false)} />
+                        <motion.div initial={{ opacity: 0, y: 8, scale: 0.92 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6, scale: 0.94 }}
+                          transition={{ type: "spring", stiffness: 420, damping: 30 }}
+                          className="absolute bottom-full left-0 mb-2 z-30 glass-deep rounded-2xl p-1.5 w-[196px]">
+                          <MenuRow icon={<IconImage size={18} />} label="Фото" onClick={() => { setAttachOpen(false); fileImgRef.current?.click(); }} />
+                          <MenuRow icon={<IconFileText size={18} />} label="Файл" onClick={() => { setAttachOpen(false); fileDocRef.current?.click(); }} />
+                          <MenuRow icon={<IconPoll size={18} />} label="Опрос" onClick={() => { setAttachOpen(false); setPollOpen(true); }} />
+                        </motion.div>
+                      </>
+                    )}
+                  </AnimatePresence>
+                </div>
+                <button onClick={() => setEmojiOpen((v) => !v)} aria-label="Эмодзи"
+                  className={`p-2.5 rounded-xl transition-colors cursor-pointer ${emojiOpen ? "text-[var(--acc)] bg-[rgba(255,255,255,0.07)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)]"}`}>
+                  <IconSmile size={21} />
+                </button>
+                <textarea ref={taRef} rows={1} value={text} placeholder="Сообщение…"
+                  className="flex-1 bg-transparent outline-none resize-none text-[15px] text-[var(--tx)] placeholder-[var(--tx-faint)] px-1 py-2.5 max-h-[130px] scroll-slim"
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    sendTyping(chatId);
+                    db.setDraft(user.id, chatId, e.target.value);
+                    const el = e.target;
+                    el.style.height = "auto";
+                    el.style.height = Math.min(el.scrollHeight, 130) + "px";
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") { setReplyTo(null); setEditing(null); }
+                    if (e.key === "Enter" && !e.shiftKey && settings.prefs.enterSend) { e.preventDefault(); send(); }
+                  }} />
+                {sendingFile ? (
+                  <span className="p-2.5 text-[var(--acc)] flex items-center gap-1.5">
+                    <Spinner size={22} />
+                    {fileProgress > 0 && <span className="text-[11px] font-bold">{fileProgress}%</span>}
+                  </span>
+                ) : text.trim() ? (
+                  <motion.button whileTap={{ scale: 0.88 }}
+                    aria-label={editing ? "Сохранить" : "Отправить (удерживайте — отложить)"}
+                    title={editing ? "Сохранить" : "Нажмите — отправить · удерживайте — отложить"}
+                    onPointerDown={() => {
+                      if (editing) return;
+                      longPressedRef.current = false;
+                      longPressRef.current = window.setTimeout(() => { longPressedRef.current = true; setScheduleText(text.trim()); }, 480);
+                    }}
+                    onPointerUp={() => { if (longPressRef.current) window.clearTimeout(longPressRef.current); }}
+                    onPointerLeave={() => { if (longPressRef.current) window.clearTimeout(longPressRef.current); }}
+                    onClick={() => { if (longPressedRef.current) { longPressedRef.current = false; return; } send(); }}
+                    className="p-2.5 rounded-xl text-[var(--acc-ink)] bg-[image:var(--acc-grad)] shadow-[0_4px_16px_rgba(0,0,0,0.35)] cursor-pointer select-none touch-none">
+                    {editing ? <IconCheck size={21} /> : <IconSend size={21} />}
+                  </motion.button>
+                ) : (
+                  <div className="flex items-center">
+                    <motion.button whileTap={{ scale: 0.86 }} onClick={() => void startRecording()} aria-label="Записать голосовое" title="Голосовое сообщение"
+                      className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
+                      <IconMic size={21} />
+                    </motion.button>
+                    <motion.button whileTap={{ scale: 0.86 }} onClick={() => void startVideoRec()} aria-label="Записать видеосообщение" title="Видеосообщение (кружок)"
+                      className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
+                      <IconVideo size={21} />
+                    </motion.button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          <input ref={fileImgRef} type="file" accept="image/*" hidden onChange={(e) => { void onPickImage(e.target.files?.[0]); e.target.value = ""; }} />
+          <input ref={fileDocRef} type="file" hidden onChange={(e) => { void onPickDoc(e.target.files?.[0]); e.target.value = ""; }} />
+        </div>
+      )}
+
+      {/* ======= Меню сообщения ======= */}
+      <div className="fixed inset-0 z-40" style={{ display: menu ? "block" : "none" }} onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }} />
+      <AnimatePresence>
+        {menu && (
+          <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.92 }} transition={{ duration: 0.13 }}
+            className="fixed z-50 glass-deep rounded-2xl p-1.5 w-52" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
+            <div className="flex justify-between gap-0.5 px-1 pt-1 pb-1.5 mb-1 border-b border-[var(--g-border)]">
+              {REACTION_EMOJIS.map((e) => (
+                <motion.button key={e} whileHover={{ scale: 1.3 }} whileTap={{ scale: 0.9 }}
+                  onClick={() => { db.toggleReaction(menu.msg.id, user.id, e); setMenu(null); }}
+                  className="text-[17px] px-0.5 rounded-lg cursor-pointer hover:bg-[rgba(255,255,255,0.08)]">{e}</motion.button>
+              ))}
+            </div>
+            <MenuRow icon={<IconReply size={16} />} label="Ответить" onClick={() => { setReplyTo(menu.msg); setEditing(null); setMenu(null); window.setTimeout(() => taRef.current?.focus(), 50); }} />
+            {menu.msg.sender_id === user.id && (menu.msg.kind === "text" || menu.msg.kind === "image" || menu.msg.kind === "file") && !db.isScheduledPending(menu.msg) && (
+              <MenuRow icon={<IconEdit size={16} />} label="Изменить" onClick={() => startEdit(menu.msg)} />
+            )}
+            {menu.msg.kind !== "poll" && (
+              pinnedIds.has(menu.msg.id)
+                ? <MenuRow icon={<IconPin size={16} />} label="Открепить" onClick={() => { db.unpinMessage(chatId, menu.msg.id); setMenu(null); }} />
+                : <MenuRow icon={<IconPin size={16} />} label="Закрепить" onClick={() => { db.pinMessage(chatId, menu.msg.id, user.id); setMenu(null); }} />
+            )}
+            <MenuRow icon={<IconForward size={16} />} label="Переслать" onClick={() => { setForwardMsg(menu.msg); setMenu(null); }} />
+            {menu.msg.kind === "text" && <MenuRow icon={<IconCopy size={16} />} label="Копировать" onClick={() => copyMsg(menu.msg)} />}
+            {(menu.msg.kind === "image" || menu.msg.kind === "file" || menu.msg.kind === "voice" || menu.msg.kind === "video") && (menu.msg.file_data || menu.msg.file_ref) && (
+              <MenuRow icon={<IconDownload size={16} />} label="Скачать" onClick={() => { setMenu(null); void downloadAttachment(menu.msg); }} />
+            )}
+            {menu.msg.sender_id === user.id && menu.msg.kind === "text" && !db.isScheduledPending(menu.msg) && (
+              <MenuRow icon={<IconInfo size={16} />} label="Отложить…" onClick={() => { setScheduleText(menu.msg.text); setMenu(null); }} />
+            )}
+            <MenuRow icon={<IconInfo size={16} />} label="Подробнее" onClick={() => { setInfoMsg(menu.msg); setMenu(null); }} />
+            {menu.msg.sender_id === user.id && (
+              <MenuRow danger icon={<IconTrash size={16} />} label="Удалить" onClick={() => { setConfirmDel(menu.msg); setMenu(null); }} />
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ======= Модалки ======= */}
+      <DangerConfirm open={!!confirmDel} title="Удалить сообщение?" text="Сообщение будет удалено без возможности восстановления."
+        confirmLabel="Удалить" onCancel={() => setConfirmDel(null)}
+        onConfirm={() => { if (confirmDel) db.deleteMessage(confirmDel.id); setConfirmDel(null); }} />
+      <AnimatePresence>{forwardMsg && <ForwardModal meId={user.id} onClose={() => setForwardMsg(null)} onPick={doForward} />}</AnimatePresence>
+      <AnimatePresence>{groupOpen && (meta.type === "group" || meta.type === "channel") && (
+        <GroupModal chatId={chatId} meId={user.id} type={meta.type} onClose={() => setGroupOpen(false)} />
+      )}</AnimatePresence>
+      <AnimatePresence>{infoMsg && <InfoModal m={infoMsg} meId={user.id} members={memberById} onClose={() => setInfoMsg(null)} />}</AnimatePresence>
+      <AnimatePresence>{pollOpen && <PollModal onClose={() => setPollOpen(false)} onSend={(q, opts) => {
+        db.sendMessage({
+          chatId, senderId: user.id, senderName: user.name, kind: "poll",
+          extra: JSON.stringify({ poll: { question: q, options: opts.map((t, i) => ({ id: "o" + i, text: t })) } }),
+        });
+        setPollOpen(false);
+        db.setDraft(user.id, chatId, "");
+      }} />}</AnimatePresence>
+      <AnimatePresence>{scheduleText !== null && (
+        <ScheduleModal text={scheduleText} onClose={() => setScheduleText(null)} onSchedule={(ts) => {
+          db.scheduleMessage({ chatId, senderId: user.id, senderName: user.name, text: scheduleText, deliverAt: ts });
+          setScheduleText(null);
+          db.setDraft(user.id, chatId, "");
+          pushToast("success", "Сообщение отложено", new Date(ts).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
+          setScheduleText(null);
+        }} />
+      )}</AnimatePresence>
+
+      {/* фото перед отправкой */}
+      <AnimatePresence>
+        {pendingImage && (
+          <ModalShell onClose={() => setPendingImage(null)} width={420}>
+            <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-3 flex items-center gap-2"><IconImage size={19} /> Отправить фото</div>
+            <img src={pendingImage.b64} alt="" className="w-full max-h-[300px] object-contain rounded-2xl border border-[var(--g-border)]" />
+            <input className="field mt-3" placeholder="Подпись (необязательно)" value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={200} />
+            <div className="flex gap-2 mt-4">
+              <GlassButton variant="soft" className="flex-1" onClick={() => setPendingImage(null)}>Отмена</GlassButton>
+              <GlassButton variant="primary" className="flex-1" onClick={sendImage}><IconSend size={17} /> Отправить</GlassButton>
+            </div>
+          </ModalShell>
+        )}
+      </AnimatePresence>
+
+      {/* файл перед отправкой */}
+      <AnimatePresence>
+        {pendingFile && (
+          <ModalShell onClose={() => setPendingFile(null)} width={400}>
+            <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2"><IconFileText size={19} /> Отправить файл</div>
+            <div className="glass-soft rounded-2xl p-4 flex items-center gap-3.5">
+              <span className="w-12 h-12 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
+                <IconFileText size={22} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{pendingFile.name}</span>
+                <span className="block text-[12.5px] text-[var(--tx-dim)] mt-0.5">
+                  {pendingFile.size > 0 ? `${Math.round(pendingFile.size / 1024 / 1024 * 10) / 10} МБ · ` : ""}{pendingFile.mime || "файл"}
+                </span>
+              </span>
+            </div>
+            <div className="flex gap-2 mt-4">
+              <GlassButton variant="soft" className="flex-1" onClick={() => setPendingFile(null)}>Отмена</GlassButton>
+              <GlassButton variant="primary" className="flex-1" onClick={sendFile}><IconSend size={17} /> Отправить</GlassButton>
+            </div>
+          </ModalShell>
+        )}
+      </AnimatePresence>
+
+      {/* видео перед отправкой */}
+      <AnimatePresence>
+        {pendingVideo && (
+          <ModalShell onClose={() => setPendingVideo(null)} width={360}>
+            <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 text-center">Видеосообщение · {formatDuration(pendingVideo.dur)}</div>
+            <PendingVideoPreview src={pendingVideo.src} />
+            <div className="flex gap-2 mt-5">
+              <GlassButton variant="soft" className="flex-1" onClick={() => setPendingVideo(null)}>Отмена</GlassButton>
+              <GlassButton variant="soft" className="flex-1" onClick={() => { setPendingVideo(null); void startVideoRec(); }}>
+                <IconVideo size={16} /> Перезаписать
+              </GlassButton>
+              <GlassButton variant="primary" className="flex-1" onClick={sendVideo}><IconSend size={16} /> Отправить</GlassButton>
+            </div>
+          </ModalShell>
+        )}
+      </AnimatePresence>
+
+      {/* живое превью записи видео */}
+      <AnimatePresence>
+        {videoRecording && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            className="fixed inset-0 z-[65] flex items-center justify-center p-4" style={{ background: "rgba(2,6,12,0.8)", backdropFilter: "blur(10px)" }}>
+            <div className="text-center">
+              <video ref={vidPreviewRef} autoPlay muted playsInline
+                className="w-[260px] h-[260px] rounded-full object-cover mx-auto border-4"
+                style={{ borderColor: "color-mix(in srgb, var(--acc) 60%, transparent)", boxShadow: "0 0 60px rgba(0,0,0,0.6)" }} />
+              <div className="mt-4 flex items-center justify-center gap-2 text-[15px] font-bold text-white">
+                <motion.span animate={{ scale: [1, 1.3, 1] }} transition={{ repeat: Infinity, duration: 1 }} className="w-3 h-3 rounded-full bg-[#ff5c7a]" />
+                {formatDuration(vidSec)} / 0:30
+              </div>
+              <div className="flex justify-center gap-3 mt-4">
+                <GlassButton variant="soft" onClick={() => stopVideoRec(false)}><IconStop size={17} /> Отмена</GlassButton>
+                <GlassButton variant="primary" onClick={() => stopVideoRec(true)}><IconCheck size={17} /> Готово</GlassButton>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* обработка видео */}
+      <AnimatePresence>
+        {videoProcessing && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            className="fixed inset-0 z-[66] flex items-center justify-center p-4" style={{ background: "rgba(2,6,12,0.7)", backdropFilter: "blur(8px)" }}>
+            <motion.div initial={{ scale: 0.92 }} animate={{ scale: 1 }} className="glass-deep rounded-[24px] p-6 w-[300px] text-center">
+              <Spinner size={30} className="text-[var(--acc)] mx-auto" />
+              <div className="font-display font-bold text-[15px] text-[var(--tx)] mt-3">Готовим видео…</div>
+              <p className="text-[12.5px] text-[var(--tx-dim)] mt-1.5 leading-relaxed">Конвертируем в универсальный формат со звуком</p>
+              {videoProgress > 0 && (
+                <div className="mt-3 h-1.5 rounded-full overflow-hidden bg-[rgba(255,255,255,0.08)]">
+                  <motion.div className="h-full rounded-full" style={{ background: "var(--acc-grad)" }} initial={{ width: 0 }} animate={{ width: `${videoProgress}%` }} />
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* лайтбокс */}
+      <AnimatePresence>
+        {lightbox && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            className="fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"
+            style={{ background: "rgba(2,6,12,0.85)", backdropFilter: "blur(16px)" }} onClick={() => setLightbox(null)}>
+            <motion.img initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
+              transition={{ type: "spring", stiffness: 300, damping: 26 }} src={lightbox} alt="" className="max-w-full max-h-full rounded-2xl shadow-2xl" />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/* ================= ВСПОМОГАТЕЛЬНЫЕ ================= */
+function formatLastSeen(ts: number): string {
+  const d = new Date(ts);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay ? `в ${formatTime(ts)}` : `${formatDayLabel(ts)} в ${formatTime(ts)}`;
+}
+
+function PendingVideoPreview({ src }: { src: string }) {
+  const [muted, setMuted] = useState(true);
+  const vref = useRef<HTMLVideoElement>(null);
+  const urlRef = useRef<string | null>(null);
+  if (!urlRef.current) {
+    try {
+      const i = src.indexOf(",");
+      const meta = src.slice(0, i);
+      const bin = atob(src.slice(i + 1));
+      const arr = new Uint8Array(bin.length);
+      for (let k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k);
+      const mime = /data:(.*?);/.exec(meta)?.[1] ?? "video/mp4";
+      urlRef.current = URL.createObjectURL(new Blob([arr], { type: mime }));
+    } catch { urlRef.current = src; }
+  }
+  return (
+    <div className="relative mx-auto w-[200px] h-[200px]">
+      <video ref={vref} src={urlRef.current} autoPlay loop muted={muted} playsInline
+        className="w-full h-full rounded-full object-cover border-2 shadow-[0_0_40px_rgba(0,0,0,0.5)]"
+        style={{ borderColor: "color-mix(in srgb, var(--acc) 55%, transparent)" }} />
+      <button onClick={() => { const v = vref.current; const next = !muted; if (v) v.muted = next; setMuted(next); if (!next && v) void v.play().catch(() => undefined); }}
+        aria-label={muted ? "Включить звук" : "Выключить звук"}
+        title={muted ? "Включить звук предпросмотра" : "Выключить звук"}
+        className="absolute -bottom-1 -right-1 w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110"
+        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.4)" }}>
+        {muted ? <IconSmile size={0} className="hidden" /> : null}
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 9.5v5h3l4.5 3.7V5.8L7 9.5H4Z" />
+          {muted ? <path d="m15 9.5 5 5M20 9.5l-5 5" /> : <path d="M15.5 9a4.3 4.3 0 0 1 0 6M18 6.6a8 8 0 0 1 0 10.8" />}
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+/* ================= ГРУППА / КАНАЛ ================= */
+function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: string; type: "group" | "channel"; onClose: () => void }) {
+  const { tick, pushToast } = useApp();
+  const meta = useMemo(() => db.getChatMeta(chatId, meId), [chatId, meId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [name, setName] = useState(meta?.title ?? "");
+  const [desc, setDesc] = useState(meta?.description ?? "");
+  const [query, setQuery] = useState("");
+  const [savingPhoto, setSavingPhoto] = useState(false);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const [ctab, setCtab] = useState<"info" | "subs" | "media" | "members" | "invite">(type === "channel" ? "info" : "members");
+  const [shareOpen, setShareOpen] = useState(false);
+  const [link, setLink] = useState(meta?.inviteLink ?? "");
+  const [linkState, setLinkState] = useState<"idle" | "checking" | "free" | "busy" | "invalid">("idle");
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const isOwner = meta?.myRole === "owner";
+  const isManager = meta?.myRole === "owner" || meta?.myRole === "admin";
+  const media = useMemo(() => db.chatMedia(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const linkValid = /^[a-z0-9_]{4,24}$/.test(link);
+  const checkLink = async (value: string) => {
+    setLink(value);
+    if (!/^[a-z0-9_]{4,24}$/.test(value)) { setLinkState(value ? "invalid" : "idle"); return; }
+    if (value === meta?.inviteLink) { setLinkState("idle"); return; }
+    setLinkState("checking");
+    const free = db.isServer() ? (await net.apiCheckChannelLink(value)).free : db.isChannelLinkFreeLocal(value, chatId);
+    setLinkState(free ? "free" : "busy");
+  };
+  const saveLink = () => {
+    db.updateChatMeta(chatId, { inviteLink: link });
+    pushToast("success", "Ссылка обновлена", "/+" + link);
+  };
+  const copyLink = () => {
+    const url = window.location.origin + "/+" + (meta?.inviteLink ?? "");
+    try { void navigator.clipboard.writeText(url); } catch { /* буфер недоступен */ }
+    pushToast("success", "Ссылка скопирована", url);
+  };
+  const shareLink = () => {
+    const url = window.location.origin + "/+" + (meta?.inviteLink ?? "");
+    const title = meta?.title ?? "";
+    const kindLabel = meta?.type === "channel" ? "канал" : "группу";
+    /* нативный «Поделиться», если доступен (мобильные) — иначе модалка выбора чата */
+    const nav = navigator as Navigator & { share?: (d: { title?: string; text?: string; url?: string }) => Promise<void> };
+    if (nav.share) {
+      void nav.share({ title, text: `Присоединяйся: ${kindLabel} «${title}» в MAXandra`, url }).catch(() => setShareOpen(true));
+    } else {
+      setShareOpen(true);
+    }
+  };
+  const sendLinkToChat = (targetChatId: string) => {
+    const me = db.getUser(meId);
+    if (!me) return;
+    const url = window.location.origin + "/+" + (meta?.inviteLink ?? "");
+    const title = meta?.title ?? "";
+    const kindLabel = meta?.type === "channel" ? "канал" : "группа";
+    db.sendMessage({
+      chatId: targetChatId, senderId: me.id, senderName: me.name, kind: "text",
+      text: `👉 ${kindLabel} «${title}» в MAXandra:\n${url}`,
+    });
+    setShareOpen(false);
+    pushToast("success", "Ссылка отправлена", "Приглашение появилось в выбранном чате");
+  };
+  const regenLink = () => {
+    const slug = db.genChannelSlug();
+    db.updateChatMeta(chatId, { inviteLink: slug });
+    setLink(slug);
+    setLinkState("idle");
+    pushToast("success", "Новая ссылка создана", "/+" + slug);
+  };
+  if (!meta) return null;
+  const memberIds = new Set(meta.members.map((m) => m.id));
+  const candidates = db.searchUsers(query, meId).filter((u) => !memberIds.has(u.id));
+  const saveInfo = () => {
+    db.updateChatMeta(chatId, { title: name, description: desc });
+    pushToast("success", "Сохранено", "Название и описание обновлены");
+  };
+  const pickPhoto = async (f: File | undefined) => {
+    if (!f || !f.type.startsWith("image/")) { if (f) pushToast("error", "Это не изображение"); return; }
+    setSavingPhoto(true);
+    try {
+      const { compressImage } = await import("../lib/utils");
+      const b64 = await compressImage(f, 320, 0.8);
+      db.updateChatMeta(chatId, { avatar: b64 });
+      pushToast("success", "Фото обновлено");
+    } catch (e) { pushToast("error", "Не удалось обработать фото", e instanceof Error ? e.message : undefined); }
+    finally { setSavingPhoto(false); }
+  };
+  return (
+    <ModalShell onClose={onClose} width={440}>
+      <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2">
+        {type === "channel" ? <IconMegaphone size={19} /> : <IconUsers size={19} />}
+        {type === "channel" ? "Управление каналом" : "Управление группой"}
+      </div>
+
+      {/* Фото + название */}
+      <div className="flex items-center gap-3 mb-4">
+        <button onClick={() => photoRef.current?.click()} className="relative shrink-0 cursor-pointer group" aria-label="Сменить фото">
+          <Avatar name={meta.title || "?"} avatar={meta.avatar} size={64} />
+          <span className="absolute inset-0 rounded-full flex items-center justify-center bg-[rgba(2,6,12,0.45)] opacity-0 group-hover:opacity-100 transition-opacity text-white">
+            {savingPhoto ? <Spinner size={20} /> : <IconCamera size={20} />}
+          </span>
+        </button>
+        <input ref={photoRef} type="file" accept="image/*" hidden onChange={(e) => { void pickPhoto(e.target.files?.[0]); e.target.value = ""; }} />
+        <div className="flex-1 min-w-0">
+          <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">НАЗВАНИЕ</label>
+          <input className="field" value={name} onChange={(e) => setName(e.target.value)} maxLength={48} />
+        </div>
+      </div>
+
+      <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ОПИСАНИЕ</label>
+      <textarea className="field mb-3 resize-none" rows={2} placeholder="О чём этот чат" value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={200} />
+      <GlassButton variant="primary" size="md" className="w-full mb-4" onClick={saveInfo} disabled={name.trim().length < 2}>
+        <IconCheck size={16} /> Сохранить название и описание
+      </GlassButton>
+
+      {type === "group" ? (
+        <>
+          {/* Вкладки управления группой */}
+          <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5 mb-4">
+            {([["members", `Участники · ${meta.members.length}`], ["media", `Медиа · ${media.length}`], ["invite", "Приглашение"]] as const).map(([t, label]) => (
+              <button key={t} onClick={() => setCtab(t)}
+                className={`relative rounded-xl py-2 text-[12.5px] font-bold transition-colors cursor-pointer ${ctab === t ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                {ctab === t && <motion.span layoutId="channel-tab" className="absolute inset-0 rounded-xl" style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+                <span className="relative z-10">{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <AnimatePresence mode="wait" initial={false}>
+            {ctab === "members" && (
+              <motion.div key="members" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">УЧАСТНИКИ · {meta.members.length}</label>
+                <div className="space-y-1 mb-4 max-h-[220px] overflow-y-auto scroll-slim">
+                  {meta.members.map((m) => (
+                    <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
+                      <Avatar name={m.name} avatar={m.avatar} size={36} />
+                      <span className="flex-1 min-w-0">
+                        <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">
+                          {m.name}{m.id === meId && " (вы)"}
+                        </span>
+                        <span className="block text-[11.5px] text-[var(--tx-faint)]">
+                          @{m.username}
+                          {m.role === "owner" ? " · владелец" : m.role === "admin" ? " · админ" : ""}
+                        </span>
+                      </span>
+                      {isOwner && m.id !== meId && (
+                        <>
+                          <button
+                            onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", m.name); }}
+                            className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-colors ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
+                            title={m.role === "admin" ? "Снять админа" : "Назначить админом"}>
+                            {m.role === "admin" ? "админ ✓" : "в админы"}
+                          </button>
+                          <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Участник удалён", m.name); }}
+                            aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[#ff8aa5] cursor-pointer p-1"><IconTrash size={16} /></button>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ДОБАВИТЬ</label>
+                <input className="field mb-2" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <div className="space-y-1 max-h-[160px] overflow-y-auto scroll-slim">
+                  {candidates.map((u) => (
+                    <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Участник добавлен", u.name); }}
+                      className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+                      <Avatar name={u.name} avatar={u.avatar} size={36} />
+                      <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1">{u.name}</span>
+                      <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
+                    </button>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+
+            {ctab === "media" && (
+              <motion.div key="gmedia" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">МЕДИА ГРУППЫ · {media.length}</label>
+                <MediaGrid items={media} onOpen={setLightboxSrc}
+                  emptyText={<>В группе пока нет фото, видео и файлов.<br />Отправьте первое вложение — оно появится здесь.</>} />
+              </motion.div>
+            )}
+
+            {ctab === "invite" && (
+              <motion.div key="invite" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+                {/* Ссылка-приглашение (группы всегда приватные — вход только по ссылке) */}
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ССЫЛКА-ПРИГЛАШЕНИЕ</label>
+                {meta.inviteLink ? (
+                  <>
+                    <div className="flex items-center gap-2 mb-2">
+                      <div className="field flex-1 !py-2.5 text-[14px] text-[var(--acc)] font-bold truncate select-all">/+{meta.inviteLink}</div>
+                      <button onClick={regenLink} title="Создать новую ссылку" aria-label="Новая ссылка"
+                        className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--acc)] transition-colors cursor-pointer"><IconForward size={17} /></button>
+                    </div>
+                    <div className="flex gap-2 mb-2">
+                      <GlassButton variant="soft" size="md" className="flex-1" onClick={copyLink}>
+                        <IconCopy size={16} /> Скопировать
+                      </GlassButton>
+                      <GlassButton variant="primary" size="md" className="flex-1" onClick={shareLink}>
+                        <IconForward size={16} /> Поделиться
+                      </GlassButton>
+                    </div>
+                  </>
+                ) : (
+                  <GlassButton variant="primary" size="md" className="w-full mb-2" onClick={regenLink}>
+                    <IconForward size={16} /> Создать ссылку-приглашение
+                  </GlassButton>
+                )}
+                <p className="text-[12px] text-[var(--tx-faint)] leading-relaxed">
+                  Группа приватная: вступить можно только по этой ссылке. При открытии ссылки появится приглашение.
+                </p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </>
+      ) : (
+        <>
+          {/* Вкладки управления каналом */}
+          <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5 mb-4">
+            {([["info", "Инфо"], ["subs", `Подписчики · ${meta.members.length}`], ["media", `Медиа · ${media.length}`]] as const).map(([t, label]) => (
+              <button key={t} onClick={() => setCtab(t)}
+                className={`relative rounded-xl py-2 text-[12.5px] font-bold transition-colors cursor-pointer ${ctab === t ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                {ctab === t && <motion.span layoutId="channel-tab" className="absolute inset-0 rounded-xl" style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+                <span className="relative z-10">{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <AnimatePresence mode="wait" initial={false}>
+            {ctab === "info" && (
+              <motion.div key="info" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+                {/* Приватность */}
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ТИП КАНАЛА</label>
+                <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-3">
+                  {([["public", "Публичный"], ["private", "Частный"]] as const).map(([v, label]) => (
+                    <button key={v} onClick={() => { db.updateChatMeta(chatId, { privacy: v }); pushToast("info", v === "public" ? "Канал стал публичным" : "Канал стал частным", v === "public" ? "Виден в каталоге каналов" : "Вход только по ссылке-приглашению"); }}
+                      className={`relative rounded-xl py-2 text-[12.5px] font-bold transition-colors cursor-pointer ${meta.privacy === v ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                      {meta.privacy === v && <motion.span layoutId="channel-privacy" className="absolute inset-0 rounded-xl" style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+                      <span className="relative z-10">{label}</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[12px] text-[var(--tx-faint)] leading-relaxed mb-4">
+                  {meta.privacy === "public"
+                    ? "Публичный канал виден в каталоге, на него можно подписаться без приглашения. Ссылку можно задать свою."
+                    : "Частный канал не виден в каталоге — подписаться можно только по ссылке-приглашению."}
+                </p>
+
+                {/* Ссылка */}
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">
+                  {meta.privacy === "public" ? "ССЫЛКА НА КАНАЛ" : "ССЫЛКА-ПРИГЛАШЕНИЕ"}
+                </label>
+                {meta.privacy === "public" ? (
+                  <>
+                    <div className="flex gap-2 mb-1.5">
+                      <div className="field flex items-center gap-1 !py-2.5">
+                        <span className="text-[var(--tx-faint)] font-bold text-[14px] shrink-0">/+</span>
+                        <input className="bg-transparent outline-none w-full text-[14px] text-[var(--tx)]" value={link}
+                          onChange={(e) => void checkLink(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} maxLength={24} placeholder="моя_ссылка" />
+                      </div>
+                      <GlassButton variant="soft" size="md" onClick={saveLink}
+                        disabled={linkState === "busy" || linkState === "invalid" || linkState === "checking" || link === meta.inviteLink}>
+                        <IconCheck size={16} />
+                      </GlassButton>
+                    </div>
+                    <div className="text-[11.5px] font-semibold mb-3 min-h-[16px]">
+                      {linkState === "checking" && <span className="text-[var(--tx-faint)]">Проверяем…</span>}
+                      {linkState === "free" && <span className="text-[#3ddc97]">Ссылка свободна ✓</span>}
+                      {linkState === "busy" && <span className="text-[#ff8aa5]">Ссылка уже занята</span>}
+                      {linkState === "invalid" && <span className="text-[#ff8aa5]">4–24 символа: латиница, цифры, «_»</span>}
+                      {linkState === "idle" && link === meta.inviteLink && <span className="text-[var(--tx-faint)]">Так вас найдут: /+{meta.inviteLink}</span>}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center gap-2 mb-3">
+                    <div className="field flex-1 !py-2.5 text-[14px] text-[var(--acc)] font-bold truncate select-all">/+{meta.inviteLink}</div>
+                    <button onClick={regenLink} title="Создать новую ссылку" aria-label="Новая ссылка"
+                      className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--acc)] transition-colors cursor-pointer"><IconForward size={17} /></button>
+                  </div>
+                )}
+                <div className="flex gap-2 mb-2">
+                  <GlassButton variant="soft" size="md" className="flex-1" onClick={copyLink}>
+                    <IconCopy size={16} /> Скопировать
+                  </GlassButton>
+                  <GlassButton variant="primary" size="md" className="flex-1" onClick={shareLink}>
+                    <IconForward size={16} /> Поделиться
+                  </GlassButton>
+                </div>
+                <p className="text-[12px] text-[var(--tx-faint)] leading-relaxed">
+                  Отправьте ссылку людям — при открытии мессенджера по ней предложится подписаться.
+                </p>
+              </motion.div>
+            )}
+
+            {ctab === "subs" && (
+              <motion.div key="subs" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ПОДПИСЧИКИ · {meta.members.length}</label>
+                <div className="space-y-1 mb-4 max-h-[240px] overflow-y-auto scroll-slim">
+                  {meta.members.map((m) => (
+                    <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
+                      <Avatar name={m.name} avatar={m.avatar} size={36} />
+                      <span className="flex-1 min-w-0">
+                        <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">{m.name}{m.id === meId && " (вы)"}</span>
+                        <span className="block text-[11.5px] text-[var(--tx-faint)]">
+                          @{m.username}
+                          {m.role === "owner" ? " · владелец" : m.role === "admin" ? " · админ" : " · подписчик"}
+                        </span>
+                      </span>
+                      {isOwner && m.id !== meId && (
+                        <>
+                          <button onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", m.name); }}
+                            className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-colors ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
+                            title={m.role === "admin" ? "Снять админа" : "Назначить админом (сможет публиковать)"}>
+                            {m.role === "admin" ? "админ ✓" : "в админы"}
+                          </button>
+                          <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Подписчик удалён", m.name); }}
+                            aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[#ff8aa5] cursor-pointer p-1"><IconTrash size={16} /></button>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                {isManager && (
+                  <>
+                    <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ДОБАВИТЬ ПОДПИСЧИКА</label>
+                    <input className="field mb-2" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
+                    <div className="space-y-1 max-h-[140px] overflow-y-auto scroll-slim">
+                      {candidates.map((u) => (
+                        <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Подписчик добавлен", u.name); }}
+                          className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+                          <Avatar name={u.name} avatar={u.avatar} size={36} />
+                          <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1">{u.name}</span>
+                          <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
+                        </button>
+                      ))}
+                      {query.trim() && candidates.length === 0 && (
+                        <p className="text-[12px] text-[var(--tx-faint)] text-center py-3">Никого не нашли</p>
+                      )}
+                    </div>
+                  </>
+                )}
+              </motion.div>
+            )}
+
+            {ctab === "media" && (
+              <motion.div key="media" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">МЕДИА КАНАЛА · {media.length}</label>
+                <MediaGrid items={media} onOpen={setLightboxSrc}
+                  emptyText={<>В канале пока нет фото, видео и файлов.<br />Опубликуйте первый пост с вложением — оно появится здесь.</>} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </>
+      )}
+
+      {/* лайтбокс медиа поверх модалки */}
+      <AnimatePresence>
+        {lightboxSrc && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            className="fixed inset-0 z-[80] flex items-center justify-center p-6 cursor-zoom-out"
+            style={{ background: "rgba(2,6,12,0.88)", backdropFilter: "blur(16px)" }} onClick={() => setLightboxSrc(null)}>
+            {lightboxSrc.includes("video") || lightboxSrc.endsWith(".mp4") ? (
+              <video src={lightboxSrc} controls autoPlay playsInline className="max-w-full max-h-[80vh] rounded-2xl shadow-2xl" />
+            ) : (
+              <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightboxSrc} alt="" className="max-w-full max-h-[85vh] rounded-2xl shadow-2xl" />
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* «Поделиться» — выбор чата, куда отправить ссылку-приглашение */}
+      <AnimatePresence>
+        {shareOpen && <ShareChatPicker meId={meId} excludeChatId={chatId} onClose={() => setShareOpen(false)} onPick={sendLinkToChat} />}
+      </AnimatePresence>
+    </ModalShell>
+  );
+}
+
+/* ================= ПОДЕЛИТЬСЯ ССЫЛКОЙ — ВЫБОР ЧАТА ================= */
+function ShareChatPicker({ meId, excludeChatId, onClose, onPick }: {
+  meId: string; excludeChatId: string; onClose: () => void; onPick: (chatId: string) => void;
+}) {
+  const { tick } = useApp();
+  const [q, setQ] = useState("");
+  const chats = useMemo(() => db.listChats(meId).filter((c) => c.id !== excludeChatId), [meId, excludeChatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ql = q.trim().toLowerCase();
+  const filtered = ql
+    ? chats.filter((c) => {
+        const name = c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "") : c.title;
+        return name.toLowerCase().includes(ql);
+      })
+    : chats;
+  return (
+    <ModalShell onClose={onClose} width={400}>
+      <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2">
+        <IconForward size={19} /> Поделиться в чате
+      </div>
+      <p className="text-[12.5px] text-[var(--tx-dim)] mb-3 leading-relaxed">
+        Выберите чат — приглашение отправится туда сообщением. Получатель сможет перейти по ссылке, не покидая вкладку.
+      </p>
+      <input className="field mb-3" placeholder="Поиск чата" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+      <div className="space-y-1 max-h-[280px] overflow-y-auto scroll-slim">
+        {filtered.length === 0 && (
+          <div className="text-center py-8 text-[13px] text-[var(--tx-faint)]">
+            {chats.length === 0 ? "У вас пока нет чатов" : "Ничего не найдено"}
+          </div>
+        )}
+        {filtered.map((c) => {
+          const isSaved = c.type === "direct" && !c.other;
+          const name = isSaved ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "Диалог") : c.title;
+          return (
+            <button key={c.id} onClick={() => onPick(c.id)}
+              className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+              {isSaved ? (
+                <span className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
+                  <IconCheck size={18} />
+                </span>
+              ) : (
+                <Avatar name={name} avatar={c.type === "direct" ? c.other?.avatar : c.avatar} size={36} />
+              )}
+              <span className="flex-1 min-w-0">
+                <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">{name}</span>
+                <span className="block text-[11.5px] text-[var(--tx-faint)]">
+                  {c.type === "channel" ? "канал" : c.type === "group" ? "группа" : "личный чат"}
+                </span>
+              </span>
+              <span className="text-[11.5px] font-bold text-[var(--acc)]">отправить</span>
+            </button>
+          );
+        })}
+      </div>
+    </ModalShell>
+  );
+}
+
+/* ================= СЕТКА МЕДИА (группы / каналы / профили) ================= */
+function MediaGrid({ items, onOpen, emptyText }: {
+  items: db.MessageRow[]; onOpen: (src: string) => void; emptyText: React.ReactNode;
+}) {
+  if (items.length === 0) {
+    return <p className="text-[12.5px] text-[var(--tx-faint)] text-center py-8 leading-relaxed">{emptyText}</p>;
+  }
+  return (
+    <div className="grid grid-cols-3 gap-1.5 max-h-[300px] overflow-y-auto scroll-slim">
+      {items.map((m) => (
+        <motion.button key={m.id} whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.95 }}
+          onClick={() => { const s = db.attachmentUrl(m); if (s) onOpen(s); }}
+          className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer group">
+          {m.kind === "video" ? (
+            <>
+              {db.parseExtra(m).poster
+                ? <img src={db.parseExtra(m).poster ?? ""} alt="" loading="lazy" className="w-full h-full object-cover" />
+                : <div className="w-full h-full bg-[rgba(30,50,74,0.6)]" />}
+              <span className="absolute inset-0 flex items-center justify-center">
+                <span className="w-8 h-8 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(4,10,19,0.55)", border: "1px solid rgba(255,255,255,0.3)" }}>
+                  <IconVideo size={15} />
+                </span>
+              </span>
+            </>
+          ) : m.kind === "file" ? (
+            <span className="w-full h-full flex flex-col items-center justify-center gap-1 glass-soft text-[var(--acc)]">
+              <IconDownload size={20} />
+              <span className="text-[10px] font-bold text-[var(--tx-dim)] px-1 truncate max-w-full">{m.file_name}</span>
+            </span>
+          ) : (
+            <img src={db.attachmentUrl(m) ?? ""} alt={m.text || "Фото"} loading="lazy" className="w-full h-full object-cover" />
+          )}
+        </motion.button>
+      ))}
+    </div>
+  );
+}
+
+/* ================= ОПРОС ================= */
+function PollModal({ onClose, onSend }: { onClose: () => void; onSend: (q: string, options: string[]) => void }) {
+  const [q, setQ] = useState("");
+  const [opts, setOpts] = useState<string[]>(["", ""]);
+  const valid = q.trim().length >= 2 && opts.filter((o) => o.trim()).length >= 2;
+  return (
+    <ModalShell onClose={onClose} width={400}>
+      <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2"><IconPoll size={19} /> Новый опрос</div>
+      <input className="field mb-3" placeholder="Вопрос" value={q} onChange={(e) => setQ(e.target.value)} maxLength={120} autoFocus />
+      {opts.map((o, i) => (
+        <div key={i} className="flex gap-2 mb-2">
+          <input className="field" placeholder={`Вариант ${i + 1}`} value={o} maxLength={60}
+            onChange={(e) => setOpts((arr) => arr.map((x, j) => (j === i ? e.target.value : x)))} />
+          {opts.length > 2 && (
+            <button onClick={() => setOpts((arr) => arr.filter((_, j) => j !== i))} aria-label="Убрать"
+              className="text-[var(--tx-faint)] hover:text-[#ff8aa5] px-1 cursor-pointer"><IconClose size={17} /></button>
+          )}
+        </div>
+      ))}
+      {opts.length < 6 && (
+        <button onClick={() => setOpts((arr) => [...arr, ""])} className="text-[13px] font-bold text-[var(--acc)] cursor-pointer mb-4">
+          + Добавить вариант
+        </button>
+      )}
+      <GlassButton variant="primary" size="lg" className="w-full mt-2" disabled={!valid}
+        onClick={() => onSend(q.trim(), opts.map((o) => o.trim()).filter(Boolean))}>
+        <IconPoll size={17} /> Создать опрос
+      </GlassButton>
+    </ModalShell>
+  );
+}
+
+/* ================= ОТЛОЖИТЬ ================= */
+function ScheduleModal({ text, onClose, onSchedule }: { text: string; onClose: () => void; onSchedule: (ts: number) => void }) {
+  const [custom, setCustom] = useState(() => {
+    const d = new Date(Date.now() + 3600000);
+    d.setMinutes(0, 0, 0);
+    return d.toISOString().slice(0, 16);
+  });
+  const presets = [
+    { label: "Через час", ts: Date.now() + 3600000 },
+    { label: "Вечером в 20:00", ts: (() => { const d = new Date(); d.setHours(20, 0, 0, 0); if (d.getTime() < Date.now()) d.setDate(d.getDate() + 1); return d.getTime(); })() },
+    { label: "Завтра в 9:00", ts: (() => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); return d.getTime(); })() },
+  ];
+  return (
+    <ModalShell onClose={onClose} width={380}>
+      <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-1">Отложить сообщение</div>
+      <p className="text-[13px] text-[var(--tx-dim)] mb-4 truncate">«{text}»</p>
+      <div className="space-y-1.5 mb-4">
+        {presets.map((p) => (
+          <button key={p.label} onClick={() => onSchedule(p.ts)}
+            className="w-full glass-soft rounded-xl px-4 py-3 text-left font-bold text-[14px] text-[var(--tx)] hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
+            {p.label}
+          </button>
+        ))}
+      </div>
+      <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">СВОЁ ВРЕМЯ</label>
+      <input type="datetime-local" className="field mb-4" value={custom} onChange={(e) => setCustom(e.target.value)} />
+      <GlassButton variant="primary" size="lg" className="w-full" disabled={!custom || new Date(custom).getTime() <= Date.now()}
+        onClick={() => onSchedule(new Date(custom).getTime())}>
+        Запланировать
+      </GlassButton>
+    </ModalShell>
+  );
+}
+
+/* ================= ПОДРОБНЕЕ О СООБЩЕНИИ ================= */
+function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: string; members: Map<string, db.UserRow>; onClose: () => void }) {
+  const reads = useMemo(() => db.readDetails(m.id, meId), [m]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reactions = useMemo(() => db.reactionsForChat(m.chat_id).filter((r) => r.message_id === m.id), [m]); // eslint-disable-line react-hooks/exhaustive-deps
+  const kindLabel = m.kind === "text" ? "Текст" : m.kind === "image" ? "Фотография" : m.kind === "file" ? "Файл" : m.kind === "voice" ? "Голосовое" : m.kind === "video" ? "Видеосообщение" : "Опрос";
+  return (
+    <ModalShell onClose={onClose} width={380}>
+      <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2"><IconInfo size={19} /> О сообщении</div>
+      <div className="glass-soft rounded-2xl p-3.5 mb-3 text-[13.5px] text-[var(--tx)] max-h-[120px] overflow-hidden">
+        {m.text || `[${kindLabel}]`}
+      </div>
+      <div className="space-y-1.5 text-[13px] text-[var(--tx-dim)] mb-3">
+        <div className="flex justify-between"><span>Тип</span><span className="font-bold text-[var(--tx)]">{kindLabel}</span></div>
+        <div className="flex justify-between"><span>Отправлено</span><span className="font-bold text-[var(--tx)]">{formatDayLabel(m.created_at)}, {formatTime(m.created_at)}</span></div>
+        {m.edited === 1 && <div className="flex justify-between"><span>Изменено</span><span className="font-bold text-[var(--acc)]">да</span></div>}
+      </div>
+      {m.sender_id === meId && (
+        <>
+          <div className="text-[12px] font-extrabold text-[var(--tx-dim)] tracking-wide mb-1.5">ПРОЧЛИ · {reads.length}</div>
+          {reads.length === 0 ? (
+            <p className="text-[12.5px] text-[var(--tx-faint)] mb-3">Пока никто не прочитал</p>
+          ) : (
+            <div className="space-y-1 mb-3 max-h-[160px] overflow-y-auto scroll-slim">
+              {reads.map((r) => (
+                <div key={r.user_id} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5">
+                  <Avatar name={r.name} avatar={r.avatar} size={30} />
+                  <span className="flex-1 font-bold text-[13px] text-[var(--tx)] truncate">{r.name}</span>
+                  <span className="text-[11px] text-[var(--tx-faint)]">{formatTime(r.read_at)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      {reactions.length > 0 && (
+        <>
+          <div className="text-[12px] font-extrabold text-[var(--tx-dim)] tracking-wide mb-1.5">РЕАКЦИИ</div>
+          <div className="space-y-1">
+            {reactions.map((r) => (
+              <div key={r.user_id + r.emoji} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5">
+                <Avatar name={members.get(r.user_id)?.name ?? "?"} avatar={members.get(r.user_id)?.avatar} size={30} />
+                <span className="flex-1 font-bold text-[13px] text-[var(--tx)] truncate">{members.get(r.user_id)?.name ?? "…"}</span>
+                <span className="text-[16px]">{r.emoji}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </ModalShell>
+  );
+}

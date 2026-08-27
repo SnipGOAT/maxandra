@@ -1,0 +1,235 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Unbounded", "Manrope", sans-serif;
+  --font-body: "Manrope", "Segoe UI", sans-serif;
+}
+
+/* ============ ТЕМЫ ============ */
+.app-root {
+  --bg-0: #040a13;
+  --bg-1: #0a1626;
+  --bg-2: #10233c;
+  --tx: #eaf6ff;
+  --tx-dim: #93aac4;
+  --tx-faint: #5d7691;
+  --g-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.035));
+  --g-bg-soft: linear-gradient(135deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025));
+  --g-bg-deep: linear-gradient(160deg, rgba(16, 34, 56, 0.72), rgba(8, 17, 30, 0.6));
+  --g-border: rgba(190, 227, 255, 0.16);
+  --g-border-hi: rgba(214, 244, 255, 0.34);
+  --g-hi: rgba(255, 255, 255, 0.2);
+  --g-shadow: 0 18px 50px rgba(2, 8, 18, 0.5);
+  --acc: #45e0c0;
+  --acc-2: #38b6e8;
+  --acc-3: #ff7a9c;
+  --acc-grad: linear-gradient(135deg, var(--acc), var(--acc-2));
+  --acc-ink: #04241c;
+  --wave-a: #1fd9b0;
+  --wave-b: #2e9fe8;
+  --wave-c: #b8508f;
+  --wave-d: #d9a13c;
+  --wave-op: 0.55;
+  --wave-blend: screen;
+  --font-scale: 1;
+  font-size: calc(16px * var(--font-scale));
+}
+.app-root[data-theme="emerald"] {
+  --bg-0: #03110c; --bg-1: #07231a; --bg-2: #0c3325;
+  --tx: #e6fff4; --tx-dim: #8fbfa8; --tx-faint: #5d8a75;
+  --g-border: rgba(150, 255, 210, 0.16); --g-border-hi: rgba(190, 255, 226, 0.34);
+  --acc: #34e39b; --acc-2: #2ec9c0; --acc-3: #ffd166; --acc-ink: #03211a;
+  --wave-a: #17c97d; --wave-b: #14b8a6; --wave-c: #0e9f6e; --wave-d: #84cc16;
+}
+.app-root[data-theme="sunset"] {
+  --bg-0: #150a08; --bg-1: #261210; --bg-2: #3a1c14;
+  --tx: #ffece4; --tx-dim: #c9a08f; --tx-faint: #96705f;
+  --g-border: rgba(255, 200, 170, 0.17); --g-border-hi: rgba(255, 224, 200, 0.36);
+  --acc: #ff8a5c; --acc-2: #ff5c8a; --acc-3: #ffc86b; --acc-ink: #2b0d06;
+  --wave-a: #ff7a45; --wave-b: #e84393; --wave-c: #fdcb6e; --wave-d: #ff6b6b;
+}
+.app-root[data-theme="amethyst"] {
+  --bg-0: #0d0716; --bg-1: #1a0f2e; --bg-2: #291a45;
+  --tx: #f0e9ff; --tx-dim: #a99cc9; --tx-faint: #7a6d99;
+  --g-border: rgba(210, 190, 255, 0.17); --g-border-hi: rgba(228, 214, 255, 0.36);
+  --acc: #b07aff; --acc-2: #7a5cff; --acc-3: #ff7ad9; --acc-ink: #160a2b;
+  --wave-a: #9b5cf6; --wave-b: #7c3aed; --wave-c: #d946ef; --wave-d: #6366f1;
+}
+.app-root.theme-light {
+  --bg-0: #d9ecf5; --bg-1: #e6f3f8; --bg-2: #f2fafd;
+  --tx: #0c2136; --tx-dim: #486581; --tx-faint: #7d97ae;
+  --g-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.3));
+  --g-bg-soft: linear-gradient(135deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.22));
+  --g-bg-deep: linear-gradient(160deg, rgba(255, 255, 255, 0.82), rgba(233, 246, 252, 0.66));
+  --g-border: rgba(255, 255, 255, 0.75); --g-border-hi: rgba(255, 255, 255, 0.95);
+  --g-hi: rgba(255, 255, 255, 0.85);
+  --g-shadow: 0 18px 44px rgba(43, 92, 128, 0.18);
+  --acc: #0aa884; --acc-2: #0e86c4; --acc-3: #e04e76; --acc-ink: #eafff7;
+  --wave-a: #37d3ae; --wave-b: #4aa8e0; --wave-c: #e27ba4; --wave-d: #e8b45e;
+  --wave-op: 0.5; --wave-blend: multiply;
+}
+
+/* ============ СТЕКЛО ============ */
+.glass {
+  background: var(--g-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  backdrop-filter: blur(20px) saturate(150%);
+  border: 1px solid var(--g-border);
+  box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
+  position: relative;
+}
+.glass::after {
+  content: "";
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(115deg, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0) 28%, rgba(255,255,255,0) 70%, rgba(255,255,255,0.07) 100%);
+  mix-blend-mode: screen;
+}
+.theme-light .glass::after { mix-blend-mode: overlay; }
+.glass-soft {
+  background: var(--g-bg-soft);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+  border: 1px solid var(--g-border);
+  box-shadow: inset 0 1px 0 var(--g-hi);
+}
+.glass-deep {
+  background: var(--g-bg-deep);
+  -webkit-backdrop-filter: blur(30px) saturate(170%);
+  backdrop-filter: blur(30px) saturate(170%);
+  border: 1px solid var(--g-border);
+  box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
+}
+.no-glass .glass, .no-glass .glass-soft, .no-glass .glass-deep {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.no-glass .glass { background: color-mix(in srgb, var(--bg-1) 94%, transparent); }
+.no-glass .glass-soft { background: color-mix(in srgb, var(--bg-1) 90%, transparent); }
+.no-glass .glass-deep { background: color-mix(in srgb, var(--bg-1) 97%, transparent); }
+.no-glass .glass::after { display: none; }
+.hairline { border: 1px solid var(--g-border); }
+.hi-top { box-shadow: inset 0 1px 0 var(--g-hi); }
+
+/* ============ ЖИВОЙ ФОН ============ */
+.liquid-bg {
+  position: fixed; inset: 0; overflow: hidden;
+  background:
+    radial-gradient(120% 90% at 85% -10%, var(--bg-2) 0%, transparent 55%),
+    radial-gradient(120% 100% at 0% 110%, var(--bg-2) 0%, transparent 50%),
+    linear-gradient(160deg, var(--bg-0) 0%, var(--bg-1) 55%, var(--bg-0) 100%);
+}
+.wave {
+  position: absolute; border-radius: 50%;
+  filter: blur(56px); opacity: var(--wave-op);
+  mix-blend-mode: var(--wave-blend); will-change: transform;
+}
+.wave-a { width: 62vmax; height: 62vmax; left: -18vmax; top: -22vmax;
+  background: radial-gradient(circle at 40% 40%, var(--wave-a) 0%, transparent 62%);
+  animation: drift-a calc(26s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
+.wave-b { width: 70vmax; height: 70vmax; right: -24vmax; top: -10vmax;
+  background: radial-gradient(circle at 55% 45%, var(--wave-b) 0%, transparent 60%);
+  animation: drift-b calc(34s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
+.wave-c { width: 58vmax; height: 58vmax; left: 12vmax; bottom: -26vmax;
+  background: radial-gradient(circle at 50% 50%, var(--wave-c) 0%, transparent 58%);
+  animation: drift-c calc(40s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
+.wave-d { width: 40vmax; height: 40vmax; right: 8vmax; bottom: -12vmax;
+  background: radial-gradient(circle at 50% 50%, var(--wave-d) 0%, transparent 58%);
+  animation: drift-a calc(30s * var(--wave-speed, 1)) ease-in-out infinite alternate-reverse; }
+[data-motion="calm"] { --wave-speed: 1.9; }
+[data-motion="lively"] { --wave-speed: 0.85; }
+[data-motion="off"] .wave, [data-motion="off"] .sheen { animation-play-state: paused; }
+[data-motion="off"] .wave { opacity: calc(var(--wave-op) * 0.65); }
+@keyframes drift-a {
+  0% { transform: translate3d(0,0,0) scale(1) rotate(0deg); }
+  50% { transform: translate3d(9vmax,7vmax,0) scale(1.18) rotate(28deg); }
+  100% { transform: translate3d(-4vmax,12vmax,0) scale(0.94) rotate(-16deg); }
+}
+@keyframes drift-b {
+  0% { transform: translate3d(0,0,0) scale(1.05) rotate(0deg); }
+  50% { transform: translate3d(-10vmax,9vmax,0) scale(0.9) rotate(-30deg); }
+  100% { transform: translate3d(5vmax,-6vmax,0) scale(1.16) rotate(18deg); }
+}
+@keyframes drift-c {
+  0% { transform: translate3d(0,0,0) scale(1) rotate(0deg); }
+  50% { transform: translate3d(11vmax,-8vmax,0) scale(1.12) rotate(22deg); }
+  100% { transform: translate3d(-7vmax,-4vmax,0) scale(0.92) rotate(-24deg); }
+}
+.sheen {
+  position: absolute; inset: -40%; pointer-events: none;
+  background: conic-gradient(from 0deg, rgba(255,255,255,0) 0deg, rgba(255,255,255,0.05) 40deg, rgba(255,255,255,0) 110deg, rgba(255,255,255,0) 200deg, rgba(140,240,255,0.05) 260deg, rgba(255,255,255,0) 320deg);
+  animation: sheen-rot calc(46s * var(--wave-speed, 1)) linear infinite;
+}
+@keyframes sheen-rot { to { transform: rotate(360deg); } }
+
+/* ============ ЛОГО / ТЕКСТ ============ */
+.logo-shimmer {
+  background: linear-gradient(100deg, var(--tx) 20%, var(--acc) 40%, var(--acc-2) 50%, var(--tx) 70%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shimmer 5.5s ease-in-out infinite;
+}
+@keyframes shimmer { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+
+/* ============ ПУЗЫРИ ============ */
+.bubble-me {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--acc) 26%, transparent), color-mix(in srgb, var(--acc-2) 20%, transparent));
+  border: 1px solid color-mix(in srgb, var(--acc) 34%, transparent);
+  box-shadow: 0 6px 20px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.2);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+}
+.bubble-other {
+  background: var(--g-bg-soft);
+  border: 1px solid var(--g-border);
+  box-shadow: 0 6px 18px rgba(4,12,24,0.22), inset 0 1px 0 var(--g-hi);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+}
+.no-glass .bubble-me, .no-glass .bubble-other { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.no-glass .bubble-me { background: color-mix(in srgb, var(--acc) 30%, var(--bg-1)); }
+.no-glass .bubble-other { background: color-mix(in srgb, var(--bg-1) 92%, transparent); }
+
+/* ============ ПРОЧЕЕ ============ */
+.typing-dot { animation: tdot 1.2s ease-in-out infinite; }
+.typing-dot:nth-child(2) { animation-delay: 0.15s; }
+.typing-dot:nth-child(3) { animation-delay: 0.3s; }
+@keyframes tdot { 0%,60%,100% { transform: translateY(0); opacity: 0.45; } 30% { transform: translateY(-4px); opacity: 1; } }
+.floaty { animation: floaty 7s ease-in-out infinite; }
+@keyframes floaty { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+
+input, textarea, button { font-family: var(--font-body); }
+.field {
+  width: 100%; border-radius: 14px; padding: 12px 14px;
+  color: var(--tx);
+  background: color-mix(in srgb, var(--bg-0) 42%, transparent);
+  border: 1px solid var(--g-border);
+  box-shadow: inset 0 1px 0 var(--g-hi);
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  font-size: 15px;
+}
+.field::placeholder { color: var(--tx-faint); }
+.field:focus {
+  border-color: color-mix(in srgb, var(--acc) 65%, transparent);
+  box-shadow: inset 0 1px 0 var(--g-hi), 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent);
+}
+.scroll-slim::-webkit-scrollbar { width: 6px; height: 6px; }
+.scroll-slim::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--tx-faint) 40%, transparent); border-radius: 99px; }
+.scroll-slim::-webkit-scrollbar-track { background: transparent; }
+.scroll-slim { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--tx-faint) 40%, transparent) transparent; }
+::selection { background: color-mix(in srgb, var(--acc) 40%, transparent); }
+.app-h { height: 100vh; height: 100dvh; }
+body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: antialiased; }
+
+/* ============ МОБИЛЬНАЯ ОПТИМИЗАЦИЯ ============
+   На телефонах blur и blend-режимы — самые тяжёлые операции.
+   Уменьшаем радиус размытия, убираем лишние слои волн и блик,
+   чтобы интерфейс оставался плавным даже со включёнными эффектами. */
+@media (max-width: 768px) {
+  .wave { filter: blur(34px); mix-blend-mode: normal; opacity: calc(var(--wave-op) * 0.6); }
+  .wave-c, .wave-d { display: none; }
+  .sheen { display: none; }
+  .glass { -webkit-backdrop-filter: blur(12px) saturate(135%); backdrop-filter: blur(12px) saturate(135%); }
+  .glass-soft { -webkit-backdrop-filter: blur(8px) saturate(125%); backdrop-filter: blur(8px) saturate(125%); }
+  .glass-deep { -webkit-backdrop-filter: blur(18px) saturate(150%); backdrop-filter: blur(18px) saturate(150%); }
+  .bubble-me, .bubble-other { -webkit-backdrop-filter: blur(6px) saturate(120%); backdrop-filter: blur(6px) saturate(120%); }
+}
