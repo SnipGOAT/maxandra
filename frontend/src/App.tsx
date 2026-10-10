@@ -7,6 +7,7 @@ import { getSocketAsync } from './lib/socket'
 import { chatsApi } from './lib/api'
 import { useAuthStore } from './store/useAuthStore'
 import LoginPage from './pages/LoginPage'
+import SplashPage from './pages/SplashPage'
 const RegisterPage = lazy(() => import('./pages/RegisterPage'))
 const TwoFactorPage = lazy(() => import('./pages/TwoFactorPage'))
 const TwoFactorSetupPage = lazy(() => import('./pages/TwoFactorPage').then(m => ({ default: m.TwoFactorSetupPage })))
@@ -44,7 +45,7 @@ export function App() {
         <Route path="/2fa/setup" element={<ProtectedRoute><TwoFactorSetupPage /></ProtectedRoute>} />
         <Route path="/2fa/recovery" element={<TwoFactorRecoveryPage />} />
         <Route path="/2fa/reset" element={<TwoFactorResetPage />} />
-        <Route path="/" element={user ? <Navigate to="/chats" replace /> : <Navigate to="/login" replace />} />
+        <Route path="/" element={<SplashPage />} />
         <Route path="/chats" element={<ProtectedRoute><AuthedLayout><ChatsPage /></AuthedLayout></ProtectedRoute>} />
         <Route path="/chats/saved" element={<ProtectedRoute><AuthedLayout><SavedRedirect /></AuthedLayout></ProtectedRoute>} />
         <Route path="/chats/new" element={<ProtectedRoute><AuthedLayout><NewChatPage /></AuthedLayout></ProtectedRoute>} />

@@ -14,19 +14,19 @@ export const LOGO_BY_THEME: Record<ResolvedTheme, LogoTheme> = {
   amber: 'amber',
 }
 
-/** Цвет адресной строки браузера / статус-бара под тему */
+/** Цвет адресной строки браузера / статус-бара под тему (совпадает с --bg-base) */
 export const THEME_COLOR: Record<ResolvedTheme, string> = {
-  dark: '#0b0f1a',
-  light: '#e8ecf5',
+  dark: '#04141a',
+  light: '#e6f4f5',
   violet: '#120a20',
-  mint: '#06170f',
+  mint: '#05170f',
   amber: '#1a1006',
 }
 
 /** Цвет свечения логотипа (дублирует --logo-glow в theme.css для превью тем) */
 export const LOGO_GLOW: Record<ResolvedTheme, string> = {
   dark: 'rgba(45, 212, 191, 0.5)',
-  light: 'rgba(20, 184, 166, 0.4)',
+  light: 'rgba(13, 148, 136, 0.38)',
   violet: 'rgba(192, 132, 252, 0.55)',
   mint: 'rgba(52, 211, 153, 0.55)',
   amber: 'rgba(251, 146, 60, 0.55)',

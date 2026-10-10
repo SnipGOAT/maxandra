@@ -2,9 +2,13 @@ import { FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useI18n } from '../i18n'
 import { authApi } from '../lib/api'
+import { rememberPreference } from '../lib/storage'
 import { GlassButton, GlassInput } from '../components/common/Glass'
 import { Icon } from '../components/common/Icon'
 import { Logo } from '../components/common/Logo'
+import { GlassText } from '../components/common/GlassText'
+import { LangSwitch } from '../components/common/LangSwitch'
+import { RememberMe } from '../components/common/RememberMe'
 import { useAuthStore } from '../store/useAuthStore'
 
 export default function RegisterPage() {
@@ -13,6 +17,7 @@ export default function RegisterPage() {
   const [form, setForm] = useState({ login: '', nickname: '', email: '', password: '', confirm: '' })
   const [error, setError] = useState('')
   const [offer, setOffer] = useState<null | { login: string; password: string }>(null)
+  const [remember, setRemember] = useState(rememberPreference)
   const [busy, setBusy] = useState(false)
 
   const set = (k: string, v: string) => setForm(f => ({ ...f, [k]: v }))
@@ -33,32 +38,22 @@ export default function RegisterPage() {
 
   const proceed = async (setup: boolean) => {
     if (!offer) return
-    const { data } = await authApi.login({ login: offer.login, password: offer.password })
-    if (setup) {
-      localStorage.setItem('maxandra.access', data.accessToken)
-      localStorage.setItem('maxandra.refresh', data.refreshToken)
-      localStorage.setItem('maxandra.user', JSON.stringify(data.user))
-      useAuthStore.getState().init()
-      nav('/2fa/setup', { replace: true })
-      return
-    }
-    if (data.requiresTwoFactor) {
-      useAuthStore.setState({ tempToken: data.tempToken })
-      nav('/2fa/verify', { replace: true })
-      return
-    }
-    localStorage.setItem('maxandra.access', data.accessToken)
-    localStorage.setItem('maxandra.refresh', data.refreshToken)
-    localStorage.setItem('maxandra.user', JSON.stringify(data.user))
-    useAuthStore.getState().init()
-    nav('/chats', { replace: true })
+    setBusy(true)
+    try {
+      // стор сам решит, куда положить сессию: запомнить на устройстве или только на эту сессию
+      const res = await useAuthStore.getState().login(offer.login, offer.password, remember)
+      if (res.requiresTwoFactor) { nav('/2fa/verify', { replace: true }); return }
+      nav(setup ? '/2fa/setup' : '/chats', { replace: true })
+    } catch (err: any) {
+      setError(err?.response?.data?.message || t('error'))
+    } finally { setBusy(false) }
   }
 
   if (offer) {
     return (
       <div className="app-shell">
-        <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <div className="glass-panel modal" style={{ width: 'min(440px, 100%)' }}>
+        <div className="app-body auth-body">
+          <div className="glass-panel modal auth-card" style={{ width: 'min(440px, 100%)' }}>
             <h1 className="page-title" style={{ fontSize: 22 }}>{t('twoFactorEnableOfferTitle')}</h1>
             <p className="text-sm">{t('twoFactorEnableOfferText')}</p>
             <div className="row gap-6" style={{ marginTop: 16 }}>
@@ -73,11 +68,12 @@ export default function RegisterPage() {
 
   return (
     <div className="app-shell">
-      <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-        <form className="glass-panel modal" onSubmit={submit} style={{ width: 'min(440px,100%)' }}>
+      <div className="app-body auth-body">
+        <form className="glass-panel modal auth-card" onSubmit={submit} style={{ width: 'min(440px,100%)' }}>
+          <LangSwitch />
           <div className="col gap-6" style={{ alignItems: 'center', marginBottom: 18 }}>
             <Logo size={56} />
-            <h1 className="page-title" style={{ fontSize: 23 }}>{t('register')} MAXandra</h1>
+            <GlassText as="h1" className="page-title" style={{ fontSize: 23 }}>{t('register')} MAXandra</GlassText>
           </div>
           <div className="col gap-6">
             <GlassInput label={t('username')} value={form.login} onChange={e => set('login', e.target.value)} placeholder="anna_2026" autoFocus />
@@ -86,6 +82,12 @@ export default function RegisterPage() {
             <GlassInput label={t('password')} type="password" value={form.password} onChange={e => set('password', e.target.value)} />
             <GlassInput label={t('confirmPassword')} type="password" value={form.confirm} onChange={e => set('confirm', e.target.value)} error={form.confirm && form.confirm !== form.password ? '✗' : undefined} />
           </div>
+          <RememberMe
+            checked={remember}
+            onChange={setRemember}
+            label={t('rememberMe')}
+            hint={remember ? t('rememberMeHint') : t('rememberMeOff')}
+          />
           {error && <div className="text-faint" style={{ color: 'var(--danger)', marginTop: 10 }}>{error}</div>}
           <GlassButton type="submit" variant="primary" loading={busy} style={{ marginTop: 16, width: '100%' }}>{t('registerBtn')}</GlassButton>
           <p className="text-sm" style={{ textAlign: 'center', marginTop: 14, marginBottom: 0 }}>

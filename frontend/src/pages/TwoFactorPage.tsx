@@ -27,6 +27,7 @@ export default function TwoFactorPage() {
   const { t } = useI18n()
   const nav = useNavigate()
   const verify2fa = useAuthStore(s => s.verify2fa)
+  const pendingRemember = useAuthStore(s => s.pendingRemember)
   const tempToken = useAuthStore(s => s.tempToken)
   const [code, setCode] = useState('')
   const [error, setError] = useState('')
@@ -40,7 +41,8 @@ export default function TwoFactorPage() {
     setBusy(true)
     setError('')
     try {
-      await verify2fa(code)
+      // выбор «Запомнить меня» сделан на странице входа и сохранён до ввода кода
+      await verify2fa(code, pendingRemember)
       nav('/chats', { replace: true })
     } catch (err: any) {
       setError(err?.response?.data?.message || t('twoFactorInvalid'))

@@ -1,45 +1,67 @@
+/* ---------- дизайн-токены ---------- */
 :root {
-  --bg-base: #0b0f1a;
-  --bg-base-2: #101828;
-  --text-primary: rgba(255, 255, 255, 0.96);
-  --text-secondary: rgba(255, 255, 255, 0.62);
-  --text-faint: rgba(255, 255, 255, 0.38);
-  --glass-bg: rgba(255, 255, 255, 0.07);
-  --glass-border: rgba(255, 255, 255, 0.14);
-  --glass-blur: blur(22px) saturate(180%);
-  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.36);
-  --accent: #5b8cff;
-  --accent-2: #9b6bff;
-  --accent-glow: rgba(91, 140, 255, 0.45);
-  --bubble-out: linear-gradient(135deg, rgba(91, 140, 255, 0.9), rgba(155, 107, 255, 0.85));
-  --bubble-in: rgba(255, 255, 255, 0.09);
-  --danger: #ff5f6d;
-  --success: #34d399;
+  /* уникальный брендовый шрифт: геометрическая гроtteск с широкой трактовкой */
+  --font-brand: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Inter", "Helvetica Neue", system-ui, sans-serif;
+  --brand-tracking: 0.13em;
+  --brand-weight: 800;
+  --brand-shine-dur: 5.5s;
   --radius-lg: 24px;
   --radius-md: 16px;
   --radius-sm: 12px;
-  --glow-1: rgba(91, 140, 255, 0.22);
-  --glow-2: rgba(155, 107, 255, 0.18);
-  --glow-3: rgba(52, 211, 153, 0.1);
-  --logo-glow: rgba(45, 212, 191, 0.5);
+  --danger: #ff5f6d;
+  --success: #34d399;
   color-scheme: dark;
 }
 
+/* ---------- cyan (тёмная/светлая) — основной логотип ---------- */
+:root,
+:root[data-theme="dark"] {
+  --bg-base: #04141a;
+  --bg-base-2: #07222b;
+  --text-primary: rgba(236, 254, 255, 0.96);
+  --text-secondary: rgba(207, 250, 254, 0.66);
+  --text-faint: rgba(207, 250, 254, 0.4);
+  --glass-bg: rgba(255, 255, 255, 0.07);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-blur: blur(22px) saturate(180%);
+  --glass-shadow: 0 8px 32px rgba(0, 20, 26, 0.4);
+  --accent: #2dd4bf;
+  --accent-2: #22d3ee;
+  --accent-glow: rgba(45, 212, 191, 0.45);
+  --bubble-out: linear-gradient(135deg, rgba(45, 212, 191, 0.92), rgba(34, 211, 238, 0.88));
+  --bubble-in: rgba(255, 255, 255, 0.09);
+  --glow-1: rgba(45, 212, 191, 0.24);
+  --glow-2: rgba(34, 211, 238, 0.18);
+  --glow-3: rgba(94, 234, 212, 0.1);
+  --logo-glow: rgba(45, 212, 191, 0.5);
+  --brand-1: #5eead4;
+  --brand-2: #22d3ee;
+  --brand-hi: #ffffff;
+  --brand-glow: rgba(45, 212, 191, 0.45);
+}
+
 :root[data-theme="light"] {
-  --bg-base: #e8ecf5;
-  --bg-base-2: #f6f8fc;
-  --text-primary: rgba(9, 14, 30, 0.95);
-  --text-secondary: rgba(9, 14, 30, 0.62);
-  --text-faint: rgba(9, 14, 30, 0.4);
-  --glass-bg: rgba(255, 255, 255, 0.5);
-  --glass-border: rgba(255, 255, 255, 0.7);
-  --glass-shadow: 0 8px 32px rgba(31, 45, 85, 0.14);
-  --bubble-in: rgba(255, 255, 255, 0.65);
-  --bubble-out: linear-gradient(135deg, rgba(91, 140, 255, 0.95), rgba(155, 107, 255, 0.9));
-  --glow-1: rgba(91, 140, 255, 0.2);
-  --glow-2: rgba(155, 107, 255, 0.16);
-  --glow-3: rgba(52, 211, 153, 0.12);
-  --logo-glow: rgba(20, 184, 166, 0.4);
+  --bg-base: #e6f4f5;
+  --bg-base-2: #f4fbfc;
+  --text-primary: rgba(4, 32, 38, 0.95);
+  --text-secondary: rgba(6, 54, 60, 0.64);
+  --text-faint: rgba(6, 54, 60, 0.42);
+  --glass-bg: rgba(255, 255, 255, 0.55);
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-shadow: 0 8px 32px rgba(13, 148, 136, 0.16);
+  --accent: #0d9488;
+  --accent-2: #0891b2;
+  --accent-glow: rgba(13, 148, 136, 0.35);
+  --bubble-in: rgba(255, 255, 255, 0.68);
+  --bubble-out: linear-gradient(135deg, rgba(13, 148, 136, 0.95), rgba(8, 145, 178, 0.92));
+  --glow-1: rgba(45, 212, 191, 0.22);
+  --glow-2: rgba(34, 211, 238, 0.16);
+  --glow-3: rgba(94, 234, 212, 0.14);
+  --logo-glow: rgba(13, 148, 136, 0.38);
+  --brand-1: #0f766e;
+  --brand-2: #0e7490;
+  --brand-hi: #ecfeff;
+  --brand-glow: rgba(13, 148, 136, 0.32);
   color-scheme: light;
 }
 
@@ -47,65 +69,78 @@
 :root[data-theme="violet"] {
   --bg-base: #120a20;
   --bg-base-2: #1b1030;
-  --text-primary: rgba(255, 255, 255, 0.96);
-  --text-secondary: rgba(255, 255, 255, 0.62);
-  --text-faint: rgba(255, 255, 255, 0.38);
+  --text-primary: rgba(250, 245, 255, 0.96);
+  --text-secondary: rgba(233, 213, 255, 0.66);
+  --text-faint: rgba(233, 213, 255, 0.4);
   --glass-bg: rgba(255, 255, 255, 0.07);
   --glass-border: rgba(255, 255, 255, 0.14);
-  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-  --accent: #b46bff;
-  --accent-2: #ff6bd6;
-  --accent-glow: rgba(180, 107, 255, 0.45);
-  --bubble-out: linear-gradient(135deg, rgba(180, 107, 255, 0.9), rgba(255, 107, 214, 0.85));
+  --glass-shadow: 0 8px 32px rgba(20, 6, 40, 0.42);
+  --accent: #a855f7;
+  --accent-2: #d946ef;
+  --accent-glow: rgba(168, 85, 247, 0.45);
+  --bubble-out: linear-gradient(135deg, rgba(168, 85, 247, 0.9), rgba(217, 70, 239, 0.85));
   --bubble-in: rgba(255, 255, 255, 0.09);
-  --glow-1: rgba(180, 107, 255, 0.26);
-  --glow-2: rgba(255, 107, 214, 0.2);
-  --glow-3: rgba(120, 140, 255, 0.12);
+  --glow-1: rgba(168, 85, 247, 0.26);
+  --glow-2: rgba(217, 70, 239, 0.2);
+  --glow-3: rgba(139, 92, 246, 0.12);
   --logo-glow: rgba(192, 132, 252, 0.55);
+  --brand-1: #d8b4fe;
+  --brand-2: #c084fc;
+  --brand-hi: #ffffff;
+  --brand-glow: rgba(168, 85, 247, 0.45);
   color-scheme: dark;
 }
 
 :root[data-theme="mint"] {
-  --bg-base: #06170f;
-  --bg-base-2: #0b2418;
-  --text-primary: rgba(255, 255, 255, 0.96);
-  --text-secondary: rgba(255, 255, 255, 0.62);
-  --text-faint: rgba(255, 255, 255, 0.38);
+  --bg-base: #05170f;
+  --bg-base-2: #0a2418;
+  --text-primary: rgba(236, 253, 245, 0.96);
+  --text-secondary: rgba(209, 250, 229, 0.66);
+  --text-faint: rgba(209, 250, 229, 0.4);
   --glass-bg: rgba(255, 255, 255, 0.07);
   --glass-border: rgba(255, 255, 255, 0.14);
-  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  --glass-shadow: 0 8px 32px rgba(3, 24, 16, 0.42);
   --accent: #34d399;
-  --accent-2: #22d3ee;
+  --accent-2: #22c55e;
   --accent-glow: rgba(52, 211, 153, 0.45);
-  --bubble-out: linear-gradient(135deg, rgba(52, 211, 153, 0.9), rgba(34, 211, 238, 0.85));
+  --bubble-out: linear-gradient(135deg, rgba(52, 211, 153, 0.92), rgba(34, 197, 94, 0.88));
   --bubble-in: rgba(255, 255, 255, 0.09);
   --glow-1: rgba(52, 211, 153, 0.24);
-  --glow-2: rgba(34, 211, 238, 0.18);
+  --glow-2: rgba(34, 197, 94, 0.18);
   --glow-3: rgba(163, 230, 53, 0.1);
   --logo-glow: rgba(52, 211, 153, 0.55);
+  --brand-1: #a7f3d0;
+  --brand-2: #34d399;
+  --brand-hi: #ffffff;
+  --brand-glow: rgba(52, 211, 153, 0.45);
   color-scheme: dark;
 }
 
 :root[data-theme="amber"] {
   --bg-base: #1a1006;
-  --bg-base-2: #26170a;
-  --text-primary: rgba(255, 255, 255, 0.96);
-  --text-secondary: rgba(255, 255, 255, 0.62);
-  --text-faint: rgba(255, 255, 255, 0.38);
+  --bg-base-2: #241609;
+  --text-primary: rgba(255, 247, 237, 0.96);
+  --text-secondary: rgba(254, 235, 213, 0.66);
+  --text-faint: rgba(254, 235, 213, 0.4);
   --glass-bg: rgba(255, 255, 255, 0.07);
   --glass-border: rgba(255, 255, 255, 0.14);
-  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-  --accent: #fbbf24;
-  --accent-2: #fb7185;
-  --accent-glow: rgba(251, 191, 36, 0.42);
-  --bubble-out: linear-gradient(135deg, rgba(251, 191, 36, 0.92), rgba(249, 115, 22, 0.9));
+  --glass-shadow: 0 8px 32px rgba(38, 20, 4, 0.42);
+  --accent: #fb923c;
+  --accent-2: #fbbf24;
+  --accent-glow: rgba(251, 146, 60, 0.45);
+  --bubble-out: linear-gradient(135deg, rgba(251, 146, 60, 0.94), rgba(245, 158, 11, 0.9));
   --bubble-in: rgba(255, 255, 255, 0.09);
-  --glow-1: rgba(251, 191, 36, 0.2);
-  --glow-2: rgba(249, 115, 22, 0.16);
+  --glow-1: rgba(251, 146, 60, 0.22);
+  --glow-2: rgba(245, 158, 11, 0.16);
   --glow-3: rgba(248, 113, 113, 0.1);
   --logo-glow: rgba(251, 146, 60, 0.55);
+  --brand-1: #fed7aa;
+  --brand-2: #fb923c;
+  --brand-hi: #ffffff;
+  --brand-glow: rgba(251, 146, 60, 0.45);
   color-scheme: dark;
 }
+
 
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -231,42 +266,64 @@ a { color: var(--accent); text-decoration: none; }
 .app-body { flex: 1; min-height: 0; display: flex; }
 .app-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
-.nav-rail {
+/* ---------- нижняя панель навигации (глобальная, поверх экрана) ---------- */
+.nav-dock {
+  position: fixed;
+  left: 50%;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  max-width: calc(100vw - 20px);
+  z-index: 40;
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 10px;
-  margin: 12px;
-  border-radius: var(--radius-lg);
-  width: 76px;
-  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 999px;
+  animation: dock-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: transform 0.36s cubic-bezier(0.34, 1.4, 0.64, 1), opacity 0.26s ease;
+  will-change: transform, opacity;
 }
-.nav-bottom {
-  display: none;
-  flex-direction: row;
-  justify-content: space-around;
-  padding: 10px 8px calc(10px + env(safe-area-inset-bottom, 0px));
-  margin: 10px;
-  border-radius: var(--radius-lg);
+@keyframes dock-in {
+  from { transform: translateX(-50%) translateY(150%); opacity: 0; }
+  to { transform: translateX(-50%) translateY(0); opacity: 1; }
+}
+/* внутри чата панель уезжает вниз */
+.app-shell.hide-dock .nav-dock {
+  transform: translateX(-50%) translateY(160%);
+  opacity: 0;
+  pointer-events: none;
+}
+/* чтобы панель не накрывала контент, экран получает нижний отступ */
+.app-shell:not(.hide-dock) .app-main {
+  padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px));
 }
 .nav-btn {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   font-size: 10px;
+  font-weight: 600;
   color: var(--text-secondary);
-  padding: 8px 6px;
-  border-radius: var(--radius-md);
+  padding: 7px 11px;
+  border-radius: 999px;
   transition: color 0.2s, background 0.2s, transform 0.2s;
+  white-space: nowrap;
 }
 .nav-btn.active { color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 .nav-btn:active { transform: scale(0.92); }
-
-@media (max-width: 720px) {
-  .nav-rail { display: none; }
-  .nav-bottom { display: flex; }
+.nav-profile { padding: 4px 6px; }
+.nav-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  border-radius: 999px;
+  margin-right: 2px;
+  transition: transform 0.2s, background 0.2s;
 }
+.nav-logo:active { transform: scale(0.9); }
+.nav-logo:hover { background: rgba(255, 255, 255, 0.08); }
 
 /* ---------- chat ---------- */
 .page { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 0 0 0; }
@@ -652,6 +709,131 @@ a { color: var(--accent); text-decoration: none; }
 .list { display: flex; flex-direction: column; gap: 4px; padding: 8px; }
 .divider { height: 1px; background: var(--glass-border); margin: 8px 0; }
 
+/* ---------- уникальный брендовый шрифт с эффектом liquid glass ---------- */
+.glass-text {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  font-family: var(--font-brand);
+  font-weight: var(--brand-weight);
+  letter-spacing: var(--brand-tracking);
+  text-transform: uppercase;
+  line-height: 1.12;
+  background-image: linear-gradient(168deg,
+    var(--brand-hi) 0%,
+    var(--brand-1) 38%,
+    var(--brand-2) 68%,
+    var(--brand-hi) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter:
+    drop-shadow(0 1px 1px rgba(4, 8, 18, 0.4))
+    drop-shadow(0 10px 26px var(--brand-glow));
+}
+
+/* верхняя спекулярная подсветка букв — как блик на стекле логотипа */
+.glass-text::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(180deg, var(--brand-hi) 0%, rgba(255, 255, 255, 0) 46%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* блик, пробегающий по буквам (анимация background-position — дёшево для мелкого текста) */
+.glass-text::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(100deg,
+    rgba(255, 255, 255, 0) 42%,
+    rgba(255, 255, 255, 0.92) 50%,
+    rgba(255, 255, 255, 0) 58%);
+  background-size: 280% 100%;
+  background-repeat: no-repeat;
+  background-position: -120% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: glass-text-shine var(--brand-shine-dur) cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: background-position;
+  pointer-events: none;
+}
+@keyframes glass-text-shine {
+  0%, 58% { background-position: -120% 0; }
+  88%, 100% { background-position: 220% 0; }
+}
+
+/* тёмная тема: подсветка букв мягче, чтобы не выжигало контур */
+:root[data-theme="light"] .glass-text::before { opacity: 0.4; }
+
+/* если background-clip:text не поддержан — остаётся читаемый цветной текст */
+@supports not ((-webkit-background-clip: text) or (background-clip: text)) {
+  .glass-text { color: var(--brand-2); -webkit-text-fill-color: currentColor; background: none; }
+  .glass-text::before, .glass-text::after { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-text::after { animation: none; background-position: -120% 0; }
+}
+
+/* ---------- переключатель языка на страницах входа/регистрации ---------- */
+/* страницы входа/регистрации: карточка центрируется и скроллится сама страница,
+   чтобы внутренний скроллбар не сдвигал содержимое карточки */
+.auth-body {
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.auth-card { margin: auto; max-height: none; overflow: visible; }
+
+.auth-lang {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(10px) saturate(160%);
+  -webkit-backdrop-filter: blur(10px) saturate(160%);
+}
+.lang-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-family: var(--font-brand);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+  transition: color 0.2s, background 0.2s, transform 0.18s;
+}
+.lang-btn:hover { color: var(--text-primary); }
+.lang-btn:active { transform: scale(0.94); }
+.lang-btn.active {
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow: 0 4px 14px var(--accent-glow);
+}
+
 /* ---------- выбор темы ---------- */
 .theme-grid {
   display: grid;
@@ -692,7 +874,9 @@ a { color: var(--accent); text-decoration: none; }
 
 .logo-wrap, .logo-static {
   position: relative;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
 }
 .logo-wrap {
@@ -769,4 +953,144 @@ a { color: var(--accent); text-decoration: none; }
   .logo-wrap, .logo-bloom, .logo-shine::before, .logo-media { animation: none !important; }
   .logo-media { opacity: 1; transform: none; }
   .logo-bloom { opacity: 0.6; transform: none; }
+}
+
+/* ---------- галочка «Запомнить меня» ---------- */
+.remember-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.remember-box {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  margin: 0;
+  border-radius: 7px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.06);
+  display: grid;
+  place-content: center;
+  transition: background 0.2s, border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+}
+.remember-box::after {
+  content: "";
+  width: 11px;
+  height: 6px;
+  margin-top: -3px;
+  border-left: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+  transform: rotate(-45deg) scale(0);
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.remember-box:checked {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-color: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 4px 14px var(--accent-glow);
+}
+.remember-box:checked::after { transform: rotate(-45deg) scale(1); }
+.remember-box:active { transform: scale(0.9); }
+.remember-box:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-glow); }
+.remember-info { display: flex; flex-direction: column; gap: 2px; }
+.remember-label { font-size: 14px; font-weight: 650; line-height: 1.3; }
+.remember-hint { font-size: 11.5px; color: var(--text-faint); line-height: 1.35; }
+
+/* ---------- стартовый экран мессенджера ---------- */
+.splash {
+  z-index: 200;
+  align-items: center;
+  justify-content: center;
+}
+.splash.leaving {
+  pointer-events: none;
+  animation: splash-out 0.34s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+@keyframes splash-out {
+  to { opacity: 0; transform: scale(1.06); filter: blur(6px); }
+}
+.splash-stage { display: flex; flex-direction: column; align-items: center; }
+.splash-logo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: splash-logo-in 1.05s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes splash-logo-in {
+  0% { opacity: 0; transform: scale(0.5) rotate(-14deg); filter: blur(16px); }
+  55% { opacity: 1; filter: blur(0); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); filter: blur(0); }
+}
+.splash-orb {
+  position: absolute;
+  width: 320px;
+  height: 320px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 45%, var(--accent-glow), rgba(255, 255, 255, 0) 62%);
+  animation: splash-orb 4.2s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes splash-orb {
+  0%, 100% { transform: scale(0.9); opacity: 0.5; }
+  50% { transform: scale(1.1); opacity: 0.85; }
+}
+.splash-title {
+  margin: 26px 0 0;
+  font-size: clamp(30px, 8vw, 46px);
+  animation: splash-title-in 0.9s 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes splash-title-in {
+  from { opacity: 0; transform: translateY(16px); letter-spacing: 0.5em; }
+  to { opacity: 1; transform: none; letter-spacing: var(--brand-tracking); }
+}
+.splash-loader {
+  margin-top: 30px;
+  animation: splash-rise 0.6s 1s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes splash-rise {
+  from { opacity: 0; transform: translateY(10px) scale(0.8); }
+  to { opacity: 1; transform: none; }
+}
+.splash-spinner { width: 46px; height: 46px; animation: splash-spin 1.1s linear infinite; }
+.splash-track { fill: none; stroke: var(--glass-border); stroke-width: 4; }
+.splash-arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: 20 126;
+  animation: splash-arc 1.4s ease-in-out infinite;
+}
+@keyframes splash-spin { to { transform: rotate(360deg); } }
+@keyframes splash-arc {
+  0% { stroke-dasharray: 20 126; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 90 126; stroke-dashoffset: -30; }
+  100% { stroke-dasharray: 20 126; stroke-dashoffset: -125; }
+}
+.splash-status {
+  margin: 18px 0 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+  letter-spacing: 0.04em;
+  animation: splash-rise 0.6s 1.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.splash-dots { display: inline-block; min-width: 1.5em; }
+
+@media (max-width: 380px) {
+  .nav-btn { padding: 6px 7px; font-size: 9px; }
+  .nav-logo { padding: 5px 5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-logo, .splash-title, .splash-loader, .splash-status, .splash-orb,
+  .splash-spinner, .splash-arc, .splash.leaving, .nav-dock {
+    animation: none !important;
+  }
+  .splash-logo, .splash-title, .splash-loader, .splash-status { opacity: 1 !important; transform: none !important; }
 }

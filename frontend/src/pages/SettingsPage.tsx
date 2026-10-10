@@ -9,6 +9,7 @@ import { resetSocket } from '../lib/socket'
 import { GlassAvatar, GlassButton, GlassInput, Modal } from '../components/common/Glass'
 import { Icon } from '../components/common/Icon'
 import { Logo } from '../components/common/Logo'
+import { GlassText } from '../components/common/GlassText'
 import { usePushNotifications } from '../hooks/usePushNotifications'
 
 const THEME_LABEL: Record<ThemeName, TKey> = {
@@ -101,7 +102,9 @@ export default function SettingsPage() {
             <Icon name="logout" size={16} /> {t('settingsLogout')}
           </GlassButton>
         </div>
-        <p className="text-faint" style={{ textAlign: 'center', padding: '16px 0 26px' }}>MAXandra v1.0</p>
+        <p className="text-faint" style={{ textAlign: 'center', padding: '16px 0 26px' }}>
+          <GlassText as="span" style={{ fontSize: 12 }}>MAXandra</GlassText> v1.0
+        </p>
       </div>
 
       {disableOpen && (

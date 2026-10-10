@@ -1,17 +1,35 @@
 import type { AuthUser, Chat, Message, VideoMedia } from './types'
+import { clearSession, patchSession, readToken, SESSION_KEYS } from './storage'
 
 const BASE = (import.meta as any).env?.VITE_API_URL || '/api'
 
-export function getAccessToken() { return localStorage.getItem('maxandra.access') }
-export function getRefreshToken() { return localStorage.getItem('maxandra.refresh') }
+/** дешёвые геттеры для hot-path: без разбора профиля, как было до рефактора хранилища */
+export function getAccessToken() { return readToken(SESSION_KEYS.access) }
+export function getRefreshToken() { return readToken(SESSION_KEYS.refresh) }
 export function setTokens(access?: string, refresh?: string) {
-  if (access !== undefined) localStorage.setItem('maxandra.access', access)
-  if (refresh !== undefined) localStorage.setItem('maxandra.refresh', refresh)
+  patchSession({ accessToken: access, refreshToken: refresh })
 }
 export function clearTokens() {
-  localStorage.removeItem('maxandra.access')
-  localStorage.removeItem('maxandra.refresh')
-  localStorage.removeItem('maxandra.user')
+  clearSession()
+}
+
+/** Подписка на «сессия больше недействительна»: единая точка вместо дублирующей политики в страницах */
+const sessionExpiredListeners = new Set<() => void>()
+
+export function onSessionExpired(fn: () => void): () => void {
+  sessionExpiredListeners.add(fn)
+  return () => { sessionExpiredListeners.delete(fn) }
+}
+
+/** Единственная реализация обработки истёкшей сессии: чистим хранилище и уведомляем подписчиков */
+function handleSessionExpired() {
+  clearSession()
+  for (const fn of sessionExpiredListeners) fn()
+  if (sessionExpiredListeners.size) {
+    // кто-то ведёт пользователя сам (SPA-навигация) — жёсткая перезагрузка не нужна
+    return
+  }
+  window.location.href = '/login'
 }
 
 interface ReqConfig { __retried?: boolean }
@@ -46,8 +64,7 @@ async function raw<T>(method: string, path: string, body?: any, cfg: ReqConfig =
         }
       } catch { void 0 }
     }
-    clearTokens()
-    window.location.href = '/login'
+    handleSessionExpired()
   }
   if (!res.ok) {
     const message = (data && typeof data === 'object' && (data as any).message) || 'Request failed'

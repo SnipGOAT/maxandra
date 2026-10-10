@@ -39,7 +39,7 @@ export function Logo({ size = 44, animated = true, theme }: LogoProps) {
   return (
     <span
       className={animated ? 'logo-wrap' : 'logo-static'}
-      style={{ width: size, height: size, display: 'inline-block', flex: 'none', verticalAlign: 'middle', ...glow }}
+      style={{ width: size, height: size, flex: 'none', verticalAlign: 'middle', ...glow }}
     >
       <span className="logo-bloom" style={{ borderRadius: radius + 4 }} aria-hidden="true" />
       {media}

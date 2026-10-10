@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { authApi, type AuthUser } from '../lib/api'
+import { clearSession, patchSession, readSession, rememberPreference, saveSession } from '../lib/storage'
 
 interface AuthState {
   user: AuthUser | null
@@ -7,61 +8,71 @@ interface AuthState {
   refreshToken: string | null
   tempToken: string | null
   loading: boolean
+  /** выбор галочки «Запомнить меня» до прохождения 2FA */
+  pendingRemember: boolean
   init: () => void
-  login: (login: string, password: string) => Promise<{ requiresTwoFactor?: boolean }>
-  verify2fa: (code: string) => Promise<void>
+  login: (login: string, password: string, remember?: boolean) => Promise<{ requiresTwoFactor?: boolean }>
+  verify2fa: (code: string, remember?: boolean) => Promise<void>
   logout: () => Promise<void>
   setUser: (u: AuthUser) => void
 }
 
-function readUser(): AuthUser | null {
-  try { const r = localStorage.getItem('maxandra.user'); return r ? JSON.parse(r) : null } catch { return null }
+/** Токены и профиль читаем из той области, куда их положили при входе */
+function snapshot() {
+  const session = readSession()
+  return {
+    user: session?.user ?? null,
+    accessToken: session?.access ?? null,
+    refreshToken: session?.refresh ?? null,
+  }
 }
 
+/** Сохраняет сессию с учётом галочки «Запомнить меня» и синхронизирует стор */
+function applySession(data: { accessToken: string; refreshToken: string; user: AuthUser }, remember: boolean) {
+  saveSession(data, remember)
+  const next = snapshot()
+  return { user: next.user, accessToken: next.accessToken, refreshToken: next.refreshToken, tempToken: null, pendingRemember: rememberPreference() }
+}
+
+// одно чтение хранилища на инициализацию стора вместо трёх
+const initial = snapshot()
+
 export const useAuthStore = create<AuthState>((set, get) => ({
-  user: readUser(),
-  accessToken: localStorage.getItem('maxandra.access'),
-  refreshToken: localStorage.getItem('maxandra.refresh'),
+  user: initial.user,
+  accessToken: initial.accessToken,
+  refreshToken: initial.refreshToken,
   tempToken: null,
   loading: false,
-  init: () => {
-    set({ user: readUser(), accessToken: localStorage.getItem('maxandra.access'), refreshToken: localStorage.getItem('maxandra.refresh') })
-  },
-  login: async (login, password) => {
+  pendingRemember: rememberPreference(),
+  init: () => set(snapshot()),
+  login: async (login, password, remember = rememberPreference()) => {
     const { data } = await authApi.login({ login, password })
     if (data.requiresTwoFactor) {
-      set({ tempToken: data.tempToken })
+      // галочку запоминаем до ввода кода 2FA
+      set({ tempToken: data.tempToken, pendingRemember: remember })
       return { requiresTwoFactor: true }
     }
-    localStorage.setItem('maxandra.access', data.accessToken)
-    localStorage.setItem('maxandra.refresh', data.refreshToken)
-    localStorage.setItem('maxandra.user', JSON.stringify(data.user))
-    set({ user: data.user, accessToken: data.accessToken, refreshToken: data.refreshToken, tempToken: null })
+    set(applySession(data, remember))
     return {}
   },
-  verify2fa: async (code) => {
+  verify2fa: async (code, remember) => {
     const tempToken = get().tempToken
     if (!tempToken) throw new Error('tempToken missing')
     const { data } = await authApi.validate2fa({ code, tempToken })
-    localStorage.setItem('maxandra.access', data.accessToken)
-    localStorage.setItem('maxandra.refresh', data.refreshToken)
-    localStorage.setItem('maxandra.user', JSON.stringify(data.user))
-    set({ user: data.user, accessToken: data.accessToken, refreshToken: data.refreshToken, tempToken: null })
+    set(applySession(data, remember ?? get().pendingRemember))
   },
   logout: async () => {
     const rt = get().refreshToken
     try { if (rt) await authApi.logout(rt) } catch { void 0 }
-    localStorage.removeItem('maxandra.access')
-    localStorage.removeItem('maxandra.refresh')
-    localStorage.removeItem('maxandra.user')
-    set({ user: null, accessToken: null, refreshToken: null, tempToken: null })
+    clearSession()
+    set({ user: null, accessToken: null, refreshToken: null, tempToken: null, pendingRemember: rememberPreference() })
   },
   setUser: (u) => {
-    localStorage.setItem('maxandra.user', JSON.stringify(u))
+    patchSession({ user: u })
     set({ user: u })
   },
 }))
 
 export function isAuthed() {
-  return Boolean(localStorage.getItem('maxandra.access'))
+  return Boolean(readSession())
 }
