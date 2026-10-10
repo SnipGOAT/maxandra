@@ -1,0 +1,60 @@
+import { FormEvent, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { useI18n } from '../i18n'
+import { useAuthStore } from '../store/useAuthStore'
+import { GlassButton, GlassInput } from '../components/common/Glass'
+import { Icon } from '../components/common/Icon'
+import { Logo } from '../components/common/Logo'
+
+export default function LoginPage() {
+  const { t } = useI18n()
+  const nav = useNavigate()
+  const login = useAuthStore(s => s.login)
+  const [loginVal, setLogin] = useState('')
+  const [password, setPassword] = useState('')
+  const [show, setShow] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+    if (!loginVal.trim() || !password) { setError(t('loginRequired')); return }
+    setBusy(true)
+    try {
+      const res = await login(loginVal.trim(), password)
+      if (res.requiresTwoFactor) { nav('/2fa/verify', { replace: true }); return }
+      nav('/chats', { replace: true })
+    } catch (err: any) {
+      setError(err?.response?.data?.message || t('invalidCredentials'))
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="app-shell">
+      <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+        <form className="glass-panel modal" onSubmit={submit} style={{ width: 'min(420px,100%)' }}>
+          <div className="col gap-6" style={{ alignItems: 'center', marginBottom: 18 }}>
+            <Logo size={64} />
+            <h1 className="page-title" style={{ fontSize: 26 }}>MAXandra</h1>
+            <p className="page-sub">{t('login')}</p>
+          </div>
+          <div className="col gap-6">
+            <GlassInput label={t('username')} value={loginVal} onChange={e => setLogin(e.target.value)} autoComplete="username" autoFocus />
+            <div className="row gap-6">
+              <GlassInput label={t('password')} type={show ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" />
+              <button type="button" className="glass-btn" style={{ padding: '10px 12px', marginTop: 20 }} onClick={() => setShow(v => !v)} aria-label="toggle password">
+                <Icon name={show ? 'eye' : 'eyeOff'} />
+              </button>
+            </div>
+          </div>
+          {error && <div className="text-faint" style={{ color: 'var(--danger)', marginTop: 10 }}>{error}</div>}
+          <GlassButton type="submit" variant="primary" loading={busy} style={{ marginTop: 16, width: '100%' }}>{t('loginBtn')}</GlassButton>
+          <p className="text-sm" style={{ textAlign: 'center', marginTop: 14, marginBottom: 0 }}>
+            {t('noAccount')} <Link to="/register">{t('register')}</Link>
+          </p>
+        </form>
+      </div>
+    </div>
+  )
+}

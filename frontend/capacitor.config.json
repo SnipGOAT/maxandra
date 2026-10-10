@@ -1,0 +1,15 @@
+{
+  "name": "@maxandra/capacitor-config",
+  "appId": "com.maxandra.app",
+  "appName": "MAXandra",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}

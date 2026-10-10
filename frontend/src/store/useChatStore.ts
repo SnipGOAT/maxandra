@@ -1,0 +1,78 @@
+import { create } from 'zustand'
+import { chatsApi, messagesApi, type Chat, type Message } from '../lib/api'
+
+interface ChatState {
+  chats: Chat[]
+  activeChatId: string | null
+  messages: Message[]
+  typingUsers: Record<string, string>
+  onlineUsers: Set<string>
+  members: Record<string, any[]>
+  loadingChats: boolean
+  loaded: boolean
+  loadChats: () => Promise<void>
+  setActive: (id: string | null) => void
+  openPrivate: (login: string) => Promise<string>
+  loadMessages: (chatId: string, before?: string) => Promise<Message[]>
+  appendMessage: (m: Message) => void
+  replaceMessage: (m: Message) => void
+  removeMessage: (id: string, mode: string) => void
+  updateChat: (chat: Chat) => void
+  sendMessage: (chatId: string, text: string) => Promise<void>
+  setTyping: (chatId: string, userId: string, nickname?: string) => void
+  setOnline: (users: string[]) => void
+  setMembers: (chatId: string, members: any[]) => void
+}
+
+export const useChatStore = create<ChatState>((set, get) => ({
+  chats: [],
+  activeChatId: null,
+  messages: [],
+  typingUsers: {},
+  onlineUsers: new Set(),
+  members: {},
+  loadingChats: false,
+  loaded: false,
+  loadChats: async () => {
+    set({ loadingChats: true })
+    try {
+      const { data } = await chatsApi.list()
+      set({ chats: data, loadingChats: false, loaded: true })
+    } catch { set({ loadingChats: false }) }
+  },
+  setActive: (id) => set({ activeChatId: id, messages: [] }),
+  openPrivate: async (login) => {
+    const { data } = await chatsApi.private(login)
+    set({ activeChatId: data.id, messages: [] })
+    await get().loadChats()
+    return data.id
+  },
+  loadMessages: async (chatId, before) => {
+    const { data } = await messagesApi.history(chatId, 50, before)
+    const sorted = [...data].reverse()
+    if (before) set(s => ({ messages: [...sorted, ...s.messages] }))
+    else set({ messages: sorted })
+    return sorted
+  },
+  appendMessage: (m) => set(s => s.messages.some(x => x.id === m.id) ? s : { messages: [...s.messages, m] }),
+  replaceMessage: (m) => set(s => ({ messages: s.messages.map(x => (x.id === m.id ? m : x)) })),
+  removeMessage: (id, _mode) => set(s => ({ messages: s.messages.filter(x => x.id !== id) })),
+  updateChat: (chat) => set(s => {
+    const exists = s.chats.some(c => c.id === chat.id)
+    const chats = exists ? s.chats.map(c => (c.id === chat.id ? { ...c, ...chat } : c)) : [...s.chats, chat]
+    return { chats: chats.sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime()) }
+  }),
+  sendMessage: async (chatId, text) => {
+    const { data } = await messagesApi.send(chatId, text)
+    if (!get().messages.some(m => m.id === data.id)) get().appendMessage(data)
+    await get().loadChats()
+  },
+  setTyping: (chatId, userId, nickname) => set(s => {
+    const typingUsers = { ...s.typingUsers }
+    if (nickname) typingUsers[chatId] = nickname
+    else delete typingUsers[chatId]
+    return { typingUsers }
+  }),
+  setOnline: (users) => set({ onlineUsers: new Set(users) }),
+  setMembers: (chatId, members) => set(s => ({ members: { ...s.members, [chatId]: members } })),
+}))
