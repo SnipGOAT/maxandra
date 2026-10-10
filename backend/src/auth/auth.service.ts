@@ -113,7 +113,7 @@ export class AuthService {
     if (user && this.email.enabled) {
       const token = this.jwt.sign({ sub: user.id, purpose: '2fa-reset' }, { expiresIn: '15m' })
       const base = process.env.PUBLIC_URL || 'https://maxandra.ru'
-      try { await this.email.send2faReset(user.email, `${base}/2fa/reset?token=${token}`) } catch { void 0 }
+      await this.email.send2faResetSafe(user.email, `${base}/2fa/reset?token=${token}`)
     }
     return { message: 'Если аккаунт с таким email существует, письмо отправлено' }
   }

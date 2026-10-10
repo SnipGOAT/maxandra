@@ -24,10 +24,20 @@ export class EmailService {
 
   private async send(to: string, subject: string, html: string) {
     if (!this.transporter) {
-      this.log.log(`[DEV EMAIL] to=${to} subject=${subject}`)
+      this.log.log(`[DEV EMAIL] SMTP not configured — to=${to} subject=${subject}`)
       return
     }
     await this.transporter.sendMail({ from: process.env.MAIL_FROM || 'MAXandra <no-reply@maxandra.local>', to, subject, html })
+  }
+
+  async sendSafe(to: string, subject: string, html: string) {
+    try { await this.send(to, subject, html) }
+    catch (e: any) { this.log.error(`SMTP send failed: ${e?.code || e?.responseCode || ''} ${e?.message}`) }
+  }
+
+  async send2faResetSafe(to: string, link: string) {
+    try { await this.send2faReset(to, link) }
+    catch (e: any) { this.log.error(`SMTP send failed (2fa reset): ${e?.code || e?.responseCode || ''} ${e?.message}`) }
   }
 
   async send2faReset(to: string, link: string) {

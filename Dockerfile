@@ -17,6 +17,8 @@ COPY --from=builder /app/backend/dist /app/backend/dist
 COPY --from=builder /app/backend/package*.json /app/backend/
 COPY --from=builder /app/backend/node_modules /app/backend/node_modules
 COPY --from=builder /app/frontend/dist /usr/share/nginx/html
+COPY start-backend.sh /app/start-backend.sh
+RUN chmod +x /app/start-backend.sh
 COPY nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY supervisord.conf /etc/supervisord.conf
 WORKDIR /app/backend
