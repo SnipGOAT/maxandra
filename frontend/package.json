@@ -16,7 +16,6 @@
     "@capacitor/preferences": "^6.0.4",
     "@capacitor/push-notifications": "^6.0.5",
     "@vitejs/plugin-react": "4.3.4",
-    "axios": "1.7.9",
     "liquid-glass-react": "1.1.1",
     "morphicons": "1.7.1",
     "react": "19.0.0",

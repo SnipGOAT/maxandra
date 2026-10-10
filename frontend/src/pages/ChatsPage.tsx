@@ -31,6 +31,11 @@ export default function ChatsPage() {
     else nav(`/chats/${c.id}`)
   }
 
+  const preview = (c: Chat) => {
+    if (c.lastMessageType === 'video') return <span className="row gap-6" style={{ display: 'inline-flex' }}><Icon name="video" size={13} />{t('videoMessage')}</span>
+    return c.lastMessageText
+  }
+
   const filters: Filter[] = ['all', 'private', 'group', 'saved']
 
   return (
@@ -67,7 +72,7 @@ export default function ChatsPage() {
                   <span className="name">{title(c)}</span>
                   <span className="time">{timeShort(c.lastMessageAt)}</span>
                 </div>
-                <div className="preview">{c.lastMessageText ? (c.lastMessageSenderId === user?.id ? `${t('you')}: ` : '') + c.lastMessageText : (c.type === 'saved' ? t('savedDesc') : '')}</div>
+                <div className="preview">{c.lastMessageText || c.lastMessageType === 'video' ? <>{c.lastMessageSenderId === user?.id ? `${t('you')}: ` : ''}{preview(c)}</> : (c.type === 'saved' ? t('savedDesc') : '')}</div>
               </div>
             </div>
           ))}

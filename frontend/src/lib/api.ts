@@ -1,8 +1,6 @@
-import axios from 'axios'
+import type { AuthUser, Chat, Message, VideoMedia } from './types'
 
 const BASE = (import.meta as any).env?.VITE_API_URL || '/api'
-
-export const api = axios.create({ baseURL: BASE, timeout: 20000 })
 
 export function getAccessToken() { return localStorage.getItem('maxandra.access') }
 export function getRefreshToken() { return localStorage.getItem('maxandra.refresh') }
@@ -16,136 +14,113 @@ export function clearTokens() {
   localStorage.removeItem('maxandra.user')
 }
 
-api.interceptors.request.use(cfg => {
-  const t = getAccessToken()
-  if (t) cfg.headers.Authorization = `Bearer ${t}`
-  return cfg
+interface ReqConfig { __retried?: boolean }
+
+async function raw<T>(method: string, path: string, body?: any, cfg: ReqConfig = {}): Promise<{ status: number; data: T }> {
+  const token = getAccessToken()
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: body !== undefined && body !== null ? JSON.stringify(body) : undefined,
+  })
+  const text = await res.text()
+  let data: any = null
+  try { data = text ? JSON.parse(text) : null } catch { data = text }
+  if (res.status === 401 && !cfg.__retried && !path.startsWith('/auth/')) {
+    cfg.__retried = true
+    const rt = getRefreshToken()
+    if (rt) {
+      try {
+        const r = await fetch(`${BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ refreshToken: rt }),
+        })
+        if (r.ok) {
+          const j = await r.json()
+          setTokens(j.accessToken, j.refreshToken)
+          return raw(method, path, body, cfg)
+        }
+      } catch { void 0 }
+    }
+    clearTokens()
+    window.location.href = '/login'
+  }
+  if (!res.ok) {
+    const message = (data && typeof data === 'object' && (data as any).message) || 'Request failed'
+    throw Object.assign(new Error(String(message)), { response: { status: res.status, data } })
+  }
+  return { status: res.status, data }
+}
+
+const request = <T,>() => ({
+  get: (path: string) => raw<T>('GET', path),
+  post: (path: string, body?: any) => raw<T>('POST', path, body),
+  patch: (path: string, body?: any) => raw<T>('PATCH', path, body),
+  delete: (path: string) => raw<T>('DELETE', path),
 })
 
-let refreshing: Promise<string | null> | null = null
+export const api = { get: <T,>(p: string) => raw<T>('GET', p), post: <T,>(p: string, b?: any) => raw<T>('POST', p, b), patch: <T,>(p: string, b?: any) => raw<T>('PATCH', p, b), delete: <T,>(p: string) => raw<T>('DELETE', p) }
 
-async function refreshAccess(): Promise<string | null> {
-  const rt = getRefreshToken()
-  if (!rt) return null
-  try {
-    const { data } = await axios.post(`${BASE}/auth/refresh`, { refreshToken: rt })
-    setTokens(data.accessToken, data.refreshToken)
-    return data.accessToken
-  } catch {
-    clearTokens()
-    return null
-  }
-}
-
-api.interceptors.response.use(
-  res => res,
-  async err => {
-    const cfg = err.config
-    const status = err.response?.status
-    if (status === 401 && cfg && !cfg.__retried && !cfg.url?.includes('/auth/')) {
-      cfg.__retried = true
-      refreshing = refreshing || refreshAccess()
-      const token = await refreshing
-      refreshing = null
-      if (token) {
-        cfg.headers.Authorization = `Bearer ${token}`
-        return api(cfg)
-      }
-      window.location.href = '/login'
-    }
-    return Promise.reject(err)
-  },
-)
-
-export interface AuthUser {
-  id: string
-  login: string
-  email: string
-  nickname?: string
-  avatarUrl?: string
-  birthDate?: string
-  phone?: string
-  status?: string
-  isTwoFactorEnabled?: boolean
-  createdAt?: string
-}
-
-export interface Chat {
-  id: string
-  type: 'private' | 'group' | 'saved'
-  title?: string
-  avatarUrl?: string
-  createdBy?: string
-  lastMessageId?: string
-  lastMessageText?: string
-  lastMessageAt?: string
-  lastMessageSenderId?: string
-  lastReadMessageId?: string
-}
-
-export interface Message {
-  id: string
-  chatId: string
-  senderId: string
-  text: string
-  status: 'sent' | 'delivered' | 'read'
-  attachments?: string[]
-  createdAt: string
-  updatedAt?: string
-  deletedAt?: string
-}
+export type { AuthUser, Chat, Message, VideoMedia }
 
 export const authApi = {
-  register: (dto: any) => api.post('/auth/register', dto),
-  login: (dto: { login: string; password: string }) => api.post('/auth/login', dto),
-  setup2fa: () => api.post('/auth/2fa/setup'),
-  qr: (url: string) => api.get(`/auth/2fa/qr?url=${encodeURIComponent(url)}`),
-  enable2fa: (dto: { secret: string; code: string }) => api.post('/auth/2fa/enable', dto),
-  validate2fa: (dto: { code: string; tempToken: string }) => api.post('/auth/2fa/validate', dto),
-  disable2fa: (code: string) => api.post('/auth/2fa/disable', { code }),
-  recovery: (email: string) => api.post('/auth/2fa/recovery', { email }),
-  reset: (token: string) => api.post('/auth/2fa/reset', { token }),
-  refresh: (refreshToken: string) => api.post('/auth/refresh', { refreshToken }),
-  logout: (refreshToken: string) => api.post('/auth/logout', { refreshToken }),
+  register: (dto: any) => raw<any>('POST', '/auth/register', dto),
+  login: (dto: { login: string; password: string }) => raw<any>('POST', '/auth/login', dto),
+  setup2fa: () => raw<any>('POST', '/auth/2fa/setup'),
+  qr: (url: string) => raw<any>('GET', `/auth/2fa/qr?url=${encodeURIComponent(url)}`),
+  enable2fa: (dto: { secret: string; code: string }) => raw<any>('POST', '/auth/2fa/enable', dto),
+  validate2fa: (dto: { code: string; tempToken: string }) => raw<any>('POST', '/auth/2fa/validate', dto),
+  disable2fa: (code: string) => raw<any>('POST', '/auth/2fa/disable', { code }),
+  recovery: (email: string) => raw<any>('POST', '/auth/2fa/recovery', { email }),
+  reset: (token: string) => raw<any>('POST', '/auth/2fa/reset', { token }),
+  refresh: (refreshToken: string) => raw<any>('POST', '/auth/refresh', { refreshToken }),
+  logout: (refreshToken: string) => raw<any>('POST', '/auth/logout', { refreshToken }),
 }
 
 export const usersApi = {
-  me: () => api.get<AuthUser>('/users/me'),
-  updateMe: (dto: any) => api.patch<AuthUser>('/users/me', dto),
-  changePassword: (dto: { currentPassword: string; newPassword: string }) => api.patch('/users/me/password', dto),
-  search: (q: string) => api.get<AuthUser[]>(`/users/search?q=${encodeURIComponent(q)}`),
-  contacts: () => api.get<any[]>('/users/contacts'),
-  addContact: (contactId: string) => api.post('/users/contacts', { contactId }),
-  removeContact: (id: string) => api.delete(`/users/contacts/${id}`),
+  me: () => raw<AuthUser>('GET', '/users/me'),
+  updateMe: (dto: any) => raw<AuthUser>('PATCH', '/users/me', dto),
+  changePassword: (dto: { currentPassword: string; newPassword: string }) => raw<any>('PATCH', '/users/me/password', dto),
+  search: (q: string) => raw<AuthUser[]>('GET', `/users/search?q=${encodeURIComponent(q)}`),
+  contacts: () => raw<any[]>('GET', '/users/contacts'),
+  addContact: (contactId: string) => raw<any>('POST', '/users/contacts', { contactId }),
+  removeContact: (id: string) => raw<any>('DELETE', `/users/contacts/${id}`),
 }
 
 export const chatsApi = {
-  list: () => api.get<Chat[]>('/chats'),
-  saved: () => api.get<{ id: string }>('/chats/saved'),
-  detail: (id: string) => api.get<any>(`/chats/${id}`),
-  private: (login: string) => api.post<{ id: string }>('/chats/private', { login }),
-  group: (memberIds: string[], title: string) => api.post<{ id: string }>('/chats/group', { memberIds, title }),
-  addMember: (id: string, userId: string) => api.post(`/chats/${id}/members`, { userId }),
-  removeMember: (id: string, userId: string) => api.delete(`/chats/${id}/members/${userId}`),
+  list: () => raw<Chat[]>('GET', '/chats'),
+  saved: () => raw<{ id: string }>('GET', '/chats/saved'),
+  detail: (id: string) => raw<any>('GET', `/chats/${id}`),
+  private: (login: string) => raw<{ id: string }>('POST', '/chats/private', { login }),
+  group: (memberIds: string[], title: string) => raw<{ id: string }>('POST', '/chats/group', { memberIds, title }),
+  addMember: (id: string, userId: string) => raw<any>('POST', `/chats/${id}/members`, { userId }),
+  removeMember: (id: string, userId: string) => raw<any>('DELETE', `/chats/${id}/members/${userId}`),
 }
 
 export const messagesApi = {
-  history: (chatId: string, limit = 50, before?: string) => api.get<Message[]>(`/chats/${chatId}/messages?limit=${limit}${before ? `&before=${before}` : ''}`),
-  send: (chatId: string, text: string, attachments?: string[]) => api.post<Message>(`/chats/${chatId}/messages`, { text, attachments }),
-  edit: (id: string, text: string) => api.patch<Message>(`/messages/${id}`, { text }),
-  status: (id: string, status: string) => api.patch(`/messages/${id}/status`, { status }),
-  remove: (id: string, mode: 'me' | 'all') => api.delete(`/messages/${id}?mode=${mode}`),
-  markRead: (chatId: string) => api.post(`/chats/${chatId}/read`, {}),
+  history: (chatId: string, limit = 50, before?: string, beforeSeq?: number | string) => raw<Message[]>('GET', `/chats/${chatId}/messages?limit=${limit}${before ? `&before=${before}` : ''}${beforeSeq !== undefined && beforeSeq !== null ? `&beforeSeq=${beforeSeq}` : ''}`),
+  send: (chatId: string, text: string, attachments?: string[], type?: 'text' | 'video', media?: VideoMedia | null) => raw<Message>('POST', `/chats/${chatId}/messages`, { text, attachments, type: type || 'text', media: media || null }),
+  edit: (id: string, text: string) => raw<Message>('PATCH', `/messages/${id}`, { text }),
+  status: (id: string, status: string) => raw<any>('PATCH', `/messages/${id}/status`, { status }),
+  remove: (id: string, mode: 'me' | 'all') => raw<any>('DELETE', `/messages/${id}?mode=${mode}`),
+  markRead: (chatId: string) => raw<any>('POST', `/chats/${chatId}/read`, {}),
 }
 
 export const pushApi = {
-  vapidKey: () => api.get<{ publicKey: string }>('/push/vapid-public-key'),
-  subscribe: (body: any) => api.post('/push/subscribe', body),
-  unsubscribe: () => api.delete('/push/subscribe'),
-  addToken: (token: string, platform: string) => api.post('/push/token', { token, platform }),
-  removeToken: (token: string) => api.delete('/push/token', { data: { token } }),
+  vapidKey: () => raw<{ publicKey: string }>('GET', '/push/vapid-public-key'),
+  subscribe: (body: any) => raw<any>('POST', '/push/subscribe', body),
+  unsubscribe: () => raw<any>('DELETE', '/push/subscribe'),
+  addToken: (token: string, platform: string) => raw<any>('POST', '/push/token', { token, platform }),
+  removeToken: (token: string) => raw<any>('DELETE', '/push/token'),
 }
 
 export const mediaApi = {
-  upload: (image: string) => api.post<{ url: string }>('/media/upload', { image }),
+  upload: (image: string) => raw<{ url: string }>('POST', '/media/upload', { image }),
+  uploadVideo: (video: string) => raw<{ url: string; size: number; ext: string; mime: string }>('POST', '/media/video', { video }),
 }
+
+export { request }

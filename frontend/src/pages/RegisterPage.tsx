@@ -89,7 +89,7 @@ export default function RegisterPage() {
           {error && <div className="text-faint" style={{ color: 'var(--danger)', marginTop: 10 }}>{error}</div>}
           <GlassButton type="submit" variant="primary" loading={busy} style={{ marginTop: 16, width: '100%' }}>{t('registerBtn')}</GlassButton>
           <p className="text-sm" style={{ textAlign: 'center', marginTop: 14, marginBottom: 0 }}>
-            {t('haveAccount')} <Link to="/login">{t('login')}</Link>
+            {t('haveAccount')} <Link className="tap-target" to="/login">{t('login')}</Link>
           </p>
         </form>
       </div>

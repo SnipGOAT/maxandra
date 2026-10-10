@@ -51,7 +51,7 @@ export default function LoginPage() {
           {error && <div className="text-faint" style={{ color: 'var(--danger)', marginTop: 10 }}>{error}</div>}
           <GlassButton type="submit" variant="primary" loading={busy} style={{ marginTop: 16, width: '100%' }}>{t('loginBtn')}</GlassButton>
           <p className="text-sm" style={{ textAlign: 'center', marginTop: 14, marginBottom: 0 }}>
-            {t('noAccount')} <Link to="/register">{t('register')}</Link>
+            {t('noAccount')} <Link className="tap-target" to="/register">{t('register')}</Link>
           </p>
         </form>
       </div>

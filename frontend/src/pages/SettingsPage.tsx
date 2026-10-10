@@ -1,13 +1,24 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useI18n, availableLangs } from '../i18n'
+import { useI18n, availableLangs, type TKey } from '../i18n'
 import { useAuthStore } from '../store/useAuthStore'
 import { useThemeStore } from '../store/useThemeStore'
+import { THEMES, type ThemeName } from '../lib/themes'
 import { authApi } from '../lib/api'
-import { getSocket } from '../lib/socket'
+import { resetSocket } from '../lib/socket'
 import { GlassAvatar, GlassButton, GlassInput, Modal } from '../components/common/Glass'
 import { Icon } from '../components/common/Icon'
+import { Logo } from '../components/common/Logo'
 import { usePushNotifications } from '../hooks/usePushNotifications'
+
+const THEME_LABEL: Record<ThemeName, TKey> = {
+  dark: 'themeDark',
+  light: 'themeLight',
+  violet: 'themeViolet',
+  mint: 'themeMint',
+  amber: 'themeAmber',
+  system: 'themeSystem',
+}
 
 export default function SettingsPage() {
   const { t, lang, setLang } = useI18n()
@@ -57,10 +68,18 @@ export default function SettingsPage() {
 
         <div className="glass-panel" style={{ padding: 10, marginTop: 12 }}>
           <h2 className="page-title" style={{ fontSize: 14, padding: '8px 10px 4px' }}>{t('settingsTheme')}</h2>
-          <div className="row gap-6" style={{ padding: '6px 10px 10px', flexWrap: 'wrap' }}>
-            {(['dark', 'light', 'system'] as const).map(th => (
-              <button key={th} className={`glass-btn ${theme === th ? 'primary' : ''}`} style={{ padding: '8px 14px', fontSize: 13 }} onClick={() => setTheme(th)}>
-                <Icon name={th === 'dark' ? 'moon' : th === 'light' ? 'sun' : 'settings'} size={15} /> {t(th === 'dark' ? 'themeDark' : th === 'light' ? 'themeLight' : 'themeSystem')}
+          <div className="theme-grid">
+            {THEMES.map(th => (
+              <button
+                key={th}
+                className={`glass-btn theme-card ${theme === th ? 'primary' : ''}`}
+                onClick={() => setTheme(th)}
+                aria-pressed={theme === th}
+              >
+                {th === 'system'
+                  ? <span className="theme-card-icon"><Icon name="settings" size={20} /></span>
+                  : <Logo size={30} theme={th} animated={false} />}
+                <span>{t(THEME_LABEL[th])}</span>
               </button>
             ))}
           </div>
@@ -78,7 +97,7 @@ export default function SettingsPage() {
         </div>
 
         <div className="glass-panel" style={{ padding: 10, marginTop: 12 }}>
-          <GlassButton variant="danger" style={{ width: '100%' }} onClick={async () => { getSocket().disconnect(); await useAuthStore.getState().logout(); nav('/login', { replace: true }) }}>
+          <GlassButton variant="danger" style={{ width: '100%' }} onClick={async () => { resetSocket(); await useAuthStore.getState().logout(); nav('/login', { replace: true }) }}>
             <Icon name="logout" size={16} /> {t('settingsLogout')}
           </GlassButton>
         </div>

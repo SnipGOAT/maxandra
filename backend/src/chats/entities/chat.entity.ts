@@ -16,6 +16,8 @@ export class Chat {
 
   @Column({ length: 200, nullable: true }) lastMessageText: string
 
+  @Column({ length: 10, default: 'text' }) lastMessageType: 'text' | 'video'
+
   @Column({ type: 'datetime', nullable: true }) lastMessageAt: Date
 
   @Column({ length: 36, nullable: true }) lastMessageSenderId: string

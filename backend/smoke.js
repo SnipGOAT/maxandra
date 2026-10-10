@@ -41,15 +41,14 @@ async function main() {
 
   const login2fa = await api('POST', '/api/auth/login', { login: U + 'iv', password: 'password123' })
   check('login requires 2fa', login2fa.status === 200 && login2fa.data.requiresTwoFactor === true, JSON.stringify(login2fa.data))
-  const code2 = speakeasy.totp({ secret: setup.data.secret, encoding: 'base32' })
-  const validate = await api('POST', '/api/auth/2fa/validate', { code: code2, tempToken: login2fa.data.tempToken })
+  const validate = await api('POST', '/api/auth/2fa/validate', { code: speakeasy.totp({ secret: setup.data.secret, encoding: 'base32' }), tempToken: login2fa.data.tempToken })
   check('2fa validate', validate.status === 200 && !!validate.data.accessToken, JSON.stringify(validate.data))
   const tokenIvan = validate.data.accessToken
 
   const recovery = await api('POST', '/api/auth/2fa/recovery', { email: U + 'i@i.com' })
   check('2fa recovery (no smtp)', recovery.status === 200 && recovery.data.message.includes('письмо'))
 
-  const disable = await api('POST', '/api/auth/2fa/disable', { code: code2 }, tokenIvan)
+  const disable = await api('POST', '/api/auth/2fa/disable', { code: speakeasy.totp({ secret: setup.data.secret, encoding: 'base32' }) }, tokenIvan)
   check('2fa disable', disable.status === 200, JSON.stringify(disable.data))
 
   const loginOlga = await api('POST', '/api/auth/login', { login: U + 'ol', password: 'password123' })

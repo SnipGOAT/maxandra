@@ -1,6 +1,7 @@
 import { Injectable, MiddlewareConsumer, Module, NestModule } from '@nestjs/common'
 import { JwtModule, JwtService } from '@nestjs/jwt'
-import { ThrottlerModule } from '@nestjs/throttler'
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler'
+import { APP_GUARD } from '@nestjs/core'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { AuthModule } from './auth/auth.module'
 import { ChatsModule } from './chats/chats.module'
@@ -10,7 +11,13 @@ import { MediaModule } from './media/media.module'
 import { UsersModule } from './users/users.module'
 import { EmailModule } from './email/email.module'
 
-const PUBLIC_PREFIXES = ['/api/auth/', '/api/push/vapid-public-key', '/api/media/']
+const PUBLIC_PREFIXES = ['/api/auth/', '/api/push/vapid-public-key']
+
+const isPublic = (method: string, path: string) => {
+  if (PUBLIC_PREFIXES.some(p => path.startsWith(p))) return true
+  // Файлы медиа читаются публично (нужно для <img>/<video> и пушей), загрузка — только после авторизации
+  return path.startsWith('/api/media/') && (method === 'GET' || method === 'HEAD')
+}
 
 @Injectable()
 export class AuthTokenService {
@@ -19,24 +26,29 @@ export class AuthTokenService {
   decodeUser(req: any): void {
     const auth = req.headers?.authorization || ''
     if (!auth.startsWith('Bearer ')) return
-    const token = auth.slice(7)
+    const token = auth.slice(7).trim()
+    if (!token) return
     req.accessToken = token
     try {
       const payload: any = this.jwt.verify(token)
-      req.user = { id: payload.sub, login: payload.login }
+      if (payload?.sub) req.user = { id: payload.sub, login: payload.login }
     } catch { void 0 }
   }
 }
 
 @Module({
   imports: [
-    ThrottlerModule.forRoot([{ ttl: 60000, limit: 240 }]),
+    ThrottlerModule.forRoot([{ name: 'default', ttl: Number(process.env.THROTTLE_TTL_MS || 60000), limit: Number(process.env.THROTTLE_LIMIT || 600) }]),
     TypeOrmModule.forRoot({
       type: 'sqlite',
       database: process.env.DATABASE_PATH || 'data/maxandra.sqlite',
       entities: [__dirname + '/**/*.entity{.ts,.js}'],
       synchronize: true,
       logging: false,
+      // WAL + busy_timeout обязательны для конкурентной работы: без них параллельные
+      // записи падают с SQLITE_BUSY, а при аварийном завершении возможна потеря данных.
+      enableWAL: true,
+      busyTimeout: Number(process.env.SQLITE_BUSY_TIMEOUT || 10000),
     }),
     JwtModule.register({ secret: process.env.JWT_SECRET || 'dev-jwt-secret-change-in-prod', signOptions: { expiresIn: '15m' } }),
     UsersModule,
@@ -47,19 +59,20 @@ export class AuthTokenService {
     MediaModule,
     EmailModule,
   ],
-  providers: [AuthTokenService],
+  providers: [
+    AuthTokenService,
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+  ],
 })
 export class AppModule implements NestModule {
   constructor(private tokens: AuthTokenService) {}
 
   configure(consumer: MiddlewareConsumer) {
-    const decode = (req: any) => this.tokens.decodeUser(req)
     consumer
       .apply((req: any, res: any, next: any) => {
         const path = req.originalUrl || req.url
-        decode(req)
-        if (PUBLIC_PREFIXES.some(p => path.startsWith(p))) return next()
-        decode(req)
+        this.tokens.decodeUser(req)
+        if (isPublic(req.method, path)) return next()
         if (!req.user) {
           res.status(401).json({ statusCode: 401, message: 'Требуется авторизация', error: 'Unauthorized' })
           return

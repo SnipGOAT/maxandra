@@ -59,9 +59,9 @@ export default function TwoFactorPage() {
           {error && <div className="text-faint" style={{ color: 'var(--danger)', marginTop: 10, textAlign: 'center' }}>{error}</div>}
           <GlassButton type="submit" variant="primary" loading={busy} disabled={code.length !== 6} style={{ marginTop: 14, width: '100%' }}>{t('verify')}</GlassButton>
           <div className="row gap-6" style={{ marginTop: 14 }}>
-            <Link to="/login" className="text-sm">← {t('login')}</Link>
+            <Link to="/login" className="text-sm tap-target">← {t('login')}</Link>
             <span className="spacer" />
-            <Link to="/2fa/recovery" className="text-sm">{t('recoveryForget')}</Link>
+            <Link to="/2fa/recovery" className="text-sm tap-target">{t('recoveryForget')}</Link>
           </div>
         </form>
       </div>
@@ -155,7 +155,7 @@ export function TwoFactorRecoveryPage() {
           </label>
           {sent && <div className="badge" style={{ marginTop: 12 }}>{t('recoverySent')}</div>}
           <GlassButton type="submit" variant="primary" loading={busy} style={{ marginTop: 14, width: '100%' }}>{t('emailResend')}</GlassButton>
-          <div className="row" style={{ marginTop: 14 }}><Link to="/login" className="text-sm">← {t('login')}</Link></div>
+          <div className="row" style={{ marginTop: 14 }}><Link to="/login" className="text-sm tap-target">← {t('login')}</Link></div>
         </form>
       </div>
     </div>

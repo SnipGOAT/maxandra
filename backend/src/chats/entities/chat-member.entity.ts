@@ -11,5 +11,11 @@ export class ChatMember {
 
   @Column({ type: 'text', nullable: true }) lastReadMessageId: string
 
+  /** Порядковый номер (rowid) последнего прочитанного сообщения — точный счётчик непрочитанных. */
+  @Column({ type: 'integer', nullable: true }) lastReadSeq: number
+
+  /** Момент последнего прочтения чата. */
+  @Column({ type: 'datetime', nullable: true }) lastReadAt: Date
+
   @CreateDateColumn() joinedAt: Date
 }

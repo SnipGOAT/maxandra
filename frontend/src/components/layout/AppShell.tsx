@@ -4,7 +4,7 @@ import { useI18n } from '../../i18n'
 import { Icon } from '../common/Icon'
 import { GlassAvatar } from '../common/Glass'
 import { Logo } from '../common/Logo'
-import { getSocket } from '../../lib/socket'
+import { getSocket, resetSocket } from '../../lib/socket'
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { t } = useI18n()
@@ -30,7 +30,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <NavLink to="/profile" end className={({ isActive }) => `nav-btn ${isActive ? 'active' : ''}`} aria-label={t('profile')}>
         <GlassAvatar src={user?.avatarUrl} name={user?.nickname || user?.login} size={38} />
       </NavLink>
-      <button className="nav-btn" title={t('settingsLogout')} onClick={() => { getSocket().disconnect(); useAuthStore.getState().logout().then(() => navigate('/login')) }}>
+      <button className="nav-btn" title={t('settingsLogout')} onClick={() => { resetSocket(); useAuthStore.getState().logout().then(() => navigate('/login')) }}>
         <Icon name="logout" size={20} /><span>{t('settingsLogout')}</span>
       </button>
     </>

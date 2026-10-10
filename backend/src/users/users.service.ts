@@ -1,10 +1,15 @@
-import { Injectable } from '@nestjs/common'
+import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { IsNull, Repository } from 'typeorm'
 import { Chat } from '../chats/entities/chat.entity'
 import { ChatMember } from '../chats/entities/chat-member.entity'
+import { RefreshToken } from '../auth/entities/refresh-token.entity'
+import { withWriteLock } from '../common/write-lock'
 import { Contact } from './entities/contact.entity'
 import { User } from './entities/user.entity'
+
+const LOCAL_MEDIA_URL = /^\/api\/media\/[\w.-]{1,120}$/
+const BIRTH_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 @Injectable()
 export class UsersService {
@@ -13,18 +18,26 @@ export class UsersService {
     @InjectRepository(Contact) private contacts: Repository<Contact>,
     @InjectRepository(Chat) private chats: Repository<Chat>,
     @InjectRepository(ChatMember) private members: Repository<ChatMember>,
+    @InjectRepository(RefreshToken) private refreshTokens: Repository<RefreshToken>,
   ) {}
 
   repo() { return this.users }
 
+  /** Пользователь + чат «Избранное» создаются под мьютексом записи: иначе остаётся «сирота» без избранного. */
   async create(data: Partial<User>): Promise<User> {
-    const user = this.users.create(data)
-    const saved = await this.users.save(user)
-    const chat = this.chats.create({ type: 'saved', createdBy: saved.id })
-    chat.title = 'Избранное'
-    await this.chats.save(chat)
-    await this.members.save({ chatId: chat.id, userId: saved.id, role: 'owner' })
-    return saved
+    return withWriteLock(async () => {
+      const saved = await this.users.save(this.users.create(data))
+      try {
+        const chat = this.chats.create({ type: 'saved', createdBy: saved.id, title: 'Избранное' })
+        const savedChat = await this.chats.save(chat)
+        await this.members.save({ chatId: savedChat.id, userId: saved.id, role: 'owner' })
+      } catch (e) {
+        // компенсация: пользователь без «Избранного» не должен остаться в БД
+        await this.users.delete({ id: saved.id }).catch(() => undefined)
+        throw e
+      }
+      return saved
+    })
   }
 
   findById(id: string) { return this.users.findOne({ where: { id } }) }
@@ -36,39 +49,78 @@ export class UsersService {
   }
   findByLogin(login: string) { return this.users.findOne({ where: { login } }) }
   findByEmail(email: string) { return this.users.findOne({ where: { email } }) }
-  search(q: string, excludeId?: string) {
-    const like = `%${q}%`
+  async search(q: string, excludeId?: string) {
+    const term = String(q || '').trim()
+    // Слишком короткий запрос выдал бы всех пользователей подряд
+    if (term.length < 2) return []
+    const like = `%${term}%`
     return this.users.createQueryBuilder('u')
       .where('(u.login LIKE :like OR u.nickname LIKE :like)', { like })
       .andWhere(excludeId ? 'u.id != :id' : '1=1', { id: excludeId })
+      .orderBy('u.login', 'ASC')
       .limit(30).getMany()
   }
   save(user: User) { return this.users.save(user) }
 
   async updateMe(id: string, dto: Partial<User>) {
-    const patch: any = {}
+    const patch: Partial<User> = {}
     if (dto.nickname !== undefined) patch.nickname = dto.nickname
-    if (dto.birthDate !== undefined) patch.birthDate = dto.birthDate
+    if (dto.birthDate !== undefined) {
+      if (dto.birthDate === null || dto.birthDate === '') patch.birthDate = null as any
+      else {
+        if (!BIRTH_DATE.test(String(dto.birthDate))) throw new BadRequestException('Дата рождения должна быть в формате ГГГГ-ММ-ДД')
+        patch.birthDate = String(dto.birthDate)
+      }
+    }
     if (dto.status !== undefined) patch.status = dto.status
-    if (dto.avatarUrl !== undefined) patch.avatarUrl = dto.avatarUrl
-    await this.users.update({ id }, patch)
+    if (dto.avatarUrl !== undefined) {
+      if (dto.avatarUrl === null || dto.avatarUrl === '') patch.avatarUrl = null as any
+      else {
+        const url = String(dto.avatarUrl)
+        if (!LOCAL_MEDIA_URL.test(url)) throw new BadRequestException('Некорректная ссылка на аватар')
+        patch.avatarUrl = url
+      }
+    }
+    if (!Object.keys(patch).length) throw new BadRequestException('Нет полей для обновления')
+    const res = await this.users.update({ id }, patch as any)
+    if (!res.affected) throw new NotFoundException('Пользователь не найден')
   }
 
   async changePassword(id: string, currentPassword: string, newPassword: string) {
     const bcrypt = require('bcrypt')
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 8) throw new BadRequestException('Новый пароль должен содержать минимум 8 символов')
     const user = await this.findById(id)
-    if (!user || !bcrypt.compareSync(currentPassword, user.passwordHash)) throw new Error('Неверный текущий пароль')
+    if (!user || !bcrypt.compareSync(String(currentPassword || ''), user.passwordHash)) throw new HttpException('Неверный текущий пароль', HttpStatus.UNAUTHORIZED)
     await this.users.update({ id }, { passwordHash: bcrypt.hashSync(newPassword, 10) })
+    // после смены пароля все активные сессии должны быть отозваны
+    await this.refreshTokens.update({ userId: id, revokedAt: IsNull() }, { revokedAt: new Date() })
     return { message: 'Пароль изменён' }
   }
 
   listContacts(ownerId: string) {
     return this.contacts.createQueryBuilder('c')
-      .leftJoin(User, 'u', 'u.id = c.contactId')
+      .innerJoin(User, 'u', 'u.id = c.contactId')
       .select(['c.contactId AS id', 'c.nickname AS nickname', 'u.login AS login', 'u.nickname AS userNickname', 'u.avatarUrl AS avatarUrl', 'u.status AS status'])
       .where('c.ownerId = :ownerId', { ownerId })
+      .orderBy('c.createdAt', 'ASC')
       .getRawMany()
   }
-  addContact(ownerId: string, contactId: string) { return this.contacts.save({ ownerId, contactId }) }
-  async removeContact(ownerId: string, contactId: string) { await this.contacts.delete({ ownerId, contactId }) }
+  async addContact(ownerId: string, contactId: string) {
+    if (!contactId) throw new BadRequestException('contactId обязателен')
+    if (contactId === ownerId) throw new BadRequestException('Нельзя добавить самого себя')
+    const exists = await this.users.findOne({ where: { id: contactId } })
+    if (!exists) throw new NotFoundException('Пользователь не найден')
+    const already = await this.contacts.findOne({ where: { ownerId, contactId } })
+    if (already) return already
+    try {
+      return await this.contacts.save({ ownerId, contactId })
+    } catch {
+      // гонка между проверкой и вставкой не должна приводить к 500
+      return await this.contacts.findOne({ where: { ownerId, contactId } })
+    }
+  }
+  async removeContact(ownerId: string, contactId: string) {
+    const res = await this.contacts.delete({ ownerId, contactId })
+    return { message: 'Контакт удалён', removed: Boolean(res.affected) }
+  }
 }

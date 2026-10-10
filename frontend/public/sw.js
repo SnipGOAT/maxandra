@@ -1,5 +1,11 @@
-let CACHE = 'maxandra-v1'
-const ASSETS = ['/', '/index.html', '/logo.png']
+let CACHE = 'maxandra-v2'
+const LOGOS = [
+  '/logos/cyan-256.webp', '/logos/cyan-512.webp',
+  '/logos/violet-256.webp', '/logos/violet-512.webp',
+  '/logos/mint-256.webp', '/logos/mint-512.webp',
+  '/logos/amber-256.webp', '/logos/amber-512.webp',
+]
+const ASSETS = ['/', '/index.html', '/logo.png', ...LOGOS]
 
 self.addEventListener('install', (e: any) => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS).catch(() => {})))

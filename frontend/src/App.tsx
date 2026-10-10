@@ -1,27 +1,27 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AppShell } from './components/layout/AppShell'
 import { ProtectedRoute } from './components/common/ProtectedRoute'
 import { useWebSocket } from './hooks/useWebSocket'
-import { getSocket } from './lib/socket'
+import { getSocketAsync } from './lib/socket'
 import { chatsApi } from './lib/api'
 import { useAuthStore } from './store/useAuthStore'
 import LoginPage from './pages/LoginPage'
-import RegisterPage from './pages/RegisterPage'
-import TwoFactorPage from './pages/TwoFactorPage'
-import { TwoFactorSetupPage } from './pages/TwoFactorPage'
-import { TwoFactorRecoveryPage } from './pages/TwoFactorPage'
-import { TwoFactorResetPage } from './pages/TwoFactorPage'
-import ChatsPage from './pages/ChatsPage'
-import NewChatPage from './pages/NewChatPage'
-import ChatPage from './pages/ChatPage'
-import ContactsPage from './pages/ContactsPage'
-import SettingsPage from './pages/SettingsPage'
-import ProfilePage from './pages/ProfilePage'
+const RegisterPage = lazy(() => import('./pages/RegisterPage'))
+const TwoFactorPage = lazy(() => import('./pages/TwoFactorPage'))
+const TwoFactorSetupPage = lazy(() => import('./pages/TwoFactorPage').then(m => ({ default: m.TwoFactorSetupPage })))
+const TwoFactorRecoveryPage = lazy(() => import('./pages/TwoFactorPage').then(m => ({ default: m.TwoFactorRecoveryPage })))
+const TwoFactorResetPage = lazy(() => import('./pages/TwoFactorPage').then(m => ({ default: m.TwoFactorResetPage })))
+const ChatsPage = lazy(() => import('./pages/ChatsPage'))
+const NewChatPage = lazy(() => import('./pages/NewChatPage'))
+const ChatPage = lazy(() => import('./pages/ChatPage'))
+const ContactsPage = lazy(() => import('./pages/ContactsPage'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage'))
+const ProfilePage = lazy(() => import('./pages/ProfilePage'))
 
 function AuthedLayout({ children }: { children: React.ReactNode }) {
   useWebSocket()
-  useEffect(() => { getSocket().connect() }, [])
+  useEffect(() => { void getSocketAsync() }, [])
   return <AppShell>{children}</AppShell>
 }
 
@@ -36,7 +36,8 @@ export function App() {
   return (
     <BrowserRouter>
       <ScrollReset />
-      <Routes>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/2fa/verify" element={<TwoFactorPage />} />
@@ -53,8 +54,19 @@ export function App() {
         <Route path="/settings" element={<ProtectedRoute><AuthedLayout><SettingsPage /></AuthedLayout></ProtectedRoute>} />
         <Route path="/profile" element={<ProtectedRoute><AuthedLayout><ProfilePage /></AuthedLayout></ProtectedRoute>} />
         <Route path="*" element={<Navigate to={user ? '/chats' : '/login'} replace />} />
-      </Routes>
+        </Routes>
+      </Suspense>
     </BrowserRouter>
+  )
+}
+
+function RouteFallback() {
+  return (
+    <div className="app-shell">
+      <div className="center-empty">
+        <div className="typing-dots"><span /><span /><span /></div>
+      </div>
+    </div>
   )
 }
 

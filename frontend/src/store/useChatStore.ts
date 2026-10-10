@@ -13,7 +13,7 @@ interface ChatState {
   loadChats: () => Promise<void>
   setActive: (id: string | null) => void
   openPrivate: (login: string) => Promise<string>
-  loadMessages: (chatId: string, before?: string) => Promise<Message[]>
+  loadMessages: (chatId: string, before?: string, beforeSeq?: number) => Promise<Message[]>
   appendMessage: (m: Message) => void
   replaceMessage: (m: Message) => void
   removeMessage: (id: string, mode: string) => void
@@ -47,11 +47,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
     await get().loadChats()
     return data.id
   },
-  loadMessages: async (chatId, before) => {
-    const { data } = await messagesApi.history(chatId, 50, before)
+  loadMessages: async (chatId, before?, beforeSeq?) => {
+    const { data } = await messagesApi.history(chatId, 50, before, beforeSeq)
     const sorted = [...data].reverse()
-    if (before) set(s => ({ messages: [...sorted, ...s.messages] }))
-    else set({ messages: sorted })
+    if (before) {
+      // не дублируем сообщения, которые уже загружены (совпадение по границе курсора)
+      const known = new Set(get().messages.map(m => m.id))
+      const fresh = sorted.filter(m => !known.has(m.id))
+      set(s => ({ messages: [...fresh, ...s.messages] }))
+      return fresh
+    }
+    set({ messages: sorted })
     return sorted
   },
   appendMessage: (m) => set(s => s.messages.some(x => x.id === m.id) ? s : { messages: [...s.messages, m] }),

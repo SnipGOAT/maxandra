@@ -1,7 +1,7 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
 import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { IsNull, LessThan, Repository } from 'typeorm'
 import * as bcrypt from 'bcrypt'
 import * as qrcode from 'qrcode'
 import * as speakeasy from 'speakeasy'
@@ -24,7 +24,10 @@ export class AuthService {
   private sign(user: User) {
     const accessToken = this.jwt.sign({ sub: user.id, login: user.login }, { expiresIn: '15m' })
     const refreshToken = this.jwt.sign({ sub: user.id, type: 'refresh' }, { expiresIn: '7d' })
-    void this.refreshRepo.save({ userId: user.id, tokenHash: bcrypt.hashSync(refreshToken, 4), expiresAt: new Date(Date.now() + 7 * 864e5) })
+    // hash refresh-токена в БД позволяет отозвать конкретную сессию при logout или смене пароля
+    this.refreshRepo.save({ userId: user.id, tokenHash: bcrypt.hashSync(refreshToken, 4), expiresAt: new Date(Date.now() + 7 * 864e5) }).catch(() => undefined)
+    // просроченные сессии не копим
+    this.refreshRepo.delete({ expiresAt: LessThan(new Date()) }).catch(() => undefined)
     return { accessToken, refreshToken }
   }
 
@@ -47,7 +50,7 @@ export class AuthService {
 
   async login(dto: LoginDto) {
     const user = await this.users.findByLogin(dto.login)
-    if (!user || !bcrypt.compareSync(dto.password, user.passwordHash)) {
+    if (!user || !user.passwordHash || !bcrypt.compareSync(dto.password, user.passwordHash)) {
       throw new HttpException('Неверный логин или пароль', HttpStatus.UNAUTHORIZED)
     }
     if (user.isTwoFactorEnabled) {
@@ -128,22 +131,44 @@ export class AuthService {
     user.twoFactorSecret = null
     user.twoFactorRecoveryCodes = null
     await this.users.save(user)
+    // сброс второго фактора — чувствительная операция, все активные сессии отзываем
+    await this.refreshRepo.update({ userId: user.id, revokedAt: IsNull() }, { revokedAt: new Date() })
     return { message: '2FA отключена' }
   }
 
+  /** Находит действующий refresh-токен в БД (по хешу) — отозванные и просроченные не подходят. */
+  private async findActiveRefreshToken(userId: string, refreshToken: string): Promise<RefreshToken | null> {
+    const rows = await this.refreshRepo.find({ where: { userId, revokedAt: IsNull() }, order: { createdAt: 'DESC' }, take: 200 })
+    for (const row of rows) {
+      if (new Date(row.expiresAt).getTime() < Date.now()) continue
+      try {
+        if (bcrypt.compareSync(refreshToken, row.tokenHash)) return row
+      } catch { void 0 }
+    }
+    return null
+  }
+
   async refresh(refreshToken: string) {
+    if (typeof refreshToken !== 'string' || !refreshToken) throw new HttpException('Недействительный refresh token', HttpStatus.UNAUTHORIZED)
     let payload: any
     try { payload = this.jwt.verify(refreshToken) } catch { throw new HttpException('Недействительный refresh token', HttpStatus.UNAUTHORIZED) }
+    if (payload.type !== 'refresh') throw new HttpException('Недействительный refresh token', HttpStatus.UNAUTHORIZED)
     const user = await this.users.findById(payload.sub)
     if (!user) throw new HttpException('Пользователь не найден', HttpStatus.UNAUTHORIZED)
+    const stored = await this.findActiveRefreshToken(user.id, refreshToken)
+    if (!stored) throw new HttpException('Сессия завершена, войдите заново', HttpStatus.UNAUTHORIZED)
+    // ротация: старый refresh становится недействительным
+    await this.refreshRepo.update({ id: stored.id }, { revokedAt: new Date() })
     return this.sign(user)
   }
 
   async logout(refreshToken: string) {
-    if (!refreshToken) return { message: 'ok' }
+    if (!refreshToken || typeof refreshToken !== 'string') return { message: 'ok' }
     try {
       const payload: any = this.jwt.verify(refreshToken)
-      await this.refreshRepo.update({ userId: payload.sub, revokedAt: undefined }, { revokedAt: new Date() })
+      const stored = payload.type === 'refresh' ? await this.findActiveRefreshToken(payload.sub, refreshToken) : null
+      // отзываем конкретную сессию, а не все устройства пользователя
+      if (stored) await this.refreshRepo.update({ id: stored.id }, { revokedAt: new Date() })
     } catch { void 0 }
     return { message: 'Выход выполнен' }
   }

@@ -1,6 +1,5 @@
 import { Global, Module } from '@nestjs/common'
 import { JwtModule } from '@nestjs/jwt'
-import { OnModuleInit } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { ChatsModule } from '../chats/chats.module'
 import { ChatsGateway } from './chats.gateway'

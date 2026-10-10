@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import './styles/theme.css'
 import { I18nProvider } from './i18n'
 import { App } from './App'
-import { reconnectSocket } from './hooks/useWebSocket'
 import { useAuthStore } from './store/useAuthStore'
 
 function Boot() {
@@ -23,5 +22,3 @@ createRoot(document.getElementById('root')!).render(
     <Boot />
   </StrictMode>,
 )
-
-void reconnectSocket

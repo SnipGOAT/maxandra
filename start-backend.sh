@@ -4,6 +4,14 @@
 # Defaults let the app boot even if a variable is missing (see warnings in logs).
 set -e
 
+# Local dev: load .env into the environment so Amvera-style vars are visible
+ENV_FILE="$(cd "$(dirname "$0")" && pwd)/.env"
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  . "$ENV_FILE"
+  set +a
+fi
+
 export NODE_ENV="${NODE_ENV:-production}"
 export PORT="${PORT:-3000}"
 export DATABASE_PATH="${DATABASE_PATH:-/data/maxandra.sqlite}"
@@ -15,7 +23,7 @@ fi
 if [ -z "$TWO_FACTOR_SECRET_KEY" ]; then
   echo "WARNING: TWO_FACTOR_SECRET_KEY is not set — using an insecure default. Set it in Amvera variables!"
 fi
-if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+if [ -z "$FIREBASE_SERVICE_ACCOUNT" ] && [ -z "$FIREBASE_SERVICE_ACCOUNT_B64" ]; then
   echo "WARNING: FIREBASE_SERVICE_ACCOUNT is not set — Android push (FCM) disabled."
 fi
 if [ -z "$MAIL_HOST" ]; then

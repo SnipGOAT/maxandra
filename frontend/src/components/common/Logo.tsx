@@ -1,21 +1,49 @@
-import LiquidGlass from 'liquid-glass-react'
+import { useThemeStore } from '../../store/useThemeStore'
+import { LOGO_GLOW, logoPngFallback, logoPngSources, logoWebpSources, type ResolvedTheme } from '../../lib/themes'
 
-export function Logo({ size = 44, animated = true }: { size?: number; animated?: boolean }) {
+interface LogoProps {
+  size?: number
+  /** плавающая анимация + блик (отключается для мелких превью) */
+  animated?: boolean
+  /** принудительный логотип темы — для превью в настройках */
+  theme?: ResolvedTheme
+}
+
+export function Logo({ size = 44, animated = true, theme }: LogoProps) {
+  const resolvedTheme = useThemeStore(s => s.resolved)
+  const resolved = theme ?? resolvedTheme
+
+  const inner = Math.round(size * 0.86)
+  const radius = Math.round(size * 0.28)
+  // превью чужой темы должно светиться её цветом
+  const glow = theme ? { ['--logo-glow' as string]: LOGO_GLOW[theme] } : undefined
+
+  // ключ пересоздаёт <picture> при смене темы и перезапускает анимацию появления
+  const media = (
+    <picture key={resolved} className={animated ? 'logo-media logo-glow' : 'logo-media'} style={{ display: 'block', lineHeight: 0 }}>
+      <source type="image/webp" srcSet={logoWebpSources(resolved)} />
+      <img
+        src={logoPngFallback(resolved)}
+        srcSet={logoPngSources(resolved)}
+        width={inner}
+        height={inner}
+        alt={theme ? '' : 'MAXandra'}
+        aria-hidden={theme ? true : undefined}
+        draggable={false}
+        decoding="async"
+        style={{ objectFit: 'contain', pointerEvents: 'none', display: 'block', width: inner, height: inner }}
+      />
+    </picture>
+  )
+
   return (
-    <span className={animated ? 'logo-wrap' : ''} style={{ width: size, height: size, display: 'inline-flex', flex: 'none' }}>
-      <LiquidGlass
-        cornerRadius={size * 0.3}
-        blurAmount={0.6}
-        saturation={1.6}
-        displacementScale={44}
-        elasticity={0.35}
-        mode="prominent"
-        globalMousePos={{ x: 0, y: 0 }}
-        style={{ width: size, height: size, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}
-        className="logo-glow"
-      >
-        <img src="/logo.png" width={size * 0.62} height={size * 0.62} alt="MAXandra" style={{ objectFit: 'contain', pointerEvents: 'none' }} />
-      </LiquidGlass>
+    <span
+      className={animated ? 'logo-wrap' : 'logo-static'}
+      style={{ width: size, height: size, display: 'inline-block', flex: 'none', verticalAlign: 'middle', ...glow }}
+    >
+      <span className="logo-bloom" style={{ borderRadius: radius + 4 }} aria-hidden="true" />
+      {media}
+      {animated && <span className="logo-shine" style={{ borderRadius: radius }} aria-hidden="true" />}
     </span>
   )
 }
