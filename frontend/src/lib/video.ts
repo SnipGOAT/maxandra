@@ -42,61 +42,93 @@ export function formatDuration(seconds: number): string {
 }
 
 /** Blob → data URL с принудительным MIME (MediaRecorder иногда отдаёт пустой type). */
-export function blobToDataUrl(blob: Blob, mime: string): Promise<string> {
-  return new Promise((resolve, reject) => {
+export function fileToDataUrl(file: Blob, mime?: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const r = new FileReader()
-    r.onload = () => {
-      const result = String(r.result || '')
-      const base64 = result.includes(',') ? result.split(',')[1] : ''
-      resolve(base64 ? `data:${mime};base64,${base64}` : '')
-    }
+    r.onload = () => resolve(String(r.result || ''))
     r.onerror = () => reject(new Error('read-failed'))
-    r.readAsDataURL(blob)
+    r.readAsDataURL(file)
+  }).then(url => {
+    const type = mime || (file as File).type
+    if (!type || url.startsWith(`data:${type};`)) return url
+    // подменяем только префикс: повторная склейка base64 создала бы вторую копию файла в памяти
+    return url.replace(/^data:[^;,]*;/, `data:${type};`)
+  })
+}
+
+/** Совместимая обёртка: пустой blob → пустая строка (вызывающий код бросает ошибку). */
+export function blobToDataUrl(blob: Blob, mime: string): Promise<string> {
+  if (!blob || blob.size === 0) return Promise.resolve('')
+  return fileToDataUrl(blob, mime)
+}
+
+/**
+ * Ждёт метаданные медиа-элемента. Обходит Infinity-duration у webm от MediaRecorder
+ * (просим «конец» файла, ждём пересчёт). Всегда завершается по тайм-ауту —
+ * без этого await мог бы зависнуть навсегда и заблокировать композер.
+ */
+export function probeElementDuration(el: HTMLMediaElement, timeout = 6000): Promise<number> {
+  return new Promise(resolve => {
+    let settled = false
+    const timer = window.setTimeout(() => finish(0), timeout)
+    const finish = (value: number) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      el.removeAttribute('src')
+      resolve(value)
+    }
+    const readDuration = () => {
+      const d = el.duration
+      if (Number.isFinite(d) && d > 0) finish(d)
+      else if (d !== Infinity) finish(0)
+      else {
+        try { el.currentTime = 1e101 } catch { finish(0) }
+      }
+    }
+    el.onloadedmetadata = readDuration
+    el.ondurationchange = readDuration
+    el.ontimeupdate = () => { if (Number.isFinite(el.duration) && el.duration > 0) finish(el.duration) }
+    el.onerror = () => finish(0)
   })
 }
 
 export interface VideoProbe { duration: number; width: number; height: number }
 
-/** Достаёт метаданные из blob-URL; обходит Infinity-duration у webm от MediaRecorder. */
-export function probeVideo(src: string): Promise<VideoProbe> {
-  return new Promise((resolve) => {
+/** Достаёт метаданные из URL; длительность ограничена потолком maxSeconds.
+ *  Потолок обязателен: запись с камеры (MAX_VIDEO_SECONDS) и видео из галереи
+ *  (MAX_MEDIA_DURATION_SECONDS) ограничены по-разному, и дефолт здесь вводил бы в заблуждение. */
+export function probeVideo(src: string, maxSeconds: number, timeout = 6000): Promise<VideoProbe> {
+  return new Promise(resolve => {
     const el = document.createElement('video')
     el.preload = 'metadata'
     el.muted = true
     el.playsInline = true
-    const done = (duration: number, width = 0, height = 0) => { el.removeAttribute('src'); resolve({ duration, width, height }) }
-    const finalize = () => {
-      const d = el.duration
-      if (!Number.isFinite(d) || d <= 0) { done(0, el.videoWidth, el.videoHeight); return }
-      if (d > MAX_VIDEO_SECONDS + 1) { done(MAX_VIDEO_SECONDS, el.videoWidth, el.videoHeight); return }
-      done(d, el.videoWidth, el.videoHeight)
-    }
-    el.onloadedmetadata = () => {
-      if (Number.isFinite(el.duration) && el.duration > 0) { finalize(); return }
-      // Известный обход для webm без cues: просим "конец" файла, ждём пересчёт duration
-      el.currentTime = 1e101
-      el.ontimeupdate = () => {
-        el.ontimeupdate = null
-        el.currentTime = 0
-        finalize()
-      }
-    }
-    el.onerror = () => done(0)
+    // Единственный таймер — внутри probeElementDuration: он же гарантирует
+    // завершение за timeout и отсоединяет src при любом исходе. Infinity здесь
+    // недопустим: он приводится к 0/1 мс и обрывал бы загрузку метаданных.
+    probeElementDuration(el, timeout).then(d => {
+      resolve({ duration: d > maxSeconds + 1 ? maxSeconds : d, width: el.videoWidth, height: el.videoHeight })
+    })
     el.src = src
     el.load()
   })
 }
 
 /** Кадр из видео (постер видеосообщения). */
-export function captureFrame(src: string, maxSize = 360, atTime = 0.1): Promise<string> {
+export function captureFrame(src: string, maxSize = 360, atTime = 0.1, timeout = 3000): Promise<string> {
   return new Promise((resolve) => {
     const el = document.createElement('video')
-    el.preload = 'auto'
+    // metadata, а не auto: иначе браузер буферизует всё видео ради одного кадра
+    el.preload = 'metadata'
     el.muted = true
     el.playsInline = true
     el.crossOrigin = 'anonymous'
     let settled = false
-    const finish = (value: string) => { if (!settled) { settled = true; el.removeAttribute('src'); resolve(value) } }
+    const finish = (value: string) => { if (!settled) { settled = true; window.clearTimeout(timer); el.removeAttribute('src'); resolve(value) } }
+    // loadeddata не гарантирован (Safari грузит данные только при play) — без тайм-аута
+    // предпросмотр вложения завис бы навсегда и заблокировал композер
+    const timer = window.setTimeout(() => finish(''), timeout)
     const draw = () => {
       try {
         const w = el.videoWidth, h = el.videoHeight

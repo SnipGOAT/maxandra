@@ -8,3 +8,4 @@ service-account-key.json
 .DS_Store
 frontend/.env.local
 backend/data/
+frontend/.ssr-smoke/

@@ -16,11 +16,24 @@ export class Chat {
 
   @Column({ length: 200, nullable: true }) lastMessageText: string
 
-  @Column({ length: 10, default: 'text' }) lastMessageType: 'text' | 'video'
+  @Column({ length: 10, default: 'text' }) lastMessageType: 'text' | 'video' | 'voice' | 'file' | 'image'
+
+  /** Код подписи вложения для превью чата ('photo' | 'file' | 'voiceMessage' | 'videoMessage'). */
+  @Column({ length: 16, nullable: true }) lastMessageLabel: string
+
+  /** Деталь подписи: количество фото или имя файла. */
+  @Column({ length: 200, nullable: true }) lastMessageDetail: string
+
+  /** true — lastMessageText является служебной подписью вложения, false — подпись автора.
+   *  Явный флаг избавляет клиент от угадывания по русским строкам. */
+  @Column({ type: 'boolean', nullable: true }) lastMessageIsService: boolean
 
   @Column({ type: 'datetime', nullable: true }) lastMessageAt: Date
 
   @Column({ length: 36, nullable: true }) lastMessageSenderId: string
+
+  /** Не persisted: число непрочитанных сообщений, отдаётся списком чатов. */
+  unreadCount?: number
 
   @CreateDateColumn() createdAt: Date
 }

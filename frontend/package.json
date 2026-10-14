@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint src --max-warnings 0",
+    "ssr:smoke": "vite build --ssr ssr-smoke.tsx --outDir .ssr-smoke --logLevel error && node .ssr-smoke/ssr-smoke.js",
     "android:sync": "cap sync android",
     "apk": "npm run build && cap sync android"
   },

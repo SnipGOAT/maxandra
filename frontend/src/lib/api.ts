@@ -1,4 +1,4 @@
-import type { AuthUser, Chat, Message, VideoMedia } from './types'
+import type { AuthUser, Chat, FileMedia, Folder, FolderType, Message, MessageMedia, MessageType, VideoMedia, VoiceMedia } from './types'
 import { clearSession, patchSession, readToken, SESSION_KEYS } from './storage'
 
 const BASE = (import.meta as any).env?.VITE_API_URL || '/api'
@@ -82,7 +82,7 @@ const request = <T,>() => ({
 
 export const api = { get: <T,>(p: string) => raw<T>('GET', p), post: <T,>(p: string, b?: any) => raw<T>('POST', p, b), patch: <T,>(p: string, b?: any) => raw<T>('PATCH', p, b), delete: <T,>(p: string) => raw<T>('DELETE', p) }
 
-export type { AuthUser, Chat, Message, VideoMedia }
+export type { AuthUser, Chat, FileMedia, Folder, FolderType, Message, MessageMedia, MessageType, VideoMedia, VoiceMedia }
 
 export const authApi = {
   register: (dto: any) => raw<any>('POST', '/auth/register', dto),
@@ -120,11 +120,18 @@ export const chatsApi = {
 
 export const messagesApi = {
   history: (chatId: string, limit = 50, before?: string, beforeSeq?: number | string) => raw<Message[]>('GET', `/chats/${chatId}/messages?limit=${limit}${before ? `&before=${before}` : ''}${beforeSeq !== undefined && beforeSeq !== null ? `&beforeSeq=${beforeSeq}` : ''}`),
-  send: (chatId: string, text: string, attachments?: string[], type?: 'text' | 'video', media?: VideoMedia | null) => raw<Message>('POST', `/chats/${chatId}/messages`, { text, attachments, type: type || 'text', media: media || null }),
+  send: (chatId: string, text: string, attachments?: string[], type?: MessageType, media?: any) => raw<Message>('POST', `/chats/${chatId}/messages`, { text, attachments, type: type || 'text', media: media || null }),
   edit: (id: string, text: string) => raw<Message>('PATCH', `/messages/${id}`, { text }),
   status: (id: string, status: string) => raw<any>('PATCH', `/messages/${id}/status`, { status }),
   remove: (id: string, mode: 'me' | 'all') => raw<any>('DELETE', `/messages/${id}?mode=${mode}`),
   markRead: (chatId: string) => raw<any>('POST', `/chats/${chatId}/read`, {}),
+}
+
+export const foldersApi = {
+  list: () => raw<Folder[]>('GET', '/folders'),
+  create: (dto: Partial<Folder>) => raw<Folder>('POST', '/folders', dto),
+  update: (id: string, dto: Partial<Folder>) => raw<Folder>('PATCH', `/folders/${id}`, dto),
+  remove: (id: string) => raw<{ message: string }>('DELETE', `/folders/${id}`),
 }
 
 export const pushApi = {
@@ -136,8 +143,9 @@ export const pushApi = {
 }
 
 export const mediaApi = {
-  upload: (image: string) => raw<{ url: string }>('POST', '/media/upload', { image }),
-  uploadVideo: (video: string) => raw<{ url: string; size: number; ext: string; mime: string }>('POST', '/media/video', { video }),
+  upload: (image: string) => raw<{ url: string; mime: string }>('POST', '/media/upload', { image }),
+  uploadAudio: (audio: string) => raw<{ url: string; size: number; ext: string; mime: string }>('POST', '/media/audio', { audio }),
+  uploadFile: (file: string, name?: string) => raw<{ url: string; size: number; name: string; mime: string }>('POST', '/media/file', { file, name }),
 }
 
 export { request }

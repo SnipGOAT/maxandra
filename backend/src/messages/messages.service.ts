@@ -2,18 +2,22 @@ import { BadRequestException, HttpException, HttpStatus, Injectable } from '@nes
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, IsNull, Not, Repository } from 'typeorm'
 import { bus } from '../common/bus'
+import { MAX_FILES_PER_MESSAGE, normalizeFileMedia, normalizeVoiceMedia, type FileMedia, type VoiceMedia } from '../common/file-media'
 import { normalizeVideoMedia, type VideoMedia } from '../common/video-media'
 import { ChatsService } from '../chats/chats.service'
 import { withWriteLock } from '../common/write-lock'
-import { Message } from './entities/message.entity'
+import { Message, type MessageMedia, type MessageType } from './entities/message.entity'
+import { MessageDeleted } from './entities/message-deleted.entity'
 
-const MAX_ATTACHMENTS = 10
+const MAX_TEXT = 4000
+const MESSAGE_TYPES: MessageType[] = ['text', 'video', 'voice', 'file', 'image']
 const LOCAL_MEDIA_URL = /^\/api\/media\/[\w.-]{1,120}$/
 
 @Injectable()
 export class MessagesService {
   constructor(
     @InjectRepository(Message) private messages: Repository<Message>,
+    @InjectRepository(MessageDeleted) private messageDeleted: Repository<MessageDeleted>,
     private chats: ChatsService,
   ) {}
 
@@ -26,6 +30,14 @@ export class MessagesService {
     const qb = this.messages.createQueryBuilder('m')
       .where('m.chatId = :chatId', { chatId })
       .andWhere('m.deletedAt IS NULL')
+      .andWhere(qb => {
+        const subQuery = qb.subQuery()
+          .select('md.messageId')
+          .from(MessageDeleted, 'md')
+          .where('md.userId = :userId', { userId })
+          .getQuery()
+        return 'm.id NOT IN ' + subQuery
+      })
     if (before !== undefined && before !== null && before !== '') {
       const ts = Number(before)
       if (!Number.isFinite(ts) || ts <= 0) throw new BadRequestException('Некорректный параметр before')
@@ -94,27 +106,39 @@ export class MessagesService {
     if (attachments === undefined || attachments === null) return []
     if (!Array.isArray(attachments)) throw new BadRequestException('Некорректные вложения')
     const urls = attachments.filter(Boolean)
-    if (urls.length > MAX_ATTACHMENTS) throw new BadRequestException(`Не больше ${MAX_ATTACHMENTS} вложений`)
+    if (urls.length > MAX_FILES_PER_MESSAGE) throw new BadRequestException(`Не больше ${MAX_FILES_PER_MESSAGE} вложений`)
     for (const url of urls) {
       if (typeof url !== 'string' || !LOCAL_MEDIA_URL.test(url)) throw new BadRequestException('Некорректная ссылка на вложение')
     }
     return urls
   }
 
-  async send(chatId: string, userId: string, text: string, attachments?: string[], type?: 'text' | 'video', media?: any) {
+  async send(chatId: string, userId: string, text: string, attachments?: string[], type?: string, media?: any) {
     await this.chats.assertMember(chatId, userId)
-    const msgType = type === 'video' ? 'video' : 'text'
+    const msgType = MESSAGE_TYPES.includes(type as MessageType) ? (type as MessageType) : 'text'
+    const caption = typeof text === 'string' ? text.slice(0, MAX_TEXT) : ''
     let videoMedia: VideoMedia | null = null
+    let voiceMedia: VoiceMedia | null = null
+    let fileMedia: FileMedia[] = []
+    let messageMedia: MessageMedia | null = null
     const files = this.normalizeAttachments(attachments)
     if (msgType === 'video') {
       videoMedia = normalizeVideoMedia(media)
-      text = ''
-    } else {
-      media = null
-      if (typeof text !== 'string' || !text.trim()) throw new HttpException('Пустое сообщение', HttpStatus.BAD_REQUEST)
+      messageMedia = videoMedia
+    } else if (msgType === 'voice') {
+      voiceMedia = normalizeVoiceMedia(media, files)
+      if (!voiceMedia) throw new BadRequestException('Некорректное голосовое сообщение')
+      messageMedia = { kind: 'voice', voice: voiceMedia }
+    } else if (msgType === 'file' || msgType === 'image') {
+      fileMedia = normalizeFileMedia(media, files)
+      if (!fileMedia.length) throw new BadRequestException('Нет загруженных файлов')
+      messageMedia = { kind: msgType, files: fileMedia }
+    } else if (!caption.trim()) {
+      // текстовое сообщение без содержимого отправлять нельзя, подпись к медиа — можно
+      throw new HttpException('Пустое сообщение', HttpStatus.BAD_REQUEST)
     }
     return withWriteLock(async () => {
-      const msg = this.messages.create({ chatId, senderId: userId, text, attachments: files, type: msgType, media: videoMedia, status: 'sent' })
+      const msg = this.messages.create({ chatId, senderId: userId, text: caption, attachments: files, type: msgType, media: messageMedia, status: 'sent' })
       await this.messages.save(msg)
       await this.chats.updateLastMessage(chatId, msg)
       bus.emit('message:new', { chatId, message: msg })
@@ -127,7 +151,7 @@ export class MessagesService {
     if (!msg || msg.chatId !== chatId) throw new HttpException('Сообщение не найдено', HttpStatus.NOT_FOUND)
     await this.chats.assertMember(chatId, userId)
     if (msg.senderId !== userId) throw new HttpException('Можно редактировать только свои сообщения', HttpStatus.FORBIDDEN)
-    if (msg.type === 'video') throw new HttpException('Видеосообщение нельзя редактировать', HttpStatus.FORBIDDEN)
+    if (msg.type === 'video' || msg.type === 'voice') throw new HttpException('Видео- и голосовое сообщение нельзя редактировать', HttpStatus.FORBIDDEN)
     if (typeof text !== 'string' || !text.trim()) throw new HttpException('Пустое сообщение', HttpStatus.BAD_REQUEST)
     if (Date.now() - new Date(msg.createdAt).getTime() > 48 * 36e5) throw new HttpException('Прошло более 48 часов', HttpStatus.FORBIDDEN)
     msg.text = text
@@ -155,6 +179,8 @@ export class MessagesService {
         return { message: 'Удалено для всех' }
       })
     }
+    // "delete for me" — сохраняем в отдельной таблице
+    await this.messageDeleted.insert({ messageId, userId, deletedAt: new Date() }).catch(() => {})
     bus.emit('message:deleted', { chatId, messageId, deletedBy: userId, mode })
     return { message: 'Удалено для вас' }
   }
@@ -187,8 +213,31 @@ export class MessagesService {
     } else {
       markerId = (await this.newestAny(chatId))?.id || ''
     }
-    const affected = await this.messages.find({ where: { chatId, senderId: Not(userId), status: Not('read'), deletedAt: IsNull() } })
-    await this.messages.update({ chatId, senderId: Not(userId), status: Not('read'), deletedAt: IsNull() }, { status: 'read' })
+    // Исключаем сообщения, удалённые для текущего пользователя
+    const deletedSubQuery = this.messageDeleted.createQueryBuilder('md')
+      .select('md.messageId')
+      .where('md.userId = :userId', { userId })
+      .getQuery()
+    const deletedIds = await this.messageDeleted.find({ where: { userId }, select: ['messageId'] })
+    const deletedIdList = deletedIds.map(d => d.messageId)
+    const affected = await this.messages
+      .createQueryBuilder('m')
+      .where('m.chatId = :chatId', { chatId })
+      .andWhere('m.senderId != :userId', { userId })
+      .andWhere('m.status != :status', { status: 'read' })
+      .andWhere('m.deletedAt IS NULL')
+      .andWhere(deletedIdList.length > 0 ? 'm.id NOT IN (:...deletedIds)' : '1=1', { deletedIds: deletedIdList })
+      .getMany()
+    await this.messages
+      .createQueryBuilder()
+      .update(Message)
+      .set({ status: 'read' })
+      .where('chatId = :chatId', { chatId })
+      .andWhere('senderId != :userId', { userId })
+      .andWhere('status != :status', { status: 'read' })
+      .andWhere('deletedAt IS NULL')
+      .andWhere(deletedIdList.length > 0 ? 'id NOT IN (:...deletedIds)' : '1=1', { deletedIds: deletedIdList })
+      .execute()
     if (markerId) {
       const seq = await this.seqOf(markerId)
       await this.chats.setLastRead(chatId, userId, markerId, seq)

@@ -16,6 +16,7 @@ export NODE_ENV="${NODE_ENV:-production}"
 export PORT="${PORT:-3000}"
 export DATABASE_PATH="${DATABASE_PATH:-/data/maxandra.sqlite}"
 mkdir -p "$(dirname "$DATABASE_PATH")"
+mkdir -p /data/nginx/client_body_temp
 
 if [ -z "$JWT_SECRET" ]; then
   echo "WARNING: JWT_SECRET is not set — using an insecure default. Set it in Amvera variables!"

@@ -125,7 +125,8 @@ export function useVideoRecorder({ onAutoStop }: Options = {}) {
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
     const url = URL.createObjectURL(blob)
     objectUrlRef.current = url
-    const info = await probeVideo(url)
+    // запись с камеры ограничена минутой — потолок указываем явно
+    const info = await probeVideo(url, MAX_VIDEO_SECONDS)
     if (!mountedRef.current) { URL.revokeObjectURL(url); objectUrlRef.current = null; return null }
     const result: RecordedClip = { blob, url, mime, duration: info.duration, width: info.width, height: info.height, poster: poster || '' }
     setClip(result)

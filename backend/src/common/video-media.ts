@@ -1,6 +1,10 @@
 import { BadRequestException } from '@nestjs/common'
 
-export const MAX_VIDEO_MESSAGE_SECONDS = 60
+/** Видео, выбранное из галереи, может быть длиннее минуты — ограничиваем только разумным потолком. */
+export const MAX_MEDIA_DURATION_SECONDS = 12 * 3600
+/** Лимит маршрута POST /media/video. Приложение отправляет видео через /media/file
+ *  (лимит MAX_FILE_BYTES), поэтому эти ограничения касаются только утилит/скриптов:
+ *  не изменяйте их, ожидая эффекта в мессенджере. */
 export const MAX_VIDEO_BYTES = 32 * 1024 * 1024
 export const ALLOWED_VIDEO_MIME: Record<string, string> = {
   'video/mp4': 'mp4',
@@ -38,11 +42,12 @@ export function normalizeVideoMedia(input: any): VideoMedia {
   if (!videoUrl || !isLocalMediaUrl(videoUrl)) throw new BadRequestException('Некорректная ссылка на видео')
 
   const rawDuration = num(input.duration)
-  const duration = rawDuration === undefined ? 0 : Math.min(Math.round(rawDuration * 10) / 10, MAX_VIDEO_MESSAGE_SECONDS)
+  const duration = rawDuration === undefined ? 0 : Math.min(Math.round(rawDuration * 10) / 10, MAX_MEDIA_DURATION_SECONDS)
   if (!duration || duration <= 0) throw new BadRequestException('Не удалось определить длительность видео')
 
   const thumbnailUrl = typeof input.thumbnailUrl === 'string' && isLocalMediaUrl(input.thumbnailUrl.trim()) ? input.thumbnailUrl.trim() : undefined
-  const mime = typeof input.mime === 'string' && ALLOWED_VIDEO_MIME[input.mime] ? input.mime : undefined
+  // mime может прийти и из галереи (avi, m4v, 3gp…) — принимаем любые video/*
+  const mime = typeof input.mime === 'string' && /^video\/[\w.+-]{1,40}$/.test(input.mime) ? input.mime : undefined
   const size = num(input.size)
   const width = num(input.width)
   const height = num(input.height)

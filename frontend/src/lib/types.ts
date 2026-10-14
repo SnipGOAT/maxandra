@@ -11,6 +11,8 @@ export interface AuthUser {
   createdAt?: string
 }
 
+export type MessageType = 'text' | 'video' | 'voice' | 'file' | 'image'
+
 export interface Chat {
   id: string
   type: 'private' | 'group' | 'saved'
@@ -19,10 +21,16 @@ export interface Chat {
   createdBy?: string
   lastMessageId?: string
   lastMessageText?: string
-  lastMessageType?: 'text' | 'video'
+  lastMessageType?: MessageType
+  /** Код подписи вложения для превью (ключ i18n) и её деталь: count/имя файла. */
+  lastMessageLabel?: string
+  lastMessageDetail?: string
+  /** true — lastMessageText служебный, false — подпись автора, null — обычный текст. */
+  lastMessageIsService?: boolean
   lastMessageAt?: string
   lastMessageSenderId?: string
   lastReadMessageId?: string
+  unreadCount?: number
 }
 
 export interface VideoMedia {
@@ -35,18 +43,51 @@ export interface VideoMedia {
   mime?: string
 }
 
+export interface VoiceMedia {
+  voiceUrl: string
+  duration: number
+  waveform: number[]
+  size: number
+  mime: string
+}
+
+export interface FileMedia {
+  url: string
+  name: string
+  size: number
+  mime: string
+}
+
+export type MessageMedia =
+  | VideoMedia
+  | { kind: 'voice'; voice: VoiceMedia }
+  | { kind: 'image' | 'file'; files: FileMedia[] }
+
 export interface Message {
   id: string
   chatId: string
   senderId: string
   text: string
   status: 'sent' | 'delivered' | 'read'
-  type: 'text' | 'video'
+  type: MessageType
   attachments?: string[]
-  media?: VideoMedia | null
+  media?: MessageMedia | null
   createdAt: string
   updatedAt?: string
   deletedAt?: string
   /** Монотонный курсор пагинации (доступен в ответе истории) */
   seq?: number
+}
+
+export type FolderType = 'private' | 'group' | 'saved'
+
+export interface Folder {
+  id: string
+  userId?: string
+  name: string
+  color: string
+  chatIds: string[]
+  types: FolderType[]
+  position: number
+  createdAt?: string
 }

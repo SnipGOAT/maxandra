@@ -5,7 +5,7 @@ import { MessagesService } from './messages.service'
 class SendDto {
   @IsString() @MaxLength(4000) text: string
   @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) @MaxLength(128, { each: true }) attachments?: string[]
-  @IsOptional() @IsIn(['text', 'video']) type?: 'text' | 'video'
+  @IsOptional() @IsIn(['text', 'video', 'voice', 'file', 'image']) type?: string
   @IsOptional() @IsObject() media?: any
 }
 class EditDto { @IsString() @MaxLength(4000) text: string }

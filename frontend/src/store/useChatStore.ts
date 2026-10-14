@@ -18,6 +18,7 @@ interface ChatState {
   replaceMessage: (m: Message) => void
   removeMessage: (id: string, mode: string) => void
   updateChat: (chat: Chat) => void
+  resetUnread: (chatId: string) => void
   sendMessage: (chatId: string, text: string) => Promise<void>
   setTyping: (chatId: string, userId: string, nickname?: string) => void
   setOnline: (users: string[]) => void
@@ -68,6 +69,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const chats = exists ? s.chats.map(c => (c.id === chat.id ? { ...c, ...chat } : c)) : [...s.chats, chat]
     return { chats: chats.sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime()) }
   }),
+  resetUnread: (chatId) => set(s => ({ chats: s.chats.map(c => (c.id === chatId ? { ...c, unreadCount: 0 } : c)) })),
   sendMessage: async (chatId, text) => {
     const { data } = await messagesApi.send(chatId, text)
     if (!get().messages.some(m => m.id === data.id)) get().appendMessage(data)

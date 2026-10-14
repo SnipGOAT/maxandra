@@ -1,8 +1,9 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common'
+import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, IsNull, Not, Repository } from 'typeorm'
 import { Chat, ChatMember } from './entities'
-import { Message } from '../messages/entities/message.entity'
+import { mediaPreviewLabel, mediaPreviewParts } from '../common/file-media'
+import { Message, type MessageType } from '../messages/entities/message.entity'
 import { VIDEO_PREVIEW_FALLBACK } from '../common/video-media'
 import { withWriteLock } from '../common/write-lock'
 import { User } from '../users/entities/user.entity'
@@ -26,17 +27,76 @@ export class ChatsService {
 
   memberRecord(chatId: string, userId: string) { return this.members.findOne({ where: { chatId, userId } }) }
 
+  /** Столбцы превью, добавленные вместе с папками и вложениями. */
+  private static readonly PREVIEW_COLUMNS = ['c.lastMessageLabel AS lastMessageLabel', 'c.lastMessageDetail AS lastMessageDetail', 'c.lastMessageIsService AS lastMessageIsService']
+
+  /**
+   * Доступность столбцов превью, проверенная один раз на процесс. synchronize
+   * добавляет их на старте; если ALTER не удался, состояние не меняется до
+   * перезапуска — поэтому проверяем один раз, а не на каждый запрос.
+   */
+  private previewColumnsOk: boolean | null = null
+
+  private async previewColumnsAvailable(): Promise<boolean> {
+    if (this.previewColumnsOk != null) return this.previewColumnsOk
+    try {
+      await this.chats.query('SELECT lastMessageLabel FROM chats LIMIT 1')
+      this.previewColumnsOk = true
+    } catch {
+      this.previewColumnsOk = false
+      new Logger('ChatsService').warn('Столбцы превью чата (lastMessageLabel/Detail/IsService) отсутствуют: превью деградировано, запись превью пропускается')
+    }
+    return this.previewColumnsOk
+  }
+
   async listForUser(userId: string) {
-    const rows = await this.members.createQueryBuilder('cm')
+    const baseColumns = ['cm.chatId AS id', 'cm.lastReadMessageId AS lastReadMessageId', 'c.type AS type', 'c.title AS title',
+      'c.avatarUrl AS avatarUrl', 'c.createdBy AS createdBy', 'c.lastMessageId AS lastMessageId',
+      'c.lastMessageText AS lastMessageText', 'c.lastMessageType AS lastMessageType', 'c.lastMessageAt AS lastMessageAt', 'c.lastMessageSenderId AS lastMessageSenderId']
+    // Схему переносит synchronize; если новые столбцы ещё не появились (сбои ALTER,
+    // частичный откат), список чатов должен работать без них, а не падать целиком.
+    const hasColumns = await this.previewColumnsAvailable()
+    const rows = hasColumns
+      ? await this.chatRows(userId, [...baseColumns, ...ChatsService.PREVIEW_COLUMNS])
+      : (await this.chatRows(userId, baseColumns)).map(c => ({ ...c, lastMessageLabel: null, lastMessageDetail: null, lastMessageIsService: null }))
+    const chats = rows.sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime())
+    await this.fillPrivateTitles(chats, userId)
+    const unread = await this.unreadCounts(userId)
+    // raw-запрос отдаёт boolean как 0/1 — нормализуем до JSON true/false
+    return chats.map(c => ({
+      ...c,
+      lastMessageIsService: c.lastMessageIsService == null ? null : !!c.lastMessageIsService,
+      unreadCount: unread[c.id] || 0,
+    }))
+  }
+
+  private chatRows(userId: string, columns: string[]) {
+    return this.members.createQueryBuilder('cm')
       .leftJoin(Chat, 'c', 'c.id = cm.chatId')
-      .select(['cm.chatId AS id', 'cm.lastReadMessageId AS lastReadMessageId', 'c.type AS type', 'c.title AS title',
-        'c.avatarUrl AS avatarUrl', 'c.createdBy AS createdBy', 'c.lastMessageId AS lastMessageId',
-        'c.lastMessageText AS lastMessageText', 'c.lastMessageType AS lastMessageType', 'c.lastMessageAt AS lastMessageAt', 'c.lastMessageSenderId AS lastMessageSenderId'])
+      .select(columns)
       .where('cm.userId = :userId', { userId })
       .getRawMany()
-    const chats = rows.sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime())
-    const unread = await this.unreadCounts(userId)
-    return chats.map(c => ({ ...c, unreadCount: unread[c.id] || 0 }))
+  }
+
+  /** У личных чатов нет названия — показываем имя собеседника (как в списке диалогов). */
+  private async fillPrivateTitles(chats: any[], userId: string) {
+    const privateIds = chats.filter(c => c.type === 'private' && !c.title).map(c => c.id)
+    if (!privateIds.length) return
+    const rows = await this.members.createQueryBuilder('cm')
+      .innerJoin('users', 'u', 'u.id = cm.userId')
+      .where('cm.chatId IN (:...ids)', { ids: privateIds })
+      .select(['cm.chatId AS chatId', 'cm.userId AS userId', 'u.nickname AS nickname', 'u.login AS login', 'u.avatarUrl AS avatarUrl'])
+      .getRawMany()
+    const byChat = new Map<string, string>()
+    for (const r of rows) {
+      if (r.userId === userId) continue
+      byChat.set(r.chatId, r.nickname || r.login || '')
+    }
+    for (const c of chats) {
+      if (c.type !== 'private' || c.title) continue
+      const name = byChat.get(c.id)
+      if (name) c.title = name
+    }
   }
 
   /** Число непрочитанных сообщений по каждому чату пользователя (одним запросом). */
@@ -179,12 +239,28 @@ export class ChatsService {
     return { message: 'Участник удалён' }
   }
 
-  async updateLastMessage(chatId: string, message: { id: string; text: string; senderId: string; createdAt: Date; type?: 'text' | 'video' }) {
-    const isVideo = message.type === 'video'
+  async updateLastMessage(chatId: string, message: { id: string; text: string; senderId: string; createdAt: Date; type?: MessageType; media?: any }) {
+    const type = message.type || 'text'
+    const caption = String(message.text ?? '').trim()
+    // Код и деталь подписи отдаём отдельно: клиент переводит ключ, а не парсит русский текст.
+    // Метку выставляем для любого медиа, а является ли текст в lastMessageText служебным,
+    // говорим явным флагом — иначе подпись автора неотличима от подписи вложения.
+    const parts = type === 'text' ? null : mediaPreviewParts(type, message.media)
+    const label = type === 'text' ? null : mediaPreviewLabel(type, message.media)
+    const hasMediaText = type !== 'text' && type !== 'video' && label !== null
+    // у медиа-сообщений в превью показываем подпись (если есть) или обозначение вложения
+    const text = caption
+      ? String(message.text ?? '').slice(0, 200)
+      : hasMediaText ? String(label).slice(0, 200) : (type === 'video' ? VIDEO_PREVIEW_FALLBACK : '')
+    const isService = type === 'text' ? null : caption ? false : true
+    const preview = await this.previewColumnsAvailable()
+      ? { lastMessageLabel: parts?.label ?? null, lastMessageDetail: parts?.detail ?? null, lastMessageIsService: isService }
+      : {}
     await this.chats.update({ id: chatId }, {
       lastMessageId: message.id,
-      lastMessageText: isVideo ? VIDEO_PREVIEW_FALLBACK : String(message.text ?? '').slice(0, 200),
-      lastMessageType: isVideo ? 'video' : 'text',
+      lastMessageText: text,
+      lastMessageType: type,
+      ...preview,
       lastMessageAt: message.createdAt,
       lastMessageSenderId: message.senderId,
     })
@@ -192,12 +268,16 @@ export class ChatsService {
 
   /** Сбрасывает превью чата, когда в нём не осталось сообщений. */
   async clearLastMessage(chatId: string) {
+    const preview = await this.previewColumnsAvailable()
+      ? { lastMessageLabel: null, lastMessageDetail: null, lastMessageIsService: null }
+      : {}
     await this.chats.update({ id: chatId }, {
       lastMessageId: null,
       lastMessageText: null,
       lastMessageAt: null,
       lastMessageSenderId: null,
       lastMessageType: 'text',
+      ...preview,
     })
   }
 
