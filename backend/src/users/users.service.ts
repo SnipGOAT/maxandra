@@ -10,6 +10,7 @@ import { User } from './entities/user.entity'
 
 const LOCAL_MEDIA_URL = /^\/api\/media\/[\w.-]{1,120}$/
 const BIRTH_DATE = /^\d{4}-\d{2}-\d{2}$/
+const PHONE = /^\+?[0-9]{7,15}$/
 
 @Injectable()
 export class UsersService {
@@ -73,6 +74,13 @@ export class UsersService {
       }
     }
     if (dto.status !== undefined) patch.status = dto.status
+    if (dto.phone !== undefined) {
+      if (dto.phone === null || dto.phone === '') patch.phone = null as any
+      else {
+        if (!PHONE.test(String(dto.phone))) throw new BadRequestException('Некорректный номер телефона')
+        patch.phone = String(dto.phone)
+      }
+    }
     if (dto.avatarUrl !== undefined) {
       if (dto.avatarUrl === null || dto.avatarUrl === '') patch.avatarUrl = null as any
       else {

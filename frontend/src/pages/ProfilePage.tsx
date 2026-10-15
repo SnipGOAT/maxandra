@@ -48,8 +48,8 @@ export default function ProfilePage() {
 
   return (
     <div className="page">
-      <div className="glass-panel page-head"><h1 className="page-title">{t('myProfile')}</h1></div>
-      <div className="scroll" style={{ padding: 14 }}>
+      <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 1 } as any}><h1 className="page-title">{t('myProfile')}</h1></div>
+      <div className="scroll" style={{ '--glass-fluidity': 0.8, padding: 14 } as any}>
         <div className="glass-panel" style={{ padding: 18, display: 'flex', gap: 16, alignItems: 'center' }}>
           <div style={{ position: 'relative' }}>
             <GlassAvatar src={user?.avatarUrl} name={user?.nickname || user?.login} size={84} online />

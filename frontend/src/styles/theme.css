@@ -176,6 +176,48 @@ button { cursor: pointer; background: none; border: none; padding: 0; }
 a { color: var(--accent); text-decoration: none; }
 
 /* ---------- liquid glass primitives ---------- */
+:root {
+  /* динамическая "жидкость" стекла: 0 = выключено, 1 = максимум.
+     Передаётся через CSS-переменную --glass-fluidity на контейнере. */
+  --glass-fluidity: 1;
+  --blur-val: calc(var(--glass-fluidity) * 22px);
+  --opacity-val: calc(var(--glass-fluidity) * 0.12);
+  --border-val: calc(var(--glass-fluidity) * 0.18);
+  --glass-shadow-val: calc(var(--glass-fluidity) * 1);
+}
+
+.mac-glass-panel {
+  position: relative;
+  --blur-val: calc(var(--glass-fluidity) * 24px);
+  --opacity-val: calc(var(--glass-fluidity) * 0.15);
+  --border-val: calc(var(--glass-fluidity) * 0.1);
+
+  backdrop-filter: blur(var(--blur-val)) saturate(calc(1 + var(--glass-fluidity)));
+  -webkit-backdrop-filter: blur(var(--blur-val)) saturate(calc(1 + var(--glass-fluidity)));
+  background: rgba(255, 255, 255, var(--opacity-val));
+  border: 1px solid rgba(255, 255, 255, var(--border-val));
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, calc(var(--glass-fluidity) * 0.08));
+  will-change: backdrop-filter;
+  overflow: hidden;
+}
+.mac-glass-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(120deg, rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.18)), transparent 30%, transparent 70%, rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.06)));
+  pointer-events: none;
+  mix-blend-mode: overlay;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .mac-glass-panel {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--glass-bg);
+  }
+  .mac-glass-panel::after { display: none; }
+}
+
 .glass-panel {
   position: relative;
   backdrop-filter: var(--glass-blur);
@@ -339,6 +381,71 @@ a { color: var(--accent); text-decoration: none; }
 .nav-logo:active { transform: scale(0.9); }
 .nav-logo:hover { background: rgba(255, 255, 255, 0.08); }
 
+/* ---------- верхняя панель: burger-меню + язык + избранное ---------- */
+.top-bar {
+  position: fixed;
+  top: 10px;
+  right: calc(10px + env(safe-area-inset-right, 0px));
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  animation: dock-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: transform, opacity;
+}
+.top-bar .glass-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 12px;
+}
+.burger-menu {
+  position: fixed;
+  top: 60px;
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  z-index: 40;
+  min-width: 200px;
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  animation: fade-in 0.18s ease, slide-down 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes slide-down {
+  from { opacity: 0; transform: translateY(-8px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.burger-menu.open { display: flex; }
+.burger-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  transition: background 0.18s ease, color 0.18s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.burger-item:hover { background: rgba(255, 255, 255, 0.1); }
+:root[data-theme="light"] .burger-item:hover { background: rgba(255, 255, 255, 0.55); }
+.burger-item:active { transform: scale(0.96); }
+.burger-item .icon { flex: none; display: inline-flex; }
+
 /* ---------- chat ---------- */
 .page { flex: 1; min-height: 0; display: flex; flex-direction: column; animation: page-in 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
 @keyframes page-in { from { opacity: 0; transform: translateY(10px) scale(0.995); } to { opacity: 1; transform: none; } }
@@ -354,7 +461,18 @@ a { color: var(--accent); text-decoration: none; }
 }
 .page-title { font-size: 17px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
 .page-sub { font-size: 12px; color: var(--text-secondary); margin: 0; }
-.scroll { flex: 1; overflow-y: auto; min-height: 0; overscroll-behavior: contain; scroll-behavior: smooth; }
+.scroll {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+}
+/* программные сбросы скролла (переход между страницами) — мгновенно, без лага */
+.scroll-instant {
+  scroll-behavior: auto;
+}
 .center-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--text-secondary); text-align: center; padding: 24px; }
 
 /* круглые кнопки-иконки (шапка чата, композер) */
@@ -1479,7 +1597,71 @@ button:focus-visible, a:focus-visible, input:focus-visible, [tabindex]:focus-vis
   :root { --chat-column: 820px; }
 }
 
-/* пользователь просил меньше движения — вырубаем всё, что анимируется */
+/* ---------- настройки: секции и переключатели ---------- */
+.settings-section { padding: 10px 0; }
+.settings-section-title { font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-faint); padding: 10px 12px 6px; }
+.settings-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+.settings-toggle:hover { background: rgba(255, 255, 255, 0.05); }
+:root[data-theme="light"] .settings-toggle:hover { background: rgba(255, 255, 255, 0.5); }
+.settings-toggle .label { font-size: 13px; color: var(--text-primary); }
+.settings-toggle .desc { font-size: 11px; color: var(--text-faint); margin-top: 1px; }
+.toggle-switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid var(--glass-border);
+  transition: background 0.2s ease;
+}
+.toggle-switch.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+.toggle-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.toggle-switch.active::after { transform: translateX(18px); }
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  transition: background 0.18s ease;
+  cursor: default;
+}
+.session-row:hover { background: rgba(255, 255, 255, 0.05); }
+:root[data-theme="light"] .session-row:hover { background: rgba(255, 255, 255, 0.45); }
+.session-info { flex: 1; min-width: 0; }
+.session-device { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.session-detail { font-size: 11.5px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-current { color: var(--success); font-size: 10px; font-weight: 700; }
+.system-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  color: var(--text-secondary);
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

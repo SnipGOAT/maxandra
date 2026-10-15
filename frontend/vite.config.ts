@@ -12,6 +12,9 @@ export default defineConfig({
   },
   build: {
     target: 'es2020',
-    chunkSizeWarningLimit: 900
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      external: ['@capacitor/phonepe']
+    }
   }
 })

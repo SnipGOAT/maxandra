@@ -11,9 +11,10 @@ import { MediaModule } from './media/media.module'
 import { UsersModule } from './users/users.module'
 import { EmailModule } from './email/email.module'
 
-const PUBLIC_PREFIXES = ['/api/auth/', '/api/push/vapid-public-key']
+const PUBLIC_PREFIXES = ['/api/auth/login', '/api/auth/register', '/api/auth/refresh', '/api/auth/logout', '/api/auth/2fa/validate', '/api/auth/2fa/recovery', '/api/auth/2fa/reset', '/api/auth/2fa/qr', '/api/push/vapid-public-key']
 
 const isPublic = (method: string, path: string) => {
+  if (PUBLIC_PREFIXES.some(p => path === p || path.startsWith(p + '/?'))) return true
   if (PUBLIC_PREFIXES.some(p => path.startsWith(p))) return true
   // Файлы медиа читаются публично (нужно для <img>/<video> и пушей), загрузка — только после авторизации
   return path.startsWith('/api/media/') && (method === 'GET' || method === 'HEAD')

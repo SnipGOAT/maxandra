@@ -96,6 +96,13 @@ export const authApi = {
   reset: (token: string) => raw<any>('POST', '/auth/2fa/reset', { token }),
   refresh: (refreshToken: string) => raw<any>('POST', '/auth/refresh', { refreshToken }),
   logout: (refreshToken: string) => raw<any>('POST', '/auth/logout', { refreshToken }),
+  sessions: () => raw<any[]>('GET', '/auth/sessions'),
+  revokeSession: (sessionId: string) => raw<any>('DELETE', `/auth/sessions/${sessionId}`),
+}
+
+export const sessionsApi = {
+  list: () => raw<any[]>('GET', '/auth/sessions'),
+  revoke: (sessionId: string) => raw<any>('DELETE', `/auth/sessions/${sessionId}`),
 }
 
 export const usersApi = {

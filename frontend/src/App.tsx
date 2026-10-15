@@ -18,6 +18,7 @@ const NewChatPage = lazy(() => import('./pages/NewChatPage'))
 const ChatPage = lazy(() => import('./pages/ChatPage'))
 const ContactsPage = lazy(() => import('./pages/ContactsPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
+const SessionsPage = lazy(() => import('./pages/SessionsPage'))
 const ProfilePage = lazy(() => import('./pages/ProfilePage'))
 
 function AuthedLayout({ children }: { children: React.ReactNode }) {
@@ -28,7 +29,7 @@ function AuthedLayout({ children }: { children: React.ReactNode }) {
 
 function ScrollReset() {
   const { pathname } = useLocation()
-  useEffect(() => { document.querySelector('.scroll')?.scrollTo(0, 0) }, [pathname])
+  useEffect(() => { document.querySelector('.scroll')?.scrollTo({ top: 0, behavior: 'auto' }) }, [pathname])
   return null
 }
 
@@ -52,8 +53,9 @@ export function App() {
         <Route path="/chats/dm/:login" element={<ProtectedRoute><AuthedLayout><ChatPage /></AuthedLayout></ProtectedRoute>} />
         <Route path="/chats/:id" element={<ProtectedRoute><AuthedLayout><ChatPage /></AuthedLayout></ProtectedRoute>} />
         <Route path="/contacts" element={<ProtectedRoute><AuthedLayout><ContactsPage /></AuthedLayout></ProtectedRoute>} />
-        <Route path="/settings" element={<ProtectedRoute><AuthedLayout><SettingsPage /></AuthedLayout></ProtectedRoute>} />
-        <Route path="/profile" element={<ProtectedRoute><AuthedLayout><ProfilePage /></AuthedLayout></ProtectedRoute>} />
+         <Route path="/settings" element={<ProtectedRoute><AuthedLayout><SettingsPage /></AuthedLayout></ProtectedRoute>} />
+         <Route path="/sessions" element={<ProtectedRoute><AuthedLayout><SessionsPage /></AuthedLayout></ProtectedRoute>} />
+         <Route path="/profile" element={<ProtectedRoute><AuthedLayout><ProfilePage /></AuthedLayout></ProtectedRoute>} />
         <Route path="*" element={<Navigate to={user ? '/chats' : '/login'} replace />} />
         </Routes>
       </Suspense>

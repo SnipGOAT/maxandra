@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { pushApi } from '../lib/api'
 import { base64ToUint8Array } from '../lib/utils'
+import { detectSystem } from '../lib/platform'
 
 type Platform = 'web' | 'android'
 
 export function detectPlatform(): Platform {
-  return typeof (window as any).Capacitor !== 'undefined' && (window as any).Capacitor.isNativePlatform() ? 'android' : 'web'
+  const system = detectSystem()
+  return system === 'android' ? 'android' : 'web'
 }
 
 export function usePushNotifications() {

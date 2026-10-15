@@ -46,7 +46,7 @@ export default function NewChatPage() {
 
   return (
     <div className="page">
-      <div className="glass-panel page-head">
+      <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 1 } as any}>
         <button className="glass-btn" style={{ padding: 10 }} onClick={() => nav('/chats')} aria-label="back"><Icon name="arrowLeft" /></button>
         <h1 className="page-title">{t('newChat')}</h1>
         <span className="spacer" />
@@ -56,8 +56,7 @@ export default function NewChatPage() {
         <GlassInput value={q} onChange={e => setQ(e.target.value)} placeholder={t('searchPlaceholder')} autoFocus />
       </div>
       {error && <div className="text-faint" style={{ padding: '0 18px', color: 'var(--danger)' }}>{error}</div>}
-      <div className="scroll">
-        <div className="list">
+      <div className="scroll" style={{ '--glass-fluidity': 0.8 } as any}>        <div className="list">
           {users.map(u => (
             <div key={u.id} className="chat-item" onClick={() => openChat(u.login)}>
               <GlassAvatar src={u.avatarUrl} name={u.nickname || u.login} size={46} />

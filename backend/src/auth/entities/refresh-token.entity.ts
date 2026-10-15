@@ -12,5 +12,11 @@ export class RefreshToken {
 
   @Column({ type: 'datetime', nullable: true }) revokedAt: Date
 
+  @Column({ type: 'text', nullable: true }) userAgent: string
+
+  @Column({ type: 'text', nullable: true }) ip: string
+
+  @Column({ type: 'text', nullable: true }) deviceLabel: string
+
   @CreateDateColumn() createdAt: Date
 }

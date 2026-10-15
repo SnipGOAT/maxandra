@@ -7,6 +7,7 @@ class UpdateMeDto {
   @IsOptional() @IsString() @Matches(/^(\d{4}-\d{2}-\d{2})?$/, { message: 'Дата рождения должна быть в формате ГГГГ-ММ-ДД' }) birthDate?: string
   @IsOptional() @IsString() @Length(0, 100) status?: string
   @IsOptional() @IsString() @Matches(/^(\/api\/media\/[\w.-]{1,120})?$/, { message: 'Некорректная ссылка на аватар' }) avatarUrl?: string
+  @IsOptional() @IsString() @Matches(/^\+?[0-9]{7,15}$/, { message: 'Некорректный номер телефона' }) phone?: string
 }
 class PasswordDto {
   @IsString() currentPassword: string

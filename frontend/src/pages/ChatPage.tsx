@@ -31,6 +31,7 @@ import type { RecordedClip } from '../hooks/useVideoRecorder'
 import type { VoiceClip } from '../hooks/useVoiceRecorder'
 import { useSocketJoinChat, useSocketSendTyping } from '../hooks/useWebSocket'
 import { timeShort } from '../lib/utils'
+import { useSettingsStore } from '../store/useSettingsStore'
 
 export default function ChatPage() {
   const { id, login } = useParams()
@@ -85,12 +86,16 @@ export default function ChatPage() {
     } catch { nav('/chats', { replace: true }) }
   }
 
-  useEffect(() => {
-    if (messages.length) scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
-  }, [messages.length])
-
   // держим снимок текста актуальным: он нужен, чтобы очистить только отправленную подпись
   useEffect(() => { textRef.current = text }, [text])
+
+  // автоскролл вниз при новых сообщениях — мгновенно (auto), smooth тут только лаги
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || !messages.length) return
+    const isAtBottom = el.scrollHeight - el.scrollTop <= el.clientHeight + 40
+    if (isAtBottom) el.scrollTo({ top: el.scrollHeight, behavior: 'auto' })
+  }, [messages.length])
 
   // При уходе из чата сбрасываем активный чат: иначе список считает его «открытым»
   // и не обновляет счётчики непрочитанного для новых сообщений в нём.
@@ -116,6 +121,7 @@ export default function ChatPage() {
   }
 
   const [savedId, setSavedId] = useState<string | null>(null)
+  const sendOnEnter = useSettingsStore(s => s.settings.sendOnEnter)
   useEffect(() => { chatsApi.saved().then(r => setSavedId(r.data?.id || null)).catch(() => {}) }, [])
 
   const [recorderOpen, setRecorderOpen] = useState(false)
@@ -361,7 +367,7 @@ function Checks({ s }: { s?: string }) {
 
   return (
     <div className="page">
-      <div className="glass-panel page-head">
+      <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 0.7 } as any}>
         <button className="glass-btn icon-btn" onClick={() => nav('/chats')} aria-label={t('back')}><Icon name="arrowLeft" /></button>
         <GlassAvatar src={chat?.type === 'saved' ? undefined : presence?.avatarUrl} name={chat?.title || presence?.nickname || t('saved')} size={40} online />
         <div className="col gap-6" style={{ minWidth: 0 }}>
@@ -372,7 +378,7 @@ function Checks({ s }: { s?: string }) {
         {chat?.type === 'group' && <button className="glass-btn icon-btn" onClick={loadMore} aria-label={t('members')}><Icon name="users" /></button>}
       </div>
 
-      <div className="scroll" ref={scrollRef}>
+      <div className="scroll" ref={scrollRef} style={{ '--glass-fluidity': 0.5 } as any}>
         <div className="messages">
           {oldest && messages.length >= 50 && <button className="text-sm tap-target load-more" onClick={loadMore}>{t('loadMore')}</button>}
           {!messages.length && <div className="center-empty"><Icon name="chat" size={38} /><p>{t('noMessages')}</p></div>}
@@ -425,7 +431,7 @@ function Checks({ s }: { s?: string }) {
         </div>
       </div>
 
-      <div className="composer">
+      <div className="mac-glass-panel composer" style={{ '--glass-fluidity': 0.7 } as any}>
         <button className="glass-btn icon-btn" onClick={() => document.getElementById('msg-file')?.click()} disabled={busy || !chatId} aria-label={t('attachFile')}><Icon name="paperclip" /></button>
         <input id="msg-file" type="file" accept="*/*" multiple hidden onChange={e => { const files = e.target.files; e.target.value = ''; void attachFiles(files) }} />
         <button className="glass-btn icon-btn media-btn" onClick={() => document.getElementById('msg-media')?.click()} disabled={busy || !chatId} aria-label={t('uploadPhoto')}><Icon name="image" /></button>
@@ -442,7 +448,7 @@ function Checks({ s }: { s?: string }) {
           className="glass-input"
           value={text}
           onChange={e => onTyping(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && sendOnEnter) { e.preventDefault(); send() } }}
           placeholder={videoSending ? t('videoSending') : attaching ? t('uploadingFile') : t('messagePlaceholder')}
         />
         {text.trim() ? (

@@ -59,7 +59,7 @@ export default function ChatsPage() {
 
   return (
     <div className="page">
-      <div className="glass-panel page-head">
+      <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 1 } as any}>
         <h1 className="page-title">{t('chats')}</h1>
         <span className="spacer" />
         <GlassButton variant="primary" style={{ padding: '10px 14px' }} onClick={() => nav('/chats/new')}>
@@ -75,7 +75,7 @@ export default function ChatsPage() {
         onEdit={setEditing}
       />
 
-      <div className="scroll">
+      <div className="scroll" style={{ '--glass-fluidity': 0.8 } as any}>
         <div className="list">
           {loadingChats && !chats.length && <div className="center-empty"><div className="typing-dots"><span /><span /><span /></div></div>}
           {!loadingChats && !sorted.length && (

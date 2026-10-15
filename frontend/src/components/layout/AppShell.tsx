@@ -4,6 +4,9 @@ import { useI18n } from '../../i18n'
 import { Icon } from '../common/Icon'
 import { GlassAvatar } from '../common/Glass'
 import { Logo } from '../common/Logo'
+import { TopBar } from './TopBar'
+import { platformLabel } from '../../lib/platform'
+import { detectSystem } from '../../lib/platform'
 
 /** Внутри конкретного чата панель навигации скрывается (кроме списка, нового и избранного) */
 function insideChat(pathname: string): boolean {
@@ -12,12 +15,20 @@ function insideChat(pathname: string): boolean {
   return rest.length > 0 && rest !== 'new' && rest !== 'saved'
 }
 
+/**
+ * AppShell: нижняя панель навигации + верхний burger-меню.
+ * --glass-fluidity регулирует "жидкость" стекла: 1 на страницах, 0 — в чате.
+ */
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { t } = useI18n()
   const user = useAuthStore(s => s.user)
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const inChat = insideChat(pathname)
+  const system = detectSystem()
+
+  // в чате уменьшаем "жидкость" стекла для плавности, но не выключаем совсем
+  const fluidity = inChat ? 0.4 : 1
 
   const navBtn = (to: string, icon: string, label: string, end?: boolean) => (
     <NavLink key={to} to={to} end={end} className={({ isActive }) => `nav-btn ${isActive ? 'active' : ''}`} aria-label={label}>
@@ -27,11 +38,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   )
 
   return (
-    <div className={`app-shell ${inChat ? 'hide-dock' : ''}`}>
+    <div className={`app-shell ${inChat ? 'hide-dock' : ''}`} style={{ '--glass-fluidity': fluidity } as any}>
+      {!inChat && <TopBar />}
       <div className="app-body">
         <main className="app-main">{children}</main>
       </div>
-      <nav className="glass-panel nav-dock" aria-label={t('nav')}>
+      <nav className="mac-glass-panel nav-dock" style={{ '--glass-fluidity': fluidity } as any} aria-label={t('nav')}>
         <button type="button" className="nav-logo" onClick={() => navigate('/chats')} aria-label={t('appName')}>
           <Logo size={30} />
         </button>
