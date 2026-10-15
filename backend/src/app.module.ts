@@ -10,8 +10,9 @@ import { PushModule } from './push/push.module'
 import { MediaModule } from './media/media.module'
 import { UsersModule } from './users/users.module'
 import { EmailModule } from './email/email.module'
+import { HealthModule } from './health/health.module'
 
-const PUBLIC_PREFIXES = ['/api/auth/login', '/api/auth/register', '/api/auth/refresh', '/api/auth/logout', '/api/auth/2fa/validate', '/api/auth/2fa/recovery', '/api/auth/2fa/reset', '/api/auth/2fa/qr', '/api/push/vapid-public-key']
+const PUBLIC_PREFIXES = ['/api/auth/login', '/api/auth/register', '/api/auth/refresh', '/api/auth/logout', '/api/auth/2fa/validate', '/api/auth/2fa/recovery', '/api/auth/2fa/reset', '/api/auth/2fa/qr', '/api/push/vapid-public-key', '/api/health', '/api/health/live', '/api/health/ready']
 
 const isPublic = (method: string, path: string) => {
   if (PUBLIC_PREFIXES.some(p => path === p || path.startsWith(p + '/?'))) return true
@@ -59,6 +60,7 @@ export class AuthTokenService {
     PushModule,
     MediaModule,
     EmailModule,
+    HealthModule,
   ],
   providers: [
     AuthTokenService,
