@@ -1,11 +1,16 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common'
-import { ArrayMaxSize, IsArray, IsOptional, IsString, Length } from 'class-validator'
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, Req } from '@nestjs/common'
+import { ArrayMaxSize, IsArray, IsOptional, IsString, Length, Matches } from 'class-validator'
 import { ChatsService } from './chats.service'
 
 class PrivateDto { @IsString() @Length(1, 50) login: string }
 class GroupDto {
   @IsOptional() @IsString() @Length(0, 100) title: string
   @IsOptional() @IsArray() @ArrayMaxSize(256) @IsString({ each: true }) @Length(36, 36, { each: true }) memberIds: string[]
+}
+class UpdateGroupDto {
+  @IsOptional() @IsString() @Length(0, 100) title: string
+  @IsOptional() @IsString() @Length(0, 500) description: string
+  @IsOptional() @IsString() @Matches(/^(\/api\/media\/[\w.-]{1,120})?$/, { message: 'Некорректная ссылка на аватар' }) avatarUrl: string
 }
 class AddMemberDto { @IsString() @Length(36, 36) userId: string }
 
@@ -23,11 +28,45 @@ export class ChatsController {
 
   @Post('group') @HttpCode(HttpStatus.OK) group(@Req() req: any, @Body() dto: GroupDto) { return this.chats.groupChat(req.user?.id, dto.memberIds || [], dto.title) }
 
+  @Patch(':id') updateGroup(@Param('id') id: string, @Req() req: any, @Body() dto: UpdateGroupDto) { return this.chats.updateChat(id, req.user?.id, dto) }
+
   @Post(':id/members') @HttpCode(HttpStatus.OK) addMember(@Param('id') id: string, @Req() req: any, @Body() dto: AddMemberDto) {
     return this.chats.addMember(id, req.user?.id, dto.userId)
   }
 
   @Delete(':id/members/:userId') removeMember(@Param('id') id: string, @Param('userId') userId: string, @Req() req: any) {
     return this.chats.removeMember(id, req.user?.id, userId)
+  }
+
+  @Post(':id/archive') @HttpCode(HttpStatus.OK) archive(@Param('id') id: string, @Req() req: any) {
+    return this.chats.archiveChat(id, req.user?.id)
+  }
+
+  @Delete(':id/archive') @HttpCode(HttpStatus.OK) unarchive(@Param('id') id: string, @Req() req: any) {
+    return this.chats.unarchiveChat(id, req.user?.id)
+  }
+
+  @Patch(':id/autodelete') @HttpCode(HttpStatus.OK) autoDelete(@Param('id') id: string, @Req() req: any, @Body() dto: { seconds?: number }) {
+    return this.chats.setAutoDelete(id, req.user?.id, dto?.seconds === undefined ? null : Number(dto.seconds))
+  }
+
+  @Post('secret') @HttpCode(HttpStatus.OK) secretChat(@Req() req: any, @Body() dto: { memberId: string }) {
+    return this.chats.secretChat(req.user?.id, dto.memberId)
+  }
+
+  @Get(':id/pinned') pinned(@Param('id') id: string, @Req() req: any) {
+    return this.chats.getPinned(id, req.user?.id)
+  }
+
+  @Get(':id/export') exportChat(@Param('id') id: string, @Req() req: any, @Query('format') format: string) {
+    return this.chats.exportChat(id, req.user?.id, format || 'json')
+  }
+
+  @Post(':id/pinned/:messageId') @HttpCode(HttpStatus.OK) pin(@Param('id') id: string, @Param('messageId') messageId: string, @Req() req: any) {
+    return this.chats.pinMessage(id, req.user?.id, messageId)
+  }
+
+  @Delete(':id/pinned/:messageId') @HttpCode(HttpStatus.OK) unpin(@Param('id') id: string, @Param('messageId') messageId: string, @Req() req: any) {
+    return this.chats.unpinMessage(id, req.user?.id, messageId)
   }
 }

@@ -17,5 +17,8 @@ export class ChatMember {
   /** Момент последнего прочтения чата. */
   @Column({ type: 'datetime', nullable: true }) lastReadAt: Date
 
+  /** Чат архивирован для этого пользователя — скрыт из основного списка. */
+  @Column({ default: false }) archived: boolean
+
   @CreateDateColumn() joinedAt: Date
 }

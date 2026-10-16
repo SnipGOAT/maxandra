@@ -87,6 +87,25 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       const list = await rooms(e.chatId)
       const messages = await this.messages.findByIds(ids)
       for (const message of messages) this.server.to(list).emit('message:updated', { chatId: e.chatId, message })
+      // секретные сообщения удаляются после прочтения
+      const chat = await this.chats.chat(e.chatId)
+      if (chat?.type === 'secret') {
+        await this.messages.deleteSecretChatMessages(e.chatId)
+        this.server.to(list).emit('message:deleted', { chatId: e.chatId, mode: 'all' })
+        const updated = await this.chats.chat(e.chatId)
+        this.server.to(list).emit('chat:updated', { chat: updated })
+      }
+    }))
+
+    bus.on('message:reaction', (e: { chatId: string; messageId: string; userId: string; emoji: string | null }) => safe(async () => {
+      const list = await rooms(e.chatId)
+      this.server.to(list).emit('message:reaction', e)
+    }))
+
+    bus.on('chat:updated', (e: { chat: any }) => safe(async () => {
+      if (!e?.chat) return
+      const list = await rooms(e.chat.id)
+      this.server.to(list).emit('chat:updated', { chat: e.chat })
     }))
   }
 
@@ -117,5 +136,109 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     if (typeof body?.chatId !== 'string') return
     client.to(`chat:${body.chatId}`).emit('typing:stop', { chatId: body.chatId, userId })
     if (userId) void this.typingTo(body.chatId, userId, 'typing:stop')
+  }
+
+  // ---------- сигнализация звонков (маршрутизация в комнаты пользователей) ----------
+  private emitToUser(userId: string, event: string, payload: any) {
+    this.server.to(`user:${userId}`).emit(event, payload)
+  }
+
+  /** 1:1 вызов: инициатор -> акцептор. */
+  @SubscribeMessage('call:offer') callOffer(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; fromName?: string; chatId: string; offer: any; callType: 'audio' | 'video' }) {
+    const from = client.data?.userId
+    if (!from || !body.to) return
+    this.emitToUser(body.to, 'call:offer', { from, fromName: body.fromName, chatId: body.chatId, offer: body.offer, callType: body.callType })
+  }
+
+  /** Ответ акцептора -> инициатору. */
+  @SubscribeMessage('call:answer') callAnswer(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; answer: any }) {
+    const from = client.data?.userId
+    if (!from || !body.to) return
+    this.emitToUser(body.to, 'call:answer', { from, answer: body.answer })
+  }
+
+  /** Кандидат ICE -> целевому пользователю. */
+  @SubscribeMessage('call:ice-candidate') callIceCandidate(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; candidate: any }) {
+    const from = client.data?.userId
+    if (!from || !body.to) return
+    this.emitToUser(body.to, 'call:ice-candidate', { from, candidate: body.candidate })
+  }
+
+  /** Завершение/отклонение/занято -> целевому пользователю. */
+  @SubscribeMessage('call:end') callEnd(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; chatId: string }) {
+    const from = client.data?.userId
+    if (!from || !body.to) return
+    this.emitToUser(body.to, 'call:end', { from, chatId: body.chatId })
+  }
+
+  @SubscribeMessage('call:reject') callReject(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; chatId: string }) {
+    const from = client.data?.userId
+    if (!from || !body.to) return
+    this.emitToUser(body.to, 'call:reject', { from, chatId: body.chatId })
+  }
+
+  @SubscribeMessage('call:busy') callBusy(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; chatId: string }) {
+    const from = client.data?.userId
+    if (!from || !body.to) return
+    this.emitToUser(body.to, 'call:busy', { from, chatId: body.chatId })
+  }
+
+  /** Групповой вызов: инициатор рассылает всем участникам чата. */
+  @SubscribeMessage('call:group-offer') callGroupOffer(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; offer: any; callType: 'audio' | 'video'; callId: string }) {
+    const from = client.data?.userId
+    if (!from || !body.chatId) return
+    void this.chats.memberIds(body.chatId).then(ids => {
+      const fromName = ''
+      ids.filter(id => id !== from).forEach(id => {
+        this.emitToUser(id, 'call:group-offer', { from, fromName, chatId: body.chatId, offer: body.offer, callType: body.callType, callId: body.callId })
+      })
+    })
+  }
+
+  /** Участник присоединился к групповому звонку — уведомить остальных. */
+  @SubscribeMessage('call:group-join') callGroupJoin(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; userName?: string; callId: string }) {
+    const from = client.data?.userId
+    if (!from || !body.chatId) return
+    void this.chats.memberIds(body.chatId).then(ids => {
+      ids.filter(id => id !== from).forEach(id => {
+        this.emitToUser(id, 'call:group-joined', { userId: from, userName: body.userName, chatId: body.chatId, callId: body.callId })
+      })
+    })
+  }
+
+  /** Ответ на групповой оффер: целевой участник -> инициатору. */
+  @SubscribeMessage('call:group-answer') callGroupAnswer(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; answer: any; callId: string }) {
+    const from = client.data?.userId
+    if (!from || !body.to) return
+    this.emitToUser(body.to, 'call:group-answer', { from, answer: body.answer, callId: body.callId })
+  }
+
+  /** Участник вышел из группового звонка. */
+  @SubscribeMessage('call:group-leave') callGroupLeave(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; callId: string }) {
+    const from = client.data?.userId
+    if (!from || !body.chatId) return
+    void this.chats.memberIds(body.chatId).then(ids => {
+      ids.filter(id => id !== from).forEach(id => {
+        this.emitToUser(id, 'call:group-left', { userId: from, chatId: body.chatId, callId: body.callId })
+      })
+    })
+  }
+
+  /** Инициатор завершает групповой звонок для всех. */
+  @SubscribeMessage('call:group-end') callGroupEnd(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; callId: string }) {
+    const from = client.data?.userId
+    if (!from || !body.chatId) return
+    void this.chats.memberIds(body.chatId).then(ids => {
+      ids.forEach(id => {
+        this.emitToUser(id, 'call:group-ended', { from, chatId: body.chatId, callId: body.callId })
+      })
+    })
+  }
+
+  /** Кандидат ICE внутри группового звонка -> конкретному участнику. */
+  @SubscribeMessage('call:group-ice-candidate') callGroupIceCandidate(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; candidate: any; callId: string }) {
+    const from = client.data?.userId
+    if (!from || !body.to) return
+    this.emitToUser(body.to, 'call:group-ice-candidate', { from, candidate: body.candidate, callId: body.callId })
   }
 }

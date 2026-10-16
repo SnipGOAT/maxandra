@@ -1,11 +1,12 @@
 import { BadRequestException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { IsNull, Repository } from 'typeorm'
+import { In, IsNull, Repository } from 'typeorm'
 import { Chat } from '../chats/entities/chat.entity'
 import { ChatMember } from '../chats/entities/chat-member.entity'
 import { RefreshToken } from '../auth/entities/refresh-token.entity'
 import { withWriteLock } from '../common/write-lock'
 import { Contact } from './entities/contact.entity'
+import { BlockedUser } from './entities/blocked-user.entity'
 import { User } from './entities/user.entity'
 
 const LOCAL_MEDIA_URL = /^\/api\/media\/[\w.-]{1,120}$/
@@ -19,6 +20,7 @@ export class UsersService {
     @InjectRepository(Contact) private contacts: Repository<Contact>,
     @InjectRepository(Chat) private chats: Repository<Chat>,
     @InjectRepository(ChatMember) private members: Repository<ChatMember>,
+    @InjectRepository(BlockedUser) private blocked: Repository<BlockedUser>,
     @InjectRepository(RefreshToken) private refreshTokens: Repository<RefreshToken>,
   ) {}
 
@@ -43,11 +45,26 @@ export class UsersService {
 
   findById(id: string) { return this.users.findOne({ where: { id } }) }
 
-  sanitize(u: any) {
+  sanitize(u: any, viewerId?: string): any {
     if (!u) return u
     const { passwordHash, twoFactorSecret, twoFactorRecoveryCodes, ...rest } = u
+    //скрыть телефон для чужих зрителей при приватности nobody/contacts (без контактной проверки здесь — консервативно)
+    if (viewerId && viewerId !== rest.id && (rest.privacyPhoneNumber === 'nobody' || rest.privacyPhoneNumber === 'contacts')) {
+      rest.phone = undefined
+    }
     return rest
   }
+
+  /** Профиль с учётом приватности телефона и контактного статуса зрителя. */
+  async sanitizeForViewer(u: any, viewerId: string): Promise<any> {
+    const s = this.sanitize(u, viewerId)
+    if (!viewerId || viewerId === s.id) return s
+    if (s.privacyPhoneNumber !== 'contacts' || s.phone !== undefined) return s
+    const isContact = await this.contacts.findOne({ where: { ownerId: viewerId, contactId: s.id } })
+    if (!isContact) s.phone = undefined
+    return s
+  }
+
   findByLogin(login: string) { return this.users.findOne({ where: { login } }) }
   findByEmail(email: string) { return this.users.findOne({ where: { email } }) }
   async search(q: string, excludeId?: string) {
@@ -130,5 +147,50 @@ export class UsersService {
   async removeContact(ownerId: string, contactId: string) {
     const res = await this.contacts.delete({ ownerId, contactId })
     return { message: 'Контакт удалён', removed: Boolean(res.affected) }
+  }
+
+  async listBlocked(userId: string) {
+    const rows = await this.blocked.find({ where: { userId }, order: { createdAt: 'DESC' } })
+    const blockedIds = rows.map(r => r.blockedUserId)
+    if (!blockedIds.length) return []
+    return this.users.find({ where: { id: In(blockedIds) } })
+  }
+
+  async blockUser(userId: string, targetId: string) {
+    if (!targetId) throw new BadRequestException('userId обязателен')
+    if (targetId === userId) throw new BadRequestException('Нельзя заблокировать самого себя')
+    const target = await this.users.findOne({ where: { id: targetId } })
+    if (!target) throw new NotFoundException('Пользователь не найден')
+    const exists = await this.blocked.findOne({ where: { userId, blockedUserId: targetId } })
+    if (exists) return exists
+    return this.blocked.save({ userId, blockedUserId: targetId })
+  }
+
+  async unblockUser(userId: string, targetId: string) {
+    const res = await this.blocked.delete({ userId, blockedUserId: targetId })
+    return { message: 'Разблокировано', removed: Boolean(res.affected) }
+  }
+
+  async isBlocked(userId: string, targetId: string): Promise<boolean> {
+    const row = await this.blocked.findOne({ where: { userId, blockedUserId: targetId } })
+    return Boolean(row)
+  }
+
+  /** Запрет переписки, если кто-то заблокировал другого (в любую сторону). */
+  async assertCanMessage(fromId: string, toId: string): Promise<void> {
+    if (fromId === toId) return
+    const blocked = await this.blocked.findOne({
+      where: [
+        { userId: fromId, blockedUserId: toId },
+        { userId: toId, blockedUserId: fromId },
+      ],
+    })
+    if (blocked) throw new HttpException('Вы не можете отправить сообщение этому пользователю', HttpStatus.FORBIDDEN)
+  }
+
+  async toggleDnd(userId: string, dnd: boolean) {
+    const res = await this.users.update({ id: userId }, { dnd })
+    if (!res.affected) throw new NotFoundException('Пользователь не найден')
+    return { dnd }
   }
 }

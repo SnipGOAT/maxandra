@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common'
+import { HttpException, HttpStatus, Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, IsNull, Not, Repository } from 'typeorm'
 import { Chat, ChatMember } from './entities'
@@ -6,7 +6,9 @@ import { mediaPreviewLabel, mediaPreviewParts } from '../common/file-media'
 import { Message, type MessageType } from '../messages/entities/message.entity'
 import { VIDEO_PREVIEW_FALLBACK } from '../common/video-media'
 import { withWriteLock } from '../common/write-lock'
+import { bus } from '../common/bus'
 import { User } from '../users/entities/user.entity'
+import { PinnedMessage } from './pinned-message.entity'
 
 const MAX_GROUP_MEMBERS = 256
 
@@ -16,6 +18,7 @@ export class ChatsService {
     @InjectRepository(Chat) private chats: Repository<Chat>,
     @InjectRepository(ChatMember) private members: Repository<ChatMember>,
     @InjectRepository(Message) private messages: Repository<Message>,
+    @InjectRepository(PinnedMessage) private pinned: Repository<PinnedMessage>,
   ) {}
 
   async assertMember(chatId: string, userId: string) {
@@ -74,7 +77,7 @@ export class ChatsService {
     return this.members.createQueryBuilder('cm')
       .leftJoin(Chat, 'c', 'c.id = cm.chatId')
       .select(columns)
-      .where('cm.userId = :userId', { userId })
+      .where('cm.userId = :userId AND cm.archived = :archived', { userId, archived: false })
       .getRawMany()
   }
 
@@ -284,4 +287,166 @@ export class ChatsService {
   chat(chatId: string) { return this.chats.findOne({ where: { id: chatId } }) }
 
   memberIds(chatId: string) { return this.members.find({ where: { chatId } }).then(rows => rows.map(r => r.userId)) }
+
+  /** Чаты с включённым автоудалением (для фоновой очистки сообщений). */
+  async getAutoDeleteChats() {
+    return this.chats.createQueryBuilder('c').where('c.autoDeleteAfter IS NOT NULL AND c.autoDeleteAfter > 0').getMany()
+  }
+
+  /** Архивировать чат для пользователя (скрыть из основного списка). */
+  async archiveChat(chatId: string, userId: string) {
+    await this.assertMember(chatId, userId)
+    const res = await this.members.update({ chatId, userId }, { archived: true })
+    if (!res.affected) throw new NotFoundException('Чат не найден')
+    return { archived: true }
+  }
+
+  /** Разархивировать чат. */
+  async unarchiveChat(chatId: string, userId: string) {
+    await this.assertMember(chatId, userId)
+    const res = await this.members.update({ chatId, userId }, { archived: false })
+    if (!res.affected) throw new NotFoundException('Чат не найден')
+    return { archived: false }
+  }
+
+  /** Секретный чат между двумя пользователями: сообщения не хранятся постоянно и удаляются после прочтения. */
+  async secretChat(userId: string, targetId: string) {
+    if (!targetId) throw new BadRequestException('memberId обязателен')
+    if (targetId === userId) throw new BadRequestException('Нельзя создать секретный чат с собой')
+    const target = await this.members.manager.getRepository(User).findOne({ where: { id: targetId } })
+    if (!target) throw new NotFoundException('Пользователь не найден')
+    return withWriteLock(async () => {
+      // существующий секретный чат между этими пользователями
+      const myRows = await this.members.find({ where: { userId }, select: { chatId: true } })
+      const chatIds = myRows.map(m => m.chatId)
+      if (chatIds.length) {
+        const shared = await this.members.findOne({ where: { chatId: In(chatIds), userId: targetId } })
+        if (shared) {
+          const chat = await this.chats.findOne({ where: { id: shared.chatId, type: 'secret' } })
+          if (chat) return { id: chat.id }
+        }
+      }
+      const chat = this.chats.create({ type: 'secret', createdBy: userId })
+      const savedChat = await this.chats.save(chat)
+      try {
+        await this.members.save([
+          { chatId: savedChat.id, userId, role: 'member' },
+          { chatId: savedChat.id, userId: targetId, role: 'member' },
+        ])
+      } catch (e) {
+        await this.chats.delete({ id: savedChat.id }).catch(() => undefined)
+        throw e
+      }
+      return { id: savedChat.id }
+    })
+  }
+
+  /** Установить таймер автоудаления сообщений чата (секунды, null — выключить). Только администратор/владелец группы. */
+  async setAutoDelete(chatId: string, userId: string, seconds: number | null) {
+    await this.assertMember(chatId, userId)
+    const chat = await this.chats.findOne({ where: { id: chatId } })
+    if (!chat) throw new NotFoundException('Чат не найден')
+    if (chat.type === 'saved') throw new HttpException('Недоступно для Избранного', HttpStatus.FORBIDDEN)
+    const member = await this.members.findOne({ where: { chatId, userId } })
+    if (!member || member.role === 'member') throw new HttpException('Недостаточно прав', HttpStatus.FORBIDDEN)
+    if (seconds !== null && (seconds < 60 || seconds > 31536000)) throw new BadRequestException('Таймер должен быть от 60 секунд до года')
+    await this.chats.update({ id: chatId }, { autoDeleteAfter: seconds })
+    return { autoDeleteAfter: seconds }
+  }
+
+  /** Редактирование группового чата: название, аватар, описание (только администратор/владелец). */
+  async updateChat(chatId: string, userId: string, dto: { title?: string; avatarUrl?: string; description?: string }) {
+    await this.assertMember(chatId, userId)
+    const chat = await this.chats.findOne({ where: { id: chatId } })
+    if (!chat) throw new NotFoundException('Чат не найден')
+    if (chat.type !== 'group') throw new HttpException('Редактирование доступно только для групповых чатов', HttpStatus.FORBIDDEN)
+    const member = await this.members.findOne({ where: { chatId, userId } })
+    if (!member || member.role === 'member') throw new HttpException('Недостаточно прав для редактирования группы', HttpStatus.FORBIDDEN)
+    const patch: Partial<Chat> = {}
+    if (dto.title !== undefined) patch.title = String(dto.title).slice(0, 100) || 'Новая группа'
+    if (dto.avatarUrl !== undefined) patch.avatarUrl = dto.avatarUrl || null
+    if (dto.description !== undefined) patch.description = String(dto.description).slice(0, 500) || null
+    if (!Object.keys(patch).length) return this.chats.findOne({ where: { id: chatId } })
+    await this.chats.update({ id: chatId }, patch)
+    const updated = await this.chats.findOne({ where: { id: chatId } })
+    bus.emit('chat:updated', { chat: updated })
+    return updated
+  }
+
+  /** Список закреплённых сообщений чата (только группы). */
+  async getPinned(chatId: string, userId: string) {
+    await this.assertMember(chatId, userId)
+    const chat = await this.chats.findOne({ where: { id: chatId } })
+    if (!chat || chat.type !== 'group') throw new HttpException('Закрепление доступно только в группах', HttpStatus.FORBIDDEN)
+    const rows = await this.pinned.createQueryBuilder('p')
+      .innerJoin(Message, 'm', 'm.id = p.messageId AND m.deletedAt IS NULL')
+      .select(['p.id', 'p.messageId', 'p.pinnedBy', 'p.pinnedAt', 'm.id AS m_id', 'm.chatId AS m_chatId', 'm.senderId AS m_senderId', 'm.text AS m_text', 'm.type AS m_type', 'm.status AS m_status', 'm.attachments AS m_attachments', 'm.media AS m_media', 'm.replyToMessageId AS m_replyToMessageId', 'm.createdAt AS m_createdAt', 'm.updatedAt AS m_updatedAt', 'm.deletedAt AS m_deletedAt'])
+      .where('p.chatId = :chatId', { chatId })
+      .orderBy('p.pinnedAt', 'DESC')
+      .getRawMany()
+    return rows.map((r: any) => {
+      const iso = (v: any) => {
+        if (v === null || v === undefined) return null
+        if (v instanceof Date) return v.toISOString()
+        const s = String(v)
+        return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s) ? new Date(s.replace(' ', 'T') + 'Z').toISOString() : s
+      }
+      return {
+        id: r.p_id,
+        messageId: r.p_messageId,
+        pinnedBy: r.p_pinnedBy,
+        pinnedAt: iso(r.p_pinnedAt),
+        message: {
+          id: r.m_id, chatId: r.m_chatId, senderId: r.m_senderId, text: r.m_text, type: r.m_type, status: r.m_status,
+          attachments: r.m_attachments ? JSON.parse(r.m_attachments) : [], media: r.m_media ? JSON.parse(r.m_media) : null,
+          replyToMessageId: r.m_replyToMessageId || undefined,
+          createdAt: iso(r.m_createdAt), updatedAt: iso(r.m_updatedAt), deletedAt: iso(r.m_deletedAt),
+        },
+      }
+    })
+  }
+
+  async pinMessage(chatId: string, userId: string, messageId: string) {
+    await this.assertMember(chatId, userId)
+    const chat = await this.chats.findOne({ where: { id: chatId } })
+    if (!chat || chat.type !== 'group') throw new HttpException('Закрепление доступно только в группах', HttpStatus.FORBIDDEN)
+    const member = await this.members.findOne({ where: { chatId, userId } })
+    if (!member || member.role === 'member') throw new HttpException('Недостаточно прав для закрепления', HttpStatus.FORBIDDEN)
+    const msg = await this.messages.findOne({ where: { id: messageId, chatId, deletedAt: IsNull() } })
+    if (!msg) throw new HttpException('Сообщение не найдено в этом чате', HttpStatus.NOT_FOUND)
+    if (await this.pinned.findOne({ where: { messageId } })) throw new HttpException('Сообщение уже закреплено', HttpStatus.CONFLICT)
+    return withWriteLock(async () => {
+      const p = this.pinned.create({ chatId, messageId, pinnedBy: userId })
+      await this.pinned.save(p)
+      return p
+    })
+  }
+
+  async unpinMessage(chatId: string, userId: string, messageId: string) {
+    await this.assertMember(chatId, userId)
+    const chat = await this.chats.findOne({ where: { id: chatId } })
+    if (!chat || chat.type !== 'group') throw new HttpException('Закрепление доступно только в группах', HttpStatus.FORBIDDEN)
+    const member = await this.members.findOne({ where: { chatId, userId } })
+    if (!member || member.role === 'member') throw new HttpException('Недостаточно прав для открепления', HttpStatus.FORBIDDEN)
+    const p = await this.pinned.findOne({ where: { messageId } })
+    if (!p || p.chatId !== chatId) throw new HttpException('Сообщение не закреплено', HttpStatus.NOT_FOUND)
+    await this.pinned.delete({ id: p.id })
+    return { message: 'Откреплено' }
+  }
+
+  /** Экспорт истории чата (JSON или TXT). Только участник чата. */
+  async exportChat(chatId: string, userId: string, format: string) {
+    await this.assertMember(chatId, userId)
+    const chat = await this.chats.findOne({ where: { id: chatId } })
+    if (!chat) throw new NotFoundException('Чат не найден')
+    const rows = await this.messages.find({
+      where: { chatId, deletedAt: IsNull() },
+      order: { createdAt: 'ASC' },
+    })
+    if (format === 'txt') {
+      const lines = rows.map(m => `[${m.createdAt}] ${m.senderId}: ${m.text}`)
+      return { format: 'txt', content: lines.join('\n'), filename: `chat-${chatId}.txt` }
+    }
+    return { format: 'json', chat, messages: rows, filename: `chat-${chatId}.json` }
+  }
 }

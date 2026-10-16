@@ -113,25 +113,50 @@ export const usersApi = {
   contacts: () => raw<any[]>('GET', '/users/contacts'),
   addContact: (contactId: string) => raw<any>('POST', '/users/contacts', { contactId }),
   removeContact: (id: string) => raw<any>('DELETE', `/users/contacts/${id}`),
+  toggleDnd: (dnd: boolean) => raw<any>('PATCH', '/users/me/dnd', { dnd }),
 }
 
 export const chatsApi = {
   list: () => raw<Chat[]>('GET', '/chats'),
   saved: () => raw<{ id: string }>('GET', '/chats/saved'),
   detail: (id: string) => raw<any>('GET', `/chats/${id}`),
+  archive: (id: string) => raw<any>('POST', `/chats/${id}/archive`),
+  unarchive: (id: string) => raw<any>('DELETE', `/chats/${id}/archive`),
   private: (login: string) => raw<{ id: string }>('POST', '/chats/private', { login }),
+  secret: (memberId: string) => raw<{ id: string }>('POST', '/chats/secret', { memberId }),
   group: (memberIds: string[], title: string) => raw<{ id: string }>('POST', '/chats/group', { memberIds, title }),
   addMember: (id: string, userId: string) => raw<any>('POST', `/chats/${id}/members`, { userId }),
   removeMember: (id: string, userId: string) => raw<any>('DELETE', `/chats/${id}/members/${userId}`),
+  autoDelete: (id: string, seconds: number | null) => raw<any>('PATCH', `/chats/${id}/autodelete`, { seconds }),
+  update: (id: string, dto: { title?: string; avatarUrl?: string; description?: string }) => raw<any>('PATCH', `/chats/${id}`, dto),
+  export: (id: string, format: string) => raw<any>('GET', `/chats/${id}/export?format=${encodeURIComponent(format)}`),
 }
 
 export const messagesApi = {
   history: (chatId: string, limit = 50, before?: string, beforeSeq?: number | string) => raw<Message[]>('GET', `/chats/${chatId}/messages?limit=${limit}${before ? `&before=${before}` : ''}${beforeSeq !== undefined && beforeSeq !== null ? `&beforeSeq=${beforeSeq}` : ''}`),
-  send: (chatId: string, text: string, attachments?: string[], type?: MessageType, media?: any) => raw<Message>('POST', `/chats/${chatId}/messages`, { text, attachments, type: type || 'text', media: media || null }),
+  send: (chatId: string, text: string, attachments?: string[], type?: MessageType, media?: any, replyToMessageId?: string, scheduledAt?: string, forwardToMessageId?: string, expiresAt?: string) => raw<Message>('POST', `/chats/${chatId}/messages`, { text, attachments, type: type || 'text', media: media || null, replyToMessageId, forwardToMessageId, scheduledAt, expiresAt }),
   edit: (id: string, text: string) => raw<Message>('PATCH', `/messages/${id}`, { text }),
   status: (id: string, status: string) => raw<any>('PATCH', `/messages/${id}/status`, { status }),
   remove: (id: string, mode: 'me' | 'all') => raw<any>('DELETE', `/messages/${id}?mode=${mode}`),
   markRead: (chatId: string) => raw<any>('POST', `/chats/${chatId}/read`, {}),
+  search: (chatId: string, q: string, limit = 50) => raw<Message[]>('GET', `/chats/${chatId}/messages/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  reaction: (id: string, emoji: string) => raw<any>('POST', `/messages/${id}/reaction`, { emoji }),
+  unReaction: (id: string) => raw<any>('DELETE', `/messages/${id}/reaction`),
+  expireAt: (id: string, expiresAt: string) => raw<any>('POST', `/messages/${id}/expire-at`, { expiresAt }),
+  scheduled: () => raw<Message[]>('GET', '/messages/scheduled'),
+  cancelScheduled: (id: string) => raw<any>('DELETE', `/messages/scheduled/${id}`),
+}
+
+export const pinnedApi = {
+  list: (chatId: string) => raw<any[]>('GET', `/chats/${chatId}/pinned`),
+  pin: (chatId: string, messageId: string) => raw<any>('POST', `/chats/${chatId}/pinned/${messageId}`),
+  unpin: (chatId: string, messageId: string) => raw<any>('DELETE', `/chats/${chatId}/pinned/${messageId}`),
+}
+
+export const callsApi = {
+  list: () => raw<any[]>('GET', '/calls'),
+  create: (dto: any) => raw<any>('POST', '/calls', dto),
+  end: (id: string) => raw<any>('POST', `/calls/${id}/end`),
 }
 
 export const foldersApi = {
@@ -152,7 +177,15 @@ export const pushApi = {
 export const mediaApi = {
   upload: (image: string) => raw<{ url: string; mime: string }>('POST', '/media/upload', { image }),
   uploadAudio: (audio: string) => raw<{ url: string; size: number; ext: string; mime: string }>('POST', '/media/audio', { audio }),
-  uploadFile: (file: string, name?: string) => raw<{ url: string; size: number; name: string; mime: string }>('POST', '/media/file', { file, name }),
+  uploadFile: (file: string, name?: string) => raw<{ url: string; size: number; name: string; mime: string }>('POST', '/media/file', { file, }),
+}
+
+export const emojiApi = {
+  list: (category?: string) => raw<any[]>('GET', `/api/emoji${category ? `?category=${encodeURIComponent(category)}` : ''}`),
+  get: (shortcode: string) => raw<any>('GET', `/api/emoji/${encodeURIComponent(shortcode)}`),
+  lottie: (shortcode: string) => `/api/emoji/${encodeURIComponent(shortcode)}/lottie`,
+  create: (dto: any) => raw<any>('POST', '/api/emoji', dto),
+  remove: (shortcode: string) => raw<any>('DELETE', `/api/emoji/${encodeURIComponent(shortcode)}`),
 }
 
 export { request }

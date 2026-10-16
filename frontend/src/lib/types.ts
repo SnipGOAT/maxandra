@@ -11,13 +11,14 @@ export interface AuthUser {
   createdAt?: string
 }
 
-export type MessageType = 'text' | 'video' | 'voice' | 'file' | 'image'
+export type MessageType = 'text' | 'video' | 'voice' | 'file' | 'image' | 'emoji'
 
 export interface Chat {
   id: string
   type: 'private' | 'group' | 'saved'
   title?: string
   avatarUrl?: string
+  description?: string
   createdBy?: string
   lastMessageId?: string
   lastMessageText?: string
@@ -31,6 +32,10 @@ export interface Chat {
   lastMessageSenderId?: string
   lastReadMessageId?: string
   unreadCount?: number
+  /** Архивирован для текущего пользователя — скрыт из основного списка. */
+  archived?: boolean
+  /** Автоудаление сообщений чата через N секунд (null — выключено). */
+  autoDeleteAfter?: number
 }
 
 export interface VideoMedia {
@@ -72,6 +77,20 @@ export interface Message {
   type: MessageType
   attachments?: string[]
   media?: MessageMedia | null
+  /** ID сообщения, на которое отвечает это сообщение (реплай). */
+  replyToMessageId?: string
+  /** ID исходного сообщения при пересылке (forward). */
+  forwardToMessageId?: string
+  /** Таймер самоликвидации (ISO). */
+  expiresAt?: string
+  /** Время отложенной отправки (ISO). */
+  scheduledAt?: string
+  /** Снимок целевого сообщения реплая (отправляется бэкендом в message:new). */
+  replied?: { id: string; text: string; senderId: string; type: MessageType }
+  /** Снимок пересылаемого сообщения (отправляется бэкендом в message:new). */
+  forwarded?: { id: string; text: string; senderId: string; type: MessageType }
+  /** Реакции на сообщение: emoji -> count, и propria реакция пользователя. */
+  reactions?: Record<string, { count: number; mine: boolean }>
   createdAt: string
   updatedAt?: string
   deletedAt?: string

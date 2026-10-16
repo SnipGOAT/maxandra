@@ -4,6 +4,7 @@ import { Repository } from 'typeorm'
 import * as webpush from 'web-push'
 import { bus } from '../common/bus'
 import { ChatsService } from '../chats/chats.service'
+import { User } from '../users/entities/user.entity'
 import { FcmToken } from './entities/fcm-token.entity'
 import { PushSubscription } from './entities/push-subscription.entity'
 import { VapidKey } from './entities/vapid-key.entity'
@@ -18,6 +19,7 @@ export class PushService implements OnModuleInit {
     @InjectRepository(FcmToken) private fcm: Repository<FcmToken>,
     @InjectRepository(PushSubscription) private subs: Repository<PushSubscription>,
     @InjectRepository(VapidKey) private vapidRepo: Repository<VapidKey>,
+    @InjectRepository(User) private usersRepo: Repository<User>,
     private chats: ChatsService,
   ) {}
 
@@ -49,12 +51,20 @@ export class PushService implements OnModuleInit {
       : String(e.message.text ?? '').slice(0, 120)
     await Promise.all(members.members
       .filter((m: any) => m.id !== e.message.senderId)
+      .filter(async (r: any) => !(await this.isDnd(r.id)))
       .map((r: any) => this.sendToUser(r.id, {
         title: sender,
         body,
         chatId: e.chatId,
         tag: `msg-${e.chatId}`,
       })))
+  }
+
+  private async isDnd(userId: string): Promise<boolean> {
+    try {
+      const u = await this.usersRepo.findOne({ where: { id: userId } })
+      return Boolean(u?.dnd)
+    } catch { return false }
   }
 
   sendToUser(userId: string, payload: any) {

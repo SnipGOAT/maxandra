@@ -11,10 +11,11 @@ interface Props {
   onSelect: (value: SystemFolder | string) => void
   onCreate: () => void
   onEdit: (folder: Folder) => void
+  onDelete?: (id: string) => void
 }
 
 /** Строка папок: системные (все/личные/группы/избранное) + пользовательские. */
-export function FoldersBar({ folders, active, onSelect, onCreate, onEdit }: Props) {
+export function FoldersBar({ folders, active, onSelect, onCreate, onEdit, onDelete }: Props) {
   const { t } = useI18n()
   const system: { id: SystemFolder; label: string }[] = [
     { id: 'all', label: t('allChats') },
@@ -47,6 +48,17 @@ export function FoldersBar({ folders, active, onSelect, onCreate, onEdit }: Prop
         >
           <i className="folder-dot" style={{ background: f.color }} />
           {f.name}
+          {onDelete && (
+            <button
+              type="button"
+              aria-label={t('deleteFolder')}
+              title={t('deleteFolder')}
+              onClick={e => { e.stopPropagation(); onDelete(f.id) }}
+              className="folder-delete"
+            >
+              <Icon name="trash" size={12} />
+            </button>
+          )}
         </button>
       ))}
       <button className="folder-chip add" onClick={onCreate} aria-label={t('newFolder')} title={t('newFolder')}>

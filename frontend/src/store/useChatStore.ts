@@ -8,6 +8,7 @@ interface ChatState {
   typingUsers: Record<string, string>
   onlineUsers: Set<string>
   members: Record<string, any[]>
+  reactions: Record<string, Record<string, { count: number; mine: boolean }>>
   loadingChats: boolean
   loaded: boolean
   loadChats: () => Promise<void>
@@ -32,6 +33,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   typingUsers: {},
   onlineUsers: new Set(),
   members: {},
+  reactions: {},
   loadingChats: false,
   loaded: false,
   loadChats: async () => {
@@ -83,4 +85,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
   }),
   setOnline: (users) => set({ onlineUsers: new Set(users) }),
   setMembers: (chatId, members) => set(s => ({ members: { ...s.members, [chatId]: members } })),
+  setReactions: (messageId: string, reactions: Record<string, { count: number; mine: boolean }>) => set(s => ({ reactions: { ...s.reactions, [messageId]: reactions } })),
+  toggleReaction: (messageId: string, emoji: string, userId: string, mine: boolean) => set(s => {
+    const byEmoji = { ...(s.reactions[messageId] || {}) }
+    const cur = byEmoji[emoji]
+    if (mine) {
+      if (cur) byEmoji[emoji] = { count: Math.max(0, cur.count - 1), mine: false }
+      else delete byEmoji[emoji]
+    } else {
+      byEmoji[emoji] = cur ? { count: cur.count + 1, mine: true } : { count: 1, mine: true }
+    }
+    if (Object.keys(byEmoji).length === 0) delete s.reactions[messageId]
+    return { reactions: { ...s.reactions, [messageId]: byEmoji } }
+  }),
 }))

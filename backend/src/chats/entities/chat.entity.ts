@@ -4,7 +4,7 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 
 export class Chat {
   @PrimaryGeneratedColumn('uuid') id: string
 
-  @Index() @Column({ length: 10 }) type: 'private' | 'group' | 'saved'
+  @Index() @Column({ length: 10 }) type: 'private' | 'group' | 'saved' | 'secret'
 
   @Column({ length: 100, nullable: true }) title: string
 
@@ -16,7 +16,7 @@ export class Chat {
 
   @Column({ length: 200, nullable: true }) lastMessageText: string
 
-  @Column({ length: 10, default: 'text' }) lastMessageType: 'text' | 'video' | 'voice' | 'file' | 'image'
+  @Column({ length: 10, default: 'text' }) lastMessageType: 'text' | 'video' | 'voice' | 'file' | 'image' | 'emoji'
 
   /** Код подписи вложения для превью чата ('photo' | 'file' | 'voiceMessage' | 'videoMessage'). */
   @Column({ length: 16, nullable: true }) lastMessageLabel: string
@@ -34,6 +34,12 @@ export class Chat {
 
   /** Не persisted: число непрочитанных сообщений, отдаётся списком чатов. */
   unreadCount?: number
+
+  /** Автоудаление сообщений чата через N секунд после отправки (null — выключено). */
+  @Column({ type: 'int', nullable: true }) autoDeleteAfter: number
+
+  /** Описание группового чата. */
+  @Column({ type: 'text', nullable: true }) description: string
 
   @CreateDateColumn() createdAt: Date
 }

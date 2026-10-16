@@ -35,7 +35,10 @@ export class UsersController {
 
   @Get('search') async search(@Query('q') q: string, @Req() req: any) {
     const rows = await this.users.search(q || '', req.user?.id)
-    return rows.map(r => this.users.sanitize(r))
+    const viewerId = req.user?.id
+    const out = []
+    for (const r of rows) out.push(await this.users.sanitizeForViewer(r, viewerId))
+    return out
   }
 
   @Get('contacts') contacts(@Req() req: any) { return this.users.listContacts(req.user?.id) }
@@ -45,4 +48,14 @@ export class UsersController {
   }
 
   @Delete('contacts/:id') removeContact(@Req() req: any, @Param('id') id: string) { return this.users.removeContact(req.user?.id, id) }
+
+  @Patch('me/dnd') toggleDnd(@Req() req: any, @Body() dto: { dnd?: boolean }) {
+    return this.users.toggleDnd(req.user?.id, Boolean(dto?.dnd))
+  }
+
+  @Get('blocked') blocked(@Req() req: any) { return this.users.listBlocked(req.user?.id) }
+
+  @Post('block/:id') block(@Req() req: any, @Param('id') id: string) { return this.users.blockUser(req.user?.id, id) }
+
+  @Delete('block/:id') unblock(@Req() req: any, @Param('id') id: string) { return this.users.unblockUser(req.user?.id, id) }
 }

@@ -16,6 +16,8 @@ export function useWebSocket() {
   const { state, setState, setType, setPeer, setStreams, setError, reset } = useCallStore()
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const localStreamRef = useRef<MediaStream | null>(null)
+  const startAudio = useSocketStartMediaStream('audio')
+  const startVideo = useSocketStartMediaStream('video')
 
   useEffect(() => {
     let disposed = false
@@ -80,6 +82,16 @@ export function useWebSocket() {
           }
 
           await pc.setRemoteDescription(e.offer)
+
+          try {
+            const start = e.callType === 'video' ? startVideo : startAudio
+            const stream = await start()
+            if (stream) {
+              stream.getTracks().forEach((t: MediaStreamTrack) => pc.addTrack(t, stream))
+              localStreamRef.current = stream
+            }
+          } catch { /* пользователь отклонил доступ к медиа — отвечаем без локальных треков */ }
+
           const answer = await pc.createAnswer()
           await pc.setLocalDescription(answer)
           const socket = await getSocketAsync()

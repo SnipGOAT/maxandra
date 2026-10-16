@@ -1,4 +1,5 @@
 import { useI18n } from '../../i18n'
+import { useCallback, useEffect, useRef } from 'react'
 import { Icon } from '../common/Icon'
 import { GlassButton, GlassPanel } from '../common/Glass'
 
@@ -18,6 +19,15 @@ export function ActiveCall({ peerName, callType, isMuted, isCameraOff, localStre
   const { t } = useI18n()
   const label = callType === 'video' ? t('callVideo') : t('callAudio')
   const hasRemote = !!remoteStream
+  const remoteRef = useRef<HTMLVideoElement | null>(null)
+  const localRef = useRef<HTMLVideoElement | null>(null)
+
+  const attachStream = useCallback((el: HTMLVideoElement | null, stream: MediaStream | null) => {
+    if (el) el.srcObject = stream
+  }, [])
+
+  useEffect(() => { attachStream(remoteRef.current, remoteStream) }, [remoteStream, attachStream])
+  useEffect(() => { attachStream(localRef.current, localStream) }, [localStream, attachStream])
 
   return (
     <div className="app-shell" style={{ position: 'relative' }}>
@@ -44,10 +54,10 @@ export function ActiveCall({ peerName, callType, isMuted, isCameraOff, localStre
           }}>
             {hasRemote && remoteStream && (
               <video
+                ref={remoteRef}
                 autoPlay
                 playsInline
                 style={{ width: '100%', height: '100%', objectFit: 'cover' } as React.CSSProperties}
-                {...{ srcObject: remoteStream } as any}
               />
             )}
             {!hasRemote && (
@@ -69,11 +79,11 @@ export function ActiveCall({ peerName, callType, isMuted, isCameraOff, localStre
                 background: '#000',
               }}>
                 <video
+                  ref={localRef}
                   autoPlay
                   playsInline
                   muted
                   style={{ width: '100%', height: '100%', objectFit: 'cover' } as React.CSSProperties}
-                  {...{ srcObject: localStream } as any}
                 />
               </div>
             )}

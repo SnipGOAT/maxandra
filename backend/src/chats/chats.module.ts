@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { Message } from '../messages/entities/message.entity'
+import { PinnedMessage } from './pinned-message.entity'
 import { Chat } from './entities/chat.entity'
 import { ChatMember } from './entities/chat-member.entity'
 import { Folder } from './entities/folder.entity'
@@ -10,7 +11,7 @@ import { FoldersController } from './folders.controller'
 import { FoldersService } from './folders.service'
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Chat, ChatMember, Folder, Message])],
+  imports: [TypeOrmModule.forFeature([Chat, ChatMember, Folder, Message, PinnedMessage])],
   controllers: [ChatsController, FoldersController],
   providers: [ChatsService, FoldersService],
   exports: [ChatsService],

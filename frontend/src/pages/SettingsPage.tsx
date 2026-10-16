@@ -5,13 +5,15 @@ import { useAuthStore } from '../store/useAuthStore'
 import { useThemeStore } from '../store/useThemeStore'
 import { useSettingsStore, type AutoDownload, type PrivacyLevel } from '../store/useSettingsStore'
 import { THEMES, type ThemeName } from '../lib/themes'
-import { authApi } from '../lib/api'
+import { authApi, usersApi } from '../lib/api'
 import { resetSocket } from '../lib/socket'
 import { GlassAvatar, GlassButton, GlassInput, GlassPanel, Modal } from '../components/common/Glass'
 import { Icon } from '../components/common/Icon'
 import { Logo } from '../components/common/Logo'
 import { GlassText } from '../components/common/GlassText'
+import { cn } from '../lib/utils'
 import { usePushNotifications } from '../hooks/usePushNotifications'
+import { availableLangs } from '../i18n'
 import { detectSystem, platformLabel } from '../lib/platform'
 
 const THEME_LABEL: Record<ThemeName, TKey> = {
@@ -100,6 +102,7 @@ function PrivacySelect({ label, value, onChange }: { label: string; value: Priva
 
 export default function SettingsPage() {
   const { t } = useI18n()
+  const { lang, setLang } = useI18n()
   const nav = useNavigate()
   const user = useAuthStore(s => s.user)
   const theme = useThemeStore(s => s.theme)
@@ -108,10 +111,12 @@ export default function SettingsPage() {
   const settings = useSettingsStore(s => s.settings)
   const updateSettings = useSettingsStore(s => s.update)
   const glassFluidity = useSettingsStore(s => s.settings.glassFluidity)
+  const dnd = useSettingsStore(s => s.settings.dnd)
   const [disableOpen, setDisableOpen] = useState(false)
   const [code, setCode] = useState('')
   const [msg, setMsg] = useState('')
   const [sessionCount, setSessionCount] = useState(0)
+  const [fontOpen, setFontOpen] = useState(false)
 
   const system = detectSystem()
 
@@ -122,6 +127,14 @@ export default function SettingsPage() {
   useEffect(() => {
     document.documentElement.style.setProperty('--glass-fluidity', String(glassFluidity))
   }, [glassFluidity])
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--accent', settings.accentColor)
+  }, [settings.accentColor])
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--chat-wallpaper', settings.chatWallpaper || '')
+  }, [settings.chatWallpaper])
 
   const row = (icon: string, label: string, onClick: () => void, right?: React.ReactNode) => (
     <div className="chat-item" onClick={onClick}>
@@ -158,6 +171,10 @@ export default function SettingsPage() {
 
         <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
           <div className="settings-section-title">{t('settingsNotifications')}</div>
+          <SettingsToggle label={t('settingsDnd')} desc={t('settingsDndDesc')} value={dnd} onChange={async v => {
+            await usersApi.toggleDnd(v)
+            updateSettings({ dnd: v })
+          }} />
           {push.state === 'granted'
             ? row('bell', t('disablePush'), () => push.disable(), <span className="badge" style={{ color: 'var(--success)' }}>{t('pushEnabled')}</span>)
             : row('bell', t('enablePush'), () => push.enable(), push.state === 'denied' ? <span className="text-faint">{t('pushBlocked')}</span> : undefined)}
@@ -198,12 +215,22 @@ export default function SettingsPage() {
           <SettingsToggle label={t('chatSendOnEnter')} desc={t('chatShiftEnter')} value={settings.sendOnEnter} onChange={v => updateSettings({ sendOnEnter: v })} />
           <SettingsToggle label={t('chatShowTyping')} value={settings.showTyping} onChange={v => updateSettings({ showTyping: v })} />
           <SettingsToggle label="Плотность пузырей" desc="Уменьшить анимацию" value={settings.bubbleStretch} onChange={v => updateSettings({ bubbleStretch: v })} />
-          <div className="settings-toggle" onClick={() => nav('/sessions')}>
+          <div className="settings-toggle" onClick={() => setFontOpen(!fontOpen)}>
             <div className="label">{t('chatFontSize')}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{FONT_LABEL[settings.fontSize]}</span>
               <Icon name="chevronRight" size={14} />
             </div>
+            {fontOpen && (
+              <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 6, background: 'rgba(255,255,255,0.06)', borderRadius: 8 }}>
+                {Object.entries(FONT_LABEL).map(([key, label]) => (
+                  <button key={key} className={`chat-item ${settings.fontSize === key ? 'active' : ''}`} onClick={() => { updateSettings({ fontSize: key as any }); setFontOpen(false) }}>
+                    <span style={{ flex: 1 }}>{label}</span>
+                    {settings.fontSize === key && <Icon name="check" size={16} style={{ color: 'var(--accent)' }} />}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </GlassPanel>
 
@@ -229,6 +256,86 @@ export default function SettingsPage() {
         <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
           <div className="settings-section-title">{t('settingsGlass')}</div>
           <GlassFluiditySlider value={glassFluidity} onChange={v => updateSettings({ glassFluidity: v })} t={t} />
+        </GlassPanel>
+
+        <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
+          <div className="settings-section-title">{t('settingsSound')}</div>
+          <SettingsToggle label={t('soundNotifications')} desc={t('soundNotificationsDesc')} value={settings.soundNotifications} onChange={v => updateSettings({ soundNotifications: v })} />
+          <div className="settings-toggle" style={{ cursor: 'default' }}>
+            <div className="label">{t('soundMelody')}</div>
+            <select value={settings.soundName} onChange={e => updateSettings({ soundName: e.target.value })} style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }}>
+              <option value="default">{t('soundDefault')}</option>
+              <option value="ding">{t('soundDing')}</option>
+              <option value="chime">{t('soundChime')}</option>
+            </select>
+          </div>
+        </GlassPanel>
+
+        <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
+          <div className="settings-section-title">{t('settingsWallpaper')}</div>
+          <div className="settings-toggle" style={{ cursor: 'default' }}>
+            <div className="label">{t('chatWallpaper')}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{settings.chatWallpaper ? t('wallpaperSet') : t('wallpaperDefault')}</span>
+              <Icon name="chevronRight" size={14} />
+            </div>
+          </div>
+          <div className="settings-toggle" onClick={() => updateSettings({ chatWallpaper: '' })}>
+            <div className="label">{t('wallpaperRemove')}</div>
+            <Icon name="trash" size={16} style={{ color: 'var(--danger)' }} />
+          </div>
+        </GlassPanel>
+
+        <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
+          <div className="settings-section-title">{t('settingsAccentColor')}</div>
+          <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
+            {['#5b8cff', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899'].map(c => (
+              <button key={c} className={cn('color-dot', settings.accentColor === c && 'active')} style={{ background: c, boxShadow: settings.accentColor === c ? '0 0 0 2px #fff' : 'none' }} onClick={() => updateSettings({ accentColor: c })} />
+            ))}
+          </div>
+        </GlassPanel>
+
+        <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
+          <div className="settings-section-title">{t('settingsThemeSchedule')}</div>
+          <SettingsToggle label={t('themeScheduleEnabled')} desc={t('themeScheduleDesc')} value={settings.themeSchedule.enabled} onChange={v => updateSettings({ themeSchedule: { ...settings.themeSchedule, enabled: v } })} />
+          <div className="settings-toggle" style={{ cursor: 'default' }}>
+            <div className="label">{t('themeScheduleFrom')}</div>
+            <input type="time" value={settings.themeSchedule.start} onChange={e => updateSettings({ themeSchedule: { ...settings.themeSchedule, start: e.target.value } })} style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }} />
+          </div>
+          <div className="settings-toggle" style={{ cursor: 'default' }}>
+            <div className="label">{t('themeScheduleTo')}</div>
+            <input type="time" value={settings.themeSchedule.end} onChange={e => updateSettings({ themeSchedule: { ...settings.themeSchedule, end: e.target.value } })} style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }} />
+          </div>
+        </GlassPanel>
+
+        <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
+          <div className="settings-section-title">{t('settingsLock')}</div>
+          <SettingsToggle label={t('lockEnabled')} desc={t('lockDesc')} value={settings.lockEnabled} onChange={async v => {
+            if (v && !settings.lockPin) { setMsg(t('lockSetPin')); return }
+            updateSettings({ lockEnabled: v })
+          }} />
+          {settings.lockEnabled || !!settings.lockPin && (
+            <div className="settings-toggle">
+              <div className="label">{t('lockPin')}</div>
+              <input value={settings.lockPin} onChange={e => updateSettings({ lockPin: e.target.value.replace(/\D/g, '').slice(0, 6) })} inputMode="numeric" maxLength={6} placeholder="••••••" style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }} />
+            </div>
+          )}
+        </GlassPanel>
+
+        <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
+          <div className="settings-section-title">{t('settingsLanguage')}</div>
+          <div className="settings-toggle" style={{ cursor: 'default' }}>
+            <div className="label">{t('settingsLanguage')}</div>
+            <select
+              value={lang}
+              onChange={e => setLang((e.target as HTMLSelectElement).value as any)}
+              style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }}
+            >
+              {availableLangs.map(l => (
+                <option key={l.code} value={l.code}>{l.label}</option>
+              ))}
+            </select>
+          </div>
         </GlassPanel>
 
         <GlassPanel className="settings-section" style={{ marginTop: 12 }}>

@@ -1,16 +1,18 @@
-import { BadRequestException, HttpException, HttpStatus, Injectable } from '@nestjs/common'
+import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { In, IsNull, Not, Repository } from 'typeorm'
+import { In, IsNull, LessThan, Not, Repository } from 'typeorm'
 import { bus } from '../common/bus'
 import { MAX_FILES_PER_MESSAGE, normalizeFileMedia, normalizeVoiceMedia, type FileMedia, type VoiceMedia } from '../common/file-media'
 import { normalizeVideoMedia, type VideoMedia } from '../common/video-media'
 import { ChatsService } from '../chats/chats.service'
+import { UsersService } from '../users/users.service'
 import { withWriteLock } from '../common/write-lock'
 import { Message, type MessageMedia, type MessageType } from './entities/message.entity'
 import { MessageDeleted } from './entities/message-deleted.entity'
+import { MessageReaction } from './entities/message-reaction.entity'
 
 const MAX_TEXT = 4000
-const MESSAGE_TYPES: MessageType[] = ['text', 'video', 'voice', 'file', 'image']
+const MESSAGE_TYPES: MessageType[] = ['text', 'video', 'voice', 'file', 'image', 'emoji']
 const LOCAL_MEDIA_URL = /^\/api\/media\/[\w.-]{1,120}$/
 
 @Injectable()
@@ -18,7 +20,9 @@ export class MessagesService {
   constructor(
     @InjectRepository(Message) private messages: Repository<Message>,
     @InjectRepository(MessageDeleted) private messageDeleted: Repository<MessageDeleted>,
+    @InjectRepository(MessageReaction) private reactions: Repository<MessageReaction>,
     private chats: ChatsService,
+    private users: UsersService,
   ) {}
 
   /** История доступна только участникам чата — иначе идентификаторы чатов подбирались бы перебором. */
@@ -88,6 +92,10 @@ export class MessagesService {
       status: r.m_status ?? r.status,
       attachments: json(r.m_attachments ?? r.attachments) || [],
       media: json(r.m_media ?? r.media),
+      replyToMessageId: (r.m_replyToMessageId ?? r.replyToMessageId) || undefined,
+      forwardToMessageId: (r.m_forwardToMessageId ?? r.forwardToMessageId) || undefined,
+      scheduledAt: iso(r.m_scheduledAt ?? r.scheduledAt) || undefined,
+      expiresAt: iso(r.m_expiresAt ?? r.expiresAt) || undefined,
       createdAt: iso(r.m_createdAt ?? r.createdAt),
       updatedAt: iso(r.m_updatedAt ?? r.updatedAt),
       deletedAt: iso(r.m_deletedAt ?? r.deletedAt),
@@ -113,8 +121,13 @@ export class MessagesService {
     return urls
   }
 
-  async send(chatId: string, userId: string, text: string, attachments?: string[], type?: string, media?: any) {
+  async send(chatId: string, userId: string, text: string, attachments?: string[], type?: string, media?: any, replyToMessageId?: string, scheduledAt?: string, forwardToMessageId?: string, expiresAt?: string) {
     await this.chats.assertMember(chatId, userId)
+    // Блокировка: если кто-то из собеседников заблокировал другого — отправка запрещена
+    const memberIds = await this.chats.memberIds(chatId)
+    for (const otherId of memberIds) {
+      if (otherId !== userId) await this.users.assertCanMessage(userId, otherId)
+    }
     const msgType = MESSAGE_TYPES.includes(type as MessageType) ? (type as MessageType) : 'text'
     const caption = typeof text === 'string' ? text.slice(0, MAX_TEXT) : ''
     let videoMedia: VideoMedia | null = null
@@ -134,14 +147,42 @@ export class MessagesService {
       if (!fileMedia.length) throw new BadRequestException('Нет загруженных файлов')
       messageMedia = { kind: msgType, files: fileMedia }
     } else if (!caption.trim()) {
-      // текстовое сообщение без содержимого отправлять нельзя, подпись к медиа — можно
       throw new HttpException('Пустое сообщение', HttpStatus.BAD_REQUEST)
     }
+    let scheduled: Date | null = null
+    if (scheduledAt) {
+      const d = new Date(scheduledAt)
+      if (Number.isNaN(d.getTime())) throw new BadRequestException('Некорректное время отправки')
+      scheduled = d
+    }
+    let expires: Date | null = null
+    if (expiresAt) {
+      const d = new Date(expiresAt)
+      if (Number.isNaN(d.getTime()) || d.getTime() <= Date.now()) throw new BadRequestException('Некорректное время самоликвидации')
+      expires = d
+    }
+    // валидация целевого сообщения реплая: должно быть в том же чате
+    let replied: { id: string; text: string; senderId: string; type: MessageType } | null = null
+    if (replyToMessageId) {
+      const target = await this.messages.findOne({ where: { id: replyToMessageId, chatId } })
+      if (!target) throw new BadRequestException('Сообщение для реплая не найдено в этом чате')
+      replied = { id: target.id, text: target.text, senderId: target.senderId, type: target.type }
+    }
+    // валидация пересылаемого сообщения: должно быть в том же чате
+    let forwardSnapshot: { id: string; text: string; senderId: string; type: MessageType } | null = null
+    if (forwardToMessageId) {
+      const target = await this.messages.findOne({ where: { id: forwardToMessageId, chatId, deletedAt: IsNull() } })
+      if (!target) throw new BadRequestException('Сообщение для пересылки не найдено в этом чате')
+      forwardSnapshot = { id: target.id, text: target.text, senderId: target.senderId, type: target.type }
+    }
+    const status: 'sent' | 'scheduled' = scheduled && scheduled.getTime() > Date.now() ? 'scheduled' : 'sent'
     return withWriteLock(async () => {
-      const msg = this.messages.create({ chatId, senderId: userId, text: caption, attachments: files, type: msgType, media: messageMedia, status: 'sent' })
+      const msg = this.messages.create({ chatId, senderId: userId, text: caption, attachments: files, type: msgType, media: messageMedia, status, replyToMessageId, forwardToMessageId, scheduledAt: scheduled || undefined, expiresAt: expires || undefined })
       await this.messages.save(msg)
       await this.chats.updateLastMessage(chatId, msg)
-      bus.emit('message:new', { chatId, message: msg })
+      if (status === 'sent') {
+        bus.emit('message:new', { chatId, message: { ...msg, replied, forwarded: forwardSnapshot } })
+      }
       return msg
     })
   }
@@ -268,9 +309,152 @@ export class MessagesService {
     return this.remove(m.chatId, userId, messageId, mode)
   }
 
+  async search(chatId: string, userId: string, q: string, limit = 50) {
+    await this.chats.assertMember(chatId, userId)
+    const take = Math.min(Math.max(Number(limit) || 50, 1), 200)
+    const query = String(q || '').trim()
+    if (!query) return []
+    // FTS5 полнотекстовый поиск; если таблица ещё не создана — откат на LIKE.
+    try {
+      const rows = await this.messages.query(
+        `SELECT m.*, f.rowid AS fts_rowid FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE f.rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) AND m.chatId = ? AND m.deletedAt IS NULL ORDER BY m.createdAt DESC, m.rowid DESC LIMIT ?`,
+        [query + '*', chatId, take],
+      )
+      return rows.map((r: any) => this.mapMessage(r))
+    } catch {
+      const qb = this.messages.createQueryBuilder('m')
+        .where('m.chatId = :chatId', { chatId })
+        .andWhere('m.deletedAt IS NULL')
+        .andWhere('m.text LIKE :q', { q: `%${query}%` })
+        .addSelect('m.rowid', 'seq')
+        .orderBy('m.createdAt', 'DESC')
+        .addOrderBy('m.rowid', 'DESC')
+        .take(take)
+      return qb.getRawMany().then(rows => rows.map((r: any) => this.mapMessage(r)))
+    }
+  }
   findByIds(ids: string[]) {
     if (!Array.isArray(ids) || !ids.length) return Promise.resolve([])
     return this.messages.find({ where: { id: In(ids) } })
+  }
+
+  /** Доставляет запланированные сообщения, время отправки которых наступило. */
+  async processScheduled() {
+    const now = new Date()
+    const due = await this.messages.find({ where: { status: 'scheduled' } })
+    const toSend = due.filter(m => m.scheduledAt && new Date(m.scheduledAt).getTime() <= now.getTime())
+    for (const msg of toSend) {
+      msg.status = 'sent'
+      msg.scheduledAt = undefined
+      await this.messages.save(msg)
+      await this.chats.updateLastMessage(msg.chatId, msg)
+      bus.emit('message:new', { chatId: msg.chatId, message: msg })
+    }
+    return toSend.length
+  }
+
+  /** Удаляет сообщения, срок автоудаления которых истёк (createdAt + autoDeleteAfter <= now). */
+  async processAutoDelete() {
+    const chats = await this.chats.getAutoDeleteChats()
+    const now = new Date()
+    let removed = 0
+    for (const chat of chats) {
+      const cutoff = new Date(now.getTime() - chat.autoDeleteAfter! * 1000)
+      const res = await this.messages.update(
+        { chatId: chat.id, createdAt: LessThan(cutoff), deletedAt: IsNull() },
+        { deletedAt: new Date() },
+      )
+      removed += res.affected || 0
+    }
+    return removed
+  }
+
+  /** Удаляет сообщения секретного чата после прочтения (секретные сообщения не хранятся постоянно). */
+  async deleteSecretChatMessages(chatId: string): Promise<number> {
+    const chat = await this.chats.chat(chatId)
+    if (!chat || chat.type !== 'secret') return 0
+    const res = await this.messages.delete({ chatId })
+    return res.affected || 0
+  }
+
+  /** Создаёт FTS5-таблицу и триггеры синхронизации (внешний контент, только неудалённые). */
+  async ensureFts5(): Promise<void> {
+    await this.messages.query(`CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, content='', content_rowid='rowid')`)
+    await this.messages.query(`CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages WHEN NEW.deletedAt IS NULL BEGIN INSERT INTO messages_fts(rowid, text) VALUES (NEW.rowid, NEW.text); END`)
+    await this.messages.query(`CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN DELETE FROM messages_fts WHERE rowid = OLD.rowid; END`)
+    await this.messages.query(`CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN DELETE FROM messages_fts WHERE rowid = NEW.rowid; INSERT INTO messages_fts(rowid, text) SELECT NEW.rowid, NEW.text WHERE NEW.deletedAt IS NULL; END`)
+    // заполняем уже существующие неудалённые сообщения
+    await this.messages.query(`INSERT OR IGNORE INTO messages_fts(rowid, text) SELECT m.rowid, m.text FROM messages m WHERE m.deletedAt IS NULL`)
+  }
+
+  /** Удаляет сообщения, у которых наступил срок самоликвидации (expiresAt <= now). */
+  async processExpiredSecrets(): Promise<number> {
+    const now = new Date()
+    const res = await this.messages.update(
+      { expiresAt: LessThan(now), deletedAt: IsNull() },
+      { deletedAt: now },
+    )
+    const affected = res.affected || 0
+    if (affected) {
+      const expired = await this.messages.find({ where: { expiresAt: LessThan(now), deletedAt: Not(IsNull()) } })
+      for (const m of expired) {
+        bus.emit('message:deleted', { chatId: m.chatId, messageId: m.id, deletedBy: m.senderId, mode: 'all' })
+      }
+    }
+    return affected
+  }
+
+  /** Установить/сменить таймер самоликвидации существующего сообщения (только автор). */
+  async setExpireAt(messageId: string, userId: string, expiresAt: string) {
+    const msg = await this.messages.findOne({ where: { id: messageId, deletedAt: IsNull() } })
+    if (!msg) throw new NotFoundException('Сообщение не найдено')
+    if (msg.senderId !== userId) throw new ForbiddenException('Можно ставить таймер только на свои сообщения')
+    const d = new Date(expiresAt)
+    if (Number.isNaN(d.getTime()) || d.getTime() <= Date.now()) throw new BadRequestException('Некорректное время самоликвидации')
+    await this.messages.update({ id: messageId }, { expiresAt: d })
+    bus.emit('message:updated', { chatId: msg.chatId, message: { ...msg, expiresAt: d.toISOString() } })
+    return { messageId, expiresAt: d.toISOString() }
+  }
+
+  /** Добавить/обновить реакцию на сообщение. */
+  async addReaction(messageId: string, userId: string, emoji: string) {
+    const msg = await this.messages.findOne({ where: { id: messageId, deletedAt: IsNull() } })
+    if (!msg) throw new NotFoundException('Сообщение не найдено')
+    await this.chats.assertMember(msg.chatId, userId)
+    const existing = await this.reactions.findOne({ where: { messageId, userId } })
+    if (existing) {
+      existing.emoji = emoji
+      await this.reactions.save(existing)
+    } else {
+      await this.reactions.save(this.reactions.create({ messageId, userId, emoji }))
+    }
+    bus.emit('message:reaction', { chatId: msg.chatId, messageId, userId, emoji })
+    return { messageId, emoji }
+  }
+
+  /** Удалить свою реакцию. */
+  async removeReaction(messageId: string, userId: string) {
+    const msg = await this.messages.findOne({ where: { id: messageId } })
+    if (!msg) throw new NotFoundException('Сообщение не найдено')
+    await this.chats.assertMember(msg.chatId, userId)
+    await this.reactions.delete({ messageId, userId })
+    bus.emit('message:reaction', { chatId: msg.chatId, messageId, userId, emoji: null })
+    return { messageId, removed: true }
+  }
+
+  /** Список своих запланированных сообщений (статус scheduled). */
+  async listScheduled(userId: string) {
+    return this.messages.find({ where: { senderId: userId, status: 'scheduled' }, order: { scheduledAt: 'ASC' } })
+  }
+
+  /** Отмена запланированного сообщения (только автор, пока не отправлено). */
+  async cancelScheduled(messageId: string, userId: string) {
+    const msg = await this.messages.findOne({ where: { id: messageId } })
+    if (!msg) throw new NotFoundException('Сообщение не найдено')
+    if (msg.senderId !== userId) throw new ForbiddenException('Нельзя отменить чужое отложенное сообщение')
+    if (msg.status !== 'scheduled') throw new BadRequestException('Сообщение уже отправлено')
+    await this.messages.delete({ id: messageId })
+    return { messageId, removed: true }
   }
 
   unreadCount(chatId: string, userId: string) { return this.chats.unreadCount(chatId, userId) }

@@ -11,6 +11,8 @@ import { MediaModule } from './media/media.module'
 import { UsersModule } from './users/users.module'
 import { EmailModule } from './email/email.module'
 import { HealthModule } from './health/health.module'
+import { EmojiModule } from './emoji/emoji.module'
+import { CallsModule } from './calls/calls.module'
 
 const PUBLIC_PREFIXES = ['/api/auth/login', '/api/auth/register', '/api/auth/refresh', '/api/auth/logout', '/api/auth/2fa/validate', '/api/auth/2fa/recovery', '/api/auth/2fa/reset', '/api/auth/2fa/qr', '/api/push/vapid-public-key', '/api/health', '/api/health/live', '/api/health/ready']
 
@@ -61,6 +63,8 @@ export class AuthTokenService {
     MediaModule,
     EmailModule,
     HealthModule,
+    EmojiModule,
+    CallsModule,
   ],
   providers: [
     AuthTokenService,

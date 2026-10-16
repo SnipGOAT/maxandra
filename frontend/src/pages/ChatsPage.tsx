@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useI18n } from '../i18n'
 import { useAuthStore } from '../store/useAuthStore'
 import { useChatStore } from '../store/useChatStore'
-import { foldersApi, type Chat, type Folder, type FolderType } from '../lib/api'
+import { foldersApi, chatsApi, type Chat, type Folder, type FolderType } from '../lib/api'
 import { mediaPreviewKey } from '../lib/media'
 import { GlassAvatar, GlassButton } from '../components/common/Glass'
 import { Icon } from '../components/common/Icon'
@@ -20,6 +20,7 @@ export default function ChatsPage() {
   const [folders, setFolders] = useState<Folder[]>([])
   const [editing, setEditing] = useState<Folder | null>(null)
   const [creating, setCreating] = useState(false)
+  const [viewArchived, setViewArchived] = useState(false)
 
   useEffect(() => { loadChats() }, [])
   useEffect(() => { foldersApi.list().then(r => setFolders(r.data)).catch(() => {}) }, [])
@@ -30,14 +31,15 @@ export default function ChatsPage() {
   }
 
   const visible = useMemo(() => {
-    const list = folder === 'all' || folders.some(f => f.id === folder)
+    const base = folder === 'all' || folders.some(f => f.id === folder)
       ? chats
       : chats.filter(c => c.type === folder)
-    if (folder === 'all' || !folders.some(f => f.id === folder)) return list
-    // проверка выше уже гарантирует, что папка есть в списке
+    // архив: показываем только архивные или только активные чаты
+    const filtered = viewArchived ? base.filter(c => Boolean(c.archived)) : base.filter(c => !Boolean(c.archived))
+    if (folder === 'all' || !folders.some(f => f.id === folder)) return filtered
     const active = folders.find(f => f.id === folder)!
-    return list.filter(c => folderMatches(active, c))
-  }, [chats, folder, folders])
+    return filtered.filter(c => folderMatches(active, c))
+  }, [chats, folder, folders, viewArchived])
 
   const sorted = useMemo(
     () => [...visible].sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime()),
@@ -48,6 +50,25 @@ export default function ChatsPage() {
   const title = (c: Chat) => c.type === 'saved' ? t('saved') : c.title || t('chats')
 
   const open = (c: Chat) => nav(`/chats/${c.id}`)
+
+  const toggleArchive = async (c: Chat) => {
+    try {
+      if (c.archived) await chatsApi.unarchive(c.id)
+      else await chatsApi.archive(c.id)
+      setChatsArchived(c.id, !c.archived)
+    } catch {}
+  }
+
+  const setChatsArchived = (id: string, archived: boolean) => {
+    useChatStore.setState(state => {
+      return {
+        chats: state.chats.map(chat => {
+          if (chat.id === id) return { ...chat, archived: archived }
+          return chat
+        }),
+      }
+    })
+  }
 
   const preview = (c: Chat) => {
     const parts = previewParts(c)
@@ -65,6 +86,9 @@ export default function ChatsPage() {
         <GlassButton variant="primary" style={{ padding: '10px 14px' }} onClick={() => nav('/chats/new')}>
           <Icon name="plus" size={18} /> {t('newChat')}
         </GlassButton>
+        <GlassButton style={{ padding: '10px 14px' }} onClick={() => setViewArchived(!viewArchived)}>
+          <Icon name={viewArchived ? 'chat' : 'clock'} size={16} /> {viewArchived ? t('chatsActive') : t('chatsArchived')}
+        </GlassButton>
       </div>
 
       <FoldersBar
@@ -73,6 +97,11 @@ export default function ChatsPage() {
         onSelect={setFolder}
         onCreate={() => setCreating(true)}
         onEdit={setEditing}
+        onDelete={async id => {
+          await foldersApi.remove(id)
+          setFolder(prev => (prev === id ? 'all' : prev))
+          await refreshFolders()
+        }}
       />
 
       <div className="scroll" style={{ '--glass-fluidity': 0.8 } as any}>
@@ -102,6 +131,9 @@ export default function ChatsPage() {
                 </div>
               </div>
               {!!c.unreadCount && c.lastMessageSenderId !== user?.id && <span className="unread-badge">{c.unreadCount > 99 ? '99+' : c.unreadCount}</span>}
+              <button className="glass-btn icon-btn" onClick={e => { e.stopPropagation(); toggleArchive(c) }} aria-label={c.archived ? t('unarchiveChat') : t('archiveChat')}>
+                <Icon name="bookmark" size={15} />
+              </button>
             </div>
           ))}
         </div>

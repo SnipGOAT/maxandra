@@ -18,6 +18,14 @@ export interface AppSettings {
   privacyGroups: PrivacyLevel
   linkPreviews: boolean
   glassFluidity: number
+  dnd: boolean
+  soundNotifications: boolean
+  soundName: string
+  chatWallpaper: string
+  accentColor: string
+  themeSchedule: { enabled: boolean; start: string; end: string }
+  lockPin: string
+  lockEnabled: boolean
 }
 
 const DEFAULTS: AppSettings = {
@@ -34,6 +42,14 @@ const DEFAULTS: AppSettings = {
   privacyGroups: 'contacts',
   linkPreviews: true,
   glassFluidity: 1,
+  dnd: false,
+  soundNotifications: true,
+  soundName: 'default',
+  chatWallpaper: '',
+  accentColor: '#5b8cff',
+  themeSchedule: { enabled: false, start: '22:00', end: '08:00' },
+  lockPin: '',
+  lockEnabled: false,
 }
 
 interface SettingsState {

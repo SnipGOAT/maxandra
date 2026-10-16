@@ -1,11 +1,17 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AppShell } from './components/layout/AppShell'
 import { ProtectedRoute } from './components/common/ProtectedRoute'
 import { useWebSocket } from './hooks/useWebSocket'
+import { useCall } from './hooks/useCall'
 import { getSocketAsync } from './lib/socket'
 import { chatsApi } from './lib/api'
 import { useAuthStore } from './store/useAuthStore'
+import { useThemeStore } from './store/useThemeStore'
+import { useSettingsStore } from './store/useSettingsStore'
+import { useCallStore } from './store/useCallStore'
+import { useChatStore } from './store/useChatStore'
+import { useI18n } from './i18n'
 import LoginPage from './pages/LoginPage'
 import SplashPage from './pages/SplashPage'
 const RegisterPage = lazy(() => import('./pages/RegisterPage'))
@@ -20,10 +26,34 @@ const ContactsPage = lazy(() => import('./pages/ContactsPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 const SessionsPage = lazy(() => import('./pages/SessionsPage'))
 const ProfilePage = lazy(() => import('./pages/ProfilePage'))
+const HelpPage = lazy(() => import('./pages/HelpPage'))
+const CallsPage = lazy(() => import('./pages/CallsPage'))
+const GroupCallPage = lazy(() => import('./pages/GroupCallPage'))
+import { IncomingCallModal } from './components/call/IncomingCallModal'
+import { ActiveCall } from './components/call/ActiveCall'
 
 function AuthedLayout({ children }: { children: React.ReactNode }) {
   useWebSocket()
   useEffect(() => { void getSocketAsync() }, [])
+  const theme = useThemeStore(s => s.theme)
+  const setTheme = useThemeStore(s => s.setTheme)
+  const schedule = useSettingsStore(s => s.settings.themeSchedule)
+  useEffect(() => {
+    if (!schedule.enabled) return
+    const tick = () => {
+      const now = new Date()
+      const hm = now.getHours() * 100 + now.getMinutes()
+      const [sh, sm] = schedule.start.split(':').map(Number)
+      const [eh, em] = schedule.end.split(':').map(Number)
+      const start = sh * 100 + sm
+      const end = eh * 100 + em
+      const inRange = start < end ? hm >= start && hm < end : hm >= start || hm < end
+      setTheme(inRange ? 'dark' : (theme === 'dark' ? 'light' : theme))
+    }
+    tick()
+    const t = setInterval(tick, 60_000)
+    return () => clearInterval(t)
+  }, [schedule.enabled, schedule.start, schedule.end, theme, setTheme])
   return <AppShell>{children}</AppShell>
 }
 
@@ -33,11 +63,70 @@ function ScrollReset() {
   return null
 }
 
+function CallOverlay() {
+  const { t } = useI18n()
+  const user = useAuthStore(s => s.user)
+  if (!user) return null
+  const { state, type, peerId, peerName, chatId } = useCallStore()
+  if (state === 'idle' || state === 'ended' || state === 'failed') return null
+  const call = useCall({ chatId: chatId || '', peerId: peerId || '', peerName: peerName || '', onCallEnded: () => {} })
+  const { acceptCall, rejectCall, endCall, toggleMute, toggleCamera, isMuted, isCameraOff, localStream, remoteStream } = call
+  const { members } = useChatStore()
+  const peer = chatId ? (members[chatId] || []).find((m: any) => m.id === peerId) : null
+  const displayName = peerName || peer?.nickname || peer?.login || ''
+  const label = type === 'video' ? t('callVideo') : t('callAudio')
+
+  if (state === 'incoming') {
+    return (
+      <div className="app-shell" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', background: 'rgba(0, 0, 0, 0.4)' }}>
+        <IncomingCallModal peerName={displayName} callType={type as 'audio' | 'video'} onAccept={acceptCall} onReject={rejectCall} />
+      </div>
+    )
+  }
+  if (state === 'active') {
+    return (
+      <div className="app-shell" style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(4, 8, 18, 0.92)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+        <ActiveCall peerName={displayName} callType={type as 'audio' | 'video'} isMuted={isMuted} isCameraOff={isCameraOff} localStream={localStream} remoteStream={remoteStream} onToggleMute={toggleMute} onToggleCamera={toggleCamera} onEnd={endCall} />
+      </div>
+    )
+  }
+  return null
+}
+
 export function App() {
   const user = useAuthStore(s => s.user)
+  const { t } = useI18n()
+  const lockEnabled = useSettingsStore(s => s.settings.lockEnabled)
+  const lockPin = useSettingsStore(s => s.settings.lockPin)
+  const [unlocked, setUnlocked] = useState(false)
+  const [checked, setChecked] = useState(false)
+
+  useEffect(() => {
+    if (!lockEnabled || !lockPin) { setChecked(true); setUnlocked(true); return }
+    setUnlocked(localStorage.getItem('maxandra.lock.unlocked') === '1')
+    setChecked(true)
+  }, [lockEnabled, lockPin])
+
+  if (!checked) return <div className="app-shell"><div className="center-empty"><div className="typing-dots"><span /><span /><span /></div></div></div>
+  if (lockEnabled && lockPin && !unlocked) {
+    return (
+      <div className="page">
+        <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 1 } as any}>
+          <h1 className="page-title">{t('settingsLock')}</h1>
+        </div>
+        <div className="scroll" style={{ padding: 24, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '60vh' }}>
+          <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 16 }}>{t('lockEnterPin')}</div>
+          <input autoFocus inputMode="numeric" maxLength={6} placeholder="••••••" style={{ fontSize: 26, letterSpacing: '8px', padding: '12px 24px', borderRadius: 12, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', textAlign: 'center' }}
+            onKeyDown={e => { if (e.key === 'Enter') { const v = (e.target as HTMLInputElement).value; if (v === lockPin) { localStorage.setItem('maxandra.lock.unlocked', '1'); setUnlocked(true) } } }} />
+        </div>
+      </div>
+    )
+  }
+
   return (
     <BrowserRouter>
       <ScrollReset />
+      <CallOverlay />
       <Suspense fallback={<RouteFallback />}>
         <Routes>
         <Route path="/login" element={<LoginPage />} />
@@ -55,6 +144,9 @@ export function App() {
         <Route path="/contacts" element={<ProtectedRoute><AuthedLayout><ContactsPage /></AuthedLayout></ProtectedRoute>} />
          <Route path="/settings" element={<ProtectedRoute><AuthedLayout><SettingsPage /></AuthedLayout></ProtectedRoute>} />
          <Route path="/sessions" element={<ProtectedRoute><AuthedLayout><SessionsPage /></AuthedLayout></ProtectedRoute>} />
+         <Route path="/help" element={<ProtectedRoute><AuthedLayout><HelpPage /></AuthedLayout></ProtectedRoute>} />
+         <Route path="/calls" element={<ProtectedRoute><AuthedLayout><CallsPage /></AuthedLayout></ProtectedRoute>} />
+         <Route path="/calls/group" element={<ProtectedRoute><AuthedLayout><GroupCallPage /></AuthedLayout></ProtectedRoute>} />
          <Route path="/profile" element={<ProtectedRoute><AuthedLayout><ProfilePage /></AuthedLayout></ProtectedRoute>} />
         <Route path="*" element={<Navigate to={user ? '/chats' : '/login'} replace />} />
         </Routes>

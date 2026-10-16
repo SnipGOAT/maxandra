@@ -26,6 +26,12 @@ export class User {
 
   @Column({ type: 'json', nullable: true }) twoFactorRecoveryCodes: string[]
 
+  /** Не беспокоить: отключает push-уведомления о новых сообщениях. */
+  @Column({ default: false }) dnd: boolean
+
+  /** Приватность номера телефона: everyone | contacts | nobody. */
+  @Column({ length: 10, default: 'contacts' }) privacyPhoneNumber: string
+
   @CreateDateColumn() createdAt: Date
 
   @UpdateDateColumn() updatedAt: Date

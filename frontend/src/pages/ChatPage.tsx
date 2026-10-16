@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useI18n } from '../i18n'
 import { useAuthStore } from '../store/useAuthStore'
 import { useChatStore } from '../store/useChatStore'
-import { chatsApi, mediaApi, messagesApi, type FileMedia, type Message, type VideoMedia } from '../lib/api'
+import { chatsApi, mediaApi, messagesApi, emojiApi, pinnedApi, type FileMedia, type Message, type MessageType, type VideoMedia } from '../lib/api'
 import { blobToDataUrl, captureFrame, fileToDataUrl, probeVideo } from '../lib/video'
 import {
   MAX_AUDIO_BYTES,
@@ -20,6 +20,8 @@ import {
 } from '../lib/media'
 import { GlassAvatar, GlassButton, Modal } from '../components/common/Glass'
 import { Icon } from '../components/common/Icon'
+import { EmojiText } from '../components/emoji/EmojiText'
+import { EmojiPicker } from '../components/emoji/EmojiPicker'
 import { VideoMessageBubble } from '../components/chat/VideoMessageBubble'
 import { VideoPlayerModal } from '../components/chat/VideoPlayerModal'
 import { VideoRecorderModal } from '../components/chat/VideoRecorderModal'
@@ -30,10 +32,9 @@ import { ImageAttachment, ImageLightbox } from '../components/chat/ImageAttachme
 import type { RecordedClip } from '../hooks/useVideoRecorder'
 import type { VoiceClip } from '../hooks/useVoiceRecorder'
 import { useSocketJoinChat, useSocketSendTyping, useWebSocket } from '../hooks/useWebSocket'
+import { getSocket } from '../lib/socket'
 import { useCall } from '../hooks/useCall'
 import { CallButton } from '../components/call/CallButton'
-import { IncomingCallModal } from '../components/call/IncomingCallModal'
-import { ActiveCall } from '../components/call/ActiveCall'
 import { timeShort } from '../lib/utils'
 import { useSettingsStore } from '../store/useSettingsStore'
 
@@ -42,7 +43,7 @@ export default function ChatPage() {
   const { t, lang } = useI18n()
   const nav = useNavigate()
   const user = useAuthStore(s => s.user)
-  const { messages, setActive, activeChatId, appendMessage, replaceMessage, removeMessage, loadMessages, typingUsers, members, setMembers, chats, resetUnread } = useChatStore()
+  const { messages, setActive, activeChatId, appendMessage, replaceMessage, removeMessage, loadMessages, typingUsers, members, setMembers, chats, resetUnread, reactions } = useChatStore()
   const sendTyping = useSocketSendTyping(activeChatId || undefined)
   useSocketJoinChat(activeChatId || undefined)
   const [text, setText] = useState('')
@@ -51,17 +52,72 @@ export default function ChatPage() {
   const [oldestSeq, setOldestSeq] = useState<number | null>(null)
   const [menuFor, setMenuFor] = useState<Message | null>(null)
   const [editing, setEditing] = useState<Message | null>(null)
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null)
+  const [reactingFor, setReactingFor] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const typingTimer = useRef<any>(null)
   const textRef = useRef('')
+  const composerRef = useRef<HTMLInputElement>(null)
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
 
   useWebSocket()
+
+  // Синхронизация реакций через WebSocket
+  useEffect(() => {
+    if (!activeChatId) return
+    const socket = getSocket()
+    if (!socket) return
+    socket.on('message:reaction', (e: { chatId: string; messageId: string; userId: string; emoji: string | null }) => {
+      if (e.chatId !== activeChatId || !e.emoji) return
+      const state = useChatStore.getState()
+      const byEmoji = { ...(state.reactions[e.messageId] || {}) }
+      const cur = byEmoji[e.emoji] || { count: 0, mine: false }
+      if (cur.mine) return // наше оптимистичное обновление уже применено
+      byEmoji[e.emoji] = { count: cur.count + 1, mine: false }
+      useChatStore.setState(s => ({ reactions: { ...s.reactions, [e.messageId]: byEmoji } }))
+    })
+    return () => {
+      const s = getSocket()
+      if (s) s.off('message:reaction')
+    }
+  }, [activeChatId])
 
   const peer = login ? null : (members[activeChatId || ''] || []).find((m: any) => m.id !== user?.id)
   const peerId = peer?.id || null
   const peerName = peer?.nickname || peer?.login || (chat?.type === 'saved' ? t('saved') : '')
   const canCall = Boolean(peerId && chat?.type === 'private')
+  const settings = useSettingsStore(s => s.settings)
   const call = useCall({ chatId: activeChatId || '', peerId: peerId || '', peerName, onCallEnded: () => {} })
+
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const playSound = useCallback(() => {
+    if (!settings.soundNotifications) return
+    try {
+      const ctx = audioCtxRef.current || new (window.AudioContext || (window as any).webkitAudioContext)()
+      audioCtxRef.current = ctx
+      if (ctx.state === 'suspended') ctx.resume()
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = settings.soundName === 'chime' ? 'sine' : 'square'
+      osc.frequency.setValueAtTime(settings.soundName === 'ding' ? 880 : settings.soundName === 'chime' ? 660 : 440, ctx.currentTime)
+      gain.gain.setValueAtTime(0.1, ctx.currentTime)
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start()
+      osc.stop(ctx.currentTime + 0.2)
+    } catch { void 0 }
+  }, [settings.soundNotifications, settings.soundName])
+
+  const lastSoundMsgRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!messages.length) return
+    const last = messages[messages.length - 1]
+    if (last && last.senderId !== user?.id && last.id !== lastSoundMsgRef.current) {
+      lastSoundMsgRef.current = last.id
+      playSound()
+    }
+  }, [messages.length, playSound, user])
 
   useEffect(() => {
     if (login) {
@@ -80,6 +136,9 @@ export default function ChatPage() {
       const detail = await chatsApi.detail(chatId)
       setChat(detail.data)
       setMembers(chatId, detail.data.members || [])
+      const pinned = await pinnedApi.list(chatId).then((r: any) => r.data || []).catch(() => [] as any[])
+      setPinned(pinned)
+      setAutoDeleteSeconds(detail.data.autoDeleteAfter ?? null)
       const msgs = await loadMessages(chatId)
       setOldest(msgs.length ? msgs[0].createdAt : null)
       setOldestSeq(msgs.length ? msgs[0].seq ?? null : null)
@@ -128,8 +187,89 @@ export default function ChatPage() {
     if (!value || !chatId) return
     setText('')
     sendTyping(false)
-    const { data } = await messagesApi.send(chatId, value)
+    const { data } = await messagesApi.send(chatId, value, undefined, undefined, undefined, replyingTo?.id || undefined, scheduleAt || undefined)
     appendMessage(data)
+    setReplyingTo(null)
+    setScheduleAt(null)
+  }
+
+  async function toggleReaction(messageId: string, emoji: string) {
+    const myId = user?.id
+    if (!myId) return
+    const state = useChatStore.getState()
+    const cur = state.reactions[messageId]?.[emoji]
+    const mine = cur ? cur.mine : false
+    const prev = state.reactions[messageId]
+    // оптимистичное обновление
+    useChatStore.setState(s => {
+      const byEmoji = { ...(s.reactions[messageId] || {}) }
+      if (mine) {
+        if (byEmoji[emoji]) byEmoji[emoji] = { count: Math.max(0, byEmoji[emoji].count - 1), mine: false }
+        else delete byEmoji[emoji]
+      } else {
+        byEmoji[emoji] = { count: (byEmoji[emoji]?.count || 0) + 1, mine: true }
+      }
+      if (Object.keys(byEmoji).length === 0) delete s.reactions[messageId]
+      return { reactions: { ...s.reactions, [messageId]: byEmoji } }
+    })
+    try {
+      if (mine) await messagesApi.unReaction(messageId)
+      else await messagesApi.reaction(messageId, emoji)
+    } catch {
+      useChatStore.setState({ reactions: prev ? { ...state.reactions, [messageId]: prev } : state.reactions })
+    }
+  }
+
+  async function setMessageExpire(messageId: string) {
+    if (!chatId) return
+    const days = window.prompt(t('secretExpirePrompt') || 'Через сколько удалить? (час|день|неделя)', 'час')
+    if (!days) return
+    const multipliers: Record<string, number> = { час: 3600, день: 86400, неделя: 604800 }
+    const sec = multipliers[days] || 3600
+    const expiresAt = new Date(Date.now() + sec * 1000).toISOString()
+    try {
+      await messagesApi.expireAt(messageId, expiresAt)
+      replaceMessage({ ...(messages.find(m => m.id === messageId) || {}), expiresAt } as any)
+    } catch { void 0 }
+  }
+
+  async function forwardMessage(messageId: string) {
+    const target = window.prompt(t('forwardToLogin') || 'Введите логин собеседника для пересылки')
+    if (!target || !chatId) return
+    try {
+      const { data } = await chatsApi.private(target)
+      const { data: msg } = await messagesApi.send(data.id, '', undefined, undefined, undefined, undefined, undefined, messageId)
+      appendMessage(msg)
+      nav(`/chats/${data.id}`)
+    } catch { void 0 }
+  }
+
+  async function exportChat() {
+    if (!chatId) return
+    try {
+      const { data } = await chatsApi.export(chatId, 'json')
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = data.filename || `chat-${chatId}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch { void 0 }
+  }
+
+  const insertEmoji = (shortcode: string) => {
+    const input = composerRef.current
+    const pos = input?.selectionStart ?? 0
+    const end = input?.selectionEnd ?? pos
+    const next = text.slice(0, pos) + `:${shortcode}:` + text.slice(end)
+    setText(next)
+    sendTyping(true)
+    if (input) {
+      input.focus()
+      const finalPos = pos + `:${shortcode}:`.length
+      requestAnimationFrame(() => input.setSelectionRange(finalPos, finalPos))
+    }
   }
 
   const [savedId, setSavedId] = useState<string | null>(null)
@@ -143,6 +283,28 @@ export default function ChatPage() {
   const [composerError, setComposerError] = useState<string | null>(null)
   const [expandedVideo, setExpandedVideo] = useState<VideoMedia | null>(null)
   const [lightbox, setLightbox] = useState<{ files: FileMedia[]; index: number } | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<Message[]>([])
+  const [searching, setSearching] = useState(false)
+  const [pinned, setPinned] = useState<any[]>([])
+  const [scheduleAt, setScheduleAt] = useState<string | null>(null)
+  const [autoDeleteSeconds, setAutoDeleteSeconds] = useState<number | null>(null)
+
+  const doSearch = async (q: string) => {
+    if (!chatId || !q.trim()) { setSearchResults([]); setSearchQuery(q); return }
+    setSearchQuery(q); setSearching(true)
+    try { setSearchResults(await messagesApi.search(chatId, q).then(r => r.data || [])) }
+    catch { setSearchResults([]) }
+    finally { setSearching(false) }
+  }
+
+  const clearSearch = () => { setSearchQuery(''); setSearchResults([]); setSearching(false) }
+
+  const toggleSchedule = () => {
+    if (scheduleAt) { setScheduleAt(null); return }
+    const d = new Date(Date.now() + 5 * 60 * 1000)
+    setScheduleAt(d.toISOString().slice(0, 16))
+  }
 
   async function sendVideoMessage(clip: RecordedClip) {
     if (!chatId) return
@@ -351,6 +513,7 @@ export default function ChatPage() {
   const presence = otherMembers[0] || null
   const typingNickname = typingUsers[chatId || '']
   const statusOf = (m: Message) => (m.senderId === user?.id ? m.status : undefined)
+  const isAdmin = chat?.type === 'group' && (members[chatId || ''] || []).some((m: any) => m.id === user?.id && (m.role === 'owner' || m.role === 'admin'))
 /** Галочка статуса — на уровне модуля, чтобы не перемонтировать поддерево каждого сообщения. */
 function Checks({ s }: { s?: string }) {
   return (
@@ -394,13 +557,134 @@ function Checks({ s }: { s?: string }) {
             <CallButton chatId={activeChatId || ''} peerId={peerId} peerName={peerName} callType="video" onCallStart={() => call.startCall('video')} />
           </>
         )}
+        {chat?.type === 'group' && (
+          <button className="glass-btn icon-btn" onClick={() => nav('/calls/group')} aria-label={t('callGroup')}>
+            <Icon name="users" size={16} />
+          </button>
+        )}
+        {searchQuery && (
+          <button className="glass-btn icon-btn" onClick={clearSearch} aria-label={t('clearSearch')}>
+            <Icon name="close" size={14} />
+          </button>
+        )}
+        {chat?.type === 'group' && isAdmin && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>{t('autoDelete')}</span>
+            <select
+              className="glass-input"
+              value={autoDeleteSeconds == null ? 'off' : String(autoDeleteSeconds)}
+              onChange={e => {
+                const v = (e.target as HTMLSelectElement).value
+                const seconds = v === 'off' ? null : Number(v)
+                setAutoDeleteSeconds(seconds)
+                chatsApi.autoDelete(chatId || '', seconds).catch(() => {})
+              }}
+              style={{ fontSize: 12, padding: '4px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit' }}
+            >
+              <option value="off">{t('autoDeleteOff')}</option>
+              <option value="3600">{t('autoDeleteHour')}</option>
+              <option value="86400">{t('autoDeleteDay')}</option>
+              <option value="604800">{t('autoDeleteWeek')}</option>
+            </select>
+            <button className="glass-btn icon-btn" onClick={exportChat} aria-label={t('exportChat')}>
+              <Icon name="download" size={14} />
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className="scroll" ref={scrollRef} style={{ '--glass-fluidity': 0.5 } as any}>
+      {chatId && (
+        <div className="search-bar" style={{ padding: '8px 16px 0' }}>
+          <input
+            className="glass-input"
+            value={searchQuery}
+            onChange={e => setSearchQuery((e.target as HTMLInputElement).value)}
+            onKeyDown={e => { if (e.key === 'Enter') doSearch((e.target as HTMLInputElement).value) }}
+            placeholder={t('searchMessages')}
+          />
+          <button className="glass-btn icon-btn" onClick={() => doSearch(searchQuery)} aria-label={t('searchMessages')}>
+            <Icon name="search" size={16} />
+          </button>
+          {searchQuery && <button className="glass-btn icon-btn" onClick={clearSearch} aria-label={t('clearSearch')}>
+            <Icon name="close" size={14} />
+          </button>}
+        </div>
+      )}
+
+      <div className="scroll" ref={scrollRef} style={({ '--glass-fluidity': 0.5, backgroundImage: settings.chatWallpaper ? `url(${settings.chatWallpaper})` : 'none', backgroundSize: 'cover', backgroundPosition: 'center' } as any)} >
         <div className="messages">
-          {oldest && messages.length >= 50 && <button className="text-sm tap-target load-more" onClick={loadMore}>{t('loadMore')}</button>}
-          {!messages.length && <div className="center-empty"><Icon name="chat" size={38} /><p>{t('noMessages')}</p></div>}
-          {grouped.map(group => (
+          {oldest && messages.length >= 50 && !searchQuery && <button className="text-sm tap-target load-more" onClick={loadMore}>{t('loadMore')}</button>}
+          {pinned.length > 0 && !searchQuery && (
+            <div className="day-group pinned-section">
+              <div className="day-divider"><span>{t('pinned')}</span></div>
+              {pinned.map(p => {
+                const m = p.message
+                const mine = m.senderId === user?.id
+                const video = videoOf(m)
+                const voice = voiceOf(m)
+                const files = filesOf(m)
+                return (
+                  <div key={m.id} className={`msg-row ${mine ? 'out' : ''} pinned-row`}>
+                    <div
+                      className={`bubble ${mine ? 'out' : 'in'} ${m.type === 'video' && video ? 'video' : ''} ${m.type === 'voice' && voice ? 'voice-bubble' : ''} pinned-bubble`}
+                      onContextMenu={e => { e.preventDefault(); setMenuFor(m) }}
+                    >
+                      {video
+                        ? <VideoMessageBubble media={video} meta={mine ? <Checks s={statusOf(m)} /> : undefined} onExpand={() => setExpandedVideo(video)} />
+                        : voice
+                          ? <VoiceMessageBubble voice={voice} out={mine} meta={mine ? <Checks s={statusOf(m)} /> : undefined} />
+                          : m.type === 'image' && files.length
+                            ? <ImageAttachment files={files} onOpen={i => setLightbox({ files: files.filter(isImageMedia), index: i })} />
+                            : m.type === 'file' && files.length
+                              ? <FileAttachment files={files} />
+                              : <EmojiText text={m.text} />}
+                      <div className="msg-meta pinned-meta"><Checks s={statusOf(m)} /> <span className="msg-time">{new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> <span className="text-faint" style={{ fontSize: 11, marginLeft: 6 }}>{t('pinnedBy')}</span></div>
+                    </div>
+                    <button className="glass-btn icon-btn" onClick={(e) => { e.stopPropagation(); pinnedApi.unpin(chatId || '', m.id).then(() => setPinned(pinned.filter(x => x.messageId !== m.id))).catch(() => {}) }} aria-label={t('unpin')}>
+                      <Icon name="close" size={14} />
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          {!messages.length && !searchQuery && <div className="center-empty"><Icon name="chat" size={38} /><p>{t('noMessages')}</p></div>}
+          {searchQuery && searching && <div className="center-empty"><p>{t('searching')}</p></div>}
+          {searchQuery && !searching && searchResults.length === 0 && <div className="center-empty"><Icon name="search" size={38} /><p>{t('noSearchResults')}</p></div>}
+          {searchQuery && !searching && searchResults.length > 0 && (
+            <div className="day-group">
+              <div className="day-divider"><span>{t('searchResults')}</span></div>
+              {searchResults.map(m => {
+                const mine = m.senderId === user?.id
+                const video = videoOf(m)
+                const voice = voiceOf(m)
+                const files = filesOf(m)
+                return (
+                  <div key={m.id} className={`msg-row ${mine ? 'out' : ''}`}>
+                    <div
+                      className={`bubble ${mine ? 'out' : 'in'} ${m.type === 'video' && video ? 'video' : ''} ${m.type === 'voice' && voice ? 'voice-bubble' : ''}`}
+                      onContextMenu={e => { e.preventDefault(); setMenuFor(m) }}
+                    >
+                      {video
+                        ? <VideoMessageBubble media={video} meta={mine ? <Checks s={statusOf(m)} /> : undefined} onExpand={() => setExpandedVideo(video)} />
+                        : voice
+                          ? <VoiceMessageBubble voice={voice} out={mine} meta={mine ? <Checks s={statusOf(m)} /> : undefined} />
+                          : m.type === 'image' && files.length
+                            ? <ImageAttachment files={files} onOpen={i => setLightbox({ files: files.filter(isImageMedia), index: i })} />
+                            : m.type === 'file' && files.length
+                              ? <FileAttachment files={files} />
+                              : <EmojiText text={m.text} />}
+                      {m.replyToMessageId && <ReplyHint replied={m.replied} mine={mine} members={members[chatId || ''] || []} />}
+                      {m.forwardToMessageId && <ForwardHint forwarded={m.forwarded} mine={mine} members={members[chatId || ''] || []} />}
+                      <ReactionsRow message={m} mine={mine} onToggle={toggleReaction} />
+                      <div className="msg-meta"><Checks s={statusOf(m)} /> <span className="msg-time">{new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          {!searchQuery && grouped.map(group => (
             <div key={group.day} className="day-group">
               <div className="day-divider"><span>{group.label}</span></div>
               {group.items.map(({ m, time }) => {
@@ -429,8 +713,13 @@ function Checks({ s }: { s?: string }) {
                             ? <ImageAttachment files={files} onOpen={i => setLightbox({ files: files.filter(isImageMedia), index: i })} />
                             : m.type === 'file' && files.length
                               ? <FileAttachment files={files} />
-                              : <span className="bubble-text">{m.text}</span>}
-                      {caption && m.type !== 'text' && <div className="bubble-caption">{m.text}</div>}
+                              : <EmojiText text={m.text} />}
+                      {m.forwardToMessageId && <ForwardHint forwarded={m.forwarded} mine={mine} members={members[chatId || ''] || []} />}
+                      <ReactionsRow message={m} mine={mine} onToggle={toggleReaction} />
+                      {m.replyToMessageId && (
+                        <ReplyHint replied={m.replied ?? findReplied(messages, m.replyToMessageId)} mine={mine} members={members[chatId || ''] || []} />
+                      )}
+                      {caption && m.type !== 'text' && m.type !== 'emoji' && <div className="bubble-caption">{m.text}</div>}
                       {m.type !== 'video' && m.type !== 'voice' && (
                         <span className="bubble-meta">{time}{m.updatedAt ? ` • ${t('edited')}` : ''}{mine && <Checks s={statusOf(m)} />}</span>
                       )}
@@ -438,6 +727,28 @@ function Checks({ s }: { s?: string }) {
                     <div className="msg-actions">
                       {mine && m.type === 'text' && (
                         <button className="msg-action" onClick={() => setEditing(m)} aria-label={t('editMessage')}><Icon name="edit" size={15} /></button>
+                      )}
+                      <button className="msg-action" onClick={() => setReplyingTo(m)} aria-label={t('reply')}>{m.id === replyingTo?.id ? <Icon name="close" size={13} /> : <Icon name="reply" size={13} />}</button>
+                      <button className="msg-action" onClick={(ev) => { ev.stopPropagation(); setReactingFor(m.id) }} aria-label={t('reaction')}>
+                        <span style={{ fontSize: 13 }}>{Object.values(reactions[m.id] || {}).some(x => x.mine) ? '✓' : '+'}</span>
+                      </button>
+                      {reactingFor === m.id && (
+                        <div className="reaction-picker" style={{ position: 'absolute', bottom: 34, right: 2, background: 'rgba(0,0,0,0.6)', borderRadius: 8, padding: 6, gap: 4, display: 'flex', flexWrap: 'wrap', zIndex: 50 }}>
+                          {['👍','❤️','😂','🔥','👏','🎉','😮','😎'].map(emoji => (
+                            <button key={emoji} className="msg-action" onClick={(ev) => { ev.stopPropagation(); toggleReaction(m.id, emoji); setReactingFor(null) }} style={{ padding: 4, fontSize: 18 }}>{emoji}</button>
+                          ))}
+                          <button className="msg-action" onClick={(ev) => { ev.stopPropagation(); setReactingFor(null) }} style={{ padding: 4, fontSize: 14 }}>✕</button>
+                        </div>
+                      )}
+                      {mine && (
+                        <button className="msg-action" onClick={() => setMessageExpire(m.id)} aria-label={m.expiresAt ? t('clearExpire') : t('setExpire')}>
+                          <span style={{ fontSize: 13 }}>{m.expiresAt ? '⏳' : '⏱'}</span>
+                        </button>
+                      )}
+                      {isAdmin && !pinned.some(p => p.messageId === m.id) && (
+                        <button className="msg-action" onClick={() => pinnedApi.pin(chatId || '', m.id).then(() => pinnedApi.list(chatId || '').then((r: any) => setPinned(r.data || []))).catch(() => {})} aria-label={t('pin')}>
+                          <Icon name="bookmark" size={13} />
+                        </button>
                       )}
                       <button className="msg-action" onClick={() => setMenuFor(m)} aria-label={t('deleteMessage')}><Icon name="trash" size={15} /></button>
                     </div>
@@ -454,6 +765,26 @@ function Checks({ s }: { s?: string }) {
         <input id="msg-file" type="file" accept="*/*" multiple hidden onChange={e => { const files = e.target.files; e.target.value = ''; void attachFiles(files) }} />
         <button className="glass-btn icon-btn media-btn" onClick={() => document.getElementById('msg-media')?.click()} disabled={busy || !chatId} aria-label={t('uploadPhoto')}><Icon name="image" /></button>
         <input id="msg-media" type="file" accept="image/*,video/*" multiple hidden onChange={e => { const files = e.target.files; e.target.value = ''; void attachFiles(files) }} />
+        <button className="glass-btn icon-btn" onClick={() => setEmojiPickerOpen(true)} aria-label={t('emojiPicker')}>
+          <Icon name="smile" size={18} />
+        </button>
+        <button className="glass-btn icon-btn" onClick={toggleSchedule} aria-label={t('schedule')}>
+          <Icon name="clock" size={16} />
+        </button>
+        {scheduleAt && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <input
+              className="glass-input"
+              type="datetime-local"
+              value={scheduleAt}
+              onChange={e => setScheduleAt((e.target as HTMLInputElement).value)}
+              style={{ width: 170, padding: '8px 10px', fontSize: 13 }}
+            />
+            <button className="glass-btn icon-btn" onClick={() => setScheduleAt(null)} aria-label={t('clear')}>
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+        )}
         <button
           className={`glass-btn icon-btn ${videoSending ? 'loading' : ''}`}
           onClick={() => { setComposerError(null); setRecorderOpen(true) }}
@@ -464,6 +795,7 @@ function Checks({ s }: { s?: string }) {
         </button>
         <input
           className="glass-input"
+          ref={composerRef}
           value={text}
           onChange={e => onTyping(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && sendOnEnter) { e.preventDefault(); send() } }}
@@ -479,6 +811,10 @@ function Checks({ s }: { s?: string }) {
           </button>
         )}
       </div>
+
+      {replyingTo && (
+        <ReplyPill message={replyingTo} members={members[chatId || ''] || []} onClear={() => setReplyingTo(null)} onFocus={() => composerRef.current?.focus()} />
+      )}
 
       {composerError && <div className="composer-error">{composerError}</div>}
 
@@ -508,27 +844,76 @@ function Checks({ s }: { s?: string }) {
           onIndex={index => setLightbox(l => (l ? { ...l, index } : l))}
         />
       )}
-      {call.state === 'incoming' && (
-        <IncomingCallModal
-          peerName={peerName || ''}
-          callType={call.type === 'video' ? 'video' : 'audio'}
-          onAccept={() => call.acceptCall()}
-          onReject={() => call.rejectCall()}
-        />
+      {emojiPickerOpen && (
+        <EmojiPicker open onClose={() => setEmojiPickerOpen(false)} onSelect={insertEmoji} />
       )}
-      {call.state === 'active' && (
-        <ActiveCall
-          peerName={peerName || ''}
-          callType={call.type === 'video' ? 'video' : 'audio'}
-          isMuted={call.isMuted}
-          isCameraOff={call.isCameraOff}
-          localStream={call.localStream}
-          remoteStream={call.remoteStream}
-          onToggleMute={call.toggleMute}
-          onToggleCamera={call.toggleCamera}
-          onEnd={call.endCall}
-        />
-      )}
+    </div>
+  )
+}
+
+function findReplied(messages: Message[], id: string | undefined): Message | undefined {
+  if (!id) return undefined
+  return messages.find(m => m.id === id)
+}
+
+function memberNick(members: any[], senderId: string | undefined): string {
+  if (!senderId) return ''
+  const m = members.find((x: any) => x.id === senderId)
+  return m?.nickname || m?.login || ''
+}
+
+function ReplyHint({ replied, mine, members }: { replied: { id: string; text: string; senderId: string; type: MessageType } | undefined; mine: boolean; members: any[] }) {
+  const { t } = useI18n()
+  if (!replied) return null
+  const label = mine ? t('you') : memberNick(members, replied.senderId) || '-'
+  const preview = String(replied.text || '').slice(0, 60)
+  return (
+    <div className="reply-hint">
+      <span className="reply-label">{t('replyTo')}</span> <span className="reply-author">{label}</span> <span className="reply-text">{preview}</span>
+    </div>
+  )
+}
+
+function ReplyPill({ message, members, onClear, onFocus }: { message: Message; members: any[]; onClear: () => void; onFocus: () => void }) {
+  const { t } = useI18n()
+  const preview = String(message.text || '').slice(0, 80)
+  const author = memberNick(members, message.senderId) || message.senderId
+  return (
+    <div className="reply-pill" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)', marginBottom: 8 }} onClick={onFocus}>
+      <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', flex: '0 0 auto' }}>{t('replyTo')}</div>
+      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+        <div style={{ fontWeight: 600, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{author}</div>
+        <div style={{ fontSize: 12, opacity: 0.85, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{preview}</div>
+      </div>
+      <button className="glass-btn icon-btn" onClick={(e) => { e.stopPropagation(); onClear() }} aria-label={t('replyCancel')} style={{ padding: 4, flex: '0 0 auto' }}>
+        <Icon name="close" size={14} />
+      </button>
+    </div>
+  )
+}
+
+function ForwardHint({ forwarded, mine, members }: { forwarded: { id: string; text: string; senderId: string; type: MessageType } | undefined; mine: boolean; members: any[] }) {
+  const { t } = useI18n()
+  if (!forwarded) return null
+  const author = memberNick(members, forwarded.senderId) || forwarded.senderId
+  return (
+    <div className="forward-hint" style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', marginBottom: 4, paddingBottom: 4, borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+      {t('forwardedFrom')} <span className="text-faint">{author}</span>
+    </div>
+  )
+}
+
+function ReactionsRow({ message, mine, onToggle }: { message: Message; mine: boolean; onToggle: (messageId: string, emoji: string) => void }) {
+  const { t } = useI18n()
+  const reactions = message.reactions
+  if (!reactions || Object.keys(reactions).length === 0) return null
+  return (
+    <div className="reactions-row" style={{ fontSize: 12, display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
+      {Object.entries(reactions).map(([emoji, { count, mine: my }]) => (
+        <button key={emoji} className="msg-action" onClick={() => onToggle(message.id, emoji)} style={{ padding: '2px 6px', fontSize: 12, borderRadius: 6 }}>
+          {emoji} {count}{my ? ' ✓' : ''}
+        </button>
+      ))}
     </div>
   )
 }
