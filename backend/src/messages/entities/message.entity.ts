@@ -24,9 +24,9 @@ export class Message {
 
   @Column({ length: 10, default: 'sent' }) status: 'sent' | 'delivered' | 'read'
 
-  @Column({ type: 'simple-json', nullable: true }) attachments: string[]
+  @Column({ type: 'json', nullable: true }) attachments: string[]
 
-  @Column({ type: 'simple-json', nullable: true }) media: MessageMedia | null
+  @Column({ type: 'json', nullable: true }) media: MessageMedia | null
 
   @CreateDateColumn() createdAt: Date
 

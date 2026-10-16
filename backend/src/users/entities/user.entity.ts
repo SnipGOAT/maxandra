@@ -24,7 +24,7 @@ export class User {
 
   @Column({ type: 'text', nullable: true }) twoFactorSecret: string
 
-  @Column({ type: 'simple-json', nullable: true }) twoFactorRecoveryCodes: string[]
+  @Column({ type: 'json', nullable: true }) twoFactorRecoveryCodes: string[]
 
   @CreateDateColumn() createdAt: Date
 

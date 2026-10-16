@@ -14,11 +14,10 @@ export class Folder {
    *  столбца NOT NULL без default падает на непустой таблице — сервис всегда подставляет цвет. */
   @Column({ length: 9, nullable: true }) color: string
 
-  /** id чатов, добавленных в папку вручную. */
-  @Column({ type: 'simple-json', nullable: true }) chatIds: string[]
+  @Column({ type: 'json', nullable: true }) chatIds: string[]
 
   /** Типы чатов, попадающие в папку автоматически: private / group / saved. */
-  @Column({ type: 'simple-json', nullable: true }) types: string[]
+  @Column({ type: 'json', nullable: true }) types: string[]
 
   @Column({ type: 'integer', default: 0 }) position: number
 

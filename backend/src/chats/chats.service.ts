@@ -108,7 +108,7 @@ export class ChatsService {
       .where('cm.userId = :userId', { userId })
       // отметка чтения (rowid) точнее времени: createdAt в SQLite хранит секунды.
       // Для записей без отметки (старые чаты) откатываемся к статусу сообщений.
-      .andWhere('((cm.lastReadSeq IS NOT NULL AND m.rowid > cm.lastReadSeq) OR (cm.lastReadSeq IS NULL AND m.status != \'read\'))')
+      .andWhere("((cm.lastReadSeq IS NOT NULL AND m.rowid > cm.lastReadSeq) OR (cm.lastReadSeq IS NULL AND m.status != 'read'))")
       .groupBy('cm.chatId')
       .getRawMany()
     const map: Record<string, number> = {}

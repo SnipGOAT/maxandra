@@ -69,7 +69,10 @@ async function bootstrap() {
   app.useGlobalFilters(new AllExceptionsFilter())
   app.enableShutdownHooks()
   const port = process.env.PORT || 3000
-  await app.listen(port, '0.0.0.0')
-  console.log(`MAXandra backend listening on ${port}`)
+  // Слушаем на :: (IPv6 any). На Linux с dual-stack сокетами это принимает
+  // и IPv6 ([::1]:3000), и IPv4 (127.0.0.1:3000) соединения, поэтому nginx
+  // может проксировать и на localhost, и на [::1] без Connection refused.
+  await app.listen(port, '::')
+  console.log(`MAXandra backend listening on [::]:${port}`)
 }
 bootstrap()
