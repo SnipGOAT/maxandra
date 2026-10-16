@@ -1,5 +1,6 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../../store/useAuthStore'
+import { useSettingsStore } from '../../store/useSettingsStore'
 import { useI18n } from '../../i18n'
 import { Icon } from '../common/Icon'
 import { GlassAvatar } from '../common/Glass'
@@ -7,6 +8,7 @@ import { Logo } from '../common/Logo'
 import { TopBar } from './TopBar'
 import { platformLabel } from '../../lib/platform'
 import { detectSystem } from '../../lib/platform'
+import { useEffect } from 'react'
 
 /** Внутри конкретного чата панель навигации скрывается (кроме списка, нового и избранного) */
 function insideChat(pathname: string): boolean {
@@ -26,9 +28,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation()
   const inChat = insideChat(pathname)
   const system = detectSystem()
+  const glassFluidity = useSettingsStore(s => s.settings.glassFluidity)
 
   // в чате уменьшаем "жидкость" стекла для плавности, но не выключаем совсем
-  const fluidity = inChat ? 0.4 : 1
+  const fluidity = inChat ? Math.min(glassFluidity, 0.4) : glassFluidity
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--glass-fluidity', String(fluidity))
+  }, [fluidity])
 
   const navBtn = (to: string, icon: string, label: string, end?: boolean) => (
     <NavLink key={to} to={to} end={end} className={({ isActive }) => `nav-btn ${isActive ? 'active' : ''}`} aria-label={label}>

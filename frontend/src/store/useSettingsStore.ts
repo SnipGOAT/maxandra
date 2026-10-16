@@ -17,6 +17,7 @@ export interface AppSettings {
   privacyMessages: PrivacyLevel
   privacyGroups: PrivacyLevel
   linkPreviews: boolean
+  glassFluidity: number
 }
 
 const DEFAULTS: AppSettings = {
@@ -32,6 +33,7 @@ const DEFAULTS: AppSettings = {
   privacyMessages: 'contacts',
   privacyGroups: 'contacts',
   linkPreviews: true,
+  glassFluidity: 1,
 }
 
 interface SettingsState {
