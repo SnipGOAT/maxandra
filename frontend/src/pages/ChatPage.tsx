@@ -29,7 +29,11 @@ import { FileAttachment } from '../components/chat/FileAttachment'
 import { ImageAttachment, ImageLightbox } from '../components/chat/ImageAttachment'
 import type { RecordedClip } from '../hooks/useVideoRecorder'
 import type { VoiceClip } from '../hooks/useVoiceRecorder'
-import { useSocketJoinChat, useSocketSendTyping } from '../hooks/useWebSocket'
+import { useSocketJoinChat, useSocketSendTyping, useWebSocket } from '../hooks/useWebSocket'
+import { useCall } from '../hooks/useCall'
+import { CallButton } from '../components/call/CallButton'
+import { IncomingCallModal } from '../components/call/IncomingCallModal'
+import { ActiveCall } from '../components/call/ActiveCall'
 import { timeShort } from '../lib/utils'
 import { useSettingsStore } from '../store/useSettingsStore'
 
@@ -50,6 +54,14 @@ export default function ChatPage() {
   const scrollRef = useRef<HTMLDivElement>(null)
   const typingTimer = useRef<any>(null)
   const textRef = useRef('')
+
+  useWebSocket()
+
+  const peer = login ? null : (members[activeChatId || ''] || []).find((m: any) => m.id !== user?.id)
+  const peerId = peer?.id || null
+  const peerName = peer?.nickname || peer?.login || (chat?.type === 'saved' ? t('saved') : '')
+  const canCall = Boolean(peerId && chat?.type === 'private')
+  const call = useCall({ chatId: activeChatId || '', peerId: peerId || '', peerName, onCallEnded: () => {} })
 
   useEffect(() => {
     if (login) {
@@ -376,6 +388,12 @@ function Checks({ s }: { s?: string }) {
         </div>
         <span className="spacer" />
         {chat?.type === 'group' && <button className="glass-btn icon-btn" onClick={loadMore} aria-label={t('members')}><Icon name="users" /></button>}
+        {canCall && (
+          <>
+            <CallButton chatId={activeChatId || ''} peerId={peerId} peerName={peerName} callType="audio" onCallStart={() => call.startCall('audio')} />
+            <CallButton chatId={activeChatId || ''} peerId={peerId} peerName={peerName} callType="video" onCallStart={() => call.startCall('video')} />
+          </>
+        )}
       </div>
 
       <div className="scroll" ref={scrollRef} style={{ '--glass-fluidity': 0.5 } as any}>
@@ -488,6 +506,27 @@ function Checks({ s }: { s?: string }) {
           index={lightbox.index}
           onClose={() => setLightbox(null)}
           onIndex={index => setLightbox(l => (l ? { ...l, index } : l))}
+        />
+      )}
+      {call.state === 'incoming' && (
+        <IncomingCallModal
+          peerName={peerName || ''}
+          callType={call.type === 'video' ? 'video' : 'audio'}
+          onAccept={() => call.acceptCall()}
+          onReject={() => call.rejectCall()}
+        />
+      )}
+      {call.state === 'active' && (
+        <ActiveCall
+          peerName={peerName || ''}
+          callType={call.type === 'video' ? 'video' : 'audio'}
+          isMuted={call.isMuted}
+          isCameraOff={call.isCameraOff}
+          localStream={call.localStream}
+          remoteStream={call.remoteStream}
+          onToggleMute={call.toggleMute}
+          onToggleCamera={call.toggleCamera}
+          onEnd={call.endCall}
         />
       )}
     </div>

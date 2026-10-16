@@ -24,4 +24,6 @@ COPY nginx/nginx.conf /etc/nginx/nginx.conf
 COPY supervisord.conf /etc/supervisord.conf
 WORKDIR /app/backend
 EXPOSE 80
+# Постоянный том для SQLite и временных файлов nginx (монтируется Amvera через persistenceMount: /data)
+VOLUME ["/data"]
 CMD ["/usr/bin/supervisord", "-c", "/etc/supervisord.conf"]
