@@ -9,6 +9,7 @@ import { Logo } from '../components/common/Logo'
 import { GlassText } from '../components/common/GlassText'
 import { LangSwitch } from '../components/common/LangSwitch'
 import { RememberMe } from '../components/common/RememberMe'
+import { Aurora } from '../components/common/Aurora'
 
 export default function LoginPage() {
   const { t } = useI18n()
@@ -37,6 +38,7 @@ export default function LoginPage() {
 
   return (
     <div className="app-shell">
+    <Aurora />
       <div className="app-body auth-body">
         <form className="glass-panel modal auth-card" onSubmit={submit} style={{ width: 'min(420px,100%)' }}>
           <LangSwitch />

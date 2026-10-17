@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AppShell } from './components/layout/AppShell'
+import { Aurora } from './components/common/Aurora'
 import { ProtectedRoute } from './components/common/ProtectedRoute'
 import { useWebSocket } from './hooks/useWebSocket'
 import { useCall } from './hooks/useCall'
@@ -110,7 +111,9 @@ export function App() {
   if (!checked) return <div className="app-shell"><div className="center-empty"><div className="typing-dots"><span /><span /><span /></div></div></div>
   if (lockEnabled && lockPin && !unlocked) {
     return (
-      <div className="page">
+      <div className="app-shell">
+      <Aurora />
+      <div className="page" style={{ position: 'relative', zIndex: 1 }}>
         <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 1 } as any}>
           <h1 className="page-title">{t('settingsLock')}</h1>
         </div>
@@ -119,6 +122,7 @@ export function App() {
           <input autoFocus inputMode="numeric" maxLength={6} placeholder="••••••" style={{ fontSize: 26, letterSpacing: '8px', padding: '12px 24px', borderRadius: 12, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', textAlign: 'center' }}
             onKeyDown={e => { if (e.key === 'Enter') { const v = (e.target as HTMLInputElement).value; if (v === lockPin) { localStorage.setItem('maxandra.lock.unlocked', '1'); setUnlocked(true) } } }} />
         </div>
+      </div>
       </div>
     )
   }

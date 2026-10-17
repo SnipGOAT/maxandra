@@ -6,6 +6,7 @@ import { GlassText } from '../components/common/GlassText'
 import { onSessionExpired, usersApi } from '../lib/api'
 import { hasSession } from '../lib/storage'
 import { getSocketAsync } from '../lib/socket'
+import { Aurora } from '../components/common/Aurora'
 
 /** сколько минимум живёт заставка, чтобы анимация не мигала */
 const MIN_SPLASH_MS = 2000
@@ -91,6 +92,7 @@ export default function SplashPage() {
 
   return (
     <div className={`app-shell splash ${leaving ? 'leaving' : ''}`} aria-busy="true">
+    <Aurora />
       <div className="splash-stage">
         <div className="splash-logo">
           <span className="splash-orb" aria-hidden="true" />

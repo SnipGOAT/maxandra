@@ -9,6 +9,7 @@ import { TopBar } from './TopBar'
 import { platformLabel } from '../../lib/platform'
 import { detectSystem } from '../../lib/platform'
 import { useEffect } from 'react'
+import { Aurora } from '../common/Aurora'
 
 /** Внутри конкретного чата панель навигации скрывается (кроме списка, нового и избранного) */
 function insideChat(pathname: string): boolean {
@@ -46,6 +47,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={`app-shell ${inChat ? 'hide-dock' : ''}`} style={{ '--glass-fluidity': fluidity } as any}>
+    <Aurora />
       {!inChat && <TopBar />}
       <div className="app-body">
         <main className="app-main">{children}</main>

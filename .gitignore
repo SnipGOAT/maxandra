@@ -1,11 +1,1 @@
-node_modules/
-dist/
-backend/dist/
-data/
-service-account-key.json
-*.log
-.env
-.DS_Store
-frontend/.env.local
-backend/data/
-frontend/.ssr-smoke/
+tsconfig.tsbuildinfo

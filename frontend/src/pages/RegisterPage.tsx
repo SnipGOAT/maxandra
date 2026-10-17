@@ -10,6 +10,7 @@ import { GlassText } from '../components/common/GlassText'
 import { LangSwitch } from '../components/common/LangSwitch'
 import { RememberMe } from '../components/common/RememberMe'
 import { useAuthStore } from '../store/useAuthStore'
+import { Aurora } from '../components/common/Aurora'
 
 export default function RegisterPage() {
   const { t } = useI18n()
@@ -52,6 +53,7 @@ export default function RegisterPage() {
   if (offer) {
     return (
       <div className="app-shell">
+      <Aurora />
         <div className="app-body auth-body">
           <div className="glass-panel modal auth-card" style={{ width: 'min(440px, 100%)' }}>
             <h1 className="page-title" style={{ fontSize: 22 }}>{t('twoFactorEnableOfferTitle')}</h1>
@@ -68,6 +70,7 @@ export default function RegisterPage() {
 
   return (
     <div className="app-shell">
+    <Aurora />
       <div className="app-body auth-body">
         <form className="glass-panel modal auth-card" onSubmit={submit} style={{ width: 'min(440px,100%)' }}>
           <LangSwitch />
