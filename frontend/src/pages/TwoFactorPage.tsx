@@ -5,6 +5,7 @@ import { useAuthStore } from '../store/useAuthStore'
 import { GlassButton } from '../components/common/Glass'
 import { Icon } from '../components/common/Icon'
 import { Logo } from '../components/common/Logo'
+import { Aurora } from '../components/common/Aurora'
 
 function CodeInput({ value, onChange, length = 6 }: { value: string; onChange: (v: string) => void; length?: number }) {
   const ref = useRef<HTMLInputElement>(null)
@@ -51,6 +52,7 @@ export default function TwoFactorPage() {
 
   return (
     <div className="app-shell">
+    <Aurora />
       <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <form className="glass-panel modal" onSubmit={submit} style={{ width: 'min(420px,100%)' }}>
           <div className="col gap-6" style={{ alignItems: 'center', marginBottom: 16 }}>
@@ -104,6 +106,7 @@ export function TwoFactorSetupPage() {
 
   return (
     <div className="app-shell">
+    <Aurora />
       <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <form className="glass-panel modal" onSubmit={enable} style={{ width: 'min(460px,100%)' }}>
           <div className="row gap-6" style={{ marginBottom: 14 }}>
@@ -147,6 +150,7 @@ export function TwoFactorRecoveryPage() {
 
   return (
     <div className="app-shell">
+    <Aurora />
       <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <form className="glass-panel modal" onSubmit={submit} style={{ width: 'min(440px,100%)' }}>
           <h1 className="page-title" style={{ fontSize: 21 }}>{t('recoveryTitle')}</h1>
@@ -181,6 +185,7 @@ export function TwoFactorResetPage() {
 
   return (
     <div className="app-shell">
+    <Aurora />
       <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <div className="glass-panel modal" style={{ width: 'min(440px,100%)', textAlign: 'center' }}>
           <Logo size={52} animated={false} />

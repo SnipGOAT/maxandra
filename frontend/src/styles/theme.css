@@ -347,6 +347,60 @@ a { color: var(--accent); text-decoration: none; }
     var(--bg-base);
 }
 
+/* ---------- живые aurora-пятна (macOS Sonoma / Liquid Glass) ---------- */
+/* Медленно дышащие цветные пятна за всеми стеклянными панелями — именно они
+   дают стеклу «жидкость»: blur + saturate преломляют их в мягкие переливы. */
+.aurora {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.aurora i {
+  position: absolute;
+  width: 46vmax;
+  height: 46vmax;
+  border-radius: 50%;
+  filter: blur(70px) saturate(150%);
+  opacity: calc(0.4 + var(--glass-fluidity, 1) * 0.35);
+  will-change: transform;
+  transition: opacity var(--dur-slow) ease;
+}
+.aurora .a1 { background: radial-gradient(circle at 40% 40%, var(--glow-1), transparent 68%); top: -18%; left: -12%; animation: aurora-a 34s ease-in-out infinite; }
+.aurora .a2 { background: radial-gradient(circle at 55% 50%, var(--glow-2), transparent 68%); top: 26%; right: -20%; animation: aurora-b 42s ease-in-out infinite; }
+.aurora .a3 { background: radial-gradient(circle at 50% 55%, var(--glow-3), transparent 70%); bottom: -22%; left: 22%; animation: aurora-c 38s ease-in-out infinite; }
+@keyframes aurora-a {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  33% { transform: translate3d(14vw, 9vh, 0) scale(1.14); }
+  66% { transform: translate3d(-5vw, 16vh, 0) scale(0.94); }
+}
+@keyframes aurora-b {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1.04); }
+  40% { transform: translate3d(-16vw, -8vh, 0) scale(0.92); }
+  75% { transform: translate3d(-6vw, 12vh, 0) scale(1.12); }
+}
+@keyframes aurora-c {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  35% { transform: translate3d(10vw, -13vh, 0) scale(1.1); }
+  70% { transform: translate3d(-12vw, -4vh, 0) scale(0.95); }
+}
+/* тонкое зерно поверх фона — стекло выглядит материальным, а не плоским */
+.aurora::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
+  opacity: 0.05;
+  mix-blend-mode: overlay;
+}
+/* содержимое app-shell всегда поверх aurora */
+.app-shell > *:not(.aurora) { position: relative; z-index: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora i { animation: none; }
+}
+
 .app-body { flex: 1; min-height: 0; display: flex; }
 .app-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
@@ -1206,6 +1260,50 @@ a { color: var(--accent); text-decoration: none; }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .modal { width: min(440px, 100%); padding: 22px; animation: modal-in 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); max-height: 86vh; overflow: auto; }
 @keyframes modal-in { from { opacity: 0; transform: translateY(24px) scale(0.94); } to { opacity: 1; transform: none; } }
+
+/* ---------- живые блики и пружинные нажатия (обновление дизайна) ---------- */
+/* Стекло «оживает» при наведении: по панели пробегает мягкий блик,
+   как у настоящих линз macOS. Работает только там, где есть hover. */
+.glass-panel::after,
+.mac-glass-panel::after {
+  background: linear-gradient(115deg,
+    transparent 32%,
+    rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.1)) 46%,
+    rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.2)) 50%,
+    rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.1)) 54%,
+    transparent 68%);
+  background-size: 260% 100%;
+  background-position: 130% 0;
+  background-repeat: no-repeat;
+  transition: background-position 0.9s var(--ease-out), border-color var(--dur-med) ease;
+}
+@media (hover: hover) {
+  .glass-panel:hover::after,
+  .mac-glass-panel:hover::after { background-position: -30% 0; }
+}
+
+/* тактильный «пружинный» отклик всех кнопок — единый для всего интерфейса */
+button:not(:disabled):active { transform: scale(0.955); }
+button { transition: transform var(--dur-fast) var(--ease-spring), background var(--dur-med) ease, color var(--dur-med) ease, box-shadow var(--dur-med) ease; }
+
+/* стеклянные кнопки: объёмное стекло с внутренним бликом и глубоким hover-свечением */
+.glass-btn { position: relative; overflow: hidden; }
+.glass-btn::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0; height: 52%;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0));
+  opacity: 0.7;
+  pointer-events: none;
+  transition: opacity var(--dur-med) ease;
+}
+.glass-btn:hover::before { opacity: 1; }
+.glass-btn.primary:hover { transform: translateY(-1px); box-shadow: 0 12px 34px var(--accent-glow); }
+.glass-btn.primary:active { transform: scale(0.955) translateY(0); }
+
+/* мягкое появление элементов по умолчанию — интерфейс «дышит» при загрузке */
+.settings-section { animation: item-in 0.4s var(--ease-out) both; }
+.session-row { animation: item-in 0.36s var(--ease-out) both; }
 
 /* ---------- misc ---------- */
 .row { display: flex; align-items: center; gap: 10px; }
