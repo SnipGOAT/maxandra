@@ -571,7 +571,7 @@ function Checks({ s }: { s?: string }) {
         )}
         {chat?.type === 'group' && isAdmin && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>{t('autoDelete')}</span>
+            <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{t('autoDelete')}</span>
             <select
               className="glass-input"
               value={autoDeleteSeconds == null ? 'off' : String(autoDeleteSeconds)}
@@ -581,7 +581,7 @@ function Checks({ s }: { s?: string }) {
                 setAutoDeleteSeconds(seconds)
                 chatsApi.autoDelete(chatId || '', seconds).catch(() => {})
               }}
-              style={{ fontSize: 12, padding: '4px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit' }}
+              style={{ fontSize: 12, padding: '4px 8px', borderRadius: 6, background: 'var(--border-subtle)', border: 'none', color: 'inherit' }}
             >
               <option value="off">{t('autoDeleteOff')}</option>
               <option value="3600">{t('autoDeleteHour')}</option>
@@ -888,10 +888,10 @@ function ReplyPill({ message, members, onClear, onFocus }: { message: Message; m
   const author = memberNick(members, message.senderId) || message.senderId
   return (
     <div className="reply-pill" onClick={onFocus}>
-      <div className="reply-label" style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', flex: '0 0 auto' }}>{t('replyTo')}</div>
-      <div className="reply-body" style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-        <div className="reply-author" style={{ fontWeight: 600, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{author}</div>
-        <div className="reply-text" style={{ fontSize: 12, opacity: 0.85, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{preview}</div>
+      <div className="reply-label">{t('replyTo')}</div>
+      <div className="reply-body">
+        <div className="reply-author">{author}</div>
+        <div className="reply-text">{preview}</div>
       </div>
       <button className="glass-btn icon-btn reply-clear" onClick={(e) => { e.stopPropagation(); onClear() }} aria-label={t('replyCancel')}>
         <Icon name="close" size={14} />
@@ -916,7 +916,7 @@ function ReactionsRow({ message, mine, onToggle }: { message: Message; mine: boo
   const reactions = message.reactions
   if (!reactions || Object.keys(reactions).length === 0) return null
   return (
-    <div className="reactions-row" style={{ fontSize: 12, display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
+    <div className="reactions-row">
       {Object.entries(reactions).map(([emoji, { count, mine: my }]) => (
         <button key={emoji} className="msg-action" onClick={() => onToggle(message.id, emoji)} style={{ padding: '2px 6px', fontSize: 12, borderRadius: 6 }}>
           {emoji} {count}{my ? ' ✓' : ''}

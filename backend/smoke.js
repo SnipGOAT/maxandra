@@ -34,7 +34,7 @@ async function main() {
 
   const setup = await api('POST', '/api/auth/2fa/setup', {}, token)
   check('2fa setup', setup.status === 200 && !!setup.data.secret, JSON.stringify(setup.data))
-  const speakeasy = require('/Users/snipgoat/maxandra/backend/node_modules/speakeasy')
+  const speakeasy = require('speakeasy')
   const code = speakeasy.totp({ secret: setup.data.secret, encoding: 'base32' })
   const enable = await api('POST', '/api/auth/2fa/enable', { secret: setup.data.secret, code }, token)
   check('2fa enable', enable.status === 200, JSON.stringify(enable.data))

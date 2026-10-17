@@ -176,7 +176,7 @@ export default function SettingsPage() {
               <Icon name="chevronRight" size={14} />
             </div>
             {downloadOpen && (
-              <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 6, background: 'rgba(255,255,255,0.06)', borderRadius: 8 }}>
+              <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--highlight-inset)', borderRadius: 8 }}>
                 {(Object.entries(DOWNLOAD_LABEL) as [AutoDownload, string][]).map(([key, label]) => (
                   <button key={key} className={`chat-item ${settings.autoDownload === key ? 'active' : ''}`} onClick={() => { updateSettings({ autoDownload: key }); setDownloadOpen(false) }}>
                     <span style={{ flex: 1 }}>{label}</span>
@@ -209,7 +209,7 @@ export default function SettingsPage() {
               <Icon name="chevronRight" size={14} />
             </div>
             {fontOpen && (
-              <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 6, background: 'rgba(255,255,255,0.06)', borderRadius: 8 }}>
+              <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--highlight-inset)', borderRadius: 8 }}>
                 {Object.entries(FONT_LABEL).map(([key, label]) => (
                   <button key={key} className={`chat-item ${settings.fontSize === key ? 'active' : ''}`} onClick={() => { updateSettings({ fontSize: key as any }); setFontOpen(false) }}>
                     <span style={{ flex: 1 }}>{label}</span>
@@ -269,7 +269,7 @@ export default function SettingsPage() {
           <SettingsToggle label={t('soundNotifications')} desc={t('soundNotificationsDesc')} value={settings.soundNotifications} onChange={v => updateSettings({ soundNotifications: v })} />
           <div className="settings-toggle" style={{ cursor: 'default' }}>
             <div className="label">{t('soundMelody')}</div>
-            <select value={settings.soundName} onChange={e => updateSettings({ soundName: e.target.value })} style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }}>
+            <select value={settings.soundName} onChange={e => updateSettings({ soundName: e.target.value })} style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'var(--border-subtle)', border: 'none', color: 'inherit', marginLeft: 10 }}>
               <option value="default">{t('soundDefault')}</option>
               <option value="ding">{t('soundDing')}</option>
               <option value="chime">{t('soundChime')}</option>
@@ -297,11 +297,11 @@ export default function SettingsPage() {
           <SettingsToggle label={t('themeScheduleEnabled')} desc={t('themeScheduleDesc')} value={settings.themeSchedule.enabled} onChange={v => updateSettings({ themeSchedule: { ...settings.themeSchedule, enabled: v } })} />
           <div className="settings-toggle" style={{ cursor: 'default' }}>
             <div className="label">{t('themeScheduleFrom')}</div>
-            <input type="time" value={settings.themeSchedule.start} onChange={e => updateSettings({ themeSchedule: { ...settings.themeSchedule, start: e.target.value } })} style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }} />
+            <input type="time" value={settings.themeSchedule.start} onChange={e => updateSettings({ themeSchedule: { ...settings.themeSchedule, start: e.target.value } })} style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'var(--border-subtle)', border: 'none', color: 'inherit', marginLeft: 10 }} />
           </div>
           <div className="settings-toggle" style={{ cursor: 'default' }}>
             <div className="label">{t('themeScheduleTo')}</div>
-            <input type="time" value={settings.themeSchedule.end} onChange={e => updateSettings({ themeSchedule: { ...settings.themeSchedule, end: e.target.value } })} style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }} />
+            <input type="time" value={settings.themeSchedule.end} onChange={e => updateSettings({ themeSchedule: { ...settings.themeSchedule, end: e.target.value } })} style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'var(--border-subtle)', border: 'none', color: 'inherit', marginLeft: 10 }} />
           </div>
         </GlassPanel>
 
@@ -314,7 +314,7 @@ export default function SettingsPage() {
           {settings.lockEnabled || !!settings.lockPin && (
             <div className="settings-toggle">
               <div className="label">{t('lockPin')}</div>
-              <input value={settings.lockPin} onChange={e => updateSettings({ lockPin: e.target.value.replace(/\D/g, '').slice(0, 6) })} inputMode="numeric" maxLength={6} placeholder="••••••" style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }} />
+              <input value={settings.lockPin} onChange={e => updateSettings({ lockPin: e.target.value.replace(/\D/g, '').slice(0, 6) })} inputMode="numeric" maxLength={6} placeholder="••••••" style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'var(--border-subtle)', border: 'none', color: 'inherit', marginLeft: 10 }} />
             </div>
           )}
         </GlassPanel>

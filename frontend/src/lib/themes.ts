@@ -23,7 +23,7 @@ export const THEME_COLOR: Record<ResolvedTheme, string> = {
   amber: '#1a1006',
 }
 
-/** Цвет свечения логотипа (дублирует --logo-glow в theme.css для превью тем) */
+/** Цвет свечения логотипа (дублирует --logo-glow в variables.css для превью тем) */
 export const LOGO_GLOW: Record<ResolvedTheme, string> = {
   dark: 'rgba(45, 212, 191, 0.5)',
   light: 'rgba(13, 148, 136, 0.38)',

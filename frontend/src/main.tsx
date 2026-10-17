@@ -1,6 +1,6 @@
 import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import './styles/theme.css'
+import './styles/index.css'
 import { I18nProvider } from './i18n'
 import { App } from './App'
 import { useAuthStore } from './store/useAuthStore'

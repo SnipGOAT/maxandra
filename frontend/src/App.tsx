@@ -66,10 +66,16 @@ function ScrollReset() {
 }
 
 const pageVariants = {
-  initial: { opacity: 0, y: 8, scale: 0.996 },
-  animate: { opacity: 1, y: 0, scale: 1 },
-  exit: { opacity: 0, y: -8, scale: 0.996 },
-}
+  initial: { opacity: 0, y: 12, scale: 0.996 },
+  animate: {
+    opacity: 1, y: 0, scale: 1,
+    transition: { type: "spring", stiffness: 320, damping: 32, mass: 0.8 },
+  },
+  exit: {
+    opacity: 0, y: -10, scale: 0.996,
+    transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+  },
+} as const
 
 function PageTransition({ children }: { children: React.ReactNode }) {
   const location = useLocation()
@@ -79,12 +85,11 @@ function PageTransition({ children }: { children: React.ReactNode }) {
     <AnimatePresence mode="wait">
       <motion.div
         key={location.pathname}
-        variants={pageVariants}
-        initial="initial"
-        animate="animate"
-        exit="exit"
-        transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-        style={{ height: '100%', width: '100%' }}
+      variants={pageVariants}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+        style={{ flex: 1, width: '100%', display: 'flex', flexDirection: 'column' }}
       >
         {children}
       </motion.div>
@@ -141,13 +146,13 @@ export function App() {
     return (
       <div className="app-shell">
       <Aurora />
-      <div className="page" style={{ position: 'relative', zIndex: 1 }}>
+      <div className="page">
         <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 1 } as any}>
           <h1 className="page-title">{t('settingsLock')}</h1>
         </div>
         <div className="scroll" style={{ padding: 24, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '60vh' }}>
           <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 16 }}>{t('lockEnterPin')}</div>
-          <input autoFocus inputMode="numeric" maxLength={6} placeholder="••••••" style={{ fontSize: 26, letterSpacing: '8px', padding: '12px 24px', borderRadius: 12, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', textAlign: 'center' }}
+          <input autoFocus inputMode="numeric" maxLength={6} placeholder="••••••" style={{ fontSize: 26, letterSpacing: '8px', padding: '12px 24px', borderRadius: 12, background: 'var(--border-subtle)', border: 'none', color: 'inherit', textAlign: 'center' }}
             onKeyDown={e => { if (e.key === 'Enter') { const v = (e.target as HTMLInputElement).value; if (v === lockPin) { localStorage.setItem('maxandra.lock.unlocked', '1'); setUnlocked(true) } } }} />
         </div>
       </div>

@@ -2,7 +2,7 @@
  * Проверка WebSocket-слоя: авторизация по токену, доставка сообщений, редактирование,
  * удаление, прочтение (read receipts) и индикатор набора текста.
  */
-const { io } = require('/Users/snipgoat/maxandra/frontend/node_modules/socket.io-client')
+const { io } = require('socket.io-client')
 
 const BASE = process.env.BASE || 'http://localhost:3001'
 const WS_PORT = process.env.WS_PORT || BASE.split(':')[2]

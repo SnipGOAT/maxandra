@@ -208,14 +208,14 @@ export default function GroupCallPage() {
         <h1 className="page-title">{t('callActive')}</h1>
         <span className="spacer" />
         <div className="row gap-6" style={{ display: 'inline-flex', alignItems: 'center' }}>
-          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)' }}>{peerList.length} {t('members')}</span>
+          <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{peerList.length} {t('members')}</span>
         </div>
       </div>
 
       <div className="scroll" style={{ '--glass-fluidity': 0.5 } as any}>
         <div className="call-grid">
           <div className={`call-tile own${speaker === 'own' ? ' speaking' : ''}`}>
-            <video autoPlay muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 16, border: speaker === 'own' ? '2px solid var(--accent)' : '1px solid rgba(255,255,255,0.14)' }} />
+            <video autoPlay muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 16, border: speaker === 'own' ? '2px solid var(--accent)' : '1px solid var(--glass-border)' }} />
             <div className="call-tile-label">{myName} (вы)</div>
             {speaker === 'own' && <SpeakingBadge />}
             <div className="call-controls">
@@ -241,7 +241,7 @@ export default function GroupCallPage() {
           </div>
           {peerList.map(([peerId, p]) => (
             <div key={peerId} className={`call-tile${speaker === peerId ? ' speaking' : ''}`}>
-              <video autoPlay playsInline style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 16, border: speaker === peerId ? '2px solid var(--accent)' : '1px solid rgba(255,255,255,0.14)' }} />
+              <video autoPlay playsInline style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 16, border: speaker === peerId ? '2px solid var(--accent)' : '1px solid var(--glass-border)' }} />
               <div className="call-tile-label">{p.name || peerId}</div>
               {speaker === peerId && <SpeakingBadge />}
             </div>

@@ -83,7 +83,7 @@ async function main() {
   // --- WebSocket: видеосообщение приходит реcipенту ---
   const wsOk = await new Promise((resolve) => {
     let s
-    try { s = require('/Users/snipgoat/maxandra/frontend/node_modules/socket.io-client')(new URL(BASE).origin, { path: '/ws', transports: ['websocket'], auth: { token: tokenB } }) } catch { return resolve('skip') }
+    try { s = require('socket.io-client')(new URL(BASE).origin, { path: '/ws', transports: ['websocket'], auth: { token: tokenB } }) } catch { return resolve('skip') }
     const timer = setTimeout(() => { s.close(); resolve(false) }, 8000)
     s.on('connect', () => console.log('   ws connected'))
     s.on('message:new', (e) => { if (e?.message?.type === 'video') { clearTimeout(timer); s.close(); resolve(true) } })

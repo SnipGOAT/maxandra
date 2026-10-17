@@ -1,0 +1,118 @@
+/* ==================== base.css ==================== */
+/* Global resets, element defaults, scrollbar, focus styles */
+
+/* --- Reset & box-sizing --- */
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+}
+
+button, input, textarea, select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  transition: transform 0.18s var(--ease-spring), background 0.2s, color 0.2s, box-shadow 0.2s;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+/* --- Scrollbar --- */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+}
+
+/* --- Global focus highlight --- */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-glow);
+  transition: box-shadow var(--dur-fast) ease;
+}
+
+/* --- Global interactive spring timing --- */
+.glass-btn,
+.folder-chip,
+.nav-btn,
+.file-card,
+.image-thumb img,
+.msg-action,
+.voice-btn,
+.voice-play,
+.voice-record-btn,
+.lightbox-nav,
+.color-dot,
+.load-more,
+.composer,
+.page-head,
+.chat-item {
+  transition-timing-function: var(--ease-spring);
+}
+
+/* Button spring tactile response (global) */
+button:not(:disabled):active {
+  transform: scale(0.955);
+}
+
+/* --- Global button spring response --- */
+button:not(:disabled):active {
+  transform: scale(0.955);
+}
+
+/* --- Reduced motion (global) --- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .scroll {
+    scroll-behavior: auto;
+  }
+}
+
+/* --- Theme-aware hover backgrounds --- */
+:root[data-theme="light"] .chat-item:hover {
+  background: rgba(255, 255, 255, 0.6);
+}
+:root[data-theme="light"] .burger-item:hover {
+  background: rgba(255, 255, 255, 0.55);
+}

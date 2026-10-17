@@ -12,8 +12,14 @@ const BASE = `http://localhost:${PORT}`
 
 function startServer() {
   const child = spawn('node', ['dist/main'], {
-    cwd: '/Users/snipgoat/maxandra/backend',
-    env: { ...process.env, DATABASE_PATH: DB, PORT, JWT_SECRET: 'test-jwt-secret-for-stress', TWO_FACTOR_SECRET_KEY: 'test-two-factor-key-32-bytes-long' },
+    cwd: process.env.BACKEND_DIR || process.cwd(),
+    env: {
+      ...process.env,
+      DATABASE_PATH: DB,
+      PORT,
+      JWT_SECRET: process.env.JWT_SECRET || 'test-jwt-secret-for-stress',
+      TWO_FACTOR_SECRET_KEY: process.env.TWO_FACTOR_SECRET_KEY || 'test-two-factor-key-32-bytes-long',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   child.stderr.on('data', d => process.stderr.write(`[server] ${d}`))

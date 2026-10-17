@@ -36,7 +36,7 @@ export default function HelpPage() {
           ))}
         </div>
 
-        <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border-subtle)' }}>
           <span className="text-faint text-sm">{t('helpApp')} MAXandra</span>
         </div>
       </div>
