@@ -4,6 +4,7 @@ import { useAuthStore } from '../store/useAuthStore'
 import { useChatStore } from '../store/useChatStore'
 import { useCallStore } from '../store/useCallStore'
 import { mediaPreviewParts } from '../lib/media'
+import { addIncomingIce } from '../lib/callSession'
 
 const STUN_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -13,7 +14,7 @@ const STUN_SERVERS = [
 
 export function useWebSocket() {
   const { appendMessage, replaceMessage, removeMessage, updateChat, setTyping } = useChatStore.getState()
-  const { state, setState, setType, setPeer, setStreams, setError, reset } = useCallStore()
+  const { state, setState, setType, setPeer, setChatId, setStreams, setIncomingOffer, setError, reset } = useCallStore()
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const localStreamRef = useRef<MediaStream | null>(null)
   const startAudio = useSocketStartMediaStream('audio')
@@ -50,58 +51,9 @@ export function useWebSocket() {
       ['typing:stop', (e: { chatId: string }) => setTyping(e.chatId, '', undefined)],
 
       // Звонки: сигнализация через WebSocket
-      ['call:offer', async (e: { from: string; fromName: string; chatId: string; offer: RTCSessionDescriptionInit; callType: 'audio' | 'video' }) => {
-        if (state !== 'idle') {
-          const socket = getSocket()
-          if (socket) socket.emit('call:busy', { to: e.from, chatId: e.chatId })
-          return
-        }
-        setType(e.callType)
-        setState('incoming')
-        setPeer(e.from, e.fromName)
-
-        try {
-          const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS })
-          pcRef.current = pc
-
-          pc.onicecandidate = (ev) => {
-            if (ev.candidate) {
-              const s = getSocket()
-              if (s) s.emit('call:ice-candidate', { to: e.from, chatId: e.chatId, candidate: ev.candidate })
-            }
-          }
-          pc.ontrack = (ev) => {
-            setStreams(localStreamRef.current, ev.streams[0])
-            setState('active')
-          }
-          pc.onconnectionstatechange = () => {
-            if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'disconnected') {
-              setError('callFailed')
-              setState('failed')
-            }
-          }
-
-          await pc.setRemoteDescription(e.offer)
-
-          try {
-            const start = e.callType === 'video' ? startVideo : startAudio
-            const stream = await start()
-            if (stream) {
-              stream.getTracks().forEach((t: MediaStreamTrack) => pc.addTrack(t, stream))
-              localStreamRef.current = stream
-            }
-          } catch { /* пользователь отклонил доступ к медиа — отвечаем без локальных треков */ }
-
-          const answer = await pc.createAnswer()
-          await pc.setLocalDescription(answer)
-          const socket = await getSocketAsync()
-          socket.emit('call:answer', { to: e.from, chatId: e.chatId, answer })
-        } catch (err: any) {
-          setError('callFailed')
-          setState('failed')
-          pcRef.current?.close()
-          pcRef.current = null
-        }
+      ['call:offer', (e: { from: string; fromName: string; chatId: string; offer: RTCSessionDescriptionInit; callType: 'audio' | 'video' }) => {
+        if (state !== 'idle') { getSocket()?.emit('call:busy', { to: e.from, chatId: e.chatId }); return }
+        setType(e.callType); setPeer(e.from, e.fromName); setChatId(e.chatId); setIncomingOffer(e); setState('incoming')
       }],
       ['call:answer', async (e: { from: string; answer: RTCSessionDescriptionInit }) => {
         const pc = pcRef.current
@@ -115,10 +67,7 @@ export function useWebSocket() {
         }
       }],
       ['call:ice-candidate', async (e: { from: string; candidate: RTCIceCandidateInit }) => {
-        const pc = pcRef.current
-        if (!pc) return
-        try {
-          await pc.addIceCandidate(e.candidate)
+        try { await addIncomingIce(e.candidate); const pc = pcRef.current; if (pc) await pc.addIceCandidate(e.candidate)
         } catch { /* ignored */ }
       }],
       ['call:end', (e: { from: string }) => {
@@ -157,7 +106,7 @@ export function useWebSocket() {
       disposed = true
       pcRef.current?.close()
     }
-  }, [state, setState, setType, setPeer, setStreams, setError, reset])
+  }, [state, setState, setType, setPeer, setStreams, setIncomingOffer, setChatId, setError, reset])
 }
 
 export function useSocketJoinChat(chatId: string | undefined) {

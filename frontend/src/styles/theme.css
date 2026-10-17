@@ -175,66 +175,100 @@ button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: none; padding: 0; }
 a { color: var(--accent); text-decoration: none; }
 
-/* ---------- liquid glass primitives (macOS) ---------- */
+/* ---------- liquid glass primitives (macOS Liquid Glass) ---------- */
 /* --glass-fluidity: 0 = выключено, 1 = максимум. Управляется из настроек. */
 :root {
   --glass-fluidity: 1;
-  --blur-val: calc(var(--glass-fluidity) * 24px);
-  --opacity-val: calc(var(--glass-fluidity) * 0.12);
-  --border-val: calc(var(--glass-fluidity) * 0.1);
+  --blur-val: calc(var(--glass-fluidity) * 44px);
+  --opacity-val: calc(var(--glass-fluidity) * 0.09);
+  --border-val: calc(var(--glass-fluidity) * 0.22);
   --shadow-val: calc(var(--glass-fluidity) * 1);
 }
 
 .mac-glass-panel {
   position: relative;
-  backdrop-filter: blur(var(--blur-val)) saturate(calc(1 + var(--glass-fluidity) * 0.4));
-  -webkit-backdrop-filter: blur(var(--blur-val)) saturate(calc(1 + var(--glass-fluidity) * 0.4));
+  border-radius: var(--radius-lg);
+  backdrop-filter: blur(var(--blur-val)) saturate(calc(115% + var(--glass-fluidity) * 35%));
+  -webkit-backdrop-filter: blur(var(--blur-val)) saturate(calc(115% + var(--glass-fluidity) * 35%));
   background: rgba(255, 255, 255, var(--opacity-val));
   border: 1px solid rgba(255, 255, 255, var(--border-val));
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, calc(var(--glass-fluidity) * 0.08));
+  box-shadow: 0 10px 40px 0 rgba(0, 0, 0, calc(var(--glass-fluidity) * 0.16));
   will-change: backdrop-filter;
   overflow: hidden;
+  transition: backdrop-filter 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
+
+/* Жидкий блеск (reflection) по верхнему краю — делает стекло «живым» как у конкурентов */
+.mac-glass-panel::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0; height: 55%;
+  border-radius: inherit;
+  background: linear-gradient(to bottom,
+    rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.35)) 0%,
+    rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.08)) 45%,
+    transparent 100%);
+  pointer-events: none;
+  mix-blend-mode: soft-light;
+}
+
+/* Внутренняя светимая border-highlight по краям (inner border glow) */
 .mac-glass-panel::after {
   content: "";
   position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(120deg, rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.18)), transparent 30%, transparent 70%, rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.06)));
+  inset: 1px;
+  border-radius: calc(var(--radius-lg) - 1px);
+  border: 1px solid rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.45));
   pointer-events: none;
-  mix-blend-mode: overlay;
 }
+
 @media (prefers-reduced-transparency: reduce) {
   .mac-glass-panel {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     background: var(--glass-bg);
+    box-shadow: none;
   }
+  .mac-glass-panel::before,
   .mac-glass-panel::after { display: none; }
 }
 
-/* legacy glass-panel — теперь aliases на mac-glass-panel для единообразия */
+/* Единый класс панелей: теперь все стеклянные панели — mac-glass-panel */
 .glass-panel {
   position: relative;
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(var(--blur-val)) saturate(calc(115% + var(--glass-fluidity) * 35%));
+  -webkit-backdrop-filter: blur(var(--blur-val)) saturate(calc(115% + var(--glass-fluidity) * 35%));
+  background: rgba(255, 255, 255, var(--opacity-val));
+  border: 1px solid rgba(255, 255, 255, var(--border-val));
+  box-shadow: 0 10px 40px 0 rgba(0, 0, 0, calc(var(--glass-fluidity) * 0.16));
+  will-change: backdrop-filter;
   overflow: hidden;
+  transition: backdrop-filter 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.glass-panel::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0; height: 55%;
+  border-radius: inherit;
+  background: linear-gradient(to bottom,
+    rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.35)) 0%,
+    rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.08)) 45%,
+    transparent 100%);
+  pointer-events: none;
+  mix-blend-mode: soft-light;
 }
 .glass-panel::after {
   content: "";
   position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(120deg, rgba(255, 255, 255, 0.18), transparent 30%, transparent 70%, rgba(255, 255, 255, 0.1));
+  inset: 1px;
+  border-radius: calc(var(--radius-lg) - 1px);
+  border: 1px solid rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.45));
   pointer-events: none;
-  mix-blend-mode: overlay;
 }
 @media (prefers-reduced-transparency: reduce) {
-  .glass-panel { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(20, 26, 44, 0.96); }
+  .glass-panel { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--glass-bg); box-shadow: none; }
+  .glass-panel::before, .glass-panel::after { display: none; }
 }
 
 .glass-btn {

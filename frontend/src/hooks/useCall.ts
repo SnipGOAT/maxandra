@@ -3,6 +3,7 @@ import { getSocketAsync, getSocket } from '../lib/socket'
 import { useAuthStore } from '../store/useAuthStore'
 import { useCallStore, type CallType } from '../store/useCallStore'
 import { useSocketStartMediaStream } from './useWebSocket'
+import { acceptIncomingCall, cleanupIncomingCall } from '../lib/callSession'
 
 const CONSTRAINTS_AUDIO = { audio: true, video: false }
 const CONSTRAINTS_VIDEO = { audio: true, video: { width: 1280, height: 720 } }
@@ -15,15 +16,21 @@ interface UseCallProps {
 }
 
 export function useCall({ chatId, peerId, peerName, onCallEnded }: UseCallProps) {
-  const { state, type, isMuted, isCameraOff, localStream, remoteStream, error, setState, setType, setPeer, setStreams, setMuted, setCameraOff, setError, reset } = useCallStore()
+  const { state, type, isMuted, isCameraOff, localStream, remoteStream, error, setState, setType, setPeer, setChatId, setStreams, setMuted, setCameraOff, setError, reset, incomingOffer, setIncomingOffer } = useCallStore()
   const user = useAuthStore.getState().user
   const startMedia = useSocketStartMediaStream(type === 'video' ? 'video' : 'audio')
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const stateRef = useRef(state)
   const pcRef = useRef<RTCPeerConnection | null>(null)
+  stateRef.current = state
 
   const clearNoAnswerTimer = useCallback(() => {
     if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null }
   }, [])
+
+  useEffect(() => {
+    if (state === 'active' || state === 'failed' || state === 'ended' || state === 'idle') clearNoAnswerTimer()
+  }, [state, clearNoAnswerTimer])
 
   useEffect(() => {
     return () => {
@@ -37,6 +44,7 @@ export function useCall({ chatId, peerId, peerName, onCallEnded }: UseCallProps)
     if (!user) return
     clearNoAnswerTimer()
     setType(callType)
+    setChatId(chatId)
     setState('outgoing')
     setPeer(peerId, peerName)
 
@@ -72,26 +80,19 @@ export function useCall({ chatId, peerId, peerName, onCallEnded }: UseCallProps)
       socket.emit('call:offer', { to: peerId, chatId, offer, callType })
 
       timerRef.current = setTimeout(() => {
-        if (state === 'outgoing') { setError('callNoAnswer'); setState('failed'); pc.close(); onCallEnded?.() }
+        if (stateRef.current === 'outgoing') { setError('callNoAnswer'); setState('failed'); pc.close(); onCallEnded?.() }
       }, 30000)
     } catch (err: any) {
       clearNoAnswerTimer()
       setError('callFailed'); setState('failed')
     }
-  }, [user, peerId, peerName, chatId, startMedia, setType, setState, setPeer, setStreams, setError, clearNoAnswerTimer, onCallEnded])
+  }, [user, peerId, peerName, chatId, startMedia, setType, setChatId, setState, setPeer, setStreams, setError, clearNoAnswerTimer, onCallEnded])
 
   const acceptCall = useCallback(async () => {
-    if (!user) return
+    if (!user || !incomingOffer) return
     clearNoAnswerTimer()
-    try {
-      const stream = await startMedia()
-      if (!stream) { setError('callPermissionDenied'); setState('failed'); return }
-      setStreams(stream, null)
-      setState('active')
-    } catch (err: any) {
-      setError('callFailed'); setState('failed')
-    }
-  }, [user, startMedia, setStreams, setState, setError, clearNoAnswerTimer])
+    await acceptIncomingCall()
+  }, [user, incomingOffer, clearNoAnswerTimer])
 
   const endCall = useCallback(() => {
     clearNoAnswerTimer()
@@ -106,6 +107,8 @@ export function useCall({ chatId, peerId, peerName, onCallEnded }: UseCallProps)
     clearNoAnswerTimer()
     const socket = getSocket()
     if (socket) socket.emit('call:reject', { to: peerId, chatId })
+    cleanupIncomingCall()
+    setIncomingOffer(null)
     setState('idle')
     reset()
   }, [peerId, chatId, setState, reset, clearNoAnswerTimer])

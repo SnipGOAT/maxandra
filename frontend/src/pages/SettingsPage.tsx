@@ -13,7 +13,6 @@ import { Logo } from '../components/common/Logo'
 import { GlassText } from '../components/common/GlassText'
 import { cn } from '../lib/utils'
 import { usePushNotifications } from '../hooks/usePushNotifications'
-import { availableLangs } from '../i18n'
 import { detectSystem, platformLabel } from '../lib/platform'
 
 const THEME_LABEL: Record<ThemeName, TKey> = {
@@ -69,7 +68,7 @@ function SettingsToggle({ label, desc, value, onChange }: { label: string; desc?
         <div className="label">{label}</div>
         {desc && <div className="desc">{desc}</div>}
       </div>
-      <div className="toggle-switch" />
+      <div className={cn('toggle-switch', value && 'active')} />
     </div>
   )
 }
@@ -102,7 +101,6 @@ function PrivacySelect({ label, value, onChange }: { label: string; value: Priva
 
 export default function SettingsPage() {
   const { t } = useI18n()
-  const { lang, setLang } = useI18n()
   const nav = useNavigate()
   const user = useAuthStore(s => s.user)
   const theme = useThemeStore(s => s.theme)
@@ -172,8 +170,13 @@ export default function SettingsPage() {
         <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
           <div className="settings-section-title">{t('settingsNotifications')}</div>
           <SettingsToggle label={t('settingsDnd')} desc={t('settingsDndDesc')} value={dnd} onChange={async v => {
-            await usersApi.toggleDnd(v)
-            updateSettings({ dnd: v })
+            const prev = dnd
+            try {
+              await usersApi.toggleDnd(v)
+              updateSettings({ dnd: v })
+            } catch {
+              updateSettings({ dnd: prev })
+            }
           }} />
           {push.state === 'granted'
             ? row('bell', t('disablePush'), () => push.disable(), <span className="badge" style={{ color: 'var(--success)' }}>{t('pushEnabled')}</span>)
@@ -254,6 +257,15 @@ export default function SettingsPage() {
         </GlassPanel>
 
         <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
+          <div className="settings-section-title">{t('settingsAccentColor')}</div>
+          <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
+            {['#5b8cff', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899'].map(c => (
+              <button key={c} className={cn('color-dot', settings.accentColor === c && 'active')} style={{ background: c, boxShadow: settings.accentColor === c ? '0 0 0 2px #fff' : 'none' }} onClick={() => updateSettings({ accentColor: c })} />
+            ))}
+          </div>
+        </GlassPanel>
+
+        <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
           <div className="settings-section-title">{t('settingsGlass')}</div>
           <GlassFluiditySlider value={glassFluidity} onChange={v => updateSettings({ glassFluidity: v })} t={t} />
         </GlassPanel>
@@ -287,15 +299,6 @@ export default function SettingsPage() {
         </GlassPanel>
 
         <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
-          <div className="settings-section-title">{t('settingsAccentColor')}</div>
-          <div className="row gap-6" style={{ flexWrap: 'wrap' }}>
-            {['#5b8cff', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#ec4899'].map(c => (
-              <button key={c} className={cn('color-dot', settings.accentColor === c && 'active')} style={{ background: c, boxShadow: settings.accentColor === c ? '0 0 0 2px #fff' : 'none' }} onClick={() => updateSettings({ accentColor: c })} />
-            ))}
-          </div>
-        </GlassPanel>
-
-        <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
           <div className="settings-section-title">{t('settingsThemeSchedule')}</div>
           <SettingsToggle label={t('themeScheduleEnabled')} desc={t('themeScheduleDesc')} value={settings.themeSchedule.enabled} onChange={v => updateSettings({ themeSchedule: { ...settings.themeSchedule, enabled: v } })} />
           <div className="settings-toggle" style={{ cursor: 'default' }}>
@@ -320,22 +323,6 @@ export default function SettingsPage() {
               <input value={settings.lockPin} onChange={e => updateSettings({ lockPin: e.target.value.replace(/\D/g, '').slice(0, 6) })} inputMode="numeric" maxLength={6} placeholder="••••••" style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }} />
             </div>
           )}
-        </GlassPanel>
-
-        <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
-          <div className="settings-section-title">{t('settingsLanguage')}</div>
-          <div className="settings-toggle" style={{ cursor: 'default' }}>
-            <div className="label">{t('settingsLanguage')}</div>
-            <select
-              value={lang}
-              onChange={e => setLang((e.target as HTMLSelectElement).value as any)}
-              style={{ fontSize: 13, padding: '6px 10px', borderRadius: 6, background: 'rgba(255,255,255,0.1)', border: 'none', color: 'inherit', marginLeft: 10 }}
-            >
-              {availableLangs.map(l => (
-                <option key={l.code} value={l.code}>{l.label}</option>
-              ))}
-            </select>
-          </div>
         </GlassPanel>
 
         <GlassPanel className="settings-section" style={{ marginTop: 12 }}>

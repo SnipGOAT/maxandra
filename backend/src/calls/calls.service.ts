@@ -12,28 +12,27 @@ export class CallsService {
   ) {}
 
   async list(userId: string) {
-    const myChats = await this.chats.memberIds === undefined
-      ? []
-      : (await this.calls.manager.query('SELECT chatId FROM chat_members WHERE userId = ?', [userId])).map((r: any) => r.chatId)
-    const rows = await this.calls.find({
-      where: [{ callerId: userId }, { chatId: In(myChats) }],
-      order: { startedAt: 'DESC' },
-      take: 100,
-    })
-    return rows
+    const myChats = (await this.calls.manager.query('SELECT chatId FROM chat_members WHERE userId = ?', [userId])).map((r: any) => r.chatId)
+    if (!myChats.length) return []
+    return this.calls.find({ where: [{ callerId: userId }, { chatId: In(myChats) }], order: { startedAt: 'DESC' }, take: 100 })
   }
 
   async create(dto: { chatId: string; callerId: string; type: 'audio' | 'video'; status?: 'ongoing' | 'completed' | 'missed'; startedAt?: string; endedAt?: string; duration?: number }) {
-    const call = this.calls.create({
+    await this.chats.assertMember(dto.chatId, dto.callerId)
+    if (dto.type !== 'audio' && dto.type !== 'video') throw new ForbiddenException('Некорректный тип звонка')
+    const startedAt = dto.startedAt ? new Date(dto.startedAt) : new Date()
+    if (Number.isNaN(startedAt.getTime())) throw new ForbiddenException('Некорректная дата звонка')
+    const status = dto.status || 'completed'
+    if (!['ongoing', 'completed', 'missed'].includes(status)) throw new ForbiddenException('Некорректный статус звонка')
+    return this.calls.save(this.calls.create({
       chatId: dto.chatId,
       callerId: dto.callerId,
       type: dto.type,
-      status: dto.status || 'completed',
-      startedAt: dto.startedAt ? new Date(dto.startedAt) : new Date(),
+      status,
+      startedAt,
       endedAt: dto.endedAt ? new Date(dto.endedAt) : undefined,
-      duration: dto.duration || 0,
-    })
-    return this.calls.save(call)
+      duration: Math.max(0, Number(dto.duration) || 0),
+    }))
   }
 
   async end(callId: string, userId: string) {

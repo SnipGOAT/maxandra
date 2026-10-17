@@ -188,6 +188,13 @@ export class UsersService {
     if (blocked) throw new HttpException('Вы не можете отправить сообщение этому пользователю', HttpStatus.FORBIDDEN)
   }
 
+  async assertCanCall(fromId: string, toId: string): Promise<void> {
+    await this.assertCanMessage(fromId, toId)
+    const target = await this.findById(toId)
+    if (!target) throw new NotFoundException('Пользователь не найден')
+    if (target.dnd) throw new HttpException('Пользователь включил режим «Не беспокоить»', HttpStatus.FORBIDDEN)
+  }
+
   async toggleDnd(userId: string, dnd: boolean) {
     const res = await this.users.update({ id: userId }, { dnd })
     if (!res.affected) throw new NotFoundException('Пользователь не найден')

@@ -4,6 +4,7 @@ import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayDisconnect,
 import { Server, Socket } from 'socket.io'
 import { JwtService } from '@nestjs/jwt'
 import { MessagesService } from './messages.service'
+import { UsersService } from '../users/users.service'
 import { bus } from '../common/bus'
 
 // Подсчёт соединений на пользователя: несколько вкладок/устройств не должны «гасить» онлайн
@@ -29,6 +30,7 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect, O
   constructor(
     private chats: ChatsService,
     private messages: MessagesService,
+    private users: UsersService,
     private jwt: JwtService,
   ) {}
 
@@ -143,28 +145,34 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     this.server.to(`user:${userId}`).emit(event, payload)
   }
 
-  /** 1:1 вызов: инициатор -> акцептор. */
-  @SubscribeMessage('call:offer') callOffer(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; fromName?: string; chatId: string; offer: any; callType: 'audio' | 'video' }) {
+  private async canCall(from: string, to: string, chatId: string): Promise<boolean> {
+    try {
+      await this.chats.assertMember(chatId, from)
+      await this.chats.assertMember(chatId, to)
+      await this.users.assertCanCall(from, to)
+      return true
+    } catch { return false }
+  }
+
+  @SubscribeMessage('call:offer') async callOffer(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; fromName?: string; chatId: string; offer: any; callType: 'audio' | 'video' }) {
     const from = client.data?.userId
-    if (!from || !body.to) return
+    if (!from || !body.to || !body.chatId) return
+    if (!await this.canCall(from, body.to, body.chatId)) { this.emitToUser(from, 'call:busy', { from: body.to, chatId: body.chatId }); return }
     this.emitToUser(body.to, 'call:offer', { from, fromName: body.fromName, chatId: body.chatId, offer: body.offer, callType: body.callType })
   }
 
-  /** Ответ акцептора -> инициатору. */
   @SubscribeMessage('call:answer') callAnswer(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; answer: any }) {
     const from = client.data?.userId
     if (!from || !body.to) return
     this.emitToUser(body.to, 'call:answer', { from, answer: body.answer })
   }
 
-  /** Кандидат ICE -> целевому пользователю. */
   @SubscribeMessage('call:ice-candidate') callIceCandidate(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; candidate: any }) {
     const from = client.data?.userId
     if (!from || !body.to) return
     this.emitToUser(body.to, 'call:ice-candidate', { from, candidate: body.candidate })
   }
 
-  /** Завершение/отклонение/занято -> целевому пользователю. */
   @SubscribeMessage('call:end') callEnd(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; chatId: string }) {
     const from = client.data?.userId
     if (!from || !body.to) return
@@ -183,59 +191,47 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     this.emitToUser(body.to, 'call:busy', { from, chatId: body.chatId })
   }
 
-  /** Групповой вызов: инициатор рассылает всем участникам чата. */
-  @SubscribeMessage('call:group-offer') callGroupOffer(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; offer: any; callType: 'audio' | 'video'; callId: string }) {
+  @SubscribeMessage('call:group-offer') async callGroupOffer(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; offer: any; callType: 'audio' | 'video'; callId: string }) {
     const from = client.data?.userId
     if (!from || !body.chatId) return
-    void this.chats.memberIds(body.chatId).then(ids => {
-      const fromName = ''
-      ids.filter(id => id !== from).forEach(id => {
-        this.emitToUser(id, 'call:group-offer', { from, fromName, chatId: body.chatId, offer: body.offer, callType: body.callType, callId: body.callId })
-      })
-    })
+    let ids: string[]
+    try { ids = await this.chats.memberIds(body.chatId); if (!ids.includes(from)) return } catch { return }
+    const targets = await Promise.all(ids.filter(id => id !== from).map(async id => {
+      try { await this.users.assertCanCall(from, id); return id } catch { return null }
+    }))
+    targets.filter((id): id is string => Boolean(id)).forEach(id => this.emitToUser(id, 'call:group-offer', { from, fromName: '', chatId: body.chatId, offer: body.offer, callType: body.callType, callId: body.callId }))
   }
 
-  /** Участник присоединился к групповому звонку — уведомить остальных. */
-  @SubscribeMessage('call:group-join') callGroupJoin(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; userName?: string; callId: string }) {
+  @SubscribeMessage('call:group-join') async callGroupJoin(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; userName?: string; callId: string }) {
     const from = client.data?.userId
     if (!from || !body.chatId) return
-    void this.chats.memberIds(body.chatId).then(ids => {
-      ids.filter(id => id !== from).forEach(id => {
-        this.emitToUser(id, 'call:group-joined', { userId: from, userName: body.userName, chatId: body.chatId, callId: body.callId })
-      })
-    })
+    let ids: string[]
+    try { ids = await this.chats.memberIds(body.chatId); if (!ids.includes(from)) return } catch { return }
+    ids.filter(id => id !== from).forEach(id => this.emitToUser(id, 'call:group-joined', { userId: from, userName: body.userName, chatId: body.chatId, callId: body.callId }))
   }
 
-  /** Ответ на групповой оффер: целевой участник -> инициатору. */
   @SubscribeMessage('call:group-answer') callGroupAnswer(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; answer: any; callId: string }) {
     const from = client.data?.userId
     if (!from || !body.to) return
     this.emitToUser(body.to, 'call:group-answer', { from, answer: body.answer, callId: body.callId })
   }
 
-  /** Участник вышел из группового звонка. */
-  @SubscribeMessage('call:group-leave') callGroupLeave(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; callId: string }) {
+  @SubscribeMessage('call:group-leave') async callGroupLeave(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; callId: string }) {
     const from = client.data?.userId
     if (!from || !body.chatId) return
-    void this.chats.memberIds(body.chatId).then(ids => {
-      ids.filter(id => id !== from).forEach(id => {
-        this.emitToUser(id, 'call:group-left', { userId: from, chatId: body.chatId, callId: body.callId })
-      })
-    })
+    let ids: string[]
+    try { ids = await this.chats.memberIds(body.chatId); if (!ids.includes(from)) return } catch { return }
+    ids.filter(id => id !== from).forEach(id => this.emitToUser(id, 'call:group-left', { userId: from, chatId: body.chatId, callId: body.callId }))
   }
 
-  /** Инициатор завершает групповой звонок для всех. */
-  @SubscribeMessage('call:group-end') callGroupEnd(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; callId: string }) {
+  @SubscribeMessage('call:group-end') async callGroupEnd(@ConnectedSocket() client: Socket, @MessageBody() body: { chatId: string; callId: string }) {
     const from = client.data?.userId
     if (!from || !body.chatId) return
-    void this.chats.memberIds(body.chatId).then(ids => {
-      ids.forEach(id => {
-        this.emitToUser(id, 'call:group-ended', { from, chatId: body.chatId, callId: body.callId })
-      })
-    })
+    let ids: string[]
+    try { ids = await this.chats.memberIds(body.chatId); if (!ids.includes(from)) return } catch { return }
+    ids.forEach(id => this.emitToUser(id, 'call:group-ended', { from, chatId: body.chatId, callId: body.callId }))
   }
 
-  /** Кандидат ICE внутри группового звонка -> конкретному участнику. */
   @SubscribeMessage('call:group-ice-candidate') callGroupIceCandidate(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; candidate: any; callId: string }) {
     const from = client.data?.userId
     if (!from || !body.to) return
