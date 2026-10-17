@@ -108,6 +108,7 @@ export default function SettingsPage() {
   const push = usePushNotifications()
   const settings = useSettingsStore(s => s.settings)
   const updateSettings = useSettingsStore(s => s.update)
+  const loadSettings = useSettingsStore(s => s.load)
   const glassFluidity = useSettingsStore(s => s.settings.glassFluidity)
   const dnd = useSettingsStore(s => s.settings.dnd)
   const [disableOpen, setDisableOpen] = useState(false)
@@ -115,12 +116,18 @@ export default function SettingsPage() {
   const [msg, setMsg] = useState('')
   const [sessionCount, setSessionCount] = useState(0)
   const [fontOpen, setFontOpen] = useState(false)
+  const [downloadOpen, setDownloadOpen] = useState(false)
 
   const system = detectSystem()
 
   useEffect(() => {
     authApi.sessions().then(r => setSessionCount((r.data || []).length)).catch(() => setSessionCount(0))
   }, [])
+
+  useEffect(() => {
+    // настройки с бэкенда применяются сразу после загрузки профиля
+    if (user?.settings) loadSettings(user.settings)
+  }, [user?.settings, loadSettings])
 
   useEffect(() => {
     document.documentElement.style.setProperty('--glass-fluidity', String(glassFluidity))
@@ -195,12 +202,22 @@ export default function SettingsPage() {
 
         <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
           <div className="settings-section-title">{t('settingsDataStorage')}</div>
-          <div className="settings-toggle" onClick={() => nav('/sessions')}>
+          <div className="settings-toggle" onClick={() => setDownloadOpen(!downloadOpen)}>
             <div className="label">{t('dataAutoDownload')}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{DOWNLOAD_LABEL[settings.autoDownload]}</span>
               <Icon name="chevronRight" size={14} />
             </div>
+            {downloadOpen && (
+              <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 6, background: 'rgba(255,255,255,0.06)', borderRadius: 8 }}>
+                {(Object.entries(DOWNLOAD_LABEL) as [AutoDownload, string][]).map(([key, label]) => (
+                  <button key={key} className={`chat-item ${settings.autoDownload === key ? 'active' : ''}`} onClick={() => { updateSettings({ autoDownload: key }); setDownloadOpen(false) }}>
+                    <span style={{ flex: 1 }}>{label}</span>
+                    {settings.autoDownload === key && <Icon name="check" size={16} style={{ color: 'var(--accent)' }} />}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <SettingsToggle label={t('dataSaveToGallery')} value={settings.saveToGallery} onChange={v => updateSettings({ saveToGallery: v })} />
           <div className="settings-toggle" style={{ cursor: 'default' }}>

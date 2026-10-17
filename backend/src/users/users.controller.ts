@@ -53,6 +53,15 @@ export class UsersController {
     return this.users.toggleDnd(req.user?.id, Boolean(dto?.dnd))
   }
 
+  @Get('me/settings') async getSettings(@Req() req: any) {
+    const user = await this.users.findById(req.user?.id)
+    return { settings: user?.settings }
+  }
+
+  @Patch('me/settings') async updateSettings(@Req() req: any, @Body() dto: any) {
+    return this.users.updateSettings(req.user?.id, dto)
+  }
+
   @Get('blocked') blocked(@Req() req: any) { return this.users.listBlocked(req.user?.id) }
 
   @Post('block/:id') block(@Req() req: any, @Param('id') id: string) { return this.users.blockUser(req.user?.id, id) }

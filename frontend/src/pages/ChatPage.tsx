@@ -136,7 +136,9 @@ export default function ChatPage() {
       const detail = await chatsApi.detail(chatId)
       setChat(detail.data)
       setMembers(chatId, detail.data.members || [])
-      const pinned = await pinnedApi.list(chatId).then((r: any) => r.data || []).catch(() => [] as any[])
+      const pinned = detail.data.type === 'group'
+        ? await pinnedApi.list(chatId).then((r: any) => r.data || []).catch(() => [] as any[])
+        : []
       setPinned(pinned)
       setAutoDeleteSeconds(detail.data.autoDeleteAfter ?? null)
       const msgs = await loadMessages(chatId)

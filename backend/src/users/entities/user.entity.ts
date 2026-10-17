@@ -32,6 +32,9 @@ export class User {
   /** Приватность номера телефона: everyone | contacts | nobody. */
   @Column({ length: 10, default: 'contacts' }) privacyPhoneNumber: string
 
+  /** Настройки приложения (хранятся целиком как JSON). */
+  @Column({ type: 'json', nullable: true }) settings: any
+
   @CreateDateColumn() createdAt: Date
 
   @UpdateDateColumn() updatedAt: Date

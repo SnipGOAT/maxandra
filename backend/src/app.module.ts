@@ -14,7 +14,7 @@ import { HealthModule } from './health/health.module'
 import { EmojiModule } from './emoji/emoji.module'
 import { CallsModule } from './calls/calls.module'
 
-const PUBLIC_PREFIXES = ['/api/auth/login', '/api/auth/register', '/api/auth/refresh', '/api/auth/logout', '/api/auth/2fa/validate', '/api/auth/2fa/recovery', '/api/auth/2fa/reset', '/api/auth/2fa/qr', '/api/push/vapid-public-key', '/api/health', '/api/health/live', '/api/health/ready']
+const PUBLIC_PREFIXES = ['/api/auth/login', '/api/auth/register', '/api/auth/refresh', '/api/auth/logout', '/api/auth/2fa/validate', '/api/auth/2fa/recovery', '/api/auth/2fa/reset', '/api/auth/2fa/qr', '/api/push/vapid-public-key', '/api/emoji', '/api/health', '/api/health/live', '/api/health/ready']
 
 const isPublic = (method: string, path: string) => {
   if (PUBLIC_PREFIXES.some(p => path === p || path.startsWith(p + '/?'))) return true

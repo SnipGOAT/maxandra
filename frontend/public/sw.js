@@ -7,18 +7,18 @@ const LOGOS = [
 ]
 const ASSETS = ['/', '/index.html', '/logo.png', ...LOGOS]
 
-self.addEventListener('install', (e: any) => {
+self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS).catch(() => {})))
   self.skipWaiting()
 })
 
-self.addEventListener('activate', (e: any) => {
+self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))))
   self.clients.claim()
 })
 
-self.addEventListener('push', (e: any) => {
-  let data: any = {}
+self.addEventListener('push', (e) => {
+  let data = {}
   try { data = e.data?.json() || {} } catch { try { data = { body: e.data?.text() } } catch {} }
   e.waitUntil(self.registration.showNotification(data.title || 'MAXandra', {
     body: data.body || '',
@@ -29,12 +29,12 @@ self.addEventListener('push', (e: any) => {
   }))
 })
 
-self.addEventListener('notificationclick', (e: any) => {
+self.addEventListener('notificationclick', (e) => {
   e.notification.close()
   const chatId = e.notification?.data?.chatId
   const url = chatId ? `/chats/${chatId}` : '/chats'
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list: any[]) => {
-    const existing = list.find((c: any) => c.url.includes(self.location.origin) && 'focus' in c)
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    const existing = list.find((c) => c.url.includes(self.location.origin) && 'focus' in c)
     if (existing) { existing.focus(); existing.navigate?.(url); return }
     return self.clients['openWindow'](url)
   }))

@@ -1,32 +1,9 @@
 import { create } from 'zustand'
 import { devtools, persist } from 'zustand/middleware'
+import { usersApi } from '../lib/api'
+import type { AppSettings, AutoDownload, PrivacyLevel } from '../lib/types'
 
-export type PrivacyLevel = 'everyone' | 'contacts' | 'nobody'
-export type AutoDownload = 'always' | 'wifi' | 'never'
-
-export interface AppSettings {
-  sendOnEnter: boolean
-  showTyping: boolean
-  autoDownload: AutoDownload
-  saveToGallery: boolean
-  fontSize: 'small' | 'medium' | 'large'
-  bubbleStretch: boolean
-  privacyLastSeen: PrivacyLevel
-  privacyProfilePhoto: PrivacyLevel
-  privacyPhoneNumber: PrivacyLevel
-  privacyMessages: PrivacyLevel
-  privacyGroups: PrivacyLevel
-  linkPreviews: boolean
-  glassFluidity: number
-  dnd: boolean
-  soundNotifications: boolean
-  soundName: string
-  chatWallpaper: string
-  accentColor: string
-  themeSchedule: { enabled: boolean; start: string; end: string }
-  lockPin: string
-  lockEnabled: boolean
-}
+export type { AppSettings, AutoDownload, PrivacyLevel }
 
 const DEFAULTS: AppSettings = {
   sendOnEnter: true,
@@ -54,7 +31,11 @@ const DEFAULTS: AppSettings = {
 
 interface SettingsState {
   settings: AppSettings
-  update: (patch: Partial<AppSettings>) => void
+  hydrated: boolean
+  /** Подгрузить настройки с бэкенда (без вызова API при каждом изменении). */
+  load: (settings: Partial<AppSettings>) => void
+  /** Оптимистичное обновление с сохранением на бэкенде и откатом при ошибке. */
+  update: (patch: Partial<AppSettings>) => Promise<void>
 }
 
 function deepMerge(target: any, source: any): any {
@@ -81,9 +62,23 @@ function deepMerge(target: any, source: any): any {
 export const useSettingsStore = create<SettingsState>()(
   devtools(
     persist(
-      (set) => ({
+      (set, get) => ({
         settings: DEFAULTS,
-        update: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+        hydrated: false,
+        load: (settings) => set((s) => ({ settings: deepMerge(s.settings, settings || {}), hydrated: true })),
+        update: async (patch) => {
+          const s = get()
+          const prev = s.settings
+          const next = { ...prev, ...patch }
+          set({ settings: next })
+          try {
+            await usersApi.updateSettings(patch)
+            return
+          } catch (e) {
+            set({ settings: prev })
+            throw e
+          }
+        },
       }),
       { name: 'maxandra.settings', merge: (persisted, current) => deepMerge(current, persisted) },
     ),

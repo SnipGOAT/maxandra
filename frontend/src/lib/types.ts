@@ -1,3 +1,30 @@
+export type PrivacyLevel = 'everyone' | 'contacts' | 'nobody'
+export type AutoDownload = 'always' | 'wifi' | 'never'
+
+export interface AppSettings {
+  sendOnEnter: boolean
+  showTyping: boolean
+  autoDownload: AutoDownload
+  saveToGallery: boolean
+  fontSize: 'small' | 'medium' | 'large'
+  bubbleStretch: boolean
+  privacyLastSeen: PrivacyLevel
+  privacyProfilePhoto: PrivacyLevel
+  privacyPhoneNumber: PrivacyLevel
+  privacyMessages: PrivacyLevel
+  privacyGroups: PrivacyLevel
+  linkPreviews: boolean
+  glassFluidity: number
+  dnd: boolean
+  soundNotifications: boolean
+  soundName: string
+  chatWallpaper: string
+  accentColor: string
+  themeSchedule: { enabled: boolean; start: string; end: string }
+  lockPin: string
+  lockEnabled: boolean
+}
+
 export interface AuthUser {
   id: string
   login: string
@@ -9,6 +36,7 @@ export interface AuthUser {
   status?: string
   isTwoFactorEnabled?: boolean
   createdAt?: string
+  settings?: AppSettings
 }
 
 export type MessageType = 'text' | 'video' | 'voice' | 'file' | 'image' | 'emoji'

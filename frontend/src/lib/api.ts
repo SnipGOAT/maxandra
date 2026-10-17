@@ -1,4 +1,4 @@
-import type { AuthUser, Chat, FileMedia, Folder, FolderType, Message, MessageMedia, MessageType, VideoMedia, VoiceMedia } from './types'
+import type { AuthUser, AppSettings, AutoDownload, Chat, FileMedia, Folder, FolderType, Message, MessageMedia, MessageType, PrivacyLevel, VideoMedia, VoiceMedia } from './types'
 import { clearSession, patchSession, readToken, SESSION_KEYS } from './storage'
 
 const BASE = (import.meta as any).env?.VITE_API_URL || '/api'
@@ -107,6 +107,8 @@ export const sessionsApi = {
 
 export const usersApi = {
   me: () => raw<AuthUser>('GET', '/users/me'),
+  settings: () => raw<AppSettings>('GET', '/users/me/settings'),
+  updateSettings: (dto: Partial<AppSettings>) => raw<AppSettings>('PATCH', '/users/me/settings', dto),
   updateMe: (dto: any) => raw<AuthUser>('PATCH', '/users/me', dto),
   changePassword: (dto: { currentPassword: string; newPassword: string }) => raw<any>('PATCH', '/users/me/password', dto),
   search: (q: string) => raw<AuthUser[]>('GET', `/users/search?q=${encodeURIComponent(q)}`),
@@ -181,11 +183,11 @@ export const mediaApi = {
 }
 
 export const emojiApi = {
-  list: (category?: string) => raw<any[]>('GET', `/api/emoji${category ? `?category=${encodeURIComponent(category)}` : ''}`),
-  get: (shortcode: string) => raw<any>('GET', `/api/emoji/${encodeURIComponent(shortcode)}`),
-  lottie: (shortcode: string) => `/api/emoji/${encodeURIComponent(shortcode)}/lottie`,
-  create: (dto: any) => raw<any>('POST', '/api/emoji', dto),
-  remove: (shortcode: string) => raw<any>('DELETE', `/api/emoji/${encodeURIComponent(shortcode)}`),
+  list: (category?: string) => raw<any[]>('GET', `/emoji${category ? `?category=${encodeURIComponent(category)}` : ''}`),
+  get: (shortcode: string) => raw<any>('GET', `/emoji/${encodeURIComponent(shortcode)}`),
+  lottie: (shortcode: string) => `/emoji/${encodeURIComponent(shortcode)}/lottie`,
+  create: (dto: any) => raw<any>('POST', '/emoji', dto),
+  remove: (shortcode: string) => raw<any>('DELETE', `/emoji/${encodeURIComponent(shortcode)}`),
 }
 
 export { request }

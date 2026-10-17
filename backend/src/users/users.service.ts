@@ -200,4 +200,36 @@ export class UsersService {
     if (!res.affected) throw new NotFoundException('Пользователь не найден')
     return { dnd }
   }
+
+  /** Глубокое слияние патча с существующими настройками пользователя. */
+  private mergeSettings(current: any, patch: any): any {
+    const out = { ...current }
+    for (const key of Object.keys(patch || {})) {
+      const srcVal = patch[key]
+      const tgtVal = out[key]
+      if (
+        srcVal &&
+        typeof srcVal === 'object' &&
+        !Array.isArray(srcVal) &&
+        tgtVal &&
+        typeof tgtVal === 'object' &&
+        !Array.isArray(tgtVal)
+      ) {
+        out[key] = this.mergeSettings(tgtVal, srcVal)
+      } else {
+        out[key] = srcVal
+      }
+    }
+    return out
+  }
+
+  async updateSettings(userId: string, patch: any) {
+    const user = await this.findById(userId)
+    if (!user) throw new NotFoundException('Пользователь не найден')
+    const merged = this.mergeSettings(user.settings || {}, patch)
+    const res = await this.users.update({ id: userId }, { settings: merged })
+    if (!res.affected) throw new NotFoundException('Пользователь не найден')
+    const updated = await this.findById(userId)
+    return { settings: updated.settings }
+  }
 }
