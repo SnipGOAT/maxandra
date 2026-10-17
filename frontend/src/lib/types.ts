@@ -23,6 +23,7 @@ export interface AppSettings {
   themeSchedule: { enabled: boolean; start: string; end: string }
   lockPin: string
   lockEnabled: boolean
+  reducedMotion: boolean
 }
 
 export interface AuthUser {

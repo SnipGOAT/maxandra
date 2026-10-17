@@ -27,6 +27,7 @@ const DEFAULTS: AppSettings = {
   themeSchedule: { enabled: false, start: '22:00', end: '08:00' },
   lockPin: '',
   lockEnabled: false,
+  reducedMotion: false,
 }
 
 interface SettingsState {

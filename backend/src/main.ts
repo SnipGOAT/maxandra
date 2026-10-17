@@ -4,7 +4,17 @@ require('dotenv').config({ path: ['.env', '../.env'] })
 import { AppModule } from './app.module'
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter'
 
+// Секреты — только через env. Хардкодированные дефолты запрещены: они делают
+// production-эквивалентным любой запуск без настроек и открывают подмену токенов.
+function requireSecret(name: string): string {
+  const v = process.env[name]
+  if (!v) throw new Error(`${name} is required but not set`)
+  return v
+}
+
 async function bootstrap() {
+  requireSecret('JWT_SECRET')
+  requireSecret('TWO_FACTOR_SECRET_KEY')
   const expressJson = require('express').json
   const expressUrlencoded = require('express').urlencoded
   const jwt = require('jsonwebtoken')
@@ -20,11 +30,12 @@ async function bootstrap() {
   // Дешёвая проверка ДО парсинга тела: иначе неавторизованный клиент заставляет
   // сервер буферизовать 140 МБ, прежде чем guard вернёт 401. Проверяем подпись токена,
   // а не только его форму: иначе precheck обходится строкой `Bearer aaa.bbb.ccc`.
-  // Если секрет не задан — поведение как у guard (проверку делает JwtStrategy).
+  // JWT_SECRET здесь берётся из того же env, что и guard (app.module.ts) — иначе
+  // предпроверка и guard расходились бы в понимании «авторизован».
   const JWT_SHAPE = /^Bearer\s+[\w-]+\.[\w-]+\.[\w-]+$/
   // Тот же секрет и фоллбек, что у guard (app.module.ts) — иначе предпроверка
   // и guard расходились бы в понимании «авторизован» при незаданном JWT_SECRET.
-  const uploadSecret = process.env.JWT_SECRET || 'dev-jwt-secret-change-in-prod'
+  const uploadSecret = process.env.JWT_SECRET
   const tokenIsValid = (header: string): boolean => {
     const token = header.replace(/^Bearer\s+/i, '')
     try {

@@ -13,7 +13,7 @@ import { MessagesService } from './messages.service'
 
 @Global()
 @Module({
-  imports: [TypeOrmModule.forFeature([Message, MessageDeleted, MessageReaction]), ChatsModule, UsersModule, JwtModule.register({ secret: process.env.JWT_SECRET || 'dev-jwt-secret-change-in-prod', signOptions: { expiresIn: '15m' } })],
+  imports: [TypeOrmModule.forFeature([Message, MessageDeleted, MessageReaction]), ChatsModule, UsersModule, JwtModule.register({ secret: process.env.JWT_SECRET, signOptions: { expiresIn: '15m' } })],
   controllers: [MessagesController],
   providers: [MessagesService, ChatsGateway],
   exports: [MessagesService],

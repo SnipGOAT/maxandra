@@ -36,13 +36,13 @@ export default function NewChatPage() {
       void data
       const { chatsApi } = await import('../lib/api')
       const r = await chatsApi.private(login)
-      await useChatStoreRefresh()
+      await refreshChats()
       nav(`/chats/${r.data.id}`, { replace: true })
     } catch { setError(t('userNotFound')) } finally { setBusy(false) }
   }
 
   const users = useMemo(() => results, [results])
-  const useChatStoreRefresh = async () => { const { useChatStore } = await import('../store/useChatStore'); await useChatStore.getState().loadChats() }
+  const refreshChats = async () => { const { useChatStore } = await import('../store/useChatStore'); await useChatStore.getState().loadChats() }
 
   return (
     <div className="page">
@@ -87,7 +87,7 @@ export default function NewChatPage() {
             <GlassButton variant="primary" onClick={async () => {
               const { chatsApi } = await import('../lib/api')
               const r = await chatsApi.group(selected, groupName || t('makeGroup'))
-              await useChatStoreRefresh()
+              await refreshChats()
               nav(`/chats/${r.data.id}`, { replace: true })
             }}>{t('save')} ({selected.length})</GlassButton>
           </div>

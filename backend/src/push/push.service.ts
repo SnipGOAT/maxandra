@@ -8,7 +8,7 @@ import { User } from '../users/entities/user.entity'
 import { FcmToken } from './entities/fcm-token.entity'
 import { PushSubscription } from './entities/push-subscription.entity'
 import { VapidKey } from './entities/vapid-key.entity'
-import { getFirebase } from './firebase'
+import { getFirebase, isFirebaseReady } from './firebase'
 
 @Injectable()
 export class PushService implements OnModuleInit {
@@ -35,6 +35,8 @@ export class PushService implements OnModuleInit {
     } catch (e: any) {
       this.log.error(`VAPID init failed: ${e?.message}`)
     }
+    if (isFirebaseReady()) this.log.log('FCM push enabled')
+    else this.log.warn('FCM push disabled (no Firebase credentials)')
     bus.on('message:new', (e: { chatId: string; message: any }) => {
       // непринятый reject здесь ронял бы процесс: подписки не должны ломать доставку сообщений
       this.handleNewMessage(e).catch(err => this.log.warn(`push failed: ${err?.message}`))

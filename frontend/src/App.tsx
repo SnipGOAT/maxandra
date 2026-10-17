@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { motion, AnimatePresence } from 'framer-motion'
 import { AppShell } from './components/layout/AppShell'
 import { Aurora } from './components/common/Aurora'
 import { ProtectedRoute } from './components/common/ProtectedRoute'
@@ -64,18 +65,45 @@ function ScrollReset() {
   return null
 }
 
+const pageVariants = {
+  initial: { opacity: 0, y: 8, scale: 0.996 },
+  animate: { opacity: 1, y: 0, scale: 1 },
+  exit: { opacity: 0, y: -8, scale: 0.996 },
+}
+
+function PageTransition({ children }: { children: React.ReactNode }) {
+  const location = useLocation()
+  const reduced = useSettingsStore(s => s.settings.reducedMotion)
+  if (reduced) return <>{children}</>
+  return (
+    <AnimatePresence mode="wait">
+      <motion.div
+        key={location.pathname}
+        variants={pageVariants}
+        initial="initial"
+        animate="animate"
+        exit="exit"
+        transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+        style={{ height: '100%', width: '100%' }}
+      >
+        {children}
+      </motion.div>
+    </AnimatePresence>
+  )
+}
+
 function CallOverlay() {
   const { t } = useI18n()
   const user = useAuthStore(s => s.user)
-  if (!user) return null
   const { state, type, peerId, peerName, chatId } = useCallStore()
-  if (state === 'idle' || state === 'ended' || state === 'failed') return null
   const call = useCall({ chatId: chatId || '', peerId: peerId || '', peerName: peerName || '', onCallEnded: () => {} })
   const { acceptCall, rejectCall, endCall, toggleMute, toggleCamera, isMuted, isCameraOff, localStream, remoteStream } = call
   const { members } = useChatStore()
   const peer = chatId ? (members[chatId] || []).find((m: any) => m.id === peerId) : null
   const displayName = peerName || peer?.nickname || peer?.login || ''
-  const label = type === 'video' ? t('callVideo') : t('callAudio')
+
+  if (!user) return null
+  if (state === 'idle' || state === 'ended' || state === 'failed') return null
 
   if (state === 'incoming') {
     return (
@@ -133,25 +161,25 @@ export function App() {
       <CallOverlay />
       <Suspense fallback={<RouteFallback />}>
         <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterPage />} />
-        <Route path="/2fa/verify" element={<TwoFactorPage />} />
-        <Route path="/2fa/setup" element={<ProtectedRoute><TwoFactorSetupPage /></ProtectedRoute>} />
-        <Route path="/2fa/recovery" element={<TwoFactorRecoveryPage />} />
-        <Route path="/2fa/reset" element={<TwoFactorResetPage />} />
-        <Route path="/" element={<SplashPage />} />
-        <Route path="/chats" element={<ProtectedRoute><AuthedLayout><ChatsPage /></AuthedLayout></ProtectedRoute>} />
-        <Route path="/chats/saved" element={<ProtectedRoute><AuthedLayout><SavedRedirect /></AuthedLayout></ProtectedRoute>} />
-        <Route path="/chats/new" element={<ProtectedRoute><AuthedLayout><NewChatPage /></AuthedLayout></ProtectedRoute>} />
-        <Route path="/chats/dm/:login" element={<ProtectedRoute><AuthedLayout><ChatPage /></AuthedLayout></ProtectedRoute>} />
-        <Route path="/chats/:id" element={<ProtectedRoute><AuthedLayout><ChatPage /></AuthedLayout></ProtectedRoute>} />
-        <Route path="/contacts" element={<ProtectedRoute><AuthedLayout><ContactsPage /></AuthedLayout></ProtectedRoute>} />
-         <Route path="/settings" element={<ProtectedRoute><AuthedLayout><SettingsPage /></AuthedLayout></ProtectedRoute>} />
-         <Route path="/sessions" element={<ProtectedRoute><AuthedLayout><SessionsPage /></AuthedLayout></ProtectedRoute>} />
-         <Route path="/help" element={<ProtectedRoute><AuthedLayout><HelpPage /></AuthedLayout></ProtectedRoute>} />
-         <Route path="/calls" element={<ProtectedRoute><AuthedLayout><CallsPage /></AuthedLayout></ProtectedRoute>} />
-         <Route path="/calls/group" element={<ProtectedRoute><AuthedLayout><GroupCallPage /></AuthedLayout></ProtectedRoute>} />
-         <Route path="/profile" element={<ProtectedRoute><AuthedLayout><ProfilePage /></AuthedLayout></ProtectedRoute>} />
+        <Route path="/login" element={<PageTransition><LoginPage /></PageTransition>} />
+        <Route path="/register" element={<PageTransition><RegisterPage /></PageTransition>} />
+        <Route path="/2fa/verify" element={<PageTransition><TwoFactorPage /></PageTransition>} />
+        <Route path="/2fa/setup" element={<PageTransition><ProtectedRoute><TwoFactorSetupPage /></ProtectedRoute></PageTransition>} />
+        <Route path="/2fa/recovery" element={<PageTransition><TwoFactorRecoveryPage /></PageTransition>} />
+        <Route path="/2fa/reset" element={<PageTransition><TwoFactorResetPage /></PageTransition>} />
+        <Route path="/" element={<PageTransition><SplashPage /></PageTransition>} />
+        <Route path="/chats" element={<ProtectedRoute><AuthedLayout><PageTransition><ChatsPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+        <Route path="/chats/saved" element={<ProtectedRoute><AuthedLayout><PageTransition><SavedRedirect /></PageTransition></AuthedLayout></ProtectedRoute>} />
+        <Route path="/chats/new" element={<ProtectedRoute><AuthedLayout><PageTransition><NewChatPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+        <Route path="/chats/dm/:login" element={<ProtectedRoute><AuthedLayout><PageTransition><ChatPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+        <Route path="/chats/:id" element={<ProtectedRoute><AuthedLayout><PageTransition><ChatPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+        <Route path="/contacts" element={<ProtectedRoute><AuthedLayout><PageTransition><ContactsPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+         <Route path="/settings" element={<ProtectedRoute><AuthedLayout><PageTransition><SettingsPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+         <Route path="/sessions" element={<ProtectedRoute><AuthedLayout><PageTransition><SessionsPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+         <Route path="/help" element={<ProtectedRoute><AuthedLayout><PageTransition><HelpPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+         <Route path="/calls" element={<ProtectedRoute><AuthedLayout><PageTransition><CallsPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+         <Route path="/calls/group" element={<ProtectedRoute><AuthedLayout><PageTransition><GroupCallPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+         <Route path="/profile" element={<ProtectedRoute><AuthedLayout><PageTransition><ProfilePage /></PageTransition></AuthedLayout></ProtectedRoute>} />
         <Route path="*" element={<Navigate to={user ? '/chats' : '/login'} replace />} />
         </Routes>
       </Suspense>

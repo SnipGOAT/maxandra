@@ -54,7 +54,7 @@ export class AuthTokenService {
       enableWAL: true,
       busyTimeout: Number(process.env.SQLITE_BUSY_TIMEOUT || 10000),
     }),
-    JwtModule.register({ secret: process.env.JWT_SECRET || 'dev-jwt-secret-change-in-prod', signOptions: { expiresIn: '15m' } }),
+    JwtModule.register({ secret: process.env.JWT_SECRET, signOptions: { expiresIn: '15m' } }),
     UsersModule,
     AuthModule,
     ChatsModule,

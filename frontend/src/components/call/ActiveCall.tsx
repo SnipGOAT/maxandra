@@ -32,76 +32,50 @@ export function ActiveCall({ peerName, callType, isMuted, isCameraOff, localStre
   return (
     <div className="app-shell" style={{ position: 'relative' }}>
       <div className="app-body" style={{ height: '100%', width: '100%' }}>
-        <div style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 16,
-          zIndex: 10,
-          background: 'rgba(4, 8, 18, 0.85)',
-        }}>
-          <div style={{
-            width: hasRemote ? 320 : 200,
-            height: hasRemote ? 240 : 200,
-            borderRadius: 24,
-            overflow: 'hidden',
-            background: '#05070d',
-            border: '1px solid rgba(255,255,255,0.14)',
-            position: 'relative',
-          }}>
+        <div className="call-overlay">
+          <div className="call-video-frame">
             {hasRemote && remoteStream && (
               <video
                 ref={remoteRef}
                 autoPlay
                 playsInline
-                style={{ width: '100%', height: '100%', objectFit: 'cover' } as React.CSSProperties}
+                className="call-video"
               />
             )}
             {!hasRemote && (
-              <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+              <div className="call-placeholder">
                 <Icon name={callType === 'video' ? 'video' : 'phone'} size={48} style={{ color: 'var(--text-secondary)' }} />
-                <span style={{ fontSize: 14, color: 'var(--text-secondary)' }}>{t('callConnecting')}</span>
+                <span className="text-secondary">{t('callConnecting')}</span>
               </div>
             )}
             {localStream && callType === 'video' && (
-              <div style={{
-                position: 'absolute',
-                right: 10,
-                bottom: 10,
-                width: 100,
-                height: 75,
-                borderRadius: 12,
-                overflow: 'hidden',
-                border: '2px solid rgba(255,255,255,0.3)',
-                background: '#000',
-              }}>
+              <div className="call-local-video">
                 <video
                   ref={localRef}
                   autoPlay
                   playsInline
                   muted
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' } as React.CSSProperties}
+                  className="call-video"
                 />
               </div>
             )}
           </div>
 
-          <div style={{ color: 'var(--text-primary)', fontSize: 18, fontWeight: 600 }}>{peerName}</div>
-          <span style={{ fontSize: 14, color: 'var(--text-secondary)' }}>{label}</span>
+          <div className="call-info">
+            <div className="call-name">{peerName}</div>
+            <span className="call-label">{label}</span>
+          </div>
 
-          <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-            <GlassButton onClick={onToggleMute} style={{ width: 56, height: 56, borderRadius: '50%', padding: 0 }}>
+          <div className="call-controls">
+            <GlassButton onClick={onToggleMute} className="call-control-btn" style={{ width: 56, height: 56, borderRadius: '50%', padding: 0 }}>
               <Icon name={isMuted ? 'micOff' : 'mic'} size={22} style={{ color: isMuted ? 'var(--danger)' : 'currentColor' }} />
             </GlassButton>
             {callType === 'video' && (
-              <GlassButton onClick={onToggleCamera} style={{ width: 56, height: 56, borderRadius: '50%', padding: 0 }}>
+              <GlassButton onClick={onToggleCamera} className="call-control-btn" style={{ width: 56, height: 56, borderRadius: '50%', padding: 0 }}>
                 <Icon name={isCameraOff ? 'camera' : 'camera'} size={22} style={{ color: isCameraOff ? 'var(--danger)' : 'currentColor' }} />
               </GlassButton>
             )}
-            <GlassButton variant="danger" onClick={onEnd} style={{ width: 64, height: 64, borderRadius: '50%', padding: 0 }}>
+            <GlassButton variant="danger" onClick={onEnd} className="call-control-btn" style={{ width: 64, height: 64, borderRadius: '50%', padding: 0 }}>
               <Icon name="close" size={22} />
             </GlassButton>
           </div>

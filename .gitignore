@@ -1,1 +1,8 @@
 tsconfig.tsbuildinfo
+.env
+.env.*
+service-account-key.json
+google-services.json
+node_modules/
+dist/
+*.log

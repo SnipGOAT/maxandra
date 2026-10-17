@@ -7,7 +7,7 @@ import { useSettingsStore, type AutoDownload, type PrivacyLevel } from '../store
 import { THEMES, type ThemeName } from '../lib/themes'
 import { authApi, usersApi } from '../lib/api'
 import { resetSocket } from '../lib/socket'
-import { GlassAvatar, GlassButton, GlassInput, GlassPanel, Modal } from '../components/common/Glass'
+import { GlassAvatar, GlassButton, GlassInput, GlassPanel, GlassSlider, Modal } from '../components/common/Glass'
 import { Icon } from '../components/common/Icon'
 import { Logo } from '../components/common/Logo'
 import { GlassText } from '../components/common/GlassText'
@@ -27,39 +27,6 @@ const THEME_LABEL: Record<ThemeName, TKey> = {
 const PRIVACY_LABEL: Record<PrivacyLevel, string> = { everyone: 'Все', contacts: 'Контакты', nobody: 'Никто' }
 const DOWNLOAD_LABEL: Record<AutoDownload, string> = { always: 'Всегда', wifi: 'Только по Wi-Fi', never: 'Никогда' }
 const FONT_LABEL = { small: 'Маленький', medium: 'Средний', large: 'Большой' }
-
-function GlassFluiditySlider({ value, onChange, t }: { value: number; onChange: (v: number) => void; t: (key: TKey) => string }) {
-  return (
-    <div className="settings-toggle" style={{ padding: '11px 12px' }}>
-      <div>
-        <div className="label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span>{t('settingsGlass')}</span>
-          <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>{Math.round(value * 100)}%</span>
-        </div>
-        <div className="desc">{t('settingsGlassDesc')}</div>
-      </div>
-      <input
-        type="range"
-        min="0"
-        max="1"
-        step="0.01"
-        value={value}
-        onChange={e => onChange(parseFloat(e.target.value))}
-        style={{
-          width: 140,
-          height: 6,
-          borderRadius: 3,
-          background: 'rgba(255,255,255,0.15)',
-          border: 'none',
-          outline: 'none',
-          cursor: 'pointer',
-          appearance: 'none',
-          marginLeft: 12,
-        }}
-      />
-    </div>
-  )
-}
 
 function SettingsToggle({ label, desc, value, onChange }: { label: string; desc?: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -282,9 +249,19 @@ export default function SettingsPage() {
           </div>
         </GlassPanel>
 
-        <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
+          <GlassPanel className="settings-section" style={{ marginTop: 12 }}>
           <div className="settings-section-title">{t('settingsGlass')}</div>
-          <GlassFluiditySlider value={glassFluidity} onChange={v => updateSettings({ glassFluidity: v })} t={t} />
+          <div className="settings-toggle" style={{ padding: '11px 12px' }}>
+            <div>
+              <div className="label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>{t('settingsGlass')}</span>
+                <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>{Math.round(glassFluidity * 100)}%</span>
+              </div>
+              <div className="desc">{t('settingsGlassDesc')}</div>
+            </div>
+            <GlassSlider value={glassFluidity} onChange={v => updateSettings({ glassFluidity: v })} />
+          </div>
+          <SettingsToggle label={t('reducedMotion')} desc={t('reducedMotionDesc')} value={settings.reducedMotion} onChange={v => updateSettings({ reducedMotion: v })} />
         </GlassPanel>
 
         <GlassPanel className="settings-section" style={{ marginTop: 12 }}>

@@ -14,7 +14,7 @@ import { RefreshToken } from './entities/refresh-token.entity'
     UsersModule,
     EmailModule,
     PassportModule,
-    JwtModule.register({ secret: process.env.JWT_SECRET || "dev-jwt-secret-change-in-prod", signOptions: { expiresIn: "15m" } }),
+    JwtModule.register({ secret: process.env.JWT_SECRET, signOptions: { expiresIn: "15m" } }),
   ],
   controllers: [AuthController],
   providers: [AuthService],

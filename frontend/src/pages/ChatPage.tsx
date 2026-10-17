@@ -596,7 +596,7 @@ function Checks({ s }: { s?: string }) {
       </div>
 
       {chatId && (
-        <div className="search-bar" style={{ padding: '8px 16px 0' }}>
+        <div className="search-bar">
           <input
             className="glass-input"
             value={searchQuery}
@@ -640,7 +640,7 @@ function Checks({ s }: { s?: string }) {
                             : m.type === 'file' && files.length
                               ? <FileAttachment files={files} />
                               : <EmojiText text={m.text} />}
-                      <div className="msg-meta pinned-meta"><Checks s={statusOf(m)} /> <span className="msg-time">{new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> <span className="text-faint" style={{ fontSize: 11, marginLeft: 6 }}>{t('pinnedBy')}</span></div>
+                      <div className="msg-meta pinned-meta"><Checks s={statusOf(m)} /><span className="msg-time">{new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><span className="text-faint pinned-by">{t('pinnedBy')}</span></div>
                     </div>
                     <button className="glass-btn icon-btn" onClick={(e) => { e.stopPropagation(); pinnedApi.unpin(chatId || '', m.id).then(() => setPinned(pinned.filter(x => x.messageId !== m.id))).catch(() => {}) }} aria-label={t('unpin')}>
                       <Icon name="close" size={14} />
@@ -723,7 +723,11 @@ function Checks({ s }: { s?: string }) {
                       )}
                       {caption && m.type !== 'text' && m.type !== 'emoji' && <div className="bubble-caption">{m.text}</div>}
                       {m.type !== 'video' && m.type !== 'voice' && (
-                        <span className="bubble-meta">{time}{m.updatedAt ? ` • ${t('edited')}` : ''}{mine && <Checks s={statusOf(m)} />}</span>
+                        <span className="bubble-meta">
+                          {time}
+                          {m.updatedAt ? ` • ${t('edited')}` : ''}
+                          {mine && <Checks s={statusOf(m)} />}
+                        </span>
                       )}
                     </div>
                     <div className="msg-actions">
@@ -735,9 +739,11 @@ function Checks({ s }: { s?: string }) {
                         <span style={{ fontSize: 13 }}>{Object.values(reactions[m.id] || {}).some(x => x.mine) ? '✓' : '+'}</span>
                       </button>
                       {reactingFor === m.id && (
-                        <div className="reaction-picker" style={{ position: 'absolute', bottom: 34, right: 2, background: 'rgba(0,0,0,0.6)', borderRadius: 8, padding: 6, gap: 4, display: 'flex', flexWrap: 'wrap', zIndex: 50 }}>
+                        <div className="reaction-picker">
                           {['👍','❤️','😂','🔥','👏','🎉','😮','😎'].map(emoji => (
-                            <button key={emoji} className="msg-action" onClick={(ev) => { ev.stopPropagation(); toggleReaction(m.id, emoji); setReactingFor(null) }} style={{ padding: 4, fontSize: 18 }}>{emoji}</button>
+                            <button key={emoji} className="msg-action" onClick={(ev) => { ev.stopPropagation(); toggleReaction(m.id, emoji); setReactingFor(null) }} style={{ padding: 4, fontSize: 18 }}>
+                              {emoji}
+                            </button>
                           ))}
                           <button className="msg-action" onClick={(ev) => { ev.stopPropagation(); setReactingFor(null) }} style={{ padding: 4, fontSize: 14 }}>✕</button>
                         </div>
@@ -881,13 +887,13 @@ function ReplyPill({ message, members, onClear, onFocus }: { message: Message; m
   const preview = String(message.text || '').slice(0, 80)
   const author = memberNick(members, message.senderId) || message.senderId
   return (
-    <div className="reply-pill" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 10, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)', marginBottom: 8 }} onClick={onFocus}>
-      <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', flex: '0 0 auto' }}>{t('replyTo')}</div>
-      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-        <div style={{ fontWeight: 600, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{author}</div>
-        <div style={{ fontSize: 12, opacity: 0.85, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{preview}</div>
+    <div className="reply-pill" onClick={onFocus}>
+      <div className="reply-label" style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', flex: '0 0 auto' }}>{t('replyTo')}</div>
+      <div className="reply-body" style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+        <div className="reply-author" style={{ fontWeight: 600, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{author}</div>
+        <div className="reply-text" style={{ fontSize: 12, opacity: 0.85, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{preview}</div>
       </div>
-      <button className="glass-btn icon-btn" onClick={(e) => { e.stopPropagation(); onClear() }} aria-label={t('replyCancel')} style={{ padding: 4, flex: '0 0 auto' }}>
+      <button className="glass-btn icon-btn reply-clear" onClick={(e) => { e.stopPropagation(); onClear() }} aria-label={t('replyCancel')}>
         <Icon name="close" size={14} />
       </button>
     </div>
@@ -899,8 +905,8 @@ function ForwardHint({ forwarded, mine, members }: { forwarded: { id: string; te
   if (!forwarded) return null
   const author = memberNick(members, forwarded.senderId) || forwarded.senderId
   return (
-    <div className="forward-hint" style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', marginBottom: 4, paddingBottom: 4, borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-      {t('forwardedFrom')} <span className="text-faint">{author}</span>
+    <div className="forward-hint">
+      <span className="forward-label">{t('forwardedFrom')}</span> <span className="forward-author">{author}</span>
     </div>
   )
 }

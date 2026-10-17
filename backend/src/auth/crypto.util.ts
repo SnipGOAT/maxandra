@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto'
 
-const KEY = Buffer.from((process.env.TWO_FACTOR_SECRET_KEY || 'dev-two-factor-secret-key-change-me').padEnd(32, '0').slice(0, 32), 'utf8')
+const RAW_KEY = process.env.TWO_FACTOR_SECRET_KEY
+if (!RAW_KEY) throw new Error('TWO_FACTOR_SECRET_KEY is required but not set')
+const KEY = Buffer.from(RAW_KEY.padEnd(32, '0').slice(0, 32), 'utf8')
 
 export function encrypt(text: string): string {
   const iv = randomBytes(12)
