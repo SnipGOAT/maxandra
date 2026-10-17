@@ -39,12 +39,12 @@ function AuthedLayout({ children }: { children: React.ReactNode }) {
   const setTheme = useThemeStore(s => s.setTheme)
   const schedule = useSettingsStore(s => s.settings.themeSchedule)
   useEffect(() => {
-    if (!schedule.enabled) return
+    if (!schedule?.enabled) return
     const tick = () => {
       const now = new Date()
       const hm = now.getHours() * 100 + now.getMinutes()
-      const [sh, sm] = schedule.start.split(':').map(Number)
-      const [eh, em] = schedule.end.split(':').map(Number)
+      const [sh, sm] = (schedule?.start || '00:00').split(':').map(Number)
+      const [eh, em] = (schedule?.end || '00:00').split(':').map(Number)
       const start = sh * 100 + sm
       const end = eh * 100 + em
       const inRange = start < end ? hm >= start && hm < end : hm >= start || hm < end
@@ -53,7 +53,7 @@ function AuthedLayout({ children }: { children: React.ReactNode }) {
     tick()
     const t = setInterval(tick, 60_000)
     return () => clearInterval(t)
-  }, [schedule.enabled, schedule.start, schedule.end, theme, setTheme])
+  }, [schedule?.enabled, schedule?.start, schedule?.end, theme, setTheme])
   return <AppShell>{children}</AppShell>
 }
 

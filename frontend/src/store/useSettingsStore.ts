@@ -57,6 +57,27 @@ interface SettingsState {
   update: (patch: Partial<AppSettings>) => void
 }
 
+function deepMerge(target: any, source: any): any {
+  const out: any = { ...target }
+  for (const key of Object.keys(source || {})) {
+    const srcVal = source[key]
+    const tgtVal = target[key]
+    if (
+      srcVal &&
+      typeof srcVal === 'object' &&
+      !Array.isArray(srcVal) &&
+      tgtVal &&
+      typeof tgtVal === 'object' &&
+      !Array.isArray(tgtVal)
+    ) {
+      out[key] = deepMerge(tgtVal, srcVal)
+    } else {
+      out[key] = srcVal
+    }
+  }
+  return out
+}
+
 export const useSettingsStore = create<SettingsState>()(
   devtools(
     persist(
@@ -64,7 +85,7 @@ export const useSettingsStore = create<SettingsState>()(
         settings: DEFAULTS,
         update: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
       }),
-      { name: 'maxandra.settings' },
+      { name: 'maxandra.settings', merge: (persisted, current) => deepMerge(current, persisted) },
     ),
   ),
 )
