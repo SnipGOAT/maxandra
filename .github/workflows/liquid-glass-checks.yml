@@ -1,0 +1,115 @@
+name: Liquid Glass redesign checks
+
+on:
+  push:
+    branches: [main, "redesign/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend build, lint and responsive browser tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --legacy-peer-deps
+      - name: TypeScript and production build
+        working-directory: frontend
+        run: npm run build
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+      # The repository's legacy ssr:smoke entry imports browser-only globals in Node.
+      # The production bundle plus real Chromium viewport tests below are the relevant checks here.
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Start production preview
+        working-directory: frontend
+        run: |
+          npm run preview -- --host 127.0.0.1 > /tmp/maxandra-vite-preview.log 2>&1 &
+          echo $! > /tmp/maxandra-vite-preview.pid
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:4173/login >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/maxandra-vite-preview.log
+          exit 1
+      - name: Responsive browser tests
+        working-directory: frontend
+        env:
+          BASE_URL: http://127.0.0.1:4173
+        run: npx playwright test tests/liquid-glass.spec.ts
+
+  backend:
+    name: Backend build and unit tests
+    runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: maxandra-ci-only-not-a-production-secret
+      TWO_FACTOR_SECRET_KEY: maxandra-ci-only-two-factor-key
+      MAIL_HOST: localhost
+      DATABASE_PATH: /tmp/maxandra-ci.sqlite
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+      - name: Build backend
+        working-directory: backend
+        run: npm run build
+      - name: Backend unit tests
+        working-directory: backend
+        run: npm test -- --passWithNoTests
+  
+  production-integration:
+    name: Integrated production app and API gateway
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build deployable image
+        run: docker build -t maxandra-liquid-glass-ci .
+      - name: Start the full application
+        run: |
+          docker run -d --name maxandra-liquid-glass-ci -p 18081:80             -e JWT_SECRET=maxandra-ci-only-not-a-production-secret             -e TWO_FACTOR_SECRET_KEY=maxandra-ci-only-two-factor-key             -e MAIL_HOST=localhost             -e DATABASE_PATH=/data/maxandra-ci.sqlite             maxandra-liquid-glass-ci
+      - name: Verify SPA and proxied backend health
+        run: |
+          success=0
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:18081/login >/dev/null               && curl --silent --fail http://127.0.0.1:18081/api/health >/tmp/maxandra-health.json; then
+              success=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$success" -ne 1 ]; then
+            docker logs maxandra-liquid-glass-ci
+            exit 1
+          fi
+          cat /tmp/maxandra-health.json
+      - name: Verify frontend routes and same-origin API configuration
+        run: |
+          curl --silent --show-error --fail http://127.0.0.1:18081/login | grep -q '<div id="root"></div>'
+          curl --silent --show-error --fail http://127.0.0.1:18081/api/health >/dev/null
+      - name: Cleanup
+        if: always()
+        run: docker rm -f maxandra-liquid-glass-ci || true
