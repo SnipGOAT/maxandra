@@ -60,11 +60,25 @@ test.describe('Fresh Liquid Glass frontend', () => {
 
   test('authenticated navigation, language buttons and menu are clickable', async ({ page }) => {
     page.on('pageerror', error => console.log('APP_PAGE_ERROR', error.message))
-    await page.route('**/api/**', route => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ data: [] }),
-    }))
+    await page.route('**/api/**', route => {
+      const url = new URL(route.request().url())
+      let payload: unknown = []
+      if (url.pathname.endsWith('/users/me/settings')) {
+        payload = {
+          sendOnEnter: true, showTyping: true, autoDownload: 'wifi', saveToGallery: false,
+          fontSize: 'medium', bubbleStretch: false, privacyLastSeen: 'contacts',
+          privacyProfilePhoto: 'contacts', privacyPhoneNumber: 'nobody', privacyMessages: 'contacts',
+          privacyGroups: 'contacts', linkPreviews: true, glassFluidity: 1, dnd: false,
+          soundNotifications: true, soundName: 'default', chatWallpaper: '',
+          accentColor: '#8bd8d2', themeSchedule: { enabled: false, start: '22:00', end: '08:00' },
+          lockPin: '', lockEnabled: false, reducedMotion: false,
+        }
+      }
+      if (url.pathname.endsWith('/users/me')) {
+        payload = { id: 'visual-test-user', login: 'visual_test', nickname: 'Visual Test', avatarUrl: null }
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) })
+    })
     await page.goto('/login')
     await page.evaluate(() => {
       const user = JSON.stringify({
