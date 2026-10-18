@@ -14,8 +14,19 @@ export function translate(lang: Lang, key: TKey): string {
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('maxandra.lang') as Lang) || 'ru')
-  const setLang = (l: Lang) => { setLangState(l); localStorage.setItem('maxandra.lang', l) }
+  const [lang, setLangState] = useState<Lang>(() => {
+    try {
+      const saved = localStorage.getItem('maxandra.lang')
+      return saved === 'en' || saved === 'ru' ? saved : 'ru'
+    } catch {
+      return 'ru'
+    }
+  })
+  const setLang = (l: Lang) => {
+    if (l !== 'ru' && l !== 'en') return
+    setLangState(l)
+    try { localStorage.setItem('maxandra.lang', l) } catch { /* private browsing can disable storage */ }
+  }
   const t = (key: TKey) => translate(lang, key)
   useEffect(() => { document.documentElement.lang = lang }, [lang])
   return <I18nContext.Provider value={{ lang, setLang, t }}>{children}</I18nContext.Provider>
