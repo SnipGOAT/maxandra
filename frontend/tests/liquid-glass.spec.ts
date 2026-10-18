@@ -1,0 +1,82 @@
+import { test, expect } from '@playwright/test'
+
+test.describe('Fresh Liquid Glass frontend', () => {
+  test('keeps the sign-in card visible on desktop', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/login')
+    const card = page.locator('.auth-card')
+    await expect(card).toBeVisible()
+    const metrics = await page.evaluate(() => ({
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      documentWidth: document.documentElement.scrollWidth,
+      documentHeight: document.documentElement.scrollHeight,
+      card: document.querySelector('.auth-card')?.getBoundingClientRect().toJSON(),
+    }))
+    expect(metrics.documentWidth).toBeLessThanOrEqual(metrics.viewportWidth + 1)
+    expect(metrics.documentHeight).toBeLessThanOrEqual(metrics.viewportHeight + 1)
+    expect(metrics.card?.left).toBeGreaterThanOrEqual(-1)
+    expect(metrics.card?.right).toBeLessThanOrEqual(metrics.viewportWidth + 1)
+    expect(metrics.card?.top).toBeGreaterThanOrEqual(-1)
+  })
+
+  test('fits the sign-in card on a narrow mobile screen', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 })
+    await page.goto('/login')
+    const card = page.locator('.auth-card')
+    await expect(card).toBeVisible()
+    const metrics = await page.evaluate(() => ({
+      viewportWidth: window.innerWidth,
+      documentWidth: document.documentElement.scrollWidth,
+      card: document.querySelector('.auth-card')?.getBoundingClientRect().toJSON(),
+    }))
+    expect(metrics.documentWidth).toBeLessThanOrEqual(metrics.viewportWidth + 1)
+    expect(metrics.card?.left).toBeGreaterThanOrEqual(-1)
+    expect(metrics.card?.right).toBeLessThanOrEqual(metrics.viewportWidth + 1)
+  })
+
+  test('switches language without a page reload', async ({ page }) => {
+    await page.goto('/login')
+    const heading = page.locator('.auth-card .page-sub')
+    const initialText = await heading.textContent()
+    await page.getByRole('button', { name: 'English' }).click()
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+    await expect(heading).not.toHaveText(initialText || '')
+    await expect(page.getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true')
+    await page.getByRole('button', { name: 'Русский' }).click()
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
+    await expect(heading).toHaveText(initialText || '')
+  })
+
+  test('authenticated navigation, language buttons and menu are clickable', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('maxandra.lang', 'ru')
+      localStorage.setItem('maxandra.access', 'visual-test-access-token')
+      localStorage.setItem('maxandra.refresh', 'visual-test-refresh-token')
+      localStorage.setItem('maxandra.remember', '1')
+      localStorage.setItem('maxandra.user', JSON.stringify({
+        id: 'visual-test-user',
+        login: 'visual_test',
+        nickname: 'Visual Test',
+        avatarUrl: null,
+      }))
+    })
+    await page.route('**/api/**', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: [] }),
+    }))
+    await page.goto('/chats')
+    await expect(page.locator('.app-sidebar')).toBeVisible()
+    await page.getByRole('button', { name: 'English' }).click()
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+    await page.getByRole('button', { name: 'Русский' }).click()
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
+
+    await page.getByRole('button', { name: 'Настройки' }).click()
+    await expect(page.getByRole('menu', { name: '' })).toBeVisible()
+    await page.getByRole('menuitem', { name: 'Настройки', exact: true }).click()
+    await expect(page).toHaveURL(/\/settings$/)
+    await expect(page.locator('.app-sidebar')).toBeVisible()
+  })
+})
