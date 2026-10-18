@@ -27,26 +27,62 @@ export function EmojiPicker({ open, onClose, onSelect }: Props) {
   const [preview, setPreview] = useState<string | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  const byCategory = useMemo(() => {
-    const list = Array.isArray(emoji) ? emoji : []
-    return CATEGORIES.reduce((acc, c) => {
-      acc[c] = list.filter(e => e.category === c)
-      return acc
-    }, {} as Record<string, any[]>)
+  // Build a flat list of all emojis, robust to missing category field
+  const allEmojis = useMemo(() => {
+    if (!Array.isArray(emoji)) return []
+    return emoji
   }, [emoji])
 
-  const filtered = useMemo(() => {
-    const q = query.toLowerCase()
-    return Object.values(byCategory).flat().filter(e => {
-      const matchCat = !category || e.category === category
-      const matchText = !q || String(e.shortcode).includes(q) || String(e.unicodeFallback || '').includes(q)
-      return matchCat && matchText
+  // Group by category — fall back to putting uncategorised emojis in "emoji"
+  const byCategory = useMemo(() => {
+    const acc: Record<string, any[]> = {}
+    CATEGORIES.forEach(c => { acc[c] = [] })
+    allEmojis.forEach(e => {
+      const cat = CATEGORIES.includes(e.category) ? e.category : 'emoji'
+      if (!acc[cat]) acc[cat] = []
+      acc[cat].push(e)
     })
-  }, [byCategory, query, category])
+    return acc
+  }, [allEmojis])
+
+  // Filtered list — always returns something unless genuinely empty
+  const filtered = useMemo(() => {
+    const q = query.toLowerCase().trim()
+    let result: any[] = []
+    if (category) {
+      result = byCategory[category] || []
+    } else {
+      result = allEmojis
+    }
+    if (q) {
+      result = result.filter(e => {
+        const shortcode = String(e.shortcode || '').toLowerCase()
+        const unicode = String(e.unicodeFallback || '').toLowerCase()
+        const label = String(e.label || '').toLowerCase()
+        return shortcode.includes(q) || unicode.includes(q) || label.includes(q)
+      })
+    }
+    return result
+  }, [byCategory, allEmojis, query, category])
+
+  // Search across ALL emojis, not just current category
+  const searchFiltered = useMemo(() => {
+    const q = query.toLowerCase().trim()
+    if (!q) return []
+    return allEmojis.filter(e => {
+      const shortcode = String(e.shortcode || '').toLowerCase()
+      const unicode = String(e.unicodeFallback || '').toLowerCase()
+      const label = String(e.label || '').toLowerCase()
+      return shortcode.includes(q) || unicode.includes(q) || label.includes(q)
+    })
+  }, [allEmojis, query])
+
+  const displayList = query.trim() ? searchFiltered : filtered
+  const hasResults = displayList.length > 0
 
   return (
     <Modal title={t('emojiPicker')} onClose={onClose}>
-      <div className="row gap-6" style={{ display: 'flex' }}>
+      <div className="row gap-6" style={{ display: 'flex', height: '100%' }}>
         <div className="emoji-picker-sidebar">
           <input
             className="glass-input"
@@ -69,8 +105,8 @@ export function EmojiPicker({ open, onClose, onSelect }: Props) {
           </div>
         </div>
         <div className="emoji-picker-grid">
-          {filtered.length === 0 && <span className="text-faint">{t('emojiNoneFound')}</span>}
-          {filtered.map(e => (
+          {!hasResults && <span className="text-faint">{t('emojiNoneFound')}</span>}
+          {displayList.map(e => (
             <button
               key={e.shortcode}
               className="emoji-item"

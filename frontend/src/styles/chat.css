@@ -3,17 +3,20 @@
 
 @layer chat;
 
-/* --- Page Header --- */
-.page-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  margin: 12px 12px 0;
-  width: calc(100% - 24px);
-  max-width: var(--chat-column, 880px);
-  align-self: center;
-  border-radius: var(--radius-lg);
+/* --- Chat Header (page-head) --- */
+.page-head, .chat-header {
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  padding: 12px 16px !important;
+  margin: 12px 12px 0 !important;
+  width: calc(100% - 24px) !important;
+  max-width: var(--chat-column, 880px) !important;
+  align-self: center !important;
+  border-radius: var(--radius-lg) !important;
+  flex-shrink: 0 !important;
+  z-index: 5 !important;
+  position: relative !important;
 }
 .page-title {
   font-size: 17px;
@@ -96,12 +99,18 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 14px 4px;
+  padding: 8px 14px;
   overflow-x: auto;
   scrollbar-width: none;
   width: calc(100% - 24px);
   max-width: var(--chat-column, 880px);
   margin: 0 auto;
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
 }
 .folders-bar::-webkit-scrollbar { display: none; }
 .folder-chip {
@@ -1030,6 +1039,8 @@
   gap: 8px;
   padding: 6px 12px;
   border-radius: 12px;
+  margin: 0 12px 4px;
+  flex-shrink: 0 !important;
   margin: 6px 0 4px;
   overflow: hidden;
   border-left: 2px solid var(--accent);

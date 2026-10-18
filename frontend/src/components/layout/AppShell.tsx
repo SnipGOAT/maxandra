@@ -40,7 +40,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const navBtn = (to: string, icon: string, label: string, end?: boolean) => (
     <NavLink key={to} to={to} end={end} className={({ isActive }) => `nav-btn ${isActive ? 'active' : ''}`} aria-label={label}>
-      <Icon name={icon} size={21} />
+      <Icon name={icon} size={24} />
       <span>{label}</span>
     </NavLink>
   )

@@ -326,6 +326,38 @@
 }
 .lang-btn-icon { display: block; flex: none; }
 
+/* --- Sidebar Header --- */
+.sidebar-header {
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  padding: 12px 16px !important;
+  margin: 16px 12px 0 !important;
+  width: calc(100% - 24px) !important;
+  max-width: var(--chat-column, 880px) !important;
+  align-self: center !important;
+  border-radius: var(--radius-lg) !important;
+  backdrop-filter: blur(20px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
+}
+.sidebar-header-actions {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+.capsule {
+  border-radius: 999px !important;
+  padding: 10px 16px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  transition: all 0.25s cubic-bezier(0.25, 0.1, 0.25, 1) !important;
+}
+.capsule:hover {
+  transform: translateY(-1px) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15) !important;
+  border-color: rgba(255, 255, 255, 0.3) !important;
+}
+
 /* --- Theme Grid --- */
 .theme-grid {
   display: grid;
@@ -664,12 +696,15 @@
   font-weight: 600;
 }
 .emoji-picker-grid {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 6px;
-  padding: 0 4px;
-  min-width: 320px;
-  flex: 1 1 auto;
+  display: grid !important;
+  grid-template-columns: repeat(8, 1fr) !important;
+  gap: 10px !important;
+  padding: 0 4px !important;
+  min-width: 320px !important;
+  flex: 1 1 auto !important;
+  max-height: 300px !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
 }
 .emoji-item {
   display: flex;

@@ -80,15 +80,30 @@ export default function ChatsPage() {
 
   return (
     <div className="page" style={{ height: '100%', flex: 1, display: 'flex', flexDirection: 'column' }}>
-      <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 1 } as any}>
-        <h1 className="page-title">{t('chats')}</h1>
+      <div className="mac-glass-panel sidebar-header" style={{ '--glass-fluidity': 1 } as any}>
+        <h1 className="page-title" style={{ fontSize: 22, fontWeight: 700 }}>{t('chats')}</h1>
         <span className="spacer" />
-        <GlassButton variant="primary" style={{ padding: '10px 14px' }} onClick={() => nav('/chats/new')}>
-          <Icon name="plus" size={18} /> {t('newChat')}
-        </GlassButton>
-        <GlassButton style={{ padding: '10px 14px' }} onClick={() => setViewArchived(!viewArchived)}>
-          <Icon name={viewArchived ? 'chat' : 'clock'} size={16} /> {viewArchived ? t('chatsActive') : t('chatsArchived')}
-        </GlassButton>
+        <div className="sidebar-header-actions" style={{ display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            className="glass-btn icon-btn capsule"
+            onClick={() => nav('/chats/new')}
+            aria-label={t('newChat')}
+            style={{ padding: '10px 14px' }}
+          >
+            <Icon name="plus" size={18} /> {t('newChat')}
+          </button>
+          <button
+            type="button"
+            className="glass-btn icon-btn capsule"
+            onClick={() => setViewArchived(!viewArchived)}
+            aria-label={viewArchived ? t('chatsActive') : t('chatsArchived')}
+            style={{ padding: '10px 14px' }}
+          >
+            <Icon name={viewArchived ? 'chat' : 'clock'} size={16} />
+            {viewArchived ? t('chatsActive') : t('chatsArchived')}
+          </button>
+        </div>
       </div>
 
       <FoldersBar

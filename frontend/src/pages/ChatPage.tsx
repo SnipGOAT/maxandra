@@ -635,7 +635,7 @@ export default function ChatPage() {
 
   return (
     <div className="page">
-      <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 0.7 } as any}>
+      <div className="mac-glass-panel chat-header page-head" style={{ '--glass-fluidity': 0.7 } as any}>
         <button className="glass-btn icon-btn" onClick={() => nav('/chats')} aria-label={t('back')}><Icon name="arrowLeft" /></button>
         <GlassAvatar src={chat?.type === 'saved' ? undefined : presence?.avatarUrl} name={chat?.title || presence?.nickname || t('saved')} size={40} online />
         <div className="col gap-6" style={{ minWidth: 0 }}>
