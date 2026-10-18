@@ -37,7 +37,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell liquid-shell">
     <Aurora />
       <div className="app-body auth-body">
         <form className="glass-panel modal auth-card" onSubmit={submit} style={{ width: 'min(420px,100%)' }}>
