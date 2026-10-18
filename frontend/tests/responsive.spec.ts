@@ -30,10 +30,20 @@ test.describe('Liquid Glass responsive shell', () => {
     expect((metrics.card?.right ?? Infinity)).toBeLessThanOrEqual(metrics.viewportWidth + 1)
   })
 
-  test('loads the Morphicons renderer and the redesign stylesheet', async ({ page }) => {
-    const styles = page.waitForResponse(response => response.url().includes('liquid-redesign') && response.status() === 200)
+  test('loads the glass material and responsive navigation rules', async ({ page }) => {
     await page.goto('/login')
-    await styles
     await expect(page.locator('.auth-card')).toHaveCSS('backdrop-filter', /blur/)
+    const hasResponsiveNavigationRules = await page.evaluate(() =>
+      Array.from(document.styleSheets).some(sheet => {
+        try {
+          return Array.from(sheet.cssRules).some(rule => rule.cssText.includes('.liquid-nav'))
+        } catch {
+          return false
+        }
+      }),
+    )
+    expect(hasResponsiveNavigationRules).toBe(true)
+    // The app's shared Icon component uses MorphIcon from morphicons/react.
+    await expect(page.locator('.auth-card svg').first()).toBeVisible()
   })
 })
