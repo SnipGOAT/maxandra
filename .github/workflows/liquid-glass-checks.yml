@@ -79,3 +79,37 @@ jobs:
       - name: Backend unit tests
         working-directory: backend
         run: npm test -- --passWithNoTests
+  
+  production-integration:
+    name: Integrated production app and API gateway
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build deployable image
+        run: docker build -t maxandra-liquid-glass-ci .
+      - name: Start the full application
+        run: |
+          docker run -d --name maxandra-liquid-glass-ci -p 18081:80             -e JWT_SECRET=maxandra-ci-only-not-a-production-secret             -e TWO_FACTOR_SECRET_KEY=maxandra-ci-only-two-factor-key             -e MAIL_HOST=localhost             -e DATABASE_PATH=/data/maxandra-ci.sqlite             maxandra-liquid-glass-ci
+      - name: Verify SPA and proxied backend health
+        run: |
+          success=0
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:18081/login >/dev/null               && curl --silent --fail http://127.0.0.1:18081/api/health >/tmp/maxandra-health.json; then
+              success=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$success" -ne 1 ]; then
+            docker logs maxandra-liquid-glass-ci
+            exit 1
+          fi
+          cat /tmp/maxandra-health.json
+      - name: Verify frontend routes and same-origin API configuration
+        run: |
+          curl --silent --show-error --fail http://127.0.0.1:18081/login | grep -q '<div id="root"></div>'
+          curl --silent --show-error --fail http://127.0.0.1:18081/api/health >/dev/null
+      - name: Cleanup
+        if: always()
+        run: docker rm -f maxandra-liquid-glass-ci || true
