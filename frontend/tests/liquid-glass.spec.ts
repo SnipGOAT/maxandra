@@ -70,7 +70,7 @@ test.describe('Fresh Liquid Glass frontend', () => {
       body: JSON.stringify({ data: [] }),
     }))
     await page.goto('/chats')
-    await expect(page).toHaveURL(/\\/chats$/)
+    await expect(page).toHaveURL(/\/chats$/)
     await expect(page.locator('.app-sidebar')).toBeVisible()
     await page.getByRole('button', { name: 'English' }).click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
