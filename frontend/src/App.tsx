@@ -68,15 +68,11 @@ function ScrollReset() {
 }
 
 const pageVariants = {
-  initial: { opacity: 0, y: 12, scale: 0.996 },
-  animate: {
-    opacity: 1, y: 0, scale: 1,
-    transition: { type: "spring", stiffness: 320, damping: 32, mass: 0.8 },
-  },
-  exit: {
-    opacity: 0, y: -10, scale: 0.996,
-    transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
-  },
+  // Keep the route wrapper free of transform: fixed viewport shells inside a
+  // transformed ancestor become fixed to that ancestor instead of the browser.
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: { duration: 0.18, ease: 'easeOut' } },
+  exit: { opacity: 0, transition: { duration: 0.12, ease: 'easeOut' } },
 } as const
 
 function PageTransition({ children }: { children: React.ReactNode }) {
@@ -91,7 +87,7 @@ function PageTransition({ children }: { children: React.ReactNode }) {
       initial="initial"
       animate="animate"
       exit="exit"
-        style={{ flex: 1, width: '100%', display: 'flex', flexDirection: 'column' }}
+        style={{ position: 'relative', flex: 1, width: '100%', height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column' }}
       >
         {children}
       </motion.div>
