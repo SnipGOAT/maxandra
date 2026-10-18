@@ -1,10 +1,3 @@
-/* ==================== index.css ==================== */
-/* Entry point for modular CSS — imports all styles in cascade order */
-
+/* Fresh design system entry point. Legacy layout, glass and chat cascades are no longer loaded. */
 @import './variables.css';
-@import './base.css';
-@import './glass.css';
-@import './layout.css';
-@import './chat.css';
-@import './components.css';
-@import './transitions.css';
+@import './fresh.css';
