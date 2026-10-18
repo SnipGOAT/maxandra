@@ -49,7 +49,13 @@ test.describe('Fresh Liquid Glass frontend', () => {
   })
 
   test('authenticated navigation, language buttons and menu are clickable', async ({ page }) => {
-    await page.addInitScript(() => {
+    await page.route('**/api/**', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: [] }),
+    }))
+    await page.goto('/login')
+    await page.evaluate(() => {
       const user = JSON.stringify({
         id: 'visual-test-user',
         login: 'visual_test',
@@ -64,11 +70,6 @@ test.describe('Fresh Liquid Glass frontend', () => {
         storage.setItem('maxandra.user', user)
       }
     })
-    await page.route('**/api/**', route => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ data: [] }),
-    }))
     await page.goto('/chats')
     await expect(page).toHaveURL(/\/chats$/)
     await expect(page.locator('.app-sidebar')).toBeVisible()
