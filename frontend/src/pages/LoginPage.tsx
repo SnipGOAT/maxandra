@@ -40,9 +40,9 @@ export default function LoginPage() {
     <div className="app-shell">
     <Aurora />
       <div className="app-body auth-body">
-        <form className="glass-panel modal auth-card" onSubmit={submit} style={{ width: 'min(420px,100%)' }}>
+        <form className="glass-panel modal auth-card" onSubmit={submit}>
           <LangSwitch />
-          <div className="col gap-6" style={{ alignItems: 'center', marginBottom: 18 }}>
+          <div className="col gap-6 auth-brand" style={{ alignItems: 'center', marginBottom: 18 }}>
             <Logo size={64} />
             <GlassText as="h1" className="page-title" style={{ fontSize: 26 }}>MAXandra</GlassText>
             <p className="page-sub">{t('login')}</p>
