@@ -4,7 +4,7 @@ WORKDIR /app
 COPY backend/package*.json backend/
 COPY frontend/package*.json frontend/
 RUN cd backend && npm ci --include=dev --legacy-peer-deps
-RUN cd frontend && npm ci
+RUN cd frontend && npm ci --legacy-peer-deps
 COPY . .
 RUN cd frontend && npm run build
 RUN cd backend && npm run build
