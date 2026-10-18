@@ -216,12 +216,7 @@ export function App() {
          <Route path="/calls/group" element={<ProtectedRoute><AuthedLayout><PageTransition><GroupCallPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute><AuthedLayout><PageTransition><ProfilePage /></PageTransition></AuthedLayout></ProtectedRoute>} />
           <Route path="/share" element={<ProtectedRoute><AuthedLayout><ShareTargetRedirect /></AuthedLayout></ProtectedRoute>} />
-          <Route path="*" element={(() => {
-            const loc = useLocation()
-            const isAuthPage = loc.pathname === '/login' || loc.pathname === '/register' || loc.pathname.startsWith('/2fa')
-            if (isAuthPage) return null
-            return <Navigate to={user ? '/chats' : '/login'} replace />
-          })()} />
+          <Route path="*" element={<CatchAllRedirect />} />
         </Routes>
       </Suspense>
     </BrowserRouter>
@@ -236,6 +231,14 @@ function RouteFallback() {
       </div>
     </div>
   )
+}
+
+function CatchAllRedirect() {
+  const loc = useLocation()
+  const isAuthPage = loc.pathname === '/login' || loc.pathname === '/register' || loc.pathname.startsWith('/2fa')
+  if (isAuthPage) return null
+  const user = useAuthStore(s => s.user)
+  return <Navigate to={user ? '/chats' : '/login'} replace />
 }
 
 function SavedRedirect() {
