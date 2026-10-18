@@ -3,7 +3,7 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 COPY backend/package*.json backend/
 COPY frontend/package*.json frontend/
-RUN cd backend && npm ci --include=dev
+RUN cd backend && npm ci --include=dev --legacy-peer-deps
 RUN cd frontend && npm ci
 COPY . .
 RUN cd frontend && npm run build
