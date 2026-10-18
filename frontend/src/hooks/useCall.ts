@@ -4,6 +4,7 @@ import { useAuthStore } from '../store/useAuthStore'
 import { useCallStore, type CallType } from '../store/useCallStore'
 import { useSocketStartMediaStream } from './useWebSocket'
 import { acceptIncomingCall, cleanupIncomingCall } from '../lib/callSession'
+import { getIceServers } from '../lib/iceServers'
 
 const CONSTRAINTS_AUDIO = { audio: true, video: false }
 const CONSTRAINTS_VIDEO = { audio: true, video: { width: 1280, height: 720 } }
@@ -54,11 +55,7 @@ export function useCall({ chatId, peerId, peerName, onCallEnded }: UseCallProps)
       setStreams(stream, null)
 
       const socket = await getSocketAsync()
-      const pc = new RTCPeerConnection({ iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' },
-      ] })
+      const pc = new RTCPeerConnection({ iceServers: getIceServers() })
       pcRef.current = pc
 
       stream.getTracks().forEach(t => pc.addTrack(t, stream))

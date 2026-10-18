@@ -2,8 +2,11 @@ import { useCallback, useEffect, useState } from 'react'
 import { pushApi } from '../lib/api'
 import { base64ToUint8Array } from '../lib/utils'
 import { detectSystem } from '../lib/platform'
+import { useChatStore } from '../store/useChatStore'
 
 type Platform = 'web' | 'android'
+
+const DEEP_LINK_RE = /^maxandra:\/\/chat\/(.+)/
 
 export function detectPlatform(): Platform {
   const system = detectSystem()
@@ -61,6 +64,39 @@ export function usePushNotifications() {
       }
     } catch { void 0 }
     await pushApi.unsubscribe().catch(() => {})
+  }, [])
+
+  /* --- Нативные слушатели: клик по пушу и внешние диплинки --- */
+  useEffect(() => {
+    let cleanupFns: Array<() => void> = []
+
+    function openChat(chatId: string | undefined) {
+      if (!chatId) return
+      useChatStore.getState().setActiveChat(chatId)
+    }
+
+    void import('@capacitor/app').then((mod: any) => {
+      const App = mod.App
+
+      /* Deep links (maxandra://chat/123) */
+      const urlOpen = App.addListener('appUrlOpen', (event: any) => {
+        const url = (event?.url || '').toString()
+        const match = url.match(DEEP_LINK_RE)
+        if (match) openChat(decodeURIComponent(match[1]))
+      })
+
+      /* Push notification click → открыть чат */
+      void import('@capacitor/push-notifications').then((pushMod: any) => {
+        const PushNotifications = pushMod.PushNotifications
+        const action = PushNotifications.addListener('pushNotificationActionPerformed', (action: any) => {
+          const chatId = action?.notification?.data?.chatId
+          openChat(chatId)
+        })
+        cleanupFns.push(() => urlOpen?.remove?.(), () => action?.remove?.())
+      }).catch(() => { cleanupFns.push(() => urlOpen?.remove?.()) })
+    }).catch(() => { void 0 })
+
+    return () => { cleanupFns.forEach(fn => fn()) }
   }, [])
 
   useEffect(() => {

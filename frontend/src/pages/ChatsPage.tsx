@@ -117,11 +117,12 @@ export default function ChatsPage() {
             </div>
           )}
           {sorted.map((c, i) => (
-            <div key={c.id} className="chat-item" style={{ ['--i' as string]: String(Math.min(i, 8)) }} onClick={() => open(c)}>
+            <div key={c.id} className={`chat-item${isMuted(c.mutedUntil) ? ' muted' : ''}`} style={{ ['--i' as string]: String(Math.min(i, 8)) }} onClick={() => open(c)}>
               <GlassAvatar src={c.type === 'saved' ? undefined : c.avatarUrl} name={c.type === 'saved' ? t('saved') : title(c)} size={50} />
               <div className="meta">
                 <div className="row">
                   <span className="name">{title(c)}</span>
+                  {isMuted(c.mutedUntil) && <Icon name="bellOff" size={10} style={{ opacity: 0.5, marginRight: 4 }} />}
                   <span className="time">{timeShort(c.lastMessageAt)}</span>
                 </div>
                 <div className="preview">
@@ -168,8 +169,9 @@ export default function ChatsPage() {
  * Служебный текст отличаем явным флагом от бэкенда; для строк без флага (легаси,
  * созданных до появления lastMessageIsService) — сверкой с русскими подписями.
  */
-export function previewParts(c: Chat): { kind: 'caption' | 'label' | 'text'; text: string; icon?: string; labelKey?: string; detail?: string } {
-  const type = c.lastMessageType || 'text'
+function isMuted(mutedUntil?: string | null): boolean { return Boolean(mutedUntil && new Date(mutedUntil) > new Date()) }
+
+export function previewParts(c: Chat): { kind: 'caption' | 'label' | 'text'; text: string; icon?: string; labelKey?: string; detail?: string } {  const type = c.lastMessageType || 'text'
   const icon = type === 'video' ? 'video' : type === 'voice' ? 'mic' : type === 'image' ? 'image' : 'file'
   // SQLite отдаёт boolean как 0/1 — приводим к три-state, иначе флаг не сработает
   const isService = c.lastMessageIsService == null ? null : Boolean(c.lastMessageIsService)

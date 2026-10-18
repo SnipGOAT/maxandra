@@ -44,4 +44,20 @@ export class CallsService {
     call.duration = Math.floor((call.endedAt.getTime() - new Date(call.startedAt).getTime()) / 1000)
     return this.calls.save(call)
   }
+
+  /** Помечает звонок завершенным без привязки к пользователю — используется при очистке пустой комнаты */
+  async complete(callId: string) {
+    const call = await this.calls.findOne({ where: { id: callId } })
+    if (!call || call.status === 'completed') return null
+    call.endedAt = new Date()
+    call.status = 'completed'
+    call.duration = Math.floor((call.endedAt.getTime() - new Date(call.startedAt).getTime()) / 1000)
+    return this.calls.save(call)
+  }
+
+  /** Проверяет, является ли пользователь инициатором (создателем) звонка */
+  async isInitiator(callId: string, userId: string): Promise<boolean> {
+    const call = await this.calls.findOne({ where: { id: callId } })
+    return !!call && call.callerId === userId
+  }
 }

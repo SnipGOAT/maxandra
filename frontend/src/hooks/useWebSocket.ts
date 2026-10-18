@@ -1,10 +1,12 @@
 import { useEffect, useRef, useCallback } from 'react'
 import { getSocketAsync, getSocket } from '../lib/socket'
-import { useAuthStore } from '../store/useAuthStore'
-import { useChatStore } from '../store/useChatStore'
+import { useAuthStore, getChannelKeyStorageKey } from '../store/useAuthStore'
+import { getPrivateKey, useChatStore } from '../store/useChatStore'
 import { useCallStore } from '../store/useCallStore'
 import { mediaPreviewParts } from '../lib/media'
 import { addIncomingIce } from '../lib/callSession'
+import { decryptMessage, deriveSharedKey, encryptMessage, importAesKeyBase64 } from '../lib/crypto'
+import { usersApi } from '../lib/api'
 
 const STUN_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -25,21 +27,22 @@ export function useWebSocket() {
     const handlers: [string, (...a: any[]) => void][] = [
       ['message:new', (e: { chatId: string; message: any }) => {
         if (!e?.message) return
-        appendMessage(e.message)
+        void appendMessage(e.message)
         const msg = e.message
         const parts = mediaPreviewParts(msg)
+        const me = useAuthStore.getState().user?.id
+        const isEncrypted = msg.ciphertext && msg.iv && msg.senderId !== me
         updateChat({
           id: e.chatId,
           lastMessageId: msg.id,
-          lastMessageText: String(msg.text || '').slice(0, 200),
+          lastMessageText: isEncrypted ? '🔒' : (String(msg.text || '').slice(0, 200) || undefined),
           lastMessageType: msg.type || 'text',
           lastMessageLabel: parts?.label ?? null,
           lastMessageDetail: parts?.detail ?? null,
           lastMessageIsService: msg.type && msg.type !== 'text' ? (String(msg.text || '').trim() ? false : true) : null,
           lastMessageAt: msg.createdAt,
           lastMessageSenderId: msg.senderId,
-        } as any)
-        const me = useAuthStore.getState().user?.id
+         } as any)
         if (me && msg.senderId && msg.senderId !== me && e.chatId !== useChatStore.getState().activeChatId) {
           useChatStore.setState(s => ({ chats: s.chats.map(c => (c.id === e.chatId ? { ...c, unreadCount: (c.unreadCount || 0) + 1 } : c)) }))
         }
@@ -95,7 +98,58 @@ export function useWebSocket() {
         pcRef.current = null
         reset()
       }],
-    ]
+      ['channel:subscriber-joined', async (e: { chatId: string; userId: string; ownerId: string }) => {
+        const me = useAuthStore.getState().user?.id
+        if (!me || e.ownerId !== me) return
+        try {
+          const privateCryptoKey = await getPrivateKey()
+          if (!privateCryptoKey) return
+          const channelKey = localStorage.getItem(getChannelKeyStorageKey(e.chatId))
+          if (!channelKey) return
+          const subPub = await usersApi.getE2eKey(e.userId)
+          const keyCrypto = await deriveSharedKey(privateCryptoKey, subPub.data.e2ePublicKey || '')
+          const encrypted = await encryptMessage(channelKey, keyCrypto)
+          getSocket()?.emit('channel:key-share', { toUserId: e.userId, chatId: e.chatId, ciphertext: encrypted.ciphertext, iv: encrypted.iv })
+        } catch (err: any) {
+          console.warn('[E2E] key share to subscriber failed:', err?.message)
+        }
+      }],
+      ['channel:key-share', async (e: { fromUserId: string; chatId: string; ciphertext: string; iv: string }) => {
+        try {
+          const privateKey = await getPrivateKey()
+          if (!privateKey) return
+          const ownerPub = await usersApi.getE2eKey(e.fromUserId)
+          const sharedKey = await deriveSharedKey(privateKey, ownerPub.data.e2ePublicKey || '')
+          const channelKey = await decryptMessage(e.ciphertext, e.iv, sharedKey)
+          localStorage.setItem(getChannelKeyStorageKey(e.chatId), channelKey)
+        } catch (err: any) {
+          console.warn('[E2E] key share decrypt failed:', err?.message)
+        }
+      }],
+      ['group:key-share', async (e: { fromUserId: string; chatId: string; senderKeyCiphertext: string; iv: string }) => {
+        try {
+          const privateKey = await getPrivateKey()
+          if (!privateKey) return
+          const memberPub = await usersApi.getE2eKey(e.fromUserId)
+          const pubKey = memberPub.data?.e2ePublicKey
+          if (!pubKey) return
+          const sharedKey = await deriveSharedKey(privateKey, pubKey)
+          const senderKeyB64 = await decryptMessage(e.senderKeyCiphertext, e.iv, sharedKey)
+          const aesKey = await importAesKeyBase64(senderKeyB64)
+          useChatStore.setState(s => ({
+            groupSenderKeys: {
+              ...s.groupSenderKeys,
+              [e.chatId]: {
+                ...(s.groupSenderKeys[e.chatId] || {}),
+                [e.fromUserId]: aesKey,
+              },
+            },
+          }))
+        } catch (err: any) {
+          console.warn('[E2E] group sender key decrypt failed:', err?.message)
+        }
+      }],
+   ]
 
     getSocketAsync().then(s => {
       if (disposed) return

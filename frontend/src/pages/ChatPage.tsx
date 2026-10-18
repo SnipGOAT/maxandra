@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useI18n } from '../i18n'
 import { useAuthStore } from '../store/useAuthStore'
 import { useChatStore } from '../store/useChatStore'
-import { chatsApi, mediaApi, messagesApi, emojiApi, pinnedApi, type FileMedia, type Message, type MessageType, type VideoMedia } from '../lib/api'
+import { chatsApi, mediaApi, messagesApi, emojiApi, pinnedApi, usersApi, type FileMedia, type Message, type MessageType, type VideoMedia } from '../lib/api'
 import { blobToDataUrl, captureFrame, fileToDataUrl, probeVideo } from '../lib/video'
 import {
   MAX_AUDIO_BYTES,
@@ -20,6 +20,10 @@ import {
 } from '../lib/media'
 import { GlassAvatar, GlassButton, Modal } from '../components/common/Glass'
 import { Icon } from '../components/common/Icon'
+import { ParticleOverlay, type ParticleOverlayHandle } from '../components/common/ParticleOverlay'
+import { GlassMap, type PeerLocation } from '../components/common/GlassMap'
+import { deriveSharedKey, decryptMessage } from '../lib/crypto'
+import { getPrivateKey } from '../store/useChatStore'
 import { EmojiText } from '../components/emoji/EmojiText'
 import { EmojiPicker } from '../components/emoji/EmojiPicker'
 import { VideoMessageBubble } from '../components/chat/VideoMessageBubble'
@@ -43,7 +47,7 @@ export default function ChatPage() {
   const { t, lang } = useI18n()
   const nav = useNavigate()
   const user = useAuthStore(s => s.user)
-  const { messages, setActive, activeChatId, appendMessage, replaceMessage, removeMessage, loadMessages, typingUsers, members, setMembers, chats, resetUnread, reactions } = useChatStore()
+  const { messages, setActive, activeChatId, appendMessage, replaceMessage, removeMessage, loadMessages, typingUsers, members, setMembers, chats, resetUnread, reactions, sendMessage, shareLocation, stopLocationSharing, setPeerLocation, removePeerLocation, locationSharing, peerLocations, triggerReactionRipple, muteChat, replyToMessageId, setReplyToMessageId } = useChatStore()
   const sendTyping = useSocketSendTyping(activeChatId || undefined)
   useSocketJoinChat(activeChatId || undefined)
   const [text, setText] = useState('')
@@ -52,13 +56,30 @@ export default function ChatPage() {
   const [oldestSeq, setOldestSeq] = useState<number | null>(null)
   const [menuFor, setMenuFor] = useState<Message | null>(null)
   const [editing, setEditing] = useState<Message | null>(null)
-  const [replyingTo, setReplyingTo] = useState<Message | null>(null)
   const [reactingFor, setReactingFor] = useState<string | null>(null)
+  const [muteMenuOpen, setMuteMenuOpen] = useState(false)
+  const [isDragging, setIsDragging] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const typingTimer = useRef<any>(null)
   const textRef = useRef('')
   const composerRef = useRef<HTMLInputElement>(null)
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false)
+
+  const triggerReactionBurst = useCallback((messageId: string, emoji: string) => {
+    triggerReactionRipple()
+    if (!particleRef.current) return
+    const el = document.querySelector(`[data-message-id="${messageId}"]`) as HTMLElement | null
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const container = el.parentElement?.parentElement
+    if (!container) return
+    const crect = container.getBoundingClientRect()
+    particleRef.current.burst(
+      rect.left + rect.width / 2 - crect.left,
+      rect.top + rect.height / 2 - crect.top,
+      emoji,
+    )
+  }, [triggerReactionRipple])
 
   useWebSocket()
 
@@ -75,17 +96,69 @@ export default function ChatPage() {
       if (cur.mine) return // наше оптимистичное обновление уже применено
       byEmoji[e.emoji] = { count: cur.count + 1, mine: false }
       useChatStore.setState(s => ({ reactions: { ...s.reactions, [e.messageId]: byEmoji } }))
+      triggerReactionBurst(e.messageId, e.emoji)
     })
     return () => {
       const s = getSocket()
       if (s) s.off('message:reaction')
     }
-  }, [activeChatId])
+  }, [activeChatId, triggerReactionBurst])
 
+  const chatId = id || activeChatId
   const peer = login ? null : (members[activeChatId || ''] || []).find((m: any) => m.id !== user?.id)
   const peerId = peer?.id || null
   const peerName = peer?.nickname || peer?.login || (chat?.type === 'saved' ? t('saved') : '')
   const canCall = Boolean(peerId && chat?.type === 'private')
+  const locationBtn = locationSharing[chatId || ''] ? 'stop' as const : 'location' as const
+
+  const myMember = (members[chatId || ''] || []).find((m: any) => m.id === user?.id)
+  const myRole = myMember?.role as 'admin' | 'member' | 'owner' | 'subscriber' | undefined
+  const isChannelSubscriber = Boolean(chat?.type === 'channel' && myRole === 'subscriber')
+  const subscriberCount = (members[chatId || ''] || []).filter((m: any) => m.role !== 'owner').length
+
+  useEffect(() => {
+    if (!activeChatId) return
+    const socket = getSocket()
+    if (!socket) return
+
+    socket.on('chat:location-start', (e: { chatId: string; userId: string }) => {
+      if (e.chatId !== activeChatId) return
+      void 0
+    })
+
+    socket.on('chat:location-update', async (e: { chatId: string; userId: string; ciphertext: string; iv: string }) => {
+      if (e.chatId !== activeChatId) return
+      const recipientId = peerId
+      if (!recipientId) return
+      try {
+        const privKey = await getPrivateKey()
+        if (!privKey) return
+        const { data } = await usersApi.getE2eKey(recipientId)
+        if (!data?.e2ePublicKey) return
+        const shared = await deriveSharedKey(privKey, data.e2ePublicKey)
+        const decrypted = await decryptMessage(e.ciphertext, e.iv, shared)
+        const parsed = JSON.parse(decrypted) as { lat: number; lng: number }
+        useChatStore.setState(s => ({
+          peerLocations: { ...s.peerLocations, [activeChatId]: { userId: e.userId, lat: parsed.lat, lng: parsed.lng, nickname: peerName || '' } },
+        }))
+      } catch { void 0 }
+    })
+
+    socket.on('chat:location-stop', (e: { chatId: string; userId: string }) => {
+      if (e.chatId !== activeChatId) return
+      removePeerLocation(e.chatId)
+    })
+
+    return () => {
+      const s = getSocket()
+      if (s) {
+        s.off('chat:location-start')
+        s.off('chat:location-update')
+        s.off('chat:location-stop')
+      }
+    }
+  }, [activeChatId, peerId, peerName, removePeerLocation])
+
   const settings = useSettingsStore(s => s.settings)
   const call = useCall({ chatId: activeChatId || '', peerId: peerId || '', peerName, onCallEnded: () => {} })
 
@@ -128,8 +201,6 @@ export default function ChatPage() {
     setActive(id)
     loadChat(id)
   }, [id, login])
-
-  const chatId = id || activeChatId
 
   async function loadChat(chatId: string) {
     try {
@@ -189,9 +260,11 @@ export default function ChatPage() {
     if (!value || !chatId) return
     setText('')
     sendTyping(false)
-    const { data } = await messagesApi.send(chatId, value, undefined, undefined, undefined, replyingTo?.id || undefined, scheduleAt || undefined)
-    appendMessage(data)
-    setReplyingTo(null)
+    await sendMessage(chatId, value, {
+       replyToMessageId: replyToMessageId || undefined,
+       scheduledAt: scheduleAt || undefined,
+     })
+     setReplyToMessageId(null)
     setScheduleAt(null)
   }
 
@@ -217,6 +290,7 @@ export default function ChatPage() {
     try {
       if (mine) await messagesApi.unReaction(messageId)
       else await messagesApi.reaction(messageId, emoji)
+      triggerReactionBurst(messageId, emoji)
     } catch {
       useChatStore.setState({ reactions: prev ? { ...state.reactions, [messageId]: prev } : state.reactions })
     }
@@ -290,6 +364,7 @@ export default function ChatPage() {
   const [searching, setSearching] = useState(false)
   const [pinned, setPinned] = useState<any[]>([])
   const [scheduleAt, setScheduleAt] = useState<string | null>(null)
+  const particleRef = useRef<ParticleOverlayHandle | null>(null)
   const [autoDeleteSeconds, setAutoDeleteSeconds] = useState<number | null>(null)
 
   const doSearch = async (q: string) => {
@@ -301,6 +376,18 @@ export default function ChatPage() {
   }
 
   const clearSearch = () => { setSearchQuery(''); setSearchResults([]); setSearching(false) }
+
+  async function handleInviteLink() {
+    if (!chatId || !chat) return
+    try {
+      const { data } = await chatsApi.channelInviteToken(chatId)
+      const link = `maxandra://join-channel?token=${data.token}`
+      await navigator.clipboard.writeText(link)
+      alert(t('inviteLinkCopied'))
+    } catch (err: any) {
+      alert(err?.message || t('inviteLinkError'))
+    }
+  }
 
   const toggleSchedule = () => {
     if (scheduleAt) { setScheduleAt(null); return }
@@ -507,7 +594,7 @@ export default function ChatPage() {
   }
 
   const saveEdit = async (m: Message, value: string) => {
-    try { await messagesApi.edit(m.id, value); replaceMessage({ ...m, text: value, updatedAt: new Date().toISOString() }) } catch {}
+    try { await messagesApi.edit(m.id, value); replaceMessage({ ...m, text: value, updatedAt: new Date().toISOString(), editedAt: new Date().toISOString() }) } catch {}
     setEditing(null)
   }
 
@@ -517,13 +604,15 @@ export default function ChatPage() {
   const statusOf = (m: Message) => (m.senderId === user?.id ? m.status : undefined)
   const isAdmin = chat?.type === 'group' && (members[chatId || ''] || []).some((m: any) => m.id === user?.id && (m.role === 'owner' || m.role === 'admin'))
 /** Галочка статуса — на уровне модуля, чтобы не перемонтировать поддерево каждого сообщения. */
-function Checks({ s }: { s?: string }) {
-  return (
-    <span className="checks" style={{ color: s === 'read' ? '#7fb0ff' : 'inherit' }}>
-      {s === 'sent' || !s ? '✓' : <Icon name="checkDouble" size={13} />}
-    </span>
-  )
-}
+  function Checks({ s }: { s?: string }) {
+    if (s === 'pending') return <span className="checks pending" title={t('sending')}>⏳</span>
+    if (s === 'error') return <span className="checks error" title={t('sendFailed')}>⚠</span>
+    return (
+      <span className="checks" style={{ color: s === 'read' ? '#7fb0ff' : 'inherit' }}>
+        {s === 'sent' || !s ? '✓' : <Icon name="checkDouble" size={13} />}
+      </span>
+    )
+  }
 
   /**
    * Сообщения, сгруппированные по дням. Время и подпись дня считаем здесь один раз:
@@ -549,15 +638,41 @@ function Checks({ s }: { s?: string }) {
         <GlassAvatar src={chat?.type === 'saved' ? undefined : presence?.avatarUrl} name={chat?.title || presence?.nickname || t('saved')} size={40} online />
         <div className="col gap-6" style={{ minWidth: 0 }}>
           <span className="page-title">{chat?.type === 'saved' ? t('saved') : (chat?.title || presence?.nickname || presence?.login || '')}</span>
-          <span className="page-sub">{typingNickname ? <span className="row gap-6" style={{ display: 'inline-flex' }}><span className="typing-dots"><span /><span /><span /></span>{t('typing')}</span> : (chat?.type === 'saved' ? t('savedDesc') : otherMembers.length ? `${otherMembers.length + 1} ${t('members')}` : '')}</span>
+          <span className="page-sub">{chat?.type === 'channel' && isChannelSubscriber
+      ? `${subscriberCount} ${subscriberCount === 1 ? t('subscriber') : t('subscribers')}`
+      : (typingNickname ? <span className="row gap-6" style={{ display: 'inline-flex' }}><span className="typing-dots"><span /><span /><span /></span>{t('typing')}</span> : (chat?.type === 'saved' ? t('savedDesc') : otherMembers.length ? `${otherMembers.length + 1} ${t('members')}` : ''))}</span>
         </div>
         <span className="spacer" />
         {chat?.type === 'group' && <button className="glass-btn icon-btn" onClick={loadMore} aria-label={t('members')}><Icon name="users" /></button>}
-        {canCall && (
-          <>
-            <CallButton chatId={activeChatId || ''} peerId={peerId} peerName={peerName} callType="audio" onCallStart={() => call.startCall('audio')} />
-            <CallButton chatId={activeChatId || ''} peerId={peerId} peerName={peerName} callType="video" onCallStart={() => call.startCall('video')} />
-          </>
+         {canCall && (
+           <>
+             <CallButton chatId={activeChatId || ''} peerId={peerId} peerName={peerName} callType="audio" onCallStart={() => call.startCall('audio')} />
+             <CallButton chatId={activeChatId || ''} peerId={peerId} peerName={peerName} callType="video" onCallStart={() => call.startCall('video')} />
+           </>
+         )}
+         {chatId && chat?.type !== 'saved' && (
+           <div style={{ position: 'relative' }}>
+             <button
+               className="glass-btn icon-btn"
+               onClick={() => setMuteMenuOpen(!muteMenuOpen)}
+               aria-label={t('mute')}
+               title={t('mute')}
+             >
+               <Icon name={chatId && (chats.find(c => c.id === chatId)?.mutedUntil) && new Date(chats.find(c => c.id === chatId)!.mutedUntil!) > new Date() ? 'bellOff' : 'bell'} size={18} />
+             </button>
+             {muteMenuOpen && (
+               <div className="mute-submenu mac-glass-panel" style={{ '--glass-fluidity': 0.8 } as any}>
+                 <button className="glass-btn mute-option" onClick={async () => { setMuteMenuOpen(false); await muteChat(chatId, 3600 * 1000) }}><span>{t('mute1h')}</span></button>
+                 <button className="glass-btn mute-option" onClick={async () => { setMuteMenuOpen(false); await muteChat(chatId, 8 * 3600 * 1000) }}><span>{t('mute8h')}</span></button>
+                 <button className="glass-btn mute-option" onClick={async () => { setMuteMenuOpen(false); await muteChat(chatId, -1) }}><span>{t('muteForever')}</span></button>
+               </div>
+             )}
+           </div>
+         )}
+        {chat?.type === 'channel' && myRole === 'owner' && (
+          <button className="glass-btn icon-btn" onClick={handleInviteLink} aria-label={t('inviteLink')}>
+            <Icon name="link" size={18} />
+          </button>
         )}
         {chat?.type === 'group' && (
           <button className="glass-btn icon-btn" onClick={() => nav('/calls/group')} aria-label={t('callGroup')}>
@@ -613,7 +728,28 @@ function Checks({ s }: { s?: string }) {
         </div>
       )}
 
-      <div className="scroll" ref={scrollRef} style={({ '--glass-fluidity': 0.5, backgroundImage: settings.chatWallpaper ? `url(${settings.chatWallpaper})` : 'none', backgroundSize: 'cover', backgroundPosition: 'center' } as any)} >
+      <div
+        className="scroll"
+        ref={scrollRef}
+        style={({ '--glass-fluidity': 0.5, backgroundImage: settings.chatWallpaper ? `url(${settings.chatWallpaper})` : 'none', backgroundSize: 'cover', backgroundPosition: 'center' } as any)}
+        onDragOver={e => e.preventDefault()}
+        onDragEnter={e => { e.preventDefault(); if (chat?.type !== 'saved') setIsDragging(true) }}
+        onDragLeave={e => { e.preventDefault(); if (e.currentTarget.contains(e.relatedTarget as Node)) return; setIsDragging(false) }}
+         onDrop={e => {
+           e.preventDefault()
+           setIsDragging(false)
+           if (chatId) attachFiles(e.dataTransfer.files)
+         }}
+      >
+        <ParticleOverlay ref={particleRef} />
+        {isDragging && (
+          <div className="drag-drop-overlay mac-glass-panel" style={{ '--glass-fluidity': 0.95 } as any}>
+            <div className="drag-drop-content">
+              <Icon name="upload" size={48} style={{ opacity: 0.7 }} />
+              <span className="drag-drop-text">{t('dropFilesPrompt')}</span>
+            </div>
+          </div>
+        )}
         <div className="messages">
           {oldest && messages.length >= 50 && !searchQuery && <button className="text-sm tap-target load-more" onClick={loadMore}>{t('loadMore')}</button>}
           {pinned.length > 0 && !searchQuery && (
@@ -626,7 +762,7 @@ function Checks({ s }: { s?: string }) {
                 const voice = voiceOf(m)
                 const files = filesOf(m)
                 return (
-                  <div key={m.id} className={`msg-row ${mine ? 'out' : ''} pinned-row`}>
+                  <div key={m.id} className={`msg-row ${mine ? 'out' : ''} ${m.status === 'pending' ? 'pending' : ''} ${m.status === 'error' ? 'error' : ''} pinned-row`} data-message-id={m.id}>
                     <div
                       className={`bubble ${mine ? 'out' : 'in'} ${m.type === 'video' && video ? 'video' : ''} ${m.type === 'voice' && voice ? 'voice-bubble' : ''} pinned-bubble`}
                       onContextMenu={e => { e.preventDefault(); setMenuFor(m) }}
@@ -639,7 +775,8 @@ function Checks({ s }: { s?: string }) {
                             ? <ImageAttachment files={files} onOpen={i => setLightbox({ files: files.filter(isImageMedia), index: i })} />
                             : m.type === 'file' && files.length
                               ? <FileAttachment files={files} />
-                              : <EmojiText text={m.text} />}
+                              : <EmojiText text={m.text || ''} />}
+                              {m.ciphertext && m.iv && <Icon name="lock" size={12} className="encrypted-icon" />}
                       <div className="msg-meta pinned-meta"><Checks s={statusOf(m)} /><span className="msg-time">{new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><span className="text-faint pinned-by">{t('pinnedBy')}</span></div>
                     </div>
                     <button className="glass-btn icon-btn" onClick={(e) => { e.stopPropagation(); pinnedApi.unpin(chatId || '', m.id).then(() => setPinned(pinned.filter(x => x.messageId !== m.id))).catch(() => {}) }} aria-label={t('unpin')}>
@@ -662,7 +799,7 @@ function Checks({ s }: { s?: string }) {
                 const voice = voiceOf(m)
                 const files = filesOf(m)
                 return (
-                  <div key={m.id} className={`msg-row ${mine ? 'out' : ''}`}>
+                  <div key={m.id} className={`msg-row ${mine ? 'out' : ''} ${m.status === 'pending' ? 'pending' : ''} ${m.status === 'error' ? 'error' : ''}`} data-message-id={m.id}>
                     <div
                       className={`bubble ${mine ? 'out' : 'in'} ${m.type === 'video' && video ? 'video' : ''} ${m.type === 'voice' && voice ? 'voice-bubble' : ''}`}
                       onContextMenu={e => { e.preventDefault(); setMenuFor(m) }}
@@ -675,7 +812,8 @@ function Checks({ s }: { s?: string }) {
                             ? <ImageAttachment files={files} onOpen={i => setLightbox({ files: files.filter(isImageMedia), index: i })} />
                             : m.type === 'file' && files.length
                               ? <FileAttachment files={files} />
-                              : <EmojiText text={m.text} />}
+                              : <EmojiText text={m.text || ''} />}
+                              {m.ciphertext && m.iv && <Icon name="lock" size={12} className="encrypted-icon" />}
                       {m.replyToMessageId && <ReplyHint replied={m.replied} mine={mine} members={members[chatId || ''] || []} />}
                       {m.forwardToMessageId && <ForwardHint forwarded={m.forwarded} mine={mine} members={members[chatId || ''] || []} />}
                       <ReactionsRow message={m} mine={mine} onToggle={toggleReaction} />
@@ -694,9 +832,9 @@ function Checks({ s }: { s?: string }) {
                 const video = videoOf(m)
                 const voice = voiceOf(m)
                 const files = filesOf(m)
-                const caption = m.text.trim()
+                const caption = m.text?.trim() || ''
                 return (
-                  <div key={m.id} className={`msg-row ${mine ? 'out' : ''}`}>
+                  <div key={m.id} className={`msg-row ${mine ? 'out' : ''} ${m.status === 'pending' ? 'pending' : ''} ${m.status === 'error' ? 'error' : ''}`} data-message-id={m.id}>
                     <div
                       className={`bubble ${mine ? 'out' : 'in'} ${m.type === 'video' && video ? 'video' : ''} ${m.type === 'voice' && voice ? 'voice-bubble' : ''}`}
                       onContextMenu={e => { e.preventDefault(); setMenuFor(m) }}
@@ -715,26 +853,31 @@ function Checks({ s }: { s?: string }) {
                             ? <ImageAttachment files={files} onOpen={i => setLightbox({ files: files.filter(isImageMedia), index: i })} />
                             : m.type === 'file' && files.length
                               ? <FileAttachment files={files} />
-                              : <EmojiText text={m.text} />}
+                              : <EmojiText text={m.text || ''} />}
+                              {m.ciphertext && m.iv && <Icon name="lock" size={12} className="encrypted-icon" />}
                       {m.forwardToMessageId && <ForwardHint forwarded={m.forwarded} mine={mine} members={members[chatId || ''] || []} />}
                       <ReactionsRow message={m} mine={mine} onToggle={toggleReaction} />
                       {m.replyToMessageId && (
                         <ReplyHint replied={m.replied ?? findReplied(messages, m.replyToMessageId)} mine={mine} members={members[chatId || ''] || []} />
                       )}
-                      {caption && m.type !== 'text' && m.type !== 'emoji' && <div className="bubble-caption">{m.text}</div>}
+                      {caption && m.type !== 'text' && m.type !== 'emoji' && <div className="bubble-caption">{caption}</div>}
                       {m.type !== 'video' && m.type !== 'voice' && (
                         <span className="bubble-meta">
-                          {time}
-                          {m.updatedAt ? ` • ${t('edited')}` : ''}
-                          {mine && <Checks s={statusOf(m)} />}
-                        </span>
+                           {time}
+                           {m.editedAt && (
+                             <span className="edited-badge" title={t('edited')}>
+                               <Icon name="edit" size={10} /> {t('edited')}
+                             </span>
+                           )}
+                           {mine && <Checks s={statusOf(m)} />}
+                         </span>
                       )}
                     </div>
                     <div className="msg-actions">
                       {mine && m.type === 'text' && (
                         <button className="msg-action" onClick={() => setEditing(m)} aria-label={t('editMessage')}><Icon name="edit" size={15} /></button>
                       )}
-                      <button className="msg-action" onClick={() => setReplyingTo(m)} aria-label={t('reply')}>{m.id === replyingTo?.id ? <Icon name="close" size={13} /> : <Icon name="reply" size={13} />}</button>
+                       <button className="msg-action" onClick={() => setReplyToMessageId(m.id)} aria-label={t('reply')}>{m.id === replyToMessageId ? <Icon name="close" size={13} /> : <Icon name="reply" size={13} />}</button>
                       <button className="msg-action" onClick={(ev) => { ev.stopPropagation(); setReactingFor(m.id) }} aria-label={t('reaction')}>
                         <span style={{ fontSize: 13 }}>{Object.values(reactions[m.id] || {}).some(x => x.mine) ? '✓' : '+'}</span>
                       </button>
@@ -768,7 +911,17 @@ function Checks({ s }: { s?: string }) {
         </div>
       </div>
 
-      <div className="mac-glass-panel composer" style={{ '--glass-fluidity': 0.7 } as any}>
+      {peerLocations[chatId || ''] && chat?.type === 'private' && (
+        <div className="location-map-wrapper">
+          <GlassMap
+            center={{ lat: peerLocations[chatId || '']!.lat, lng: peerLocations[chatId || '']!.lng }}
+            peers={[peerLocations[chatId || '']!]}
+          />
+        </div>
+      )}
+
+      {!isChannelSubscriber && (
+        <div className="mac-glass-panel composer" style={{ '--glass-fluidity': 0.7 } as any}>
         <button className="glass-btn icon-btn" onClick={() => document.getElementById('msg-file')?.click()} disabled={busy || !chatId} aria-label={t('attachFile')}><Icon name="paperclip" /></button>
         <input id="msg-file" type="file" accept="*/*" multiple hidden onChange={e => { const files = e.target.files; e.target.value = ''; void attachFiles(files) }} />
         <button className="glass-btn icon-btn media-btn" onClick={() => document.getElementById('msg-media')?.click()} disabled={busy || !chatId} aria-label={t('uploadPhoto')}><Icon name="image" /></button>
@@ -792,6 +945,21 @@ function Checks({ s }: { s?: string }) {
               <Icon name="close" size={14} />
             </button>
           </div>
+        )}
+        {chat?.type === 'private' && peerId && (
+          <button
+            className={`glass-btn icon-btn ${locationBtn === 'stop' ? 'location-active' : ''}`}
+            onClick={() => {
+              const sharing = locationSharing[chatId || '']
+              if (sharing) stopLocationSharing(chatId || '')
+              else shareLocation(chatId || '')
+            }}
+            disabled={busy || !chatId}
+            aria-label={locationBtn === 'stop' ? t('stopLocation') : t('shareLocation')}
+            title={locationBtn === 'stop' ? t('stopLocation') : t('shareLocation')}
+          >
+            <Icon name="location" size={18} />
+          </button>
         )}
         <button
           className={`glass-btn icon-btn ${videoSending ? 'loading' : ''}`}
@@ -817,11 +985,19 @@ function Checks({ s }: { s?: string }) {
           <button className="glass-btn primary icon-btn mic-btn" onClick={() => { setComposerError(null); setVoiceOpen(true) }} disabled={busy || !chatId} aria-label={t('recordVoice')}>
             <Icon name="mic" size={18} />
           </button>
-        )}
-      </div>
+         )}
+       </div>
+      )}
+      {isChannelSubscriber && (
+        <div className="mac-glass-panel composer" style={{ '--glass-fluidity': 0.5 } as any}>
+          <div style={{ padding: '12px 16px', textAlign: 'center', color: 'var(--text-secondary)' }}>
+            {t('channelSubscriberNotice')}
+          </div>
+        </div>
+      )}
 
-      {replyingTo && (
-        <ReplyPill message={replyingTo} members={members[chatId || ''] || []} onClear={() => setReplyingTo(null)} onFocus={() => composerRef.current?.focus()} />
+      {replyToMessageId && (
+         <ReplyPreviewBar message={messages.find(msg => msg.id === replyToMessageId)} members={members[chatId || ''] || []} onClear={() => setReplyToMessageId(null)} onFocus={() => composerRef.current?.focus()} />
       )}
 
       {composerError && <div className="composer-error">{composerError}</div>}
@@ -870,29 +1046,29 @@ function memberNick(members: any[], senderId: string | undefined): string {
   return m?.nickname || m?.login || ''
 }
 
-function ReplyHint({ replied, mine, members }: { replied: { id: string; text: string; senderId: string; type: MessageType } | undefined; mine: boolean; members: any[] }) {
+function ReplyHint({ replied, mine, members }: { replied: { id: string; text: string | null; senderId: string; type: MessageType } | undefined; mine: boolean; members: any[] }) {
   const { t } = useI18n()
   if (!replied) return null
   const label = mine ? t('you') : memberNick(members, replied.senderId) || '-'
   const preview = String(replied.text || '').slice(0, 60)
   return (
     <div className="reply-hint">
-      <span className="reply-label">{t('replyTo')}</span> <span className="reply-author">{label}</span> <span className="reply-text">{preview}</span>
+      <span className="reply-label">{label}</span>
+      <span className="reply-preview">{preview}</span>
     </div>
   )
 }
 
-function ReplyPill({ message, members, onClear, onFocus }: { message: Message; members: any[]; onClear: () => void; onFocus: () => void }) {
+function ReplyPreviewBar({ message, members, onClear, onFocus }: { message: Message | undefined; members: any[]; onClear: () => void; onFocus: () => void }) {
   const { t } = useI18n()
-  const preview = String(message.text || '').slice(0, 80)
+  if (!message) return null
   const author = memberNick(members, message.senderId) || message.senderId
+  const preview = String(message.text || '').slice(0, 60)
   return (
-    <div className="reply-pill" onClick={onFocus}>
-      <div className="reply-label">{t('replyTo')}</div>
-      <div className="reply-body">
-        <div className="reply-author">{author}</div>
-        <div className="reply-text">{preview}</div>
-      </div>
+    <div className="reply-preview-bar mac-glass-panel" style={{ '--glass-fluidity': 0.4 } as any} onClick={onFocus}>
+      <Icon name="reply" size={14} />
+      <div className="reply-preview-author">{author}</div>
+      <div className="reply-preview-text" title={message.text || ''}>{preview}{String(message.text || '').length > 60 ? '…' : ''}</div>
       <button className="glass-btn icon-btn reply-clear" onClick={(e) => { e.stopPropagation(); onClear() }} aria-label={t('replyCancel')}>
         <Icon name="close" size={14} />
       </button>
@@ -946,14 +1122,15 @@ function dayLabel(key: string, lang: string): string {
 
 function EditModal({ message, onClose, onSave }: { message: Message; onClose: () => void; onSave: (m: Message, v: string) => void }) {
   const { t } = useI18n()
-  const [value, setValue] = useState(message.text)
+  const [value, setValue] = useState(message.text || '')
   return (
     <Modal title={t('editMessage')} onClose={onClose}>
       <input className="glass-input" value={value} onChange={e => setValue(e.target.value)} autoFocus />
       <div className="row gap-6" style={{ marginTop: 14 }}>
-        <GlassButton variant="primary" style={{ flex: 1 }} onClick={() => onSave(message, value.trim() || message.text)}>{t('save')}</GlassButton>
+        <GlassButton variant="primary" style={{ flex: 1 }} onClick={() => onSave(message, value.trim() || message.text || '')}>{t('save')}</GlassButton>
         <GlassButton style={{ flex: 1 }} onClick={onClose}>{t('cancel')}</GlassButton>
       </div>
     </Modal>
   )
 }
+

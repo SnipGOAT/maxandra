@@ -1,7 +1,7 @@
 /* ==================== glass.css ==================== */
 /* Liquid Glass primitives and shared UI components */
 
-/* --- Aurora background (abstract colored spots) --- */
+/* --- Aurora background (WebGL GPU simulation) --- */
 .aurora {
   position: fixed;
   inset: 0;
@@ -9,51 +9,11 @@
   overflow: hidden;
   pointer-events: none;
 }
-.aurora i {
-  position: absolute;
-  width: 46vmax;
-  height: 46vmax;
-  border-radius: 50%;
-  filter: blur(70px) saturate(150%);
-  opacity: calc(0.4 + var(--glass-fluidity, 1) * 0.35);
-  will-change: transform;
-  transition: opacity var(--dur-slow) ease;
+.aurora-webgl {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
-.aurora .a1 {
-  background: radial-gradient(circle at 40% 40%, var(--glow-1), transparent 68%);
-  top: -18%;
-  left: -12%;
-  animation: aurora-a 34s ease-in-out infinite;
-}
-.aurora .a2 {
-  background: radial-gradient(circle at 55% 50%, var(--glow-2), transparent 68%);
-  top: 26%;
-  right: -20%;
-  animation: aurora-b 42s ease-in-out infinite;
-}
-.aurora .a3 {
-  background: radial-gradient(circle at 50% 55%, var(--glow-3), transparent 70%);
-  bottom: -22%;
-  left: 22%;
-  animation: aurora-c 38s ease-in-out infinite;
-}
-@keyframes aurora-a {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  33% { transform: translate3d(14vw, 9vh, 0) scale(1.14); }
-  66% { transform: translate3d(-5vw, 16vh, 0) scale(0.94); }
-}
-@keyframes aurora-b {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1.04); }
-  40% { transform: translate3d(-16vw, -8vh, 0) scale(0.92); }
-  75% { transform: translate3d(-6vw, 12vh, 0) scale(1.12); }
-}
-@keyframes aurora-c {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  35% { transform: translate3d(10vw, -13vh, 0) scale(1.1); }
-  70% { transform: translate3d(-12vw, -4vh, 0) scale(0.95); }
-}
-
-/* Fine noise texture over background — makes glass look material, not flat */
 .aurora::after {
   content: "";
   position: absolute;
@@ -70,7 +30,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .aurora i { animation: none; }
+  .aurora::after { opacity: 0; }
 }
 
 /* --- macOS Liquid Glass Panel --- */

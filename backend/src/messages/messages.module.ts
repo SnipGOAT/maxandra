@@ -1,7 +1,9 @@
-import { Global, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
-import { JwtModule } from '@nestjs/jwt'
+import { Global, Module, OnModuleInit } from '@nestjs/common'
+import { ScheduleModule } from '@nestjs/schedule'
 import { TypeOrmModule } from '@nestjs/typeorm'
+import { AuthModule } from '../auth/auth.module'
 import { ChatsModule } from '../chats/chats.module'
+import { CallsModule } from '../calls/calls.module'
 import { UsersModule } from '../users/users.module'
 import { ChatsGateway } from './chats.gateway'
 import { ChatsService } from '../chats/chats.service'
@@ -9,27 +11,19 @@ import { Message } from './entities/message.entity'
 import { MessageDeleted } from './entities/message-deleted.entity'
 import { MessageReaction } from './entities/message-reaction.entity'
 import { MessagesController } from './messages.controller'
+import { MessagesCronService } from './messages-cron.service'
 import { MessagesService } from './messages.service'
 
 @Global()
 @Module({
-  imports: [TypeOrmModule.forFeature([Message, MessageDeleted, MessageReaction]), ChatsModule, UsersModule, JwtModule.register({ secret: process.env.JWT_SECRET, signOptions: { expiresIn: '15m' } })],
+  imports: [TypeOrmModule.forFeature([Message, MessageDeleted, MessageReaction]), ScheduleModule.forRoot(), ChatsModule, UsersModule, AuthModule, CallsModule],
   controllers: [MessagesController],
-  providers: [MessagesService, ChatsGateway],
+  providers: [MessagesService, ChatsGateway, MessagesCronService],
   exports: [MessagesService],
 })
-export class MessagesModule implements OnModuleInit, OnModuleDestroy {
-  private timer?: NodeJS.Timeout
+export class MessagesModule implements OnModuleInit {
   constructor(private messages: MessagesService) {}
   async onModuleInit() {
     await this.messages.ensureFts5().catch(() => undefined)
-    await this.runMaintenance()
-    this.timer = setInterval(() => { void this.runMaintenance() }, 10_000)
   }
-  private async runMaintenance() {
-    await this.messages.processScheduled().catch(() => undefined)
-    await this.messages.processAutoDelete().catch(() => undefined)
-    await this.messages.processExpiredSecrets().catch(() => undefined)
-  }
-  onModuleDestroy() { if (this.timer) clearInterval(this.timer) }
 }

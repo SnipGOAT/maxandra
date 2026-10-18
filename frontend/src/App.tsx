@@ -12,7 +12,8 @@ import { useAuthStore } from './store/useAuthStore'
 import { useThemeStore } from './store/useThemeStore'
 import { useSettingsStore } from './store/useSettingsStore'
 import { useCallStore } from './store/useCallStore'
-import { useChatStore } from './store/useChatStore'
+import { useChatStore, decryptE2EKey, clearPrivateKeyCache } from './store/useChatStore'
+import { getSharedContent, clearSharedContent } from './lib/offlineStore'
 import { useI18n } from './i18n'
 import LoginPage from './pages/LoginPage'
 import SplashPage from './pages/SplashPage'
@@ -136,9 +137,18 @@ export function App() {
   const [checked, setChecked] = useState(false)
 
   useEffect(() => {
-    if (!lockEnabled || !lockPin) { setChecked(true); setUnlocked(true); return }
+    if (!lockEnabled || !lockPin) {
+      setChecked(true)
+      setUnlocked(true)
+      useChatStore.getState().loadChats().catch(() => void 0)
+      return
+    }
     setUnlocked(localStorage.getItem('maxandra.lock.unlocked') === '1')
     setChecked(true)
+    if (localStorage.getItem('maxandra.lock.unlocked') === '1') {
+      decryptE2EKey(lockPin).catch(() => void 0)
+    }
+    return () => { clearPrivateKeyCache() }
   }, [lockEnabled, lockPin])
 
   if (!checked) return <div className="app-shell"><div className="center-empty"><div className="typing-dots"><span /><span /><span /></div></div></div>
@@ -153,7 +163,16 @@ export function App() {
         <div className="scroll" style={{ padding: 24, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '60vh' }}>
           <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 16 }}>{t('lockEnterPin')}</div>
           <input autoFocus inputMode="numeric" maxLength={6} placeholder="••••••" style={{ fontSize: 26, letterSpacing: '8px', padding: '12px 24px', borderRadius: 12, background: 'var(--border-subtle)', border: 'none', color: 'inherit', textAlign: 'center' }}
-            onKeyDown={e => { if (e.key === 'Enter') { const v = (e.target as HTMLInputElement).value; if (v === lockPin) { localStorage.setItem('maxandra.lock.unlocked', '1'); setUnlocked(true) } } }} />
+             onKeyDown={e => {
+               if (e.key === 'Enter') {
+                 const v = (e.target as HTMLInputElement).value
+                 if (v === lockPin) {
+                   decryptE2EKey(v).catch(() => void 0)
+                   localStorage.setItem('maxandra.lock.unlocked', '1')
+                   setUnlocked(true)
+                 }
+               }
+              }} />
         </div>
       </div>
       </div>
@@ -184,8 +203,9 @@ export function App() {
          <Route path="/help" element={<ProtectedRoute><AuthedLayout><PageTransition><HelpPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
          <Route path="/calls" element={<ProtectedRoute><AuthedLayout><PageTransition><CallsPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
          <Route path="/calls/group" element={<ProtectedRoute><AuthedLayout><PageTransition><GroupCallPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
-         <Route path="/profile" element={<ProtectedRoute><AuthedLayout><PageTransition><ProfilePage /></PageTransition></AuthedLayout></ProtectedRoute>} />
-        <Route path="*" element={<Navigate to={user ? '/chats' : '/login'} replace />} />
+          <Route path="/profile" element={<ProtectedRoute><AuthedLayout><PageTransition><ProfilePage /></PageTransition></AuthedLayout></ProtectedRoute>} />
+          <Route path="/share" element={<ProtectedRoute><AuthedLayout><ShareTargetRedirect /></AuthedLayout></ProtectedRoute>} />
+         <Route path="*" element={<Navigate to={user ? '/chats' : '/login'} replace />} />
         </Routes>
       </Suspense>
     </BrowserRouter>
@@ -207,6 +227,25 @@ function SavedRedirect() {
   useEffect(() => {
     chatsApi.saved().then(r => r.data?.id ? nav(`/chats/${r.data.id}`, { replace: true }) : nav('/chats', { replace: true }))
       .catch(() => nav('/chats', { replace: true }))
+  }, [])
+  return <div className="center-empty"><div className="typing-dots"><span /><span /><span /></div></div>
+}
+
+function ShareTargetRedirect() {
+  const nav = useNavigate()
+  useEffect(() => {
+    ;(async () => {
+      const shared = await getSharedContent()
+      if (shared && (shared.text || shared.url || shared.files.length)) {
+        const combined = [shared.text, shared.url].filter(Boolean).join('\n\n').trim()
+        useChatStore.getState().setSharedContent({
+          text: combined || '',
+          files: shared.files.map(f => ({ name: f.name, type: f.type, size: f.size, base64: f.base64 })),
+        })
+        await clearSharedContent()
+      }
+      nav('/chats', { replace: true })
+    })().catch(() => nav('/chats', { replace: true }))
   }, [])
   return <div className="center-empty"><div className="typing-dots"><span /><span /><span /></div></div>
 }

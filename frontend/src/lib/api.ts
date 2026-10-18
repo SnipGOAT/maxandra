@@ -116,6 +116,8 @@ export const usersApi = {
   addContact: (contactId: string) => raw<any>('POST', '/users/contacts', { contactId }),
   removeContact: (id: string) => raw<any>('DELETE', `/users/contacts/${id}`),
   toggleDnd: (dnd: boolean) => raw<any>('PATCH', '/users/me/dnd', { dnd }),
+  updateE2eKey: (e2ePublicKey: string | null) => raw<any>('PATCH', '/users/me/e2e-key', { e2ePublicKey }),
+  getE2eKey: (id: string) => raw<{ e2ePublicKey: string | null }>('GET', `/users/${id}/e2e-key`),
 }
 
 export const chatsApi = {
@@ -124,9 +126,13 @@ export const chatsApi = {
   detail: (id: string) => raw<any>('GET', `/chats/${id}`),
   archive: (id: string) => raw<any>('POST', `/chats/${id}/archive`),
   unarchive: (id: string) => raw<any>('DELETE', `/chats/${id}/archive`),
+  mute: (id: string, durationMs: number) => raw<any>('POST', `/chats/${id}/mute`, { durationMs }),
   private: (login: string) => raw<{ id: string }>('POST', '/chats/private', { login }),
   secret: (memberId: string) => raw<{ id: string }>('POST', '/chats/secret', { memberId }),
-  group: (memberIds: string[], title: string) => raw<{ id: string }>('POST', '/chats/group', { memberIds, title }),
+   group: (memberIds: string[], title: string) => raw<{ id: string }>('POST', '/chats/group', { memberIds, title }),
+   channel: (title: string, isPrivate: boolean) => raw<{ id: string }>('POST', '/chats/channel', { title, isPrivate }),
+   channelInviteToken: (chatId: string) => raw<{ token: string }>('POST', '/chats/channel/invite-token', { chatId }),
+   joinByInvite: (token: string) => raw<{ chatId: string; alreadyMember: boolean }>('POST', '/chats/channel/join-by-invite', { token }),
   addMember: (id: string, userId: string) => raw<any>('POST', `/chats/${id}/members`, { userId }),
   removeMember: (id: string, userId: string) => raw<any>('DELETE', `/chats/${id}/members/${userId}`),
   autoDelete: (id: string, seconds: number | null) => raw<any>('PATCH', `/chats/${id}/autodelete`, { seconds }),

@@ -13,6 +13,8 @@ class PasswordDto {
   @IsString() currentPassword: string
   @IsString() @Length(8, 100) newPassword: string
 }
+class E2eKeyDto { @IsOptional() @IsString() e2ePublicKey?: string | null }
+
 class AddContactDto {
   @IsString() @Length(1, 64) contactId: string
 }
@@ -60,6 +62,18 @@ export class UsersController {
 
   @Patch('me/settings') async updateSettings(@Req() req: any, @Body() dto: any) {
     return this.users.updateSettings(req.user?.id, dto)
+  }
+
+  @Patch('me/e2e-key') async updateE2eKey(@Req() req: any, @Body() dto: E2eKeyDto) {
+    await this.users.updateMe(req.user?.id, { e2ePublicKey: dto.e2ePublicKey })
+    const user = await this.users.findById(req.user?.id)
+    return { e2ePublicKey: user?.e2ePublicKey }
+  }
+
+  @Get(':id/e2e-key') async e2eKey(@Param('id') id: string, @Req() req: any) {
+    const user = await this.users.findById(id)
+    if (!user) return { e2ePublicKey: null }
+    return { e2ePublicKey: user.e2ePublicKey }
   }
 
   @Get('blocked') blocked(@Req() req: any) { return this.users.listBlocked(req.user?.id) }

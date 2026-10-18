@@ -7,7 +7,7 @@ export class ChatMember {
 
   @PrimaryColumn({ length: 36 }) userId: string
 
-  @Column({ length: 10, default: 'member' }) role: 'admin' | 'member' | 'owner'
+   @Column({ length: 10, default: 'member' }) role: 'admin' | 'member' | 'owner' | 'subscriber'
 
   @Column({ type: 'text', nullable: true }) lastReadMessageId: string
 
@@ -17,8 +17,11 @@ export class ChatMember {
   /** Момент последнего прочтения чата. */
   @Column({ type: 'datetime', nullable: true }) lastReadAt: Date
 
-  /** Чат архивирован для этого пользователя — скрыт из основного списка. */
-  @Column({ default: false }) archived: boolean
+   /** Чат архивирован для этого пользователя — скрыт из основного списка. */
+   @Column({ default: false }) archived: boolean
 
-  @CreateDateColumn() joinedAt: Date
+   /** Глушение уведомлений до этого момента (null = не глушить). */
+   @Column({ type: 'datetime', nullable: true }) mutedUntil: Date
+
+   @CreateDateColumn() joinedAt: Date
 }

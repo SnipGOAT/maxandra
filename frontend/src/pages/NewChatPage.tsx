@@ -16,6 +16,9 @@ export default function NewChatPage() {
   const [groupOpen, setGroupOpen] = useState(false)
   const [groupName, setGroupName] = useState('')
   const [selected, setSelected] = useState<string[]>([])
+  const [channelOpen, setChannelOpen] = useState(false)
+  const [channelName, setChannelName] = useState('')
+  const [channelPrivate, setChannelPrivate] = useState(false)
 
   useEffect(() => {
     if (q.trim().length < 2) { setResults([]); setError(''); return }
@@ -51,6 +54,7 @@ export default function NewChatPage() {
         <h1 className="page-title">{t('newChat')}</h1>
         <span className="spacer" />
         <GlassButton style={{ padding: '8px 12px' }} onClick={() => setGroupOpen(true)}><Icon name="users" size={16} /> {t('makeGroup')}</GlassButton>
+        <GlassButton style={{ padding: '8px 12px' }} onClick={() => setChannelOpen(true)}><Icon name="globe" size={16} /> {t('makeChannel')}</GlassButton>
       </div>
       <div style={{ padding: '10px 14px' }}>
         <GlassInput value={q} onChange={e => setQ(e.target.value)} placeholder={t('searchPlaceholder')} autoFocus />
@@ -90,6 +94,27 @@ export default function NewChatPage() {
               await refreshChats()
               nav(`/chats/${r.data.id}`, { replace: true })
             }}>{t('save')} ({selected.length})</GlassButton>
+          </div>
+        </Modal>
+      )}
+      {channelOpen && (
+        <Modal title={t('makeChannel')} onClose={() => setChannelOpen(false)}>
+          <div className="col gap-6">
+            <GlassInput value={channelName} onChange={e => setChannelName(e.target.value)} placeholder={t('channelName')} />
+            <div className="row gap-8" style={{ alignItems: 'center' }}>
+              <span style={{ fontSize: 14 }}>{t('channelPrivate')}</span>
+              <label className="toggle-switch">
+                <input type="checkbox" checked={channelPrivate} onChange={e => setChannelPrivate(e.target.checked)} />
+                <span className="toggle-slider" />
+              </label>
+            </div>
+            <GlassButton variant="primary" onClick={async () => {
+              const { chatsApi } = await import('../lib/api')
+              const r = await chatsApi.channel(channelName || t('makeChannel'), channelPrivate)
+              await refreshChats()
+              setChannelOpen(false)
+              nav(`/chats/${r.data.id}`, { replace: true })
+            }}>{t('create')}</GlassButton>
           </div>
         </Modal>
       )}

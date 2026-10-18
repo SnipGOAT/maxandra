@@ -1,6 +1,7 @@
 import { HttpException, HttpStatus, Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, IsNull, Not, Repository } from 'typeorm'
+import * as crypto from 'crypto'
 import { Chat, ChatMember } from './entities'
 import { mediaPreviewLabel, mediaPreviewParts } from '../common/file-media'
 import { Message, type MessageType } from '../messages/entities/message.entity'
@@ -30,6 +31,16 @@ export class ChatsService {
 
   memberRecord(chatId: string, userId: string) { return this.members.findOne({ where: { chatId, userId } }) }
 
+  /** Список ID всех чатов пользователя (только активные — не архивные). */
+  async userChatIds(userId: string): Promise<string[]> {
+    const rows = await this.members
+      .createQueryBuilder('cm')
+      .select('cm.chatId', 'chatId')
+      .where('cm.userId = :userId AND cm.archived = :archived', { userId, archived: false })
+      .getRawMany()
+    return rows.map(r => r.chatId)
+  }
+
   /** Столбцы превью, добавленные вместе с папками и вложениями. */
   private static readonly PREVIEW_COLUMNS = ['c.lastMessageLabel AS lastMessageLabel', 'c.lastMessageDetail AS lastMessageDetail', 'c.lastMessageIsService AS lastMessageIsService']
 
@@ -53,7 +64,7 @@ export class ChatsService {
   }
 
   async listForUser(userId: string) {
-    const baseColumns = ['cm.chatId AS id', 'cm.lastReadMessageId AS lastReadMessageId', 'c.type AS type', 'c.title AS title',
+    const baseColumns = ['cm.chatId AS id', 'cm.lastReadMessageId AS lastReadMessageId', 'cm.mutedUntil AS mutedUntil', 'c.type AS type', 'c.title AS title',
       'c.avatarUrl AS avatarUrl', 'c.createdBy AS createdBy', 'c.lastMessageId AS lastMessageId',
       'c.lastMessageText AS lastMessageText', 'c.lastMessageType AS lastMessageType', 'c.lastMessageAt AS lastMessageAt', 'c.lastMessageSenderId AS lastMessageSenderId']
     // Схему переносит synchronize; если новые столбцы ещё не появились (сбои ALTER,
@@ -66,11 +77,38 @@ export class ChatsService {
     await this.fillPrivateTitles(chats, userId)
     const unread = await this.unreadCounts(userId)
     // raw-запрос отдаёт boolean как 0/1 — нормализуем до JSON true/false
-    return chats.map(c => ({
+    const result = chats.map(c => ({
       ...c,
+      mutedUntil: c.mutedUntil ? new Date(c.mutedUntil).toISOString() : null,
       lastMessageIsService: c.lastMessageIsService == null ? null : !!c.lastMessageIsService,
       unreadCount: unread[c.id] || 0,
     }))
+    // публичные каналы (type=channel, isPrivate=false) доступны для обнаружения
+    const publicChannels = await this.discoverPublicChannels(userId)
+    const existing = new Set(result.map(c => c.id))
+    for (const ch of publicChannels) {
+      if (!existing.has(ch.id)) result.push({ ...ch, unreadCount: 0, lastMessageIsService: null })
+    }
+    return result
+  }
+
+  /** Публичные каналы (type=channel, isPrivate=false) — доступны всем для подписки. */
+  private async discoverPublicChannels(userId: string) {
+    const hasColumns = await this.previewColumnsAvailable()
+    const cols = ['c.id AS id', 'c.type AS type', 'c.title AS title', 'c.avatarUrl AS avatarUrl',
+      'c.createdBy AS createdBy', 'c.lastMessageId AS lastMessageId', 'c.lastMessageText AS lastMessageText',
+      'c.lastMessageType AS lastMessageType', 'c.lastMessageAt AS lastMessageAt', 'c.lastMessageSenderId AS lastMessageSenderId']
+    const qb = this.chats.createQueryBuilder('c').select(hasColumns ? [...cols, ...ChatsService.PREVIEW_COLUMNS] : cols)
+      .where('c.type = :type AND c.isPrivate = :isPrivate AND c.id NOT IN ' +
+        '(SELECT cm.chatId FROM chat_members cm WHERE cm.userId = :userId AND cm.archived = 0)',
+      { type: 'channel', isPrivate: false, userId })
+    return qb.getRawMany().then(rows => rows.map(r => ({
+      id: r.c_id ?? r.id, type: r.c_type ?? r.type, title: r.c_title ?? r.title, avatarUrl: r.c_avatarUrl ?? r.avatarUrl,
+      createdBy: r.c_createdBy ?? r.createdBy, lastMessageId: r.c_lastMessageId ?? r.lastMessageId,
+      lastMessageText: r.c_lastMessageText ?? r.lastMessageText, lastMessageType: r.c_lastMessageType ?? r.lastMessageType,
+      lastMessageAt: r.c_lastMessageAt ?? r.lastMessageAt, lastMessageSenderId: r.c_lastMessageSenderId ?? r.lastMessageSenderId,
+      isPrivate: false, lastReadMessageId: null, lastMessageLabel: null, lastMessageDetail: null, lastMessageIsService: null,
+    })))
   }
 
   private chatRows(userId: string, columns: string[]) {
@@ -151,7 +189,7 @@ export class ChatsService {
     const members = await this.members.createQueryBuilder('cm')
       .innerJoin('users', 'u', 'u.id = cm.userId')
       .where('cm.chatId = :chatId', { chatId })
-      .select(['cm.userId AS id', 'cm.role AS role', 'u.login AS login', 'u.nickname AS nickname', 'u.avatarUrl AS avatarUrl'])
+      .select(['cm.userId AS id', 'cm.role AS role', 'cm.mutedUntil AS mutedUntil', 'u.login AS login', 'u.nickname AS nickname', 'u.avatarUrl AS avatarUrl'])
       .getRawMany()
     return { ...chat, members }
   }
@@ -186,7 +224,7 @@ export class ChatsService {
     })
   }
 
-  async groupChat(userId: string, memberIds: string[], title: string) {
+   async groupChat(userId: string, memberIds: string[], title: string) {
     const requested = Array.from(new Set((memberIds || []).filter(Boolean)))
     const ids = Array.from(new Set([userId, ...requested]))
     if (ids.length > MAX_GROUP_MEMBERS) throw new HttpException(`В группе не может быть больше ${MAX_GROUP_MEMBERS} участников`, HttpStatus.BAD_REQUEST)
@@ -204,6 +242,19 @@ export class ChatsService {
         throw e
       }
       return { id: savedChat.id }
+    })
+  }
+
+  /** Создание канала вещания. Создатель получает роль owner; при isPrivate=true
+   *  канал использует E2EE (сообщения шифруются shared-ключом). */
+  async channelChat(userId: string, title: string, isPrivate: boolean) {
+    const user = await this.members.manager.getRepository(User).findOne({ where: { id: userId } })
+    if (!user) throw new HttpException('Не авторизован', HttpStatus.UNAUTHORIZED)
+    return withWriteLock(async () => {
+      const chat = this.chats.create({ type: 'channel', createdBy: userId, title: String(title || '').slice(0, 100) || 'Новый канал', isPrivate: Boolean(isPrivate) })
+      const savedChat = await this.chats.save(chat)
+      await this.members.save({ chatId: savedChat.id, userId, role: 'owner' })
+      return { id: savedChat.id, isPrivate: Boolean(isPrivate) }
     })
   }
 
@@ -301,13 +352,24 @@ export class ChatsService {
     return { archived: true }
   }
 
-  /** Разархивировать чат. */
-  async unarchiveChat(chatId: string, userId: string) {
-    await this.assertMember(chatId, userId)
-    const res = await this.members.update({ chatId, userId }, { archived: false })
-    if (!res.affected) throw new NotFoundException('Чат не найден')
-    return { archived: false }
-  }
+   /** Разархивировать чат. */
+   async unarchiveChat(chatId: string, userId: string) {
+     await this.assertMember(chatId, userId)
+     const res = await this.members.update({ chatId, userId }, { archived: false })
+     if (!res.affected) throw new NotFoundException('Чат не найден')
+     return { archived: false }
+   }
+
+   /** Глушить уведомления чата на указанную длительность. durationMs=-1 → вечно. */
+   async muteChat(chatId: string, userId: string, durationMs: number) {
+     await this.assertMember(chatId, userId)
+     const mutedUntil = durationMs === -1
+       ? new Date(Date.now() + 2 * 365 * 24 * 36e5) // ~год 2099 от нынешнего
+       : new Date(Date.now() + durationMs)
+     await this.members.update({ chatId, userId }, { mutedUntil })
+     bus.emit('chat:muted', { chatId, userId, mutedUntil: mutedUntil.toISOString() })
+     return { mutedUntil: mutedUntil.toISOString() }
+   }
 
   /** Секретный чат между двумя пользователями: сообщения не хранятся постоянно и удаляются после прочтения. */
   async secretChat(userId: string, targetId: string) {
@@ -447,6 +509,32 @@ export class ChatsService {
       const lines = rows.map(m => `[${m.createdAt}] ${m.senderId}: ${m.text}`)
       return { format: 'txt', content: lines.join('\n'), filename: `chat-${chatId}.txt` }
     }
-    return { format: 'json', chat, messages: rows, filename: `chat-${chatId}.json` }
-  }
+     return { format: 'json', chat, messages: rows, filename: `chat-${chatId}.json` }
+   }
+
+   /** Генерирует/обновляет invite-токен для приватного канала. Только владелец. */
+   async generateInviteToken(chatId: string, userId: string): Promise<string> {
+     const chat = await this.chats.findOne({ where: { id: chatId } })
+     if (!chat) throw new NotFoundException('Чат не найден')
+     if (chat.type !== 'channel') throw new HttpException('Инвайт доступен только для каналов', HttpStatus.FORBIDDEN)
+     if (chat.isPrivate !== true) throw new HttpException('Инвайт доступен только для приватных каналов', HttpStatus.FORBIDDEN)
+     const member = await this.assertMember(chatId, userId)
+     if (member.role !== 'owner') throw new HttpException('Недостаточно прав', HttpStatus.FORBIDDEN)
+     const token = crypto.randomBytes(32).toString('hex')
+     await this.chats.update({ id: chatId }, { inviteToken: token })
+     return token
+   }
+
+   /** Вход по invite-токену в приватный канал. Добавляет подписчика. */
+   async joinByInvite(token: string, userId: string) {
+     const chat = await this.chats.findOne({ where: { inviteToken: token } })
+     if (!chat) throw new NotFoundException('Недействительный токен приглашения')
+     if (chat.type !== 'channel' || !chat.isPrivate) throw new HttpException('Канал не найден', HttpStatus.NOT_FOUND)
+     const existing = await this.members.findOne({ where: { chatId: chat.id, userId } })
+     if (existing) return { chatId: chat.id, alreadyMember: true }
+     await this.members.save({ chatId: chat.id, userId, role: 'subscriber' })
+     const owner = chat.createdBy
+     bus.emit('channel:subscriber-joined', { chatId: chat.id, userId, ownerId: owner })
+     return { chatId: chat.id, alreadyMember: false }
+   }
 }

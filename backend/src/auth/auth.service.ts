@@ -9,7 +9,7 @@ import { EmailService } from '../email/email.service'
 import { UsersService } from '../users/users.service'
 import { User } from '../users/entities/user.entity'
 import { encrypt, decrypt } from './crypto.util'
-import { LoginDto, RegisterDto, TwoFactorValidateDto } from './dto/auth.dto'
+import { LoginDto, RegisterDto, TwoFactorValidateDto, JwtPayload } from './dto/auth.dto'
 import { RefreshToken } from './entities/refresh-token.entity'
 
 function extractIp(req: any): string {
@@ -49,6 +49,15 @@ export class AuthService {
   private sanitize(u: User) {
     const { passwordHash, twoFactorSecret, twoFactorRecoveryCodes, ...rest } = u as any
     return rest
+  }
+
+  /** Проверка JWT-токена доступа. Выбрасывает, если токен недействителен или истек. */
+  verifyToken(token: string): JwtPayload {
+    try {
+      return this.jwt.verify(token) as JwtPayload
+    } catch (e) {
+      throw new HttpException('Недействительный или истекший токен', HttpStatus.UNAUTHORIZED)
+    }
   }
 
   /** Простейшее определение устройства по user-agent для отображения в списке сессий */

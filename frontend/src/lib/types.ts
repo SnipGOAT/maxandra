@@ -35,8 +35,9 @@ export interface AuthUser {
   birthDate?: string
   phone?: string
   status?: string
-  isTwoFactorEnabled?: boolean
-  createdAt?: string
+   isTwoFactorEnabled?: boolean
+   e2ePublicKey?: string | null
+   createdAt?: string
   settings?: AppSettings
 }
 
@@ -44,10 +45,11 @@ export type MessageType = 'text' | 'video' | 'voice' | 'file' | 'image' | 'emoji
 
 export interface Chat {
   id: string
-  type: 'private' | 'group' | 'saved'
+  type: 'private' | 'group' | 'saved' | 'channel'
   title?: string
   avatarUrl?: string
   description?: string
+  isPrivate?: boolean
   createdBy?: string
   lastMessageId?: string
   lastMessageText?: string
@@ -65,6 +67,8 @@ export interface Chat {
   archived?: boolean
   /** Автоудаление сообщений чата через N секунд (null — выключено). */
   autoDeleteAfter?: number
+  /** Глушение уведомлений до этой даты (null — не глушить, ISO). */
+  mutedUntil?: string | null
 }
 
 export interface VideoMedia {
@@ -101,8 +105,10 @@ export interface Message {
   id: string
   chatId: string
   senderId: string
-  text: string
-  status: 'sent' | 'delivered' | 'read'
+   text: string | null
+   ciphertext?: string | null
+   iv?: string | null
+  status: 'pending' | 'sent' | 'delivered' | 'read' | 'error'
   type: MessageType
   attachments?: string[]
   media?: MessageMedia | null
@@ -122,12 +128,13 @@ export interface Message {
   reactions?: Record<string, { count: number; mine: boolean }>
   createdAt: string
   updatedAt?: string
+  editedAt?: string | null
   deletedAt?: string
   /** Монотонный курсор пагинации (доступен в ответе истории) */
   seq?: number
 }
 
-export type FolderType = 'private' | 'group' | 'saved'
+export type FolderType = 'private' | 'group' | 'saved' | 'channel'
 
 export interface Folder {
   id: string

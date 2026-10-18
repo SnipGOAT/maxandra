@@ -4,7 +4,9 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 
 export class Chat {
   @PrimaryGeneratedColumn('uuid') id: string
 
-  @Index() @Column({ length: 10 }) type: 'private' | 'group' | 'saved' | 'secret'
+  @Index() @Column({ length: 10 }) type: 'private' | 'group' | 'saved' | 'secret' | 'channel'
+
+  @Column({ type: 'boolean', default: false }) isPrivate: boolean
 
   @Column({ length: 100, nullable: true }) title: string
 
@@ -30,7 +32,8 @@ export class Chat {
 
   @Column({ type: 'datetime', nullable: true }) lastMessageAt: Date
 
-  @Column({ length: 36, nullable: true }) lastMessageSenderId: string
+   @Column({ length: 36, nullable: true }) lastMessageSenderId: string
+   @Column({ length: 64, nullable: true }) inviteToken: string
 
   /** Не persisted: число непрочитанных сообщений, отдаётся списком чатов. */
   unreadCount?: number

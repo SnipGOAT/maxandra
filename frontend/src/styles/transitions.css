@@ -1,6 +1,19 @@
 /* ==================== transitions.css ==================== */
 /* All responsive media queries and global keyframe definitions */
 
+/* ---------- Smooth appear for edited badge ---------- */
+.edited-badge {
+  opacity: 0;
+  animation: editedFadeIn 0.3s ease forwards;
+  animation-delay: 0.1s;
+}
+@keyframes editedFadeIn {
+  to { opacity: 0.6; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .edited-badge { animation: none; opacity: 0.6; }
+}
+
 /* ---------- Small screens (< 380px): tighter nav ---------- */
 @media (max-width: 380px) {
   .nav-btn { padding: 6px 7px; font-size: 9px; }

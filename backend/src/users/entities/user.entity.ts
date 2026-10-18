@@ -29,8 +29,10 @@ export class User {
   /** Не беспокоить: отключает push-уведомления о новых сообщениях. */
   @Column({ default: false }) dnd: boolean
 
-  /** Приватность номера телефона: everyone | contacts | nobody. */
-  @Column({ length: 10, default: 'contacts' }) privacyPhoneNumber: string
+   /** Приватность номера телефона: everyone | contacts | nobody. */
+   @Column({ length: 10, default: 'contacts' }) privacyPhoneNumber: string
+
+   @Column({ type: 'text', nullable: true }) e2ePublicKey: string | null
 
   /** Настройки приложения (хранятся целиком как JSON). */
   @Column({ type: 'json', nullable: true }) settings: any

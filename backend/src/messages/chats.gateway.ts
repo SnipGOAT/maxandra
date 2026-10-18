@@ -1,15 +1,62 @@
-import { OnModuleInit } from '@nestjs/common'
+import { HttpException, Logger, OnModuleInit } from '@nestjs/common'
 import { ChatsService } from '../chats/chats.service'
 import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayDisconnect, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets'
 import { Server, Socket } from 'socket.io'
-import { JwtService } from '@nestjs/jwt'
+import { AuthService } from '../auth/auth.service'
+import { JwtPayload } from '../auth/dto/auth.dto'
 import { MessagesService } from './messages.service'
 import { UsersService } from '../users/users.service'
+import { CallsService } from '../calls/calls.service'
 import { bus } from '../common/bus'
 
-// Подсчёт соединений на пользователя: несколько вкладок/устройств не должны «гасить» онлайн
+const log = new Logger('ChatsGateway')
+
+const STUN_SERVERS = process.env.TURN_STUN_URLS
+  ? process.env.TURN_STUN_URLS.split(',').map(s => s.trim()).filter(Boolean)
+  : ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302']
+
+const TURN_HOST = process.env.TURN_HOST || 'turn.maxandra.ru'
+const TURN_REALM = process.env.TURN_REALM || 'maxandra'
+const TURN_SECRET = process.env.TURN_SECRET || 'secure_turn_credential_secret_2026'
+const TURN_USERNAME = process.env.TURN_USERNAME || 'maxandra_relay_user'
+
+/**
+ * Генерирует time-based TURN-креденшелы (RFC 5389 long-term auth mechanism).
+ * Формула: username = "exp:user", credential = base64(HMAC-SHA1(secret, username)).
+ * Падает обратно на статический секрет, если TURN_SECRET недоступен.
+ */
+function generateTurnCredential(): { username: string; credential: string } {
+  if (!TURN_SECRET) return { username: TURN_USERNAME, credential: '' }
+  const expiry = Math.floor(Date.now() / 1000) + 24 * 3600
+  const turnUser = `${expiry}:${TURN_USERNAME}`
+  const crypto = require('crypto')
+  const hmac = crypto.createHmac('sha1', TURN_SECRET)
+  hmac.update(turnUser)
+  const credential = hmac.digest('base64')
+  return { username: turnUser, credential }
+}
+
+function getIceServers() {
+  const turnCreds = generateTurnCredential()
+  return [
+    { urls: STUN_SERVERS },
+    {
+      urls: [
+        `turn:${TURN_HOST}:3478`,
+        `turn:${TURN_HOST}:5349?transport=udp`,
+        `turn:${TURN_HOST}:443?transport=tcp`,
+        `turn:${TURN_HOST}:3478?transport=tcp`,
+      ],
+      username: turnCreds.username,
+      credential: turnCreds.credential,
+    },
+  ]
+}
+
 const connections = new Map<string, number>()
 const onlineUsers = new Set<string>()
+const callRooms = new Map<string, Set<string>>()
+const locationWatchers = new Map<string, Set<string>>()
 
 const markOnline = (userId: string) => {
   const count = (connections.get(userId) || 0) + 1
@@ -31,22 +78,78 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     private chats: ChatsService,
     private messages: MessagesService,
     private users: UsersService,
-    private jwt: JwtService,
+    private auth: AuthService,
+    private calls: CallsService,
   ) {}
 
-  handleConnection(client: Socket) {
+  /** Извлекает JWT-токен из всех возможных источников:
+   * 1) handshake.auth.token  (стандартный способ для socket.io-client)
+   * 2) query-параметр ?token=
+   * 3) заголовок Authorization: Bearer <token> */
+  private extractToken(client: Socket): string | null {
+    const authToken = client.handshake.auth?.token
+    if (typeof authToken === 'string' && authToken) return authToken
+    const queryToken = client.handshake.query?.token
+    if (typeof queryToken === 'string' && queryToken) return queryToken
+    const header = client.handshake.headers?.authorization
+    if (typeof header === 'string' && header.startsWith('Bearer ')) return header.slice(7).trim()
+    return null
+  }
+
+  async handleConnection(client: Socket) {
+    const token = this.extractToken(client)
+    if (!token) {
+      log.warn(`Connection rejected: no token (id=${client.id})`)
+      client.emit('error', { message: 'Unauthorized' })
+      client.disconnect(true)
+      return
+    }
     try {
-      const token = client.handshake.auth?.token || client.handshake.query?.token
-      const payload: any = this.jwt.verify(String(token ?? ''))
-      if (!payload?.sub) throw new Error('no subject')
-      client.data.userId = payload.sub as string
+      const payload: JwtPayload = this.auth.verifyToken(token)
+      if (!payload?.sub) throw new Error('no subject in token')
+      client.data.userId = payload.sub
       client.join(`user:${payload.sub}`)
       markOnline(payload.sub)
       this.server.emit('presence', { userId: payload.sub, online: true })
-    } catch {
-      // Без валидного токена соединение не имеет права получать события
+
+      // Bulk delivery of offline-buffered messages on reconnect
+      const undelivered = await this.messages.findUndelivered(payload.sub)
+      if (undelivered.length > 0) {
+        const flushedIds: string[] = []
+        for (const msg of undelivered) {
+          msg.status = 'delivered'
+          this.server.to(`user:${payload.sub}`).emit('message:new', { chatId: msg.chatId, message: msg })
+          const chat = await this.chats.chat(msg.chatId)
+          if (chat) this.server.to(`user:${payload.sub}`).emit('chat:updated', { chat })
+          flushedIds.push(msg.id)
+        }
+        await this.messages.markDelivered(flushedIds)
+      }
+    } catch (e) {
+      log.warn(`Connection rejected: invalid token (id=${client.id}, reason=${e instanceof Error ? e.message : e})`)
       client.emit('error', { message: 'Unauthorized' })
       client.disconnect(true)
+    }
+  }
+
+  /** Убирает клиента из комнаты звонка и оповещает оставшихся участников.
+   *  Если пользователь был инициатором — шлёт call:ended (полный сброс).
+   *  Если обычный участник — шлёт call:user-left (только его PC закрывается). */
+  private async cleanupCallRoom(callId: string, clientId: string, userId: string | undefined) {
+    const room = callRooms.get(callId)
+    if (!room) return
+    room.delete(clientId)
+    if (room.size === 0) {
+      callRooms.delete(callId)
+      await this.calls.complete(callId)
+      return
+    }
+    if (userId) {
+      const isCaller = await this.calls.isInitiator(callId, userId)
+      if (isCaller) this.server.to(`call:${callId}`).emit('call:ended', { callId, by: userId })
+      else this.server.to(`call:${callId}`).emit('call:user-left', { callId, userId })
+    } else {
+      this.server.to(`call:${callId}`).emit('call:user-left', { callId, userId })
     }
   }
 
@@ -54,6 +157,17 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     const userId = client.data?.userId
     if (userId && markOffline(userId)) {
       this.server.emit('presence', { userId, online: false })
+    }
+    for (const [callId, room] of callRooms) {
+      if (room.has(client.id)) void this.cleanupCallRoom(callId, client.id, userId)
+    }
+    // Notify chat rooms that this user has stopped sharing location
+    const chats = locationWatchers.get(userId || '')
+    if (chats) {
+      for (const chatId of chats) {
+        this.server.to(`chat:${chatId}`).emit('chat:location-stop', { userId, chatId })
+      }
+      locationWatchers.delete(userId || '')
     }
   }
 
@@ -104,10 +218,14 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect, O
       this.server.to(list).emit('message:reaction', e)
     }))
 
-    bus.on('chat:updated', (e: { chat: any }) => safe(async () => {
+     bus.on('chat:updated', (e: { chat: any }) => safe(async () => {
       if (!e?.chat) return
       const list = await rooms(e.chat.id)
       this.server.to(list).emit('chat:updated', { chat: e.chat })
+    }))
+
+    bus.on('channel:subscriber-joined', (e: { chatId: string; userId: string; ownerId: string }) => safe(async () => {
+      this.server.to(`user:${e.ownerId}`).emit('channel:subscriber-joined', e)
     }))
   }
 
@@ -140,6 +258,97 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     if (userId) void this.typingTo(body.chatId, userId, 'typing:stop')
   }
 
+  @SubscribeMessage('message:send')
+  async messageSend(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { chatId: string; text?: string; ciphertext?: string; iv?: string; attachments?: string[]; type?: string; media?: any; replyToMessageId?: string; forwardToMessageId?: string; scheduledAt?: string; expiresAt?: string },
+  ) {
+    const userId = client.data?.userId
+    if (!userId || typeof body?.chatId !== 'string') return { error: 'invalid_request' }
+    const start = Date.now()
+    try {
+      const message = await this.messages.send(
+        body.chatId, userId, body.text, body.ciphertext, body.iv, body.attachments, body.type, body.media,
+        body.replyToMessageId, body.scheduledAt, body.forwardToMessageId, body.expiresAt,
+      )
+      return { ok: true, messageId: message.id, chatId: message.chatId, status: message.status, latencyMs: Date.now() - start }
+    } catch (e: any) {
+      const isHttp = e instanceof HttpException
+      return { error: e?.message || 'send_failed', ...(isHttp ? { httpStatus: e.getStatus() } : {}), latencyMs: Date.now() - start }
+    }
+  }
+
+  @SubscribeMessage('chat:location-start')
+  locationStart(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { chatId?: string },
+  ) {
+    const userId = client.data?.userId
+    if (!userId || typeof body?.chatId !== 'string') return
+    const watchers = locationWatchers.get(userId) ?? new Set<string>()
+    watchers.add(body.chatId)
+    locationWatchers.set(userId, watchers)
+    client.to(`chat:${body.chatId}`).emit('chat:location-start', { chatId: body.chatId, userId })
+  }
+
+  @SubscribeMessage('chat:location-stop')
+  locationStop(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { chatId?: string },
+  ) {
+    const userId = client.data?.userId
+    if (!userId || typeof body?.chatId !== 'string') return
+    const watchers = locationWatchers.get(userId)
+    if (watchers) watchers.delete(body.chatId)
+    if (watchers?.size === 0) locationWatchers.delete(userId)
+    client.to(`chat:${body.chatId}`).emit('chat:location-stop', { chatId: body.chatId, userId })
+  }
+
+  @SubscribeMessage('chat:location-update')
+  locationUpdate(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { chatId?: string; ciphertext?: string; iv?: string },
+  ) {
+    const userId = client.data?.userId
+    if (!userId || typeof body?.chatId !== 'string' || !body.ciphertext || !body.iv) return
+    client.to(`chat:${body.chatId}`).emit('chat:location-update', {
+      chatId: body.chatId,
+      userId,
+      ciphertext: body.ciphertext,
+      iv: body.iv,
+    })
+  }
+
+  @SubscribeMessage('channel:key-share')
+  keyShare(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { toUserId: string; ciphertext: string; iv: string; chatId: string },
+  ) {
+    const userId = client.data?.userId
+    if (!userId || !body.toUserId || !body.ciphertext || !body.iv) return
+    client.to(`user:${body.toUserId}`).emit('channel:key-share', {
+      fromUserId: userId,
+      chatId: body.chatId,
+      ciphertext: body.ciphertext,
+      iv: body.iv,
+    })
+  }
+
+  @SubscribeMessage('group:key-share')
+  groupKeyShare(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { chatId: string; toUserId: string; senderKeyCiphertext: string; iv: string },
+  ) {
+    const userId = client.data?.userId
+    if (!userId || !body.toUserId || !body.senderKeyCiphertext || !body.iv) return
+    this.emitToUser(body.toUserId, 'group:key-share', {
+      fromUserId: userId,
+      chatId: body.chatId,
+      senderKeyCiphertext: body.senderKeyCiphertext,
+      iv: body.iv,
+    })
+  }
+
   // ---------- сигнализация звонков (маршрутизация в комнаты пользователей) ----------
   private emitToUser(userId: string, event: string, payload: any) {
     this.server.to(`user:${userId}`).emit(event, payload)
@@ -154,23 +363,64 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect, O
     } catch { return false }
   }
 
-  @SubscribeMessage('call:offer') async callOffer(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; fromName?: string; chatId: string; offer: any; callType: 'audio' | 'video' }) {
-    const from = client.data?.userId
-    if (!from || !body.to || !body.chatId) return
-    if (!await this.canCall(from, body.to, body.chatId)) { this.emitToUser(from, 'call:busy', { from: body.to, chatId: body.chatId }); return }
-    this.emitToUser(body.to, 'call:offer', { from, fromName: body.fromName, chatId: body.chatId, offer: body.offer, callType: body.callType })
+  @SubscribeMessage('call:join')
+  async callJoin(@ConnectedSocket() client: Socket, @MessageBody() body: { callId: string; chatId: string; userName?: string }) {
+    const userId = client.data?.userId
+    if (!userId || !body.callId) return
+    try { await this.chats.assertMember(body.chatId, userId) }
+    catch { client.emit('error', { message: 'Forbidden' }); return }
+    client.join(`call:${body.callId}`)
+    const room = callRooms.get(body.callId) ?? new Set<string>()
+    room.add(client.id)
+    callRooms.set(body.callId, room)
+    const iceServers = getIceServers()
+    client.emit('call:ice-config', { callId: body.callId, iceServers })
+    client.to(`call:${body.callId}`).emit('call:user-joined', { callId: body.callId, userId, userName: body.userName, iceServers })
   }
 
-  @SubscribeMessage('call:answer') callAnswer(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; answer: any }) {
-    const from = client.data?.userId
-    if (!from || !body.to) return
-    this.emitToUser(body.to, 'call:answer', { from, answer: body.answer })
+  @SubscribeMessage('call:leave')
+  async callLeave(@ConnectedSocket() client: Socket, @MessageBody() body: { callId: string }) {
+    const userId = client.data?.userId
+    if (!userId || !body.callId) return
+    client.leave(`call:${body.callId}`)
+    await this.cleanupCallRoom(body.callId, client.id, userId)
   }
 
-  @SubscribeMessage('call:ice-candidate') callIceCandidate(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; candidate: any }) {
+  @SubscribeMessage('call:offer')
+  async callOffer(@ConnectedSocket() client: Socket, @MessageBody() body: { callId?: string; to?: string; toUserId?: string; chatId?: string; fromName?: string; offer: any; callType?: 'audio' | 'video' }) {
     const from = client.data?.userId
-    if (!from || !body.to) return
-    this.emitToUser(body.to, 'call:ice-candidate', { from, candidate: body.candidate })
+    if (!from || !body.offer) return
+    if (body.toUserId || body.to) {
+      const to = body.toUserId || body.to!
+      if (!body.chatId || !await this.canCall(from, to, body.chatId)) { this.emitToUser(from, 'call:busy', { from: to, chatId: body.chatId }); return }
+      this.emitToUser(to, 'call:offer', { from, fromName: body.fromName, chatId: body.chatId, callId: body.callId, offer: body.offer, callType: body.callType })
+      return
+    }
+    if (body.callId) client.to(`call:${body.callId}`).emit('call:offer', { from, callId: body.callId, offer: body.offer, callType: body.callType })
+  }
+
+  @SubscribeMessage('call:answer')
+  callAnswer(@ConnectedSocket() client: Socket, @MessageBody() body: { callId?: string; to?: string; toUserId?: string; chatId?: string; answer: any }) {
+    const from = client.data?.userId
+    if (!from || !body.answer) return
+    if (body.toUserId || body.to) {
+      const to = body.toUserId || body.to!
+      this.emitToUser(to, 'call:answer', { from, chatId: body.chatId, callId: body.callId, answer: body.answer })
+      return
+    }
+    if (body.callId) client.to(`call:${body.callId}`).emit('call:answer', { from, callId: body.callId, answer: body.answer })
+  }
+
+  @SubscribeMessage('call:ice-candidate')
+  callIceCandidate(@ConnectedSocket() client: Socket, @MessageBody() body: { callId?: string; to?: string; toUserId?: string; chatId?: string; candidate: any }) {
+    const from = client.data?.userId
+    if (!from || !body.candidate) return
+    if (body.toUserId || body.to) {
+      const to = body.toUserId || body.to!
+      this.emitToUser(to, 'call:ice-candidate', { from, chatId: body.chatId, callId: body.callId, candidate: body.candidate })
+      return
+    }
+    if (body.callId) client.to(`call:${body.callId}`).emit('call:ice-candidate', { from, callId: body.callId, candidate: body.candidate })
   }
 
   @SubscribeMessage('call:end') callEnd(@ConnectedSocket() client: Socket, @MessageBody() body: { to: string; chatId: string }) {

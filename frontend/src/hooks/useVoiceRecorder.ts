@@ -81,18 +81,29 @@ export function useVoiceRecorder({ maxSeconds = MAX_VOICE_SECONDS }: Options = {
     audioCtxRef.current = null
   }, [])
 
-  const startSampling = useCallback((stream: MediaStream) => {
+  const startSampling = useCallback((stream: MediaStream): MediaStream | null => {
     try {
       const Ctx = window.AudioContext || (window as any).webkitAudioContext
-      if (!Ctx) return
+      if (!Ctx) return null
       const ctx: AudioContext = new Ctx()
-      // без явного resume контекст может остаться в suspended и waveform будет плоским
       if (ctx.state === 'suspended') ctx.resume().catch(() => {})
       const source = ctx.createMediaStreamSource(stream)
+
+      const compressor = ctx.createDynamicsCompressor()
+      compressor.threshold.setValueAtTime(-24, ctx.currentTime)
+      compressor.knee.setValueAtTime(30, ctx.currentTime)
+      compressor.ratio.setValueAtTime(12, ctx.currentTime)
+      compressor.attack.setValueAtTime(0.003, ctx.currentTime)
+      compressor.release.setValueAtTime(0.25, ctx.currentTime)
+
+      const destination = ctx.createMediaStreamDestination()
+      source.connect(compressor)
+      compressor.connect(destination)
+      audioCtxRef.current = ctx
+
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 512
-      source.connect(analyser)
-      audioCtxRef.current = ctx
+      compressor.connect(analyser)
       const buf = new Uint8Array(analyser.frequencyBinCount)
       sampleRef.current = window.setInterval(() => {
         analyser.getByteTimeDomainData(buf)
@@ -103,7 +114,10 @@ export function useVoiceRecorder({ maxSeconds = MAX_VOICE_SECONDS }: Options = {
         }
         levelsRef.current.push(Math.min(1, peak))
       }, 60)
-    } catch { /* waveform не критичен */ }
+      return destination.stream
+    } catch {
+      return null
+    }
   }, [])
 
   const start = useCallback(async () => {
@@ -116,9 +130,12 @@ export function useVoiceRecorder({ maxSeconds = MAX_VOICE_SECONDS }: Options = {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
       if (!mountedRef.current) { stream.getTracks().forEach(t => t.stop()); return null }
       streamRef.current = stream
-      startSampling(stream)
+      const recordingStream = startSampling(stream)
       const mime = pickVoiceMime()
-      const rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 128_000 } : undefined)
+      const options: MediaRecorderOptions = mime
+        ? { mimeType: mime, audioBitsPerSecond: 32_000 }
+        : { audioBitsPerSecond: 32_000 }
+      const rec = new MediaRecorder(recordingStream || stream, options)
       chunksRef.current = []
       rec.ondataavailable = (e: BlobEvent) => { if (e.data?.size) chunksRef.current.push(e.data) }
       recorderRef.current = rec

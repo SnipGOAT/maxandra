@@ -20,6 +20,7 @@
     "@nestjs/passport": "10.0.3",
     "@nestjs/platform-express": "10.4.15",
     "@nestjs/platform-socket.io": "10.4.15",
+    "@nestjs/schedule": "^3.0.1",
     "@nestjs/throttler": "6.2.1",
     "@nestjs/typeorm": "10.0.2",
     "@nestjs/websockets": "10.4.15",

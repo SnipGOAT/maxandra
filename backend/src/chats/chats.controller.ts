@@ -12,6 +12,13 @@ class UpdateGroupDto {
   @IsOptional() @IsString() @Length(0, 500) description: string
   @IsOptional() @IsString() @Matches(/^(\/api\/media\/[\w.-]{1,120})?$/, { message: 'Некорректная ссылка на аватар' }) avatarUrl: string
 }
+class ChannelDto {
+  @IsOptional() @IsString() @Length(0, 100) title: string
+  @IsOptional() isPrivate: boolean
+}
+class InviteTokenDto { @IsString() chatId: string }
+class JoinInviteDto { @IsString() token: string }
+
 class AddMemberDto { @IsString() @Length(36, 36) userId: string }
 
 @Controller('chats')
@@ -27,6 +34,8 @@ export class ChatsController {
   @Post('private') @HttpCode(HttpStatus.OK) privateChat(@Req() req: any, @Body() dto: PrivateDto) { return this.chats.privateChat(req.user?.id, dto.login) }
 
   @Post('group') @HttpCode(HttpStatus.OK) group(@Req() req: any, @Body() dto: GroupDto) { return this.chats.groupChat(req.user?.id, dto.memberIds || [], dto.title) }
+
+  @Post('channel') @HttpCode(HttpStatus.OK) channel(@Req() req: any, @Body() dto: ChannelDto) { return this.chats.channelChat(req.user?.id, dto.title, dto.isPrivate) }
 
   @Patch(':id') updateGroup(@Param('id') id: string, @Req() req: any, @Body() dto: UpdateGroupDto) { return this.chats.updateChat(id, req.user?.id, dto) }
 
@@ -46,8 +55,20 @@ export class ChatsController {
     return this.chats.unarchiveChat(id, req.user?.id)
   }
 
+  @Post(':id/mute') @HttpCode(HttpStatus.OK) mute(@Param('id') id: string, @Req() req: any, @Body() dto: { durationMs: number }) {
+    return this.chats.muteChat(id, req.user?.id, Number(dto?.durationMs))
+  }
+
   @Patch(':id/autodelete') @HttpCode(HttpStatus.OK) autoDelete(@Param('id') id: string, @Req() req: any, @Body() dto: { seconds?: number }) {
     return this.chats.setAutoDelete(id, req.user?.id, dto?.seconds === undefined ? null : Number(dto.seconds))
+  }
+
+  @Post('channel/invite-token') @HttpCode(HttpStatus.OK) inviteToken(@Body() dto: InviteTokenDto, @Req() req: any) {
+    return this.chats.generateInviteToken(dto.chatId, req.user?.id).then(token => ({ token }))
+  }
+
+  @Post('channel/join-by-invite') @HttpCode(HttpStatus.OK) joinByInvite(@Req() req: any, @Body() dto: JoinInviteDto) {
+    return this.chats.joinByInvite(dto.token, req.user?.id)
   }
 
   @Post('secret') @HttpCode(HttpStatus.OK) secretChat(@Req() req: any, @Body() dto: { memberId: string }) {

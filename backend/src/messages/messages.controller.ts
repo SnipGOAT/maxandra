@@ -3,7 +3,9 @@ import { ArrayMaxSize, IsArray, IsIn, IsObject, IsOptional, IsString, IsUUID, Le
 import { MessagesService } from './messages.service'
 
 class SendDto {
-  @IsString() @MaxLength(4000) text: string
+  @IsOptional() @IsString() @MaxLength(4000) text?: string
+  @IsOptional() @IsString() ciphertext?: string
+  @IsOptional() @IsString() iv?: string
   @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) @MaxLength(128, { each: true }) attachments?: string[]
   @IsOptional() @IsIn(['text', 'video', 'voice', 'file', 'image', 'emoji']) type?: string
   @IsOptional() @IsObject() media?: any
@@ -35,7 +37,7 @@ export class MessagesController {
   }
 
   @Post('chats/:id/messages') send(@Param('id') id: string, @Req() req: any, @Body() dto: SendDto) {
-    return this.messages.send(id, req.user?.id, dto.text, dto.attachments, dto.type, dto.media, dto.replyToMessageId, dto.scheduledAt, dto.forwardToMessageId, dto.expiresAt)
+    return this.messages.send(id, req.user?.id, dto.text, dto.ciphertext, dto.iv, dto.attachments, dto.type, dto.media, dto.replyToMessageId, dto.scheduledAt, dto.forwardToMessageId, dto.expiresAt)
   }
 
   @Post('chats/:id/read') @HttpCode(HttpStatus.OK) read(@Param('id') id: string, @Req() req: any, @Body() dto: ReadDto) {

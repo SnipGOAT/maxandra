@@ -1,5 +1,14 @@
 import { IsEmail, IsOptional, IsString, Length, Matches, MinLength } from 'class-validator'
 
+export interface JwtPayload {
+  sub: string
+  login?: string
+  type?: 'refresh'
+  purpose?: '2fa' | '2fa-reset'
+  iat?: number
+  exp?: number
+}
+
 export class RegisterDto {
   @IsString() @Length(3, 20) @Matches(/^[a-zA-Z0-9_]+$/) login: string
 

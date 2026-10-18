@@ -1,262 +1,72 @@
-# MAXandra — План проверки и развития функций
+# MAXandra — Feature Implementation Audit
 
-> Статус: готово к реализации. Текущий код содержит полноценный мессенджер с аутентификацией, чатами, звонками, настройками и Liquid Glass дизайном.
+## Purpose
 
----
+Audit the current state of MAXandra against the original feature plan and identify what is implemented, partial, or missing. This document tracks coverage across the full stack (frontend + backend + infrastructure).
 
-## Часть 1 — Аудит уже реализованных функций
+## Stack
 
-### Аутентификация и безопасность
-| Функция | Статус | Где реализовано |
-|---------|--------|-----------------|
-| Регистрация (login, email, пароль) | ✅ | `backend/src/auth/auth.controller.ts:19`, `frontend/src/pages/RegisterPage.tsx` |
-| Вход (login/password) | ✅ | `backend/src/auth/auth.controller.ts:22`, `frontend/src/pages/LoginPage.tsx` |
-| 2FA: setup, enable, validate, disable | ✅ | `backend/src/auth/auth.service.ts` (114–162), `frontend/src/pages/TwoFactorPage.tsx` |
-| 2FA recovery через email (magic-link) | ✅ | `backend/src/auth/auth.service.ts` (164–187), `frontend/src/pages/TwoFactorRecoveryPage.tsx` |
-| Refresh-токены с ротацией | ✅ | `backend/src/auth/auth.service.ts` (201–213), хэш в БД |
-| Логаут (отзыв конкретной сессии) | ✅ | `backend/src/auth/auth.service.ts` (215–224) |
-| Список активных сессий | ✅ | `backend/src/auth/auth.service.ts` (68–81), `frontend/src/pages/SessionsPage.tsx` |
-| Троттлинг на auth (брутфорс) | ✅ | `backend/src/app.module.ts:43`, `ThrottlerModule` |
-| Защита роутов (ProtectedRoute) | ✅ | frontend роутинг |
+- Frontend: Vite + React 19 + TypeScript + Zustand + socket.io-client + Capacitor
+- Backend: NestJS 10 + TypeORM + SQLite (WAL mode)
+- Real-time: Socket.io gateway (`messages/chats.gateway.ts`)
+- Push: FCM (Android) + Web Push (VAPID)
+- E2E Encryption: ECDH P-256 + AES-GCM-256
+- Deploy: Single container (nginx:80 + NestJS:3000), multi-stage Docker build
 
-### Чат и сообщения
-| Функция | Статус | Где реализовано |
-|---------|--------|-----------------|
-| Личные чаты (создание/повторное использование) | ✅ | `backend/src/chats/chats.service.ts:156` |
-| Групповые чаты | ✅ | `backend/src/chats/chats.service.ts:186` |
-| Избранное (Saved chat, авто-создание) | ✅ | `backend/src/chats/chats.service.ts:28` |
-| Папки чатов (системные + пользовательские) | ✅ | `backend/src/chats/folders.controller.ts`, `frontend/src/components/chat/FoldersBar.tsx` |
-| Отправка текста (лимит 4000) | ✅ | `backend/src/messages/messages.service.ts:116` |
-| Редактирование (48 ч, только свои) | ✅ | `backend/src/messages/messages.service.ts:149` |
-| Удаление для себя / для всех | ✅ | `backend/src/messages/messages.service.ts:165` |
-| Статусы прочтения (sent/delivered/read) | ✅ | `messages.service.ts:207`, `chats.service.ts:129` |
-| Типинг-индикатор | ✅ | `frontend/src/hooks/useWebSocket.ts`, WebSocket `typing:start/stop` |
-| Онлайн-статус пользователей | ✅ | `useChatStore.onlineUsers`, WebSocket |
-| История с пагинацией (limit=50, cursor before/seq) | ✅ | `messages.service.ts:25` |
-| Медиа: фото, видео, голосовые, файлы | ✅ | `backend/src/media/media.service.ts`, `frontend/src/lib/media.ts` |
-| Поиск пользователей | ✅ | `backend/src/users/users.service.ts:53` |
-| Контакты (добавление/удаление/список) | ✅ | `backend/src/users/users.service.ts:116` |
+## Audit Status
 
-### Профиль и настройки
-| Функция | Статус | Где реализовано |
-|---------|--------|-----------------|
-| Профиль (аватар, никнейм, статус, дата рождения) | ✅ | `frontend/src/pages/ProfilePage.tsx`, `users.controller.ts` |
-| Смена пароля | ✅ | `users.service.ts:97` |
-| Темы: dark/light/violet/mint/amber/system | ✅ | `frontend/src/lib/themes.ts`, `useThemeStore.ts` |
-| Liquid Glass (ползунок жидкости 0–100%) | ✅ | `frontend/src/styles/theme.css`, `SettingsPage.tsx:30` |
-| Приватность (last seen, фото, телефон, сообщения, группы) | ✅ | `useSettingsStore.ts`, `SettingsPage.tsx` |
-| Уведомления (Web Push + FCM) | ✅ | `frontend/src/hooks/usePushNotifications.ts`, `backend/src/push/` |
-| Автозагрузка медиа (always/wifi/never) | ✅ | `useSettingsStore.ts` |
-| Сохранение в галерею | ✅ | `useSettingsStore.ts` |
-| Активные сессии (отзыв) | ✅ | `frontend/src/pages/SessionsPage.tsx` |
+### ✅ Fully Implemented
 
-### Аудио- и видеозвонки (WebRTC)
-| Функция | Статус | Где реализовано |
-|---------|--------|-----------------|
-| Аудиозвонок (кнопка в шапке ЛС) | ✅ | `frontend/src/hooks/useCall.ts`, `components/call/CallButton.tsx` |
-| Видеозвонок (кнопка в шапке ЛС) | ✅ | `components/call/CallButton.tsx` |
-| Входящий вызов (модалка принять/отклонить) | ✅ | `components/call/IncomingCallModal.tsx` |
-| Активный звонок (микрофон/камера/завершить) | ✅ | `components/call/ActiveCall.tsx` |
-| Сигнализация через WebSocket (offer/answer/ICE/end/reject/busy) | ✅ | `frontend/src/hooks/useWebSocket.ts` |
-| STUN Google (публичный, бесплатно) | ✅ | `useCall.ts:34–38` |
+| Category | Features | Evidence |
+|---|---|---|
+| Auth | Login/register, JWT (15m access / 7d refresh, rotated), refresh token hashing, 2FA TOTP (speakeasy), 2FA QR, 2FA email recovery/reset, session list + revoke, password change, brute-force throttling | `auth.service.ts`, `main.ts` |
+| Chats | Private (reused), group (256 max, owner/admin roles), channels (public + private), secret chats, saved messages, archive/unarchive, folders, public channel discovery, chat preview denormalization | `chats.service.ts` |
+| Messages | Text, image, video, voice, file. History (createdAt + rowid cursor). Forward, reply. Edit (48h). Delete for self/all. Reactions. Scheduled. Auto-delete timer. Self-destruct timer. Read receipts. FTS5 search. JSON/TXT export. Pinned messages. Undelivered on reconnect | `messages.service.ts` |
+| Real-time | `message:new`, `message:updated`, `message:deleted`, `message:reaction`, `typing:start/stop`, `chat:updated`, message ACK with latency, background message buffering (localStorage), channel subscriber E2E key sharing, full WebRTC call signaling (offer/answer/ICE/busy/reject/end), group calls | `chats.gateway.ts`, `useWebSocket.ts` |
+| E2E Encryption | ECDH P-256 keygen, shared key derivation, AES-GCM-256 encrypt/decrypt, per-private-chat key in localStorage, E2E for private chats, E2E for private channels (subscriber key sharing), E2E for location sharing | `crypto.ts`, `useChatStore.ts` |
+| Media | Image upload (sharp resize to 1600px, heif/avif/jpeg/png detection), voice upload, video upload, file upload. MIME sniffing by signature. Blocked extensions. Path traversal protection. Size limits (8MB img / 32MB audio/video / 100MB file). 413/400 error responses | `media.service.ts` |
+| Push | Web Push (VAPID keys generated + persisted), Web Push subscribe/unsubscribe, FCM token registration (Android via Capacitor), push on new message with DND check, push click → open chat, deep link handling (`maxandra://chat/<id>`) | `push.service.ts`, `usePushNotifications.ts` |
+| Calls | Audio/video calls (WebRTC P2P, STUN servers), incoming call modal, call state machine, mute/unmute, camera toggle, active speaker detection (Web Audio API), 30s no-answer timeout, call history records, group calls (mesh), busy/reject/end signaling | `useCall.ts`, `callSession.ts`, `useActiveSpeaker.ts` |
+| Emoji | Animated emoji (Lottie), shortcode system, emoji picker, emoji text rendering, 8 seeded emojis | `emoji.service.ts`, `EmojiPicker.tsx` |
+| Settings | Theme variants (dark/light/violet/mint/amber/system), theme schedule, accent color, glass fluidity slider, reduced motion, chat wallpaper, font size, bubble density, send-on-enter, show typing, sound notifications + melody, DND, app lock (PIN), save-to-gallery, cache management, i18n (ru + en, 300+ keys) | `SettingsPage.tsx`, `useSettingsStore.ts` |
+| UI/Design | macOS Liquid Glass (CSS `--glass-fluidity`), Aurora WebGL background, Framer Motion page transitions, particle overlay for reaction burst, Glass component system (Panel/Button/Input/Slider/Avatar), responsive chat layout | `Glass.tsx`, `Aurora.tsx`, `AppShell.tsx` |
+| Profile | Edit nickname/status/birth-date, avatar upload, password change, avatar URL validation (local media only) | `ProfilePage.tsx` |
+| Sessions | Session list with device labels, per-session revoke | `SessionsPage.tsx`, `auth.service.ts` |
+| Testing | Comprehensive backend audit script (`backend/audit.js`) — 60+ assertions covering auth, messages, media, push, security boundaries | `backend/audit.js` |
 
-### Инфраструктура
-| Компонент | Статус |
-|-----------|--------|
-| Docker-контейнер (nginx + NestJS + supervisord) | ✅ |
-| Постоянный том `/data` для SQLite | ✅ (исправлено: `DATABASE_PATH=/data/maxandra.sqlite`) |
-| TypeORM + WAL + busy_timeout | ✅ |
-| Amvera deployment | ✅ |
+### ⚠️ Partial / In Progress
+
+| Category | Feature | Status | Gap |
+|---|---|---|---|
+| Media | WebP thumbnail generation | Partial | Infrastructure in `file-media.ts`/`video-media.ts`; not fully wired in UI |
+| Offline | Background message persistence | Partial | `localStorage` buffer exists in `useChatStore.ts`; no full IndexedDB cache, no background sync |
+| Location | Live location sharing | Partial | GPS streaming via WebSocket E2E implemented; `GlassMap.tsx` renders; no location history |
+| Calls | Group video calls | Partial | Mesh topology (no SFU); limited scalability but functional |
+| UI | Reply preview in compose | Partial | `replyingTo` state exists; visual preview of replied message may be incomplete |
+| UI | File drag-and-drop | Partial | Backend accepts files; frontend DnD in ChatPage not confirmed |
 
 ---
 
-## Часть 2 — Недочёты и ошибки (требуют исправления)
+## Improvements / Next Steps
 
-1. **`useCall.ts`**: таймер `noAnswer` (30 сек) никогда не очищается при переходе в состояние `active` — комментарий в коде это подтверждает (строка 60). Не критично, но вызывает утечку таймера.
-2. **`ActiveCall.tsx`**: `srcObject` приведен через `as any` — работает, но не типизировано.
-3. **`useWebSocket.ts`**: обработчик `call:offer` создаёт `RTCPeerConnection` и вызывает `createAnswer`, но не добавляет локальные треки (микрофон/камера) в PC перед `createAnswer` — удалённая сторона не увидит видео/аудио от принимающего.
-4. **Нет экрана сессий** (`/sessions` упоминается в навигации, но страницы нет в `frontend/src/pages/`).
-5. **Нет экрана помощи/обратной связи** (`settingsHelp` есть в i18n, но страница отсутствует).
-6. **Нет экранов редактирования папок** (есть i18n: `editFolder`, `deleteFolder`, но нет UI).
-7. **Нет звонков в групповых чатах** — только в личных.
-8. **Нет истории звонков** — нет экрана или записи о пропущенных/завершённых звонках.
+1. **Replace `setInterval` with `@nestjs/schedule`** — `messages.module.ts` uses raw `setInterval` for maintenance; `@nestjs/schedule` is not even in `package.json` but should be used for proper cron management.
 
----
+2. **Add TURN server support** — WebRTC uses only Google STUN servers; users behind symmetric NATs will fail to connect.
 
-## Часть 3 — Новые уникальные функции и фичи (предложения)
+3. **E2E for group chats** — E2E is only for 1:1 chats and private channels. Group chats have no encryption.
 
-### A. Сообщения и чаты
+4. **Encrypt E2E private key at rest** — Currently stored in plaintext in `localStorage`. Use PBKDF2 to derive a key from a password and wrap the private key.
 
-#### 1. Анимированные эмодзи (Lottie) в истории чата
-- Эмодзи в сообщениях постоянно анимированы (loop), как в Telegram — не статичные unicode-символы, а векторные анимации.
-- Формат: Lottie JSON (малый размер, масштабируемость, аппаратное ускорение). Хранятся в `/data/emoji/*.json`, метаданные в таблице `animated_emoji` (shortcode, unicode_fallback, json_url, preview_url, category, is_animated).
-- Рендеринг: `lottie-react` на фронтенде. Все эмодзи в видимой части истории циклически проигрываются. Оффскрин — анимация ставится на паузу (Intersection Observer), лимит одновременных анимаций (по умолчанию 30).
-- Парсинг текста сообщения: паттерн `:shortcode:` (например, `:fire:`) заменяется на компонент `EmojiBubble`. Фолбэк — статичный unicode-эмодзи, если Lottie не загрузился.
-- Эмодзи-пикер: сетка по категориям, поиск, анимированный превью, вставка `:shortcode:` или unicode-эмодзи в композер.
-- Бэкенд эндпоинты: `GET /api/emoji` (список), `GET /api/emoji/:shortcode` (один), админ-загрузка паков эмодзи.
-- **Новые компоненты:** `EmojiBubble`, `EmojiText` (рендерит текст с встроенными анимированными эмодзи), `EmojiPicker`.
-- **Новые сущности БД:** `AnimatedEmoji` (id, shortcode, unicodeFallback, jsonUrl, previewUrl, category, isAnimated, createdAt).
+5. **Message edit history** — Edited messages overwrite the original. Consider storing edit history or at least a "edited" flag with timestamp.
 
-#### 2. Сообщения-секреты (самоликвидация)
-- Пользователь может отправить сообщение с таймером самоликвидации (5 сек, 1 мин, 1 час, 24 ч).
-- После истечения времени сообщение удаляется у всех участников (soft-delete + фоновая задача на бэкенде).
-- В UI: иконка ⏳ рядом с сообщением, обратный отсчёт.
-- **Новые эндпоинты:** `POST /api/messages/:id/expire-at`, фоновая очистка.
+6. **Per-chat mute** — Only global DND exists; no per-chat notification muting (custom duration).
 
-#### 3. Отложенная отправка (планировщик)
-- Написать сообщение, выбрать время отправки в будущем.
-- Сообщение уходит в очередь, приходит пуш-напоминание перед отправкой.
-- **Новые эндпоинты:** `POST /api/messages/:id/schedule`, `GET /api/messages/scheduled`, `DELETE /api/messages/scheduled/:id`.
+7. **Chat deletion** — No "delete chat for me" / "delete chat for all" functionality.
 
-#### 4. Редактирование группового чата (название, аватар, описание)
-- Сейчас название группы задаётся один раз при создании.
-- Добавить возможность изменения администратором.
-- **Новые эндпоинты:** `PATCH /api/chats/:id` (title, avatarUrl, description).
+8. **Admin transfer** — No way to transfer group ownership to another member.
 
-#### 5. Ответ на конкретное сообщение (реплаи)
-- Клик на сообщение → «Ответить», в композере появляется заглушка с цитатой.
-- В сообщении отображается ссылка на исходное.
-- **Новые поля в Message:** `replyToMessageId`.
+9. **Background sync** — Service worker has no background sync for messages sent while offline; pending messages in the optimistic layer could be lost on tab close.
 
-#### 6. Пересланные сообщения (forward)
-- Переслать сообщение из одного чата в другой с пометкой «Переслано».
-- Сохраняется оригинальный автор.
+10. **Push notification images** — Push notifications don't support image attachments (useful for photos).
 
-#### 7. Поиск по сообщениям (FTS5)
-- Поиск внутри чата по тексту сообщений.
-- **Бэкенд:** SQLite FTS5 таблица `messages_fts`, эндпоинт `GET /api/chats/:id/messages/search?q=`.
-
-#### 8. Пinned-сообщения в группе
-- Закрепить важное сообщение в шапке группового чата.
-- **Новые эндпоинты:** `POST /api/chats/:id/pin`, `DELETE /api/chats/:id/pin`.
-
-### B. Звонки
-
-#### 8. Звонки в групповых чатах
-- Групповой аудиозвонок (WebRTC SFU-подобный или mesh для до 8 участников).
-- Индикатор говорящего (активный динамик).
-
-#### 9. История звонков
-- Экран «Звонки»: исходящие, входящие, пропущенные, завершённые.
-- Запись длительности, дата, тип (аудио/видео).
-- **Новая сущность:** `CallRecord` (id, chatId, callerId, type, status, startedAt, duration).
-
-#### 10. Статус «Занят» / «Не беспокоить»
-- Пользователь может включить режим DND — входящие звонки автоматически отклоняются.
-- В настройках: переключатель DND, расписание (ночь, работа).
-
-#### 11. Экран «Активный вызов» поверх всех окон
-- При входящем звонке показывать модалку даже если пользователь в другом чате (уже частично реализовано через `call.state === 'incoming'` в ChatPage, но нужно глобально).
-
-### C. Приватность и безопасность
-
-#### 12. Скрытый чат (архив)
-- Архивировать чат — он исчезает из основного списка, доступен в отдельной вкладке «Архив».
-- Новые сообщения в архивном чате не поднимают его наверх (или поднимают — настройка).
-
-#### 13. Срок хранения сообщений (авто-удаление)
-- Настройка для каждого чата: удалять сообщения старше 24 ч / 7 дней / 30 дней / никогда.
-- Фоновая задача на бэкенде.
-
-#### 14. Блокировка пользователя
-- Заблокировать пользователя — он не может писать, звонить, видеть статус.
-- Список заблокированных в настройках.
-
-#### 15. Скрытие номера телефона для не-контактов
-- Уже частично есть (`privacyPhoneNumber`), но нужно добавить проверку на бэкенде при отдаче профиля.
-
-### D. Удобство и продуктивность
-
-#### 16. Темная/светлая тема по расписанию
-- Автоматическая смена темы в заданное время (например, тёмная с 22:00 до 08:00).
-
-#### 17. Пользовательские папки с цветом
-- Уже частично реализовано (FoldersBar), но нужно добавить UI для создания/редактирования папок с выбором цвета.
-
-#### 18. Экспорт истории чата
-- Экспорт сообщений чата в JSON/TXT/PDF.
-- **Эндпоинт:** `GET /api/chats/:id/export?format=json|txt`.
-
-#### 19. Быстрые реакции на сообщения (эмодзи)
-- Долгий клик на сообщение → добавить реакцию 👍❤️😂 и т.д.
-- Счётчик реакций рядом с сообщением.
-- **Новая сущность:** `MessageReaction` (messageId, userId, emoji).
-
-#### 20. Темы оформления от сообщества (кастомные цвета)
-- Помимо 5 встроенных тем — возможность задать кастомный основной цвет (акцент) и цвет фона.
-
-### E. Настройки (новые секции)
-
-#### 21. Звуковые уведомления
-- Включить/выключить звук уведомлений, выбор мелодии.
-
-#### 22. Язык приложения (в i18n уже есть `settingsLanguage`, но нет UI)
-- Переключение ru/en в настройках.
-
-#### 23. Размер шрифта (уже есть в стор, но нет UI выбора)
-- Выпадающее меню: маленький/средний/большой.
-
-#### 24. Фон чата (обои)
-- Загрузка собственного изображения фона чата или выбор из предустановленных.
-
-#### 25. Блокировка приложения (пин-код / биометрия)
-- При открытии приложения запрашивать пин-код или биометрию (Face ID / Touch ID / отпечаток).
-
----
-
-## Часть 4 — План реализации (приоритизированный)
-
-### Sprint 1 — Исправление критических недочётов (неделя)
-1. Исправить таймер `noAnswer` в `useCall.ts` (очистка при переходе в `active`).
-2. Добавить локальные треки в `RTCPeerConnection` принимающего перед `createAnswer` в `useWebSocket.ts` (обработчик `call:offer`).
-3. Создать страницу `/sessions` (активные сессии с отзывом).
-4. Создать страницу `/help` (поддержка и обратная связь).
-5. Добавить UI для редактирования/удаления папок (FoldersBar).
-
-### Sprint 2 — Сообщения и удобство (2 недели)
-6. Реплаи на сообщения (поле `replyToMessageId` в Message, UI в ChatPage).
-7. Поиск по сообщениям в чате (FTS5 + эндпоинт search).
-8. Пinned-сообщения в группах.
-9. Отложенная отправка сообщений.
-10. **Анимированные эмодзи (Lottie): бэкенд сущность `AnimatedEmoji`, эндпоинты `/api/emoji`, фронтенд компоненты `EmojiBubble`/`EmojiText`/`EmojiPicker`, парсинг `:shortcode:` в тексте сообщений.**
-
-### Sprint 3 — Звонки (2 недели)
-10. История звонков (сущность `CallRecord`, экран `/calls`).
-11. Звонки в групповых чатах.
-12. Режим «Не беспокоить» (DND) для звонков.
-
-### Sprint 4 — Приватность (1 неделя)
-13. Архив чатов.
-14. Блокировка пользователей.
-15. Авто-удаление сообщений по сроку.
-
-### Sprint 5 — Настройки и финиш (1 неделя)
-16. Язык приложения (ru/en UI).
-17. Звуковые уведомления.
-18. Фон чата (обои).
-19. Кастомный акцентный цвет.
-20. Сообщения-секреты (самоликвидация).
-
----
-
-## Часть 5 — Критические проверки перед реализацией
-
-- **Бэкенд сущности:** Нужно проверить, есть ли таблица `message_reactions`, `call_records`, `scheduled_messages`, `animated_emoji` в TypeORM entities. Если нет — добавить миграции/сущности.
-- **WebSocket события:** Нужно добавить новые события (`call:group`, `message:reaction`, `message:reply`, `chat:pin`).
-- **i18n:** Все новые строки нужно добавить в `dict.ts` (ru + en).
-- **Безопасность:** Планировщик и самоликвидация требуют фоновой задачи — проверить, как NestJS обрабатывает cron/interval (`@nestjs/schedule`).
-- **Данные:** Самоуничтожающиеся сообщения и отложенная отправка требуют хранения `expiresAt` / `scheduledAt` в `Message`.
-- **Анимированные эмодзи:**
-  - Папка `/data/emoji/` для хранения Lottie JSON — проверить, что она создаётся при старте и монтируется в Docker (`VOLUME ["/data"]` уже есть).
-  - Лимит одновременных Lottie-анимаций (по умолчанию 30) — иначе чат с множеством эмодзи будет лагать.
-  - Intersection Observer для паузы анимации оффскрин — проверить работу в Safari (iOS).
-  - Фолбэк на статичный unicode-эмодзи, если Lottie не загрузился.
-  - `lottie-react` зависимость — проверить совместимость с текущей версией React (19) и Vite.
-
----
-
-## Следующие шаги
-
-Реализацию можно начать со **Sprint 1** (исправления + базовые экраны). Для начала работы нужна переключение на implementation-агента (этот агент только планирует и не может править файлы).
-
-Хотите, чтобы я детализировал какой-то конкретный спринт или функцию перед началом реализации?
+11. **Message status indicators** — Backend tracks sent/delivered/read but UI status indicators (single/double check marks) may not be fully wired in `ChatPage.tsx`.

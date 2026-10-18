@@ -51,15 +51,22 @@ export class PushService implements OnModuleInit {
     const body = e.message.type === 'video'
       ? 'Видеосообщение'
       : String(e.message.text ?? '').slice(0, 120)
+    const now = Date.now()
     await Promise.all(members.members
       .filter((m: any) => m.id !== e.message.senderId)
       .filter(async (r: any) => !(await this.isDnd(r.id)))
-      .map((r: any) => this.sendToUser(r.id, {
-        title: sender,
-        body,
-        chatId: e.chatId,
-        tag: `msg-${e.chatId}`,
-      })))
+      .map((r: any) => {
+        const muted = r.mutedUntil && new Date(r.mutedUntil).getTime() > now
+        const payload: any = { chatId: e.chatId, type: 'message' }
+        if (muted) {
+          payload.silent = true
+        } else {
+          payload.title = sender
+          payload.body = body
+        }
+        payload.data = { chatId: e.chatId, type: e.message.type || 'message' }
+        return this.sendToUser(r.id, payload)
+      }))
   }
 
   private async isDnd(userId: string): Promise<boolean> {
@@ -67,6 +74,10 @@ export class PushService implements OnModuleInit {
       const u = await this.usersRepo.findOne({ where: { id: userId } })
       return Boolean(u?.dnd)
     } catch { return false }
+  }
+
+  async sendPush(userId: string, payload: { title: string; body: string; data?: Record<string, any> }) {
+    return this.sendToUser(userId, { ...payload, ...payload.data })
   }
 
   sendToUser(userId: string, payload: any) {
@@ -81,9 +92,12 @@ export class PushService implements OnModuleInit {
     await Promise.allSettled(tokens.map(async t => {
       try {
         await firebase.messaging().send({
-          token: t.token,
-          notification: { title: payload.title, body: payload.body },
-          data: { chatId: payload.chatId || '' },
+           token: t.token,
+           notification: { title: payload.title, body: payload.body },
+           data: { chatId: payload.chatId || '', type: payload.type || 'message' },
+           ...(payload.silent
+             ? { apns: { payload: { aps: { 'content-available': 1 } } }, android: { priority: 'high' as const } }
+             : {}),
         })
       } catch (err: any) {
         // неактуальные токены чистим, иначе база растёт вечно

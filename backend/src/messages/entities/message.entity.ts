@@ -18,11 +18,15 @@ export class Message {
 
   @Column({ length: 36 }) senderId: string
 
-  @Column({ type: 'text' }) text: string
+   @Column({ type: 'text', nullable: true }) text: string | null
 
-  @Column({ length: 10, default: 'text' }) type: MessageType
+   @Column({ length: 10, default: 'text' }) type: MessageType
 
-  @Column({ length: 10, default: 'sent' }) status: 'sent' | 'delivered' | 'read' | 'scheduled'
+   @Column({ length: 10, default: 'sent' }) status: 'sent' | 'delivered' | 'read' | 'scheduled'
+
+   @Column({ type: 'text', nullable: true }) ciphertext: string | null
+
+   @Column({ type: 'text', nullable: true }) iv: string | null
 
   @Column({ type: 'json', nullable: true }) attachments: string[]
 
@@ -32,7 +36,9 @@ export class Message {
 
   @CreateDateColumn() createdAt: Date
 
-  @Column({ type: 'datetime', nullable: true }) updatedAt: Date
+   @Column({ type: 'datetime', nullable: true }) updatedAt: Date
+
+   @Column({ type: 'datetime', nullable: true }) editedAt: Date
 
   @Column({ type: 'datetime', nullable: true }) deletedAt: Date
 

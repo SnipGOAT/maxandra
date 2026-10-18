@@ -256,6 +256,7 @@
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+  position: relative;
   overscroll-behavior: contain;
   scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
