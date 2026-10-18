@@ -1,19 +1,9 @@
 import { test, expect } from '@playwright/test'
 
 test.describe('Fresh Liquid Glass frontend', () => {
-  test('keeps the sign-in card visible on desktop', async ({ page }) => {
+  test('keeps the sign-in card inside the desktop viewport', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/login')
-    console.log('AUTH_LAYOUT_DEBUG', JSON.stringify(await page.evaluate(() => {
-      const rect = (selector: string) => {
-        const element = document.querySelector(selector)
-        if (!element) return null
-        const box = element.getBoundingClientRect()
-        const style = getComputedStyle(element)
-        return { top: box.top, left: box.left, width: box.width, height: box.height, maxHeight: style.maxHeight, display: style.display, position: style.position, margin: style.margin, transform: style.transform, overflow: style.overflow }
-      }
-      return { viewport: [innerWidth, innerHeight], root: rect('#root'), shell: rect('.app-shell'), body: rect('.auth-body'), card: rect('.auth-card') }
-    })))
     const card = page.locator('.auth-card')
     await expect(card).toBeVisible()
     const metrics = await page.evaluate(() => ({
@@ -43,9 +33,10 @@ test.describe('Fresh Liquid Glass frontend', () => {
     expect(metrics.documentWidth).toBeLessThanOrEqual(metrics.viewportWidth + 1)
     expect(metrics.card?.left).toBeGreaterThanOrEqual(-1)
     expect(metrics.card?.right).toBeLessThanOrEqual(metrics.viewportWidth + 1)
+    expect(metrics.card?.top).toBeGreaterThanOrEqual(-1)
   })
 
-  test('switches language without a page reload', async ({ page }) => {
+  test('switches language and password visibility using real controls', async ({ page }) => {
     await page.goto('/login')
     const heading = page.locator('.auth-card .page-sub')
     const initialText = await heading.textContent()
@@ -56,10 +47,17 @@ test.describe('Fresh Liquid Glass frontend', () => {
     await page.getByRole('button', { name: 'Русский' }).click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
     await expect(heading).toHaveText(initialText || '')
+
+    const password = page.locator('input[autocomplete="current-password"]')
+    await password.fill('test-password')
+    await expect(password).toHaveAttribute('type', 'password')
+    await page.getByRole('button', { name: 'toggle password' }).click()
+    await expect(password).toHaveAttribute('type', 'text')
   })
 
-  test('authenticated navigation, language buttons and menu are clickable', async ({ page }) => {
-    page.on('pageerror', error => console.log('APP_PAGE_ERROR', error.message))
+  test('authenticated navigation and top-bar language/menu controls work', async ({ page }) => {
+    const pageErrors: string[] = []
+    page.on('pageerror', error => pageErrors.push(error.message))
     await page.route('**/api/**', route => {
       const url = new URL(route.request().url())
       let payload: unknown = []
@@ -79,14 +77,10 @@ test.describe('Fresh Liquid Glass frontend', () => {
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) })
     })
+
     await page.goto('/login')
     await page.evaluate(() => {
-      const user = JSON.stringify({
-        id: 'visual-test-user',
-        login: 'visual_test',
-        nickname: 'Visual Test',
-        avatarUrl: null,
-      })
+      const user = JSON.stringify({ id: 'visual-test-user', login: 'visual_test', nickname: 'Visual Test', avatarUrl: null })
       for (const storage of [localStorage, sessionStorage]) {
         storage.setItem('maxandra.lang', 'ru')
         storage.setItem('maxandra.access', 'visual-test-access-token')
@@ -95,14 +89,8 @@ test.describe('Fresh Liquid Glass frontend', () => {
         storage.setItem('maxandra.user', user)
       }
     })
+
     await page.goto('/chats')
-    console.log('AUTH_SHELL_DEBUG', JSON.stringify(await page.evaluate(() => ({
-      url: location.href,
-      token: localStorage.getItem('maxandra.access'),
-      sessionToken: sessionStorage.getItem('maxandra.access'),
-      title: document.title,
-      html: document.querySelector('#root')?.innerHTML.slice(0, 900),
-    }))))
     await expect(page).toHaveURL(/\/chats$/)
     await expect(page.locator('.app-sidebar')).toBeVisible()
     await page.getByRole('button', { name: 'English' }).click()
@@ -115,5 +103,6 @@ test.describe('Fresh Liquid Glass frontend', () => {
     await page.getByRole('menuitem', { name: 'Настройки', exact: true }).click()
     await expect(page).toHaveURL(/\/settings$/)
     await expect(page.locator('.app-sidebar')).toBeVisible()
+    expect(pageErrors).toEqual([])
   })
 })
