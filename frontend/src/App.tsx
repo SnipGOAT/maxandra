@@ -235,9 +235,9 @@ function RouteFallback() {
 
 function CatchAllRedirect() {
   const loc = useLocation()
+  const user = useAuthStore(s => s.user)
   const isAuthPage = loc.pathname === '/login' || loc.pathname === '/register' || loc.pathname.startsWith('/2fa')
   if (isAuthPage) return null
-  const user = useAuthStore(s => s.user)
   return <Navigate to={user ? '/chats' : '/login'} replace />
 }
 
