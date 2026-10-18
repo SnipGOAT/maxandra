@@ -50,16 +50,19 @@ test.describe('Fresh Liquid Glass frontend', () => {
 
   test('authenticated navigation, language buttons and menu are clickable', async ({ page }) => {
     await page.addInitScript(() => {
-      localStorage.setItem('maxandra.lang', 'ru')
-      localStorage.setItem('maxandra.access', 'visual-test-access-token')
-      localStorage.setItem('maxandra.refresh', 'visual-test-refresh-token')
-      localStorage.setItem('maxandra.remember', '1')
-      localStorage.setItem('maxandra.user', JSON.stringify({
+      const user = JSON.stringify({
         id: 'visual-test-user',
         login: 'visual_test',
         nickname: 'Visual Test',
         avatarUrl: null,
-      }))
+      })
+      for (const storage of [localStorage, sessionStorage]) {
+        storage.setItem('maxandra.lang', 'ru')
+        storage.setItem('maxandra.access', 'visual-test-access-token')
+        storage.setItem('maxandra.refresh', 'visual-test-refresh-token')
+        storage.setItem('maxandra.remember', '1')
+        storage.setItem('maxandra.user', user)
+      }
     })
     await page.route('**/api/**', route => route.fulfill({
       status: 200,
@@ -67,6 +70,7 @@ test.describe('Fresh Liquid Glass frontend', () => {
       body: JSON.stringify({ data: [] }),
     }))
     await page.goto('/chats')
+    await expect(page).toHaveURL(/\\/chats$/)
     await expect(page.locator('.app-sidebar')).toBeVisible()
     await page.getByRole('button', { name: 'English' }).click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
