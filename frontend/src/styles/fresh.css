@@ -280,3 +280,42 @@ input[type="checkbox"],input[type="radio"] { width:auto; accent-color:var(--acce
  .chat-item { gap:7px; } .chat-item>.glass-btn { display:none; }
 }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; } }
+
+
+/* Final layout hardening: stable vertical rhythm, real hit targets and safe auth centering. */
+.app-shell { min-height:100dvh; }
+.app-frame { min-height:0; }
+.app-topbar { flex-shrink:0; }
+.app-main { min-height:0; }
+.auth-body {
+  justify-content:safe center;
+  padding-top:max(20px, env(safe-area-inset-top, 0px));
+  padding-bottom:max(20px, env(safe-area-inset-bottom, 0px));
+}
+.auth-card {
+  margin-block:auto;
+  overflow:visible;
+}
+.auth-language {
+  position:static;
+  align-self:flex-end;
+  width:max-content;
+  max-width:100%;
+  margin:0 0 16px auto;
+}
+.auth-card > .col:first-of-type { margin-top:0!important; }
+.language-choice { position:relative; z-index:2; pointer-events:auto; touch-action:manipulation; }
+button, a, [role="button"] { -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+button:disabled { pointer-events:none; }
+@media (max-height:720px) {
+  .auth-body { justify-content:flex-start; }
+  .auth-card { margin-block:0; }
+}
+@media (max-width:700px) {
+  .auth-body { justify-content:safe center; padding:12px 10px max(12px, env(safe-area-inset-bottom, 0px)); }
+  .auth-card { padding:18px 16px; }
+  .auth-language { margin-bottom:10px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .ambient,.aurora-blob { animation:none!important; }
+}
