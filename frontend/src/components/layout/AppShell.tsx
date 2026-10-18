@@ -1,67 +1,99 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../../store/useAuthStore'
-import { useSettingsStore } from '../../store/useSettingsStore'
 import { useI18n } from '../../i18n'
 import { Icon } from '../common/Icon'
 import { GlassAvatar } from '../common/Glass'
 import { Logo } from '../common/Logo'
 import { TopBar } from './TopBar'
-import { platformLabel } from '../../lib/platform'
-import { detectSystem } from '../../lib/platform'
-import { useEffect } from 'react'
-import { Aurora } from '../common/Aurora'
 
-/** Внутри конкретного чата панель навигации скрывается (кроме списка, нового и избранного) */
-function insideChat(pathname: string): boolean {
+const navigation = [
+  { to: '/chats', icon: 'chat', key: 'chats' as const },
+  { to: '/contacts', icon: 'users', key: 'contacts' as const },
+  { to: '/calls', icon: 'phone', key: 'callHistory' as const },
+  { to: '/settings', icon: 'settings', key: 'settings' as const },
+  { to: '/profile', icon: 'user', key: 'profile' as const },
+]
+
+function isChatRoute(pathname: string) {
   if (!pathname.startsWith('/chats/')) return false
-  const rest = pathname.slice('/chats/'.length).replace(/\/+$/, '')
-  return rest.length > 0 && rest !== 'new' && rest !== 'saved'
+  const segment = pathname.slice('/chats/'.length).replace(/\/+$/, '')
+  return Boolean(segment) && segment !== 'new' && segment !== 'saved'
 }
 
-/**
- * AppShell: нижняя панель навигации + верхний burger-меню.
- * --glass-fluidity регулирует "жидкость" стекла: 1 на страницах, 0 — в чате.
- */
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { t } = useI18n()
   const user = useAuthStore(s => s.user)
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const inChat = insideChat(pathname)
-  const system = detectSystem()
-  const glassFluidity = useSettingsStore(s => s.settings.glassFluidity)
+  const chatOpen = isChatRoute(pathname)
 
-  // в чате уменьшаем "жидкость" стекла для плавности, но не выключаем совсем
-  const fluidity = inChat ? Math.min(glassFluidity, 0.4) : glassFluidity
-
-  useEffect(() => {
-    document.documentElement.style.setProperty('--glass-fluidity', String(fluidity))
-  }, [fluidity])
-
-  const navBtn = (to: string, icon: string, label: string, end?: boolean) => (
-    <NavLink key={to} to={to} end={end} className={({ isActive }) => `nav-btn ${isActive ? 'active' : ''}`} aria-label={label}>
-      <Icon name={icon} size={24} />
-      <span>{label}</span>
-    </NavLink>
+  const links = (
+    <>
+      {navigation.map(item => (
+        <NavLink
+          key={item.to}
+          to={item.to}
+          className={({ isActive }) => `navigation-link ${isActive ? 'is-active' : ''}`}
+          aria-label={t(item.key)}
+          title={t(item.key)}
+        >
+          <Icon name={item.icon} size={21} />
+          <span>{t(item.key)}</span>
+        </NavLink>
+      ))}
+    </>
   )
 
   return (
-    <div className={`app-shell ${inChat ? 'hide-dock' : ''}`} style={{ '--glass-fluidity': fluidity } as any}>
-    <Aurora />
-      {!inChat && <TopBar />}
-      <div className="app-body" style={{ height: '100%', flex: 1, display: 'flex', flexDirection: 'column' }}>
-        <main className="app-main" style={{ flex: 1, height: '100%', display: 'flex', flexDirection: 'column' }}>{children}</main>
+    <div className={`app-shell ${chatOpen ? 'chat-route-open' : ''}`} data-chat-open={chatOpen ? 'true' : 'false'}>
+      <div className="ambient ambient-one" aria-hidden="true" />
+      <div className="ambient ambient-two" aria-hidden="true" />
+      <div className="ambient ambient-three" aria-hidden="true" />
+      <TopBar />
+
+      <div className="app-frame">
+        <aside className="app-sidebar" aria-label={t('nav')}>
+          <button className="brand-lockup" type="button" onClick={() => navigate('/chats')} aria-label={t('appName')}>
+            <span className="brand-mark"><Logo size={34} /></span>
+            <span className="brand-copy"><strong>MAXandra</strong><small>{t('chats')}</small></span>
+          </button>
+
+          <div className="sidebar-caption">{t('nav')}</div>
+          <nav className="primary-navigation">{links}</nav>
+          <div className="sidebar-spacer" />
+
+          <button className="saved-shortcut" type="button" onClick={() => navigate('/chats/saved')}>
+            <span className="saved-icon"><Icon name="bookmark" size={18} /></span>
+            <span>{t('saved')}</span>
+            <Icon name="chevronRight" size={15} className="saved-chevron" />
+          </button>
+
+          <button className="sidebar-account" type="button" onClick={() => navigate('/profile')}>
+            <GlassAvatar src={user?.avatarUrl} name={user?.nickname || user?.login} size={39} online />
+            <span className="account-copy">
+              <strong>{user?.nickname || user?.login || t('profile')}</strong>
+              <small>{user?.login ? `@${user.login}` : t('appName')}</small>
+            </span>
+            <Icon name="chevronRight" size={16} />
+          </button>
+        </aside>
+
+        <main className="app-main">{children}</main>
       </div>
-      <nav className="mac-glass-panel nav-dock" style={{ '--glass-fluidity': fluidity } as any} aria-label={t('nav')}>
-        <button type="button" className="nav-logo" onClick={() => navigate('/chats')} aria-label={t('appName')}>
-          <Logo size={30} />
-        </button>
-        {navBtn('/chats', 'chat', t('chats'), true)}
-        {navBtn('/contacts', 'users', t('contacts'), true)}
-        {navBtn('/settings', 'settings', t('settings'), true)}
-        <NavLink to="/profile" end className={({ isActive }) => `nav-btn nav-profile ${isActive ? 'active' : ''}`} aria-label={t('profile')}>
-          <GlassAvatar src={user?.avatarUrl} name={user?.nickname || user?.login} size={30} />
-        </NavLink>
+
+      <nav className="mobile-dock" aria-label={t('nav')}>
+        {navigation.map(item => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            className={({ isActive }) => `mobile-dock-link ${isActive ? 'is-active' : ''}`}
+            aria-label={t(item.key)}
+            title={t(item.key)}
+          >
+            <Icon name={item.icon} size={21} />
+            <span>{t(item.key)}</span>
+          </NavLink>
+        ))}
       </nav>
     </div>
   )
