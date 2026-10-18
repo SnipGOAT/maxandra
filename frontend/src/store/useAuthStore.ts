@@ -16,6 +16,8 @@ interface AuthState {
   loading: boolean
   /** выбор галочки «Запомнить меня» до прохождения 2FA */
   pendingRemember: boolean
+  /** флаг инициализации — предотвращает роутерный редирект до готовности стора */
+  isInitialized: boolean
   init: () => void
   login: (login: string, password: string, remember?: boolean) => Promise<{ requiresTwoFactor?: boolean }>
   verify2fa: (code: string, remember?: boolean) => Promise<void>
@@ -50,7 +52,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   tempToken: null,
   loading: false,
   pendingRemember: rememberPreference(),
-  init: () => set(snapshot()),
+  isInitialized: true,
+  init: () => { set({ ...snapshot(), isInitialized: true }) },
   login: async (login, password, remember = rememberPreference()) => {
     const { data } = await authApi.login({ login, password })
     if (data.requiresTwoFactor) {

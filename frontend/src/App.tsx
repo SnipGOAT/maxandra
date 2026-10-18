@@ -8,6 +8,7 @@ import { useWebSocket } from './hooks/useWebSocket'
 import { useCall } from './hooks/useCall'
 import { getSocketAsync } from './lib/socket'
 import { chatsApi } from './lib/api'
+import { onSessionExpired } from './lib/api'
 import { useAuthStore } from './store/useAuthStore'
 import { useThemeStore } from './store/useThemeStore'
 import { useSettingsStore } from './store/useSettingsStore'
@@ -130,11 +131,20 @@ function CallOverlay() {
 
 export function App() {
   const user = useAuthStore(s => s.user)
+  const isInitialized = useAuthStore(s => s.isInitialized)
+  const logout = useAuthStore(s => s.logout)
   const { t } = useI18n()
   const lockEnabled = useSettingsStore(s => s.settings.lockEnabled)
   const lockPin = useSettingsStore(s => s.settings.lockPin)
   const [unlocked, setUnlocked] = useState(false)
   const [checked, setChecked] = useState(false)
+
+  // Register a SPA-safe session-expired listener so api.ts never hard-reloads
+  useEffect(() => {
+    return onSessionExpired(() => {
+      void logout()
+    })
+  }, [logout])
 
   useEffect(() => {
     if (!lockEnabled || !lockPin) {
@@ -151,6 +161,7 @@ export function App() {
     return () => { clearPrivateKeyCache() }
   }, [lockEnabled, lockPin])
 
+  if (!isInitialized) return <div className="app-shell"><div className="center-empty"><div className="typing-dots"><span /><span /><span /></div></div></div>
   if (!checked) return <div className="app-shell"><div className="center-empty"><div className="typing-dots"><span /><span /><span /></div></div></div>
   if (lockEnabled && lockPin && !unlocked) {
     return (
@@ -205,7 +216,12 @@ export function App() {
          <Route path="/calls/group" element={<ProtectedRoute><AuthedLayout><PageTransition><GroupCallPage /></PageTransition></AuthedLayout></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute><AuthedLayout><PageTransition><ProfilePage /></PageTransition></AuthedLayout></ProtectedRoute>} />
           <Route path="/share" element={<ProtectedRoute><AuthedLayout><ShareTargetRedirect /></AuthedLayout></ProtectedRoute>} />
-         <Route path="*" element={<Navigate to={user ? '/chats' : '/login'} replace />} />
+          <Route path="*" element={(() => {
+            const loc = useLocation()
+            const isAuthPage = loc.pathname === '/login' || loc.pathname === '/register' || loc.pathname.startsWith('/2fa')
+            if (isAuthPage) return null
+            return <Navigate to={user ? '/chats' : '/login'} replace />
+          })()} />
         </Routes>
       </Suspense>
     </BrowserRouter>

@@ -26,9 +26,9 @@ function handleSessionExpired() {
   clearSession()
   for (const fn of sessionExpiredListeners) fn()
   if (sessionExpiredListeners.size) {
-    // кто-то ведёт пользователя сам (SPA-навигация) — жёсткая перезагрузка не нужна
     return
   }
+  // no SPA listener registered — hard navigation to login
   window.location.href = '/login'
 }
 
