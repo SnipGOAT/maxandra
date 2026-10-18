@@ -214,7 +214,7 @@ export function App() {
 
 function RouteFallback() {
   return (
-    <div className="app-shell">
+    <div className="app-shell" style={{ height: '100vh' }}>
       <div className="center-empty">
         <div className="typing-dots"><span /><span /><span /></div>
       </div>

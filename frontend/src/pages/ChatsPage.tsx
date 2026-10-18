@@ -79,7 +79,7 @@ export default function ChatsPage() {
   }
 
   return (
-    <div className="page">
+    <div className="page" style={{ height: '100%', flex: 1, display: 'flex', flexDirection: 'column' }}>
       <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 1 } as any}>
         <h1 className="page-title">{t('chats')}</h1>
         <span className="spacer" />
