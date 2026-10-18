@@ -46,13 +46,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   )
 
   return (
-    <div className={`app-shell ${inChat ? 'hide-dock' : ''}`} style={{ '--glass-fluidity': fluidity } as any}>
+    <div className={`app-shell liquid-shell ${inChat ? 'hide-dock' : ''}`} style={{ '--glass-fluidity': fluidity } as any}>
     <Aurora />
       {!inChat && <TopBar />}
-      <div className="app-body" style={{ height: '100%', flex: 1, display: 'flex', flexDirection: 'column' }}>
-        <main className="app-main" style={{ flex: 1, height: '100%', display: 'flex', flexDirection: 'column' }}>{children}</main>
+      <div className="app-body liquid-layout" style={{ height: '100%', flex: 1, display: 'flex', flexDirection: 'column' }}>
+        <main className="app-main liquid-main" style={{ flex: 1, height: '100%', display: 'flex', flexDirection: 'column' }}>{children}</main>
       </div>
-      <nav className="mac-glass-panel nav-dock" style={{ '--glass-fluidity': fluidity } as any} aria-label={t('nav')}>
+      <nav className="mac-glass-panel nav-dock liquid-nav" style={{ '--glass-fluidity': fluidity } as any} aria-label={t('nav')}>
         <button type="button" className="nav-logo" onClick={() => navigate('/chats')} aria-label={t('appName')}>
           <Logo size={30} />
         </button>
