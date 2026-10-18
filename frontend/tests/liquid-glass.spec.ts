@@ -4,6 +4,16 @@ test.describe('Fresh Liquid Glass frontend', () => {
   test('keeps the sign-in card visible on desktop', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/login')
+    console.log('AUTH_LAYOUT_DEBUG', JSON.stringify(await page.evaluate(() => {
+      const rect = (selector: string) => {
+        const element = document.querySelector(selector)
+        if (!element) return null
+        const box = element.getBoundingClientRect()
+        const style = getComputedStyle(element)
+        return { top: box.top, left: box.left, width: box.width, height: box.height, maxHeight: style.maxHeight, display: style.display, position: style.position, margin: style.margin, transform: style.transform, overflow: style.overflow }
+      }
+      return { viewport: [innerWidth, innerHeight], root: rect('#root'), shell: rect('.app-shell'), body: rect('.auth-body'), card: rect('.auth-card') }
+    })))
     const card = page.locator('.auth-card')
     await expect(card).toBeVisible()
     const metrics = await page.evaluate(() => ({
@@ -49,6 +59,7 @@ test.describe('Fresh Liquid Glass frontend', () => {
   })
 
   test('authenticated navigation, language buttons and menu are clickable', async ({ page }) => {
+    page.on('pageerror', error => console.log('APP_PAGE_ERROR', error.message))
     await page.route('**/api/**', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -71,6 +82,13 @@ test.describe('Fresh Liquid Glass frontend', () => {
       }
     })
     await page.goto('/chats')
+    console.log('AUTH_SHELL_DEBUG', JSON.stringify(await page.evaluate(() => ({
+      url: location.href,
+      token: localStorage.getItem('maxandra.access'),
+      sessionToken: sessionStorage.getItem('maxandra.access'),
+      title: document.title,
+      html: document.querySelector('#root')?.innerHTML.slice(0, 900),
+    }))))
     await expect(page).toHaveURL(/\/chats$/)
     await expect(page.locator('.app-sidebar')).toBeVisible()
     await page.getByRole('button', { name: 'English' }).click()
