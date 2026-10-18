@@ -47,7 +47,7 @@
 :root[data-theme="amber"] { --accent:#f2bd82; --accent-2:#ef9d9d; --accent-glow:rgba(242,189,130,.18); }
 
 * { box-sizing:border-box; }
-html,body,#root { width:100%; height:100%; min-width:320px; margin:0; }
+html,body,#root { width:100%; height:100%; min-width:320px; margin:0; overflow:hidden; }
 html { background:var(--bg-base); }
 body { overflow:hidden; background:var(--bg-base); color:var(--text-primary); font-family:var(--font-ui); -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
 body,button,input,textarea,select { font-family:var(--font-ui); }
@@ -61,7 +61,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 ::-webkit-scrollbar-thumb { background:rgba(160,180,195,.32); border:2px solid transparent; background-clip:padding-box; border-radius:20px; }
 ::-webkit-scrollbar-track { background:transparent; }
 
-.app-shell { position:fixed; inset:0; isolation:isolate; display:flex; flex-direction:column; width:100%; height:100vh; height:100dvh; min-height:0; overflow:hidden; background:radial-gradient(ellipse at 9% 4%,rgba(83,156,166,.17),transparent 35%),radial-gradient(ellipse at 87% 20%,rgba(104,126,190,.13),transparent 34%),radial-gradient(ellipse at 48% 100%,rgba(102,171,160,.08),transparent 39%),var(--bg-base); }
+.app-shell { position:fixed; inset:0; isolation:isolate; display:flex; flex-direction:column; width:auto; height:auto; min-height:0; overflow:hidden; background:radial-gradient(ellipse at 9% 4%,rgba(83,156,166,.17),transparent 35%),radial-gradient(ellipse at 87% 20%,rgba(104,126,190,.13),transparent 34%),radial-gradient(ellipse at 48% 100%,rgba(102,171,160,.08),transparent 39%),var(--bg-base); }
 :root[data-theme="light"] .app-shell { background:radial-gradient(ellipse at 9% 4%,rgba(115,199,194,.22),transparent 35%),radial-gradient(ellipse at 87% 20%,rgba(150,171,214,.19),transparent 34%),var(--bg-base); }
 .ambient { position:absolute; pointer-events:none; z-index:-1; border-radius:50%; filter:blur(65px); opacity:.5; }
 .ambient-one { width:32vw; height:32vw; top:-20vw; left:15%; background:rgba(101,196,191,.17); }
