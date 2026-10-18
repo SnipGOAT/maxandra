@@ -91,7 +91,7 @@ export default function SplashPage() {
   }, [nav])
 
   return (
-    <div className={`app-shell splash ${leaving ? 'leaving' : ''}`} aria-busy="true">
+    <div className={`app-shell liquid-shell splash ${leaving ? 'leaving' : ''}`} aria-busy="true">
     <Aurora />
       <div className="splash-stage">
         <div className="splash-logo">
