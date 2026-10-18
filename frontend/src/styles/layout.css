@@ -36,6 +36,33 @@
   overflow: hidden !important; /* outer chat boundaries also locked */
 }
 
+.app-body, .app-main, .main-container {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 0 100% !important;
+  height: 100vh !important;
+  min-height: 100vh !important;
+  max-height: 100vh !important;
+  width: 100% !important;
+  overflow: hidden !important;
+}
+
+.page {
+  flex: 1 0 100% !important;
+  height: 100vh !important;
+  min-height: 100vh !important;
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  position: relative !important;
+  z-index: 1 !important;
+}
+
+.sidebar, .chat-view {
+  flex-direction: column !important;
+}
+
 /* --- App Body & Main --- */
 .app-body {
   flex: 1 !important;
@@ -132,30 +159,30 @@
 
 /* --- Bottom Navigation Dock (floating Apple Dock style) --- */
 .nav-dock {
-  position: fixed;
-  left: 50%;
-  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
-  transform: translateX(-50%);
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 8px 12px;
-  border-radius: 999px;
-  background: var(--highlight-inset);
-  border: 1px solid var(--border-glass);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  position: fixed !important;
+  left: 50% !important;
+  bottom: 24px !important;
+  transform: translateX(-50%) !important;
+  z-index: 90 !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  padding: 8px 12px !important;
+  border-radius: 999px !important;
+  background: var(--highlight-inset) !important;
+  border: 1px solid var(--border-glass) !important;
+  backdrop-filter: blur(24px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
   box-shadow:
     0 8px 32px 0 rgba(0, 0, 0, 0.15),
-    inset 0 1px 0 var(--border-subtle);
-  animation: dock-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+    inset 0 1px 0 var(--border-subtle) !important;
+  animation: dock-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
   transition:
     transform 0.36s cubic-bezier(0.34, 1.4, 0.64, 1),
     opacity 0.26s ease,
     box-shadow 0.2s ease,
-    border-color 0.2s ease;
-  will-change: transform, opacity;
+    border-color 0.2s ease !important;
+  will-change: transform, opacity !important;
 }
 @keyframes dock-in {
   from { transform: translateX(-50%) translateY(150%); opacity: 0; }

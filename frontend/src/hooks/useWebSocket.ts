@@ -154,11 +154,18 @@ export function useWebSocket() {
     getSocketAsync().then(s => {
       if (disposed) return
       s.connect()
-      handlers.forEach(([ev, fn]) => s.on(ev, fn))
+      const cleanupFns: Array<() => void> = []
+      handlers.forEach(([ev, fn]) => {
+        s.on(ev, fn)
+        cleanupFns.push(() => s?.off?.(ev, fn))
+      })
     })
     return () => {
       disposed = true
       pcRef.current?.close()
+      void getSocketAsync().then(s => {
+        handlers.forEach(([ev, fn]) => s?.off?.(ev, fn))
+      }).catch(() => {})
     }
   }, [state, setState, setType, setPeer, setStreams, setIncomingOffer, setChatId, setError, reset])
 }

@@ -105,16 +105,18 @@ export default function ChatPage() {
   }, [activeChatId, triggerReactionBurst])
 
   const chatId = id || activeChatId
-  const peer = login ? null : (members[activeChatId || ''] || []).find((m: any) => m.id !== user?.id)
+  // Saved Messages (single-user) has no members array — guard all access
+  const chatMembers = members[chatId || ''] || []
+  const peer = login ? null : chatMembers.find((m: any) => m.id !== user?.id)
   const peerId = peer?.id || null
   const peerName = peer?.nickname || peer?.login || (chat?.type === 'saved' ? t('saved') : '')
   const canCall = Boolean(peerId && chat?.type === 'private')
   const locationBtn = locationSharing[chatId || ''] ? 'stop' as const : 'location' as const
 
-  const myMember = (members[chatId || ''] || []).find((m: any) => m.id === user?.id)
+  const myMember = chatMembers.find((m: any) => m.id === user?.id)
   const myRole = myMember?.role as 'admin' | 'member' | 'owner' | 'subscriber' | undefined
   const isChannelSubscriber = Boolean(chat?.type === 'channel' && myRole === 'subscriber')
-  const subscriberCount = (members[chatId || ''] || []).filter((m: any) => m.role !== 'owner').length
+  const subscriberCount = chatMembers.filter((m: any) => m.role !== 'owner').length
 
   useEffect(() => {
     if (!activeChatId) return
@@ -598,11 +600,11 @@ export default function ChatPage() {
     setEditing(null)
   }
 
-  const otherMembers = (members[chatId || ''] || []).filter((m: any) => m.id !== user?.id)
+  const otherMembers = chatMembers.filter((m: any) => m.id !== user?.id)
   const presence = otherMembers[0] || null
   const typingNickname = typingUsers[chatId || '']
   const statusOf = (m: Message) => (m.senderId === user?.id ? m.status : undefined)
-  const isAdmin = chat?.type === 'group' && (members[chatId || ''] || []).some((m: any) => m.id === user?.id && (m.role === 'owner' || m.role === 'admin'))
+  const isAdmin = chat?.type === 'group' && chatMembers.some((m: any) => m.id === user?.id && (m.role === 'owner' || m.role === 'admin'))
 /** Галочка статуса — на уровне модуля, чтобы не перемонтировать поддерево каждого сообщения. */
   function Checks({ s }: { s?: string }) {
     if (s === 'pending') return <span className="checks pending" title={t('sending')}>⏳</span>
@@ -814,8 +816,8 @@ export default function ChatPage() {
                               ? <FileAttachment files={files} />
                               : <EmojiText text={m.text || ''} />}
                               {m.ciphertext && m.iv && <Icon name="lock" size={12} className="encrypted-icon" />}
-                      {m.replyToMessageId && <ReplyHint replied={m.replied} mine={mine} members={members[chatId || ''] || []} />}
-                      {m.forwardToMessageId && <ForwardHint forwarded={m.forwarded} mine={mine} members={members[chatId || ''] || []} />}
+                      {m.replyToMessageId && <ReplyHint replied={m.replied} mine={mine} members={chatMembers} />}
+                      {m.forwardToMessageId && <ForwardHint forwarded={m.forwarded} mine={mine} members={chatMembers} />}
                       <ReactionsRow message={m} mine={mine} onToggle={toggleReaction} />
                       <div className="msg-meta"><Checks s={statusOf(m)} /> <span className="msg-time">{new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>
                     </div>
@@ -842,7 +844,7 @@ export default function ChatPage() {
                     >
                       {chat?.type === 'group' && !mine && (
                         <div className="text-faint bubble-author">
-                          {members[chatId || '']?.find((x: any) => x.id === m.senderId)?.nickname || presence?.nickname || '—'}
+                          {chatMembers?.find((x: any) => x.id === m.senderId)?.nickname || presence?.nickname || '—'}
                         </div>
                       )}
                       {video
@@ -855,10 +857,10 @@ export default function ChatPage() {
                               ? <FileAttachment files={files} />
                               : <EmojiText text={m.text || ''} />}
                               {m.ciphertext && m.iv && <Icon name="lock" size={12} className="encrypted-icon" />}
-                      {m.forwardToMessageId && <ForwardHint forwarded={m.forwarded} mine={mine} members={members[chatId || ''] || []} />}
+                      {m.forwardToMessageId && <ForwardHint forwarded={m.forwarded} mine={mine} members={chatMembers} />}
                       <ReactionsRow message={m} mine={mine} onToggle={toggleReaction} />
                       {m.replyToMessageId && (
-                        <ReplyHint replied={m.replied ?? findReplied(messages, m.replyToMessageId)} mine={mine} members={members[chatId || ''] || []} />
+                        <ReplyHint replied={m.replied ?? findReplied(messages, m.replyToMessageId)} mine={mine} members={chatMembers} />
                       )}
                       {caption && m.type !== 'text' && m.type !== 'emoji' && <div className="bubble-caption">{caption}</div>}
                       {m.type !== 'video' && m.type !== 'voice' && (
@@ -997,7 +999,7 @@ export default function ChatPage() {
       )}
 
       {replyToMessageId && (
-         <ReplyPreviewBar message={messages.find(msg => msg.id === replyToMessageId)} members={members[chatId || ''] || []} onClear={() => setReplyToMessageId(null)} onFocus={() => composerRef.current?.focus()} />
+          <ReplyPreviewBar message={messages.find(msg => msg.id === replyToMessageId)} members={chatMembers} onClear={() => setReplyToMessageId(null)} onFocus={() => composerRef.current?.focus()} />
       )}
 
       {composerError && <div className="composer-error">{composerError}</div>}

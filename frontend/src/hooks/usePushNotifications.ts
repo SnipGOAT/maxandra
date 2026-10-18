@@ -39,7 +39,7 @@ export function usePushNotifications() {
           await PushNotifications.register()
           const listener = await PushNotifications.addListener('registration', async (tok) => {
             await pushApi.addToken(tok.value, 'android')
-            listener.remove()
+            listener?.remove?.()
             resolve(true)
           })
           setTimeout(() => resolve(false), 8000)
@@ -96,7 +96,7 @@ export function usePushNotifications() {
       }).catch(() => { cleanupFns.push(() => urlOpen?.remove?.()) })
     }).catch(() => { void 0 })
 
-    return () => { cleanupFns.forEach(fn => fn()) }
+    return () => { cleanupFns.forEach(fn => typeof fn === 'function' && fn()) }
   }, [])
 
   useEffect(() => {
