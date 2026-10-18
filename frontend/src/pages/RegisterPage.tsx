@@ -52,7 +52,7 @@ export default function RegisterPage() {
 
   if (offer) {
     return (
-      <div className="app-shell">
+      <div className="app-shell liquid-shell">
       <Aurora />
         <div className="app-body auth-body">
           <div className="glass-panel modal auth-card" style={{ width: 'min(440px, 100%)' }}>
@@ -69,7 +69,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell liquid-shell">
     <Aurora />
       <div className="app-body auth-body">
         <form className="glass-panel modal auth-card" onSubmit={submit} style={{ width: 'min(440px,100%)' }}>
