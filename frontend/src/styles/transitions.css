@@ -1,18 +1,5 @@
 /* ==================== transitions.css ==================== */
-/* All responsive media queries and global keyframe definitions */
-
-/* ---------- Smooth appear for edited badge ---------- */
-.edited-badge {
-  opacity: 0;
-  animation: editedFadeIn 0.3s ease forwards;
-  animation-delay: 0.1s;
-}
-@keyframes editedFadeIn {
-  to { opacity: 0.6; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .edited-badge { animation: none; opacity: 0.6; }
-}
+/* Responsive media queries and global keyframe helpers */
 
 /* ---------- Small screens (< 380px): tighter nav ---------- */
 @media (max-width: 380px) {
@@ -21,7 +8,6 @@
 }
 
 /* ---------- Mobile (max-width: 560px) ---------- */
-/* Photo/video button hidden on narrow screens: attachment clip handles all file types */
 @media (max-width: 560px) {
   .composer .media-btn { display: none; }
   .messages { padding: 10px 10px 16px; }
@@ -56,12 +42,8 @@
 }
 
 /* ---------- Very wide screens: keep chat column readable ---------- */
-@media (min-width: 1100px) {
-  :root { --chat-column: 760px; }
-}
-@media (min-width: 1500px) {
-  :root { --chat-column: 820px; }
-}
+@media (min-width: 1100px) { :root { --chat-column: 760px; } }
+@media (min-width: 1500px) { :root { --chat-column: 820px; } }
 
 /* ---------- Reduced motion: logo animations ---------- */
 @media (prefers-reduced-motion: reduce) {

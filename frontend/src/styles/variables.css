@@ -1,32 +1,53 @@
 /* ==================== variables.css ==================== */
-/* All CSS custom properties: design tokens, theme variables */
+/* Core design tokens and theme variables for Liquid Glass design system */
 
-/* Core design tokens */
 :root {
+  /* ---- Font system ---- */
   --font-brand: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Inter", "Helvetica Neue", system-ui, sans-serif;
   --brand-tracking: 0.13em;
   --brand-weight: 800;
   --brand-shine-dur: 5.5s;
+  --logo-float-dur: 6s;
+  --logo-shine-dur: 5.5s;
+  --logo-bloom-dur: 4.5s;
+
+  /* ---- Radius & spacing ---- */
   --radius-lg: 24px;
   --radius-md: 16px;
   --radius-sm: 12px;
+
+  /* ---- Semantic colors ---- */
   --danger: #ff5f6d;
   --success: #34d399;
+
+  /* ---- Layout tokens ---- */
   --chat-column: 880px;
+
+  /* ---- Easing ---- */
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* ---- Durations ---- */
   --dur-fast: 0.16s;
   --dur-med: 0.26s;
   --dur-slow: 0.36s;
+
+  /* ---- Glass layer tokens ---- */
   --voice-bg: rgba(255, 255, 255, 0.1);
   --voice-bar: rgba(255, 255, 255, 0.32);
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-glass: rgba(255, 255, 255, 0.12);
   --highlight-inset: rgba(255, 255, 255, 0.06);
-  color-scheme: dark;
+
+  /* ---- Liquid Glass fluidity (0-1) — default 0.8 ---- */
+  --glass-fluidity: 0.8;
+  --blur-val: calc(var(--glass-fluidity) * 44px);
+  --opacity-val: calc(var(--glass-fluidity) * 0.09);
+  --border-val: calc(var(--glass-fluidity) * 0.22);
+  --shadow-val: calc(var(--glass-fluidity) * 1);
 }
 
-/* ---- Cyan (dark) theme - primary ---- */
+/* ==================== Dark Cyan (primary) ==================== */
 :root,
 :root[data-theme="dark"] {
   --bg-base: #04141a;
@@ -34,155 +55,163 @@
   --text-primary: rgba(236, 254, 255, 0.96);
   --text-secondary: rgba(207, 250, 254, 0.66);
   --text-faint: rgba(207, 250, 254, 0.4);
+
   --glass-bg: rgba(255, 255, 255, 0.07);
   --glass-border: rgba(255, 255, 255, 0.14);
   --glass-blur: blur(22px) saturate(180%);
   --glass-shadow: 0 8px 32px rgba(0, 20, 26, 0.4);
+
   --accent: #2dd4bf;
   --accent-2: #22d3ee;
   --accent-glow: rgba(45, 212, 191, 0.45);
+
   --bubble-out: linear-gradient(135deg, rgba(45, 212, 191, 0.92), rgba(34, 211, 238, 0.88));
   --bubble-in: rgba(255, 255, 255, 0.09);
+
   --glow-1: rgba(45, 212, 191, 0.24);
   --glow-2: rgba(34, 211, 238, 0.18);
   --glow-3: rgba(94, 234, 212, 0.1);
   --logo-glow: rgba(45, 212, 191, 0.5);
+
   --brand-1: #5eead4;
   --brand-2: #22d3ee;
   --brand-hi: #ffffff;
   --brand-glow: rgba(45, 212, 191, 0.45);
+  --brand-shine-dur: 5.5s;
+
+  color-scheme: dark;
 }
 
-/* Light theme */
+/* ==================== Light ==================== */
 :root[data-theme="light"] {
   --bg-base: #e6f4f5;
   --bg-base-2: #f4fbfc;
   --text-primary: rgba(4, 32, 38, 0.95);
   --text-secondary: rgba(6, 54, 60, 0.64);
   --text-faint: rgba(6, 54, 60, 0.42);
+
   --glass-bg: rgba(255, 255, 255, 0.55);
   --glass-border: rgba(6, 54, 60, 0.32);
-  --border-subtle: rgba(6, 54, 60, 0.16);
-  --border-glass: rgba(6, 54, 60, 0.28);
-  --highlight-inset: rgba(6, 54, 60, 0.08);
+  --glass-blur: blur(20px) saturate(160%);
   --glass-shadow: 0 8px 32px rgba(13, 148, 136, 0.16);
+
   --accent: #0d9488;
   --accent-2: #0891b2;
   --accent-glow: rgba(13, 148, 136, 0.35);
-  --bubble-in: rgba(255, 255, 255, 0.68);
+
   --bubble-out: linear-gradient(135deg, rgba(13, 148, 136, 0.95), rgba(8, 145, 178, 0.92));
+  --bubble-in: rgba(255, 255, 255, 0.68);
+
   --glow-1: rgba(45, 212, 191, 0.22);
   --glow-2: rgba(34, 211, 238, 0.16);
   --glow-3: rgba(94, 234, 212, 0.14);
   --logo-glow: rgba(13, 148, 136, 0.38);
+
   --brand-1: #0f766e;
   --brand-2: #0e7490;
   --brand-hi: #ecfeff;
   --brand-glow: rgba(13, 148, 136, 0.32);
+
   color-scheme: light;
 }
 
-/* Violet theme */
+/* ==================== Violet ==================== */
 :root[data-theme="violet"] {
   --bg-base: #120a20;
   --bg-base-2: #1b1030;
   --text-primary: rgba(250, 245, 255, 0.96);
   --text-secondary: rgba(233, 213, 255, 0.66);
   --text-faint: rgba(233, 213, 255, 0.4);
+
   --glass-bg: rgba(255, 255, 255, 0.07);
   --glass-border: rgba(255, 255, 255, 0.14);
   --glass-shadow: 0 8px 32px rgba(20, 6, 40, 0.42);
+
   --accent: #a855f7;
   --accent-2: #d946ef;
   --accent-glow: rgba(168, 85, 247, 0.45);
+
   --bubble-out: linear-gradient(135deg, rgba(168, 85, 247, 0.9), rgba(217, 70, 239, 0.85));
   --bubble-in: rgba(255, 255, 255, 0.09);
+
   --glow-1: rgba(168, 85, 247, 0.26);
   --glow-2: rgba(217, 70, 239, 0.2);
   --glow-3: rgba(139, 92, 246, 0.12);
   --logo-glow: rgba(192, 132, 252, 0.55);
+
   --brand-1: #d8b4fe;
   --brand-2: #c084fc;
   --brand-hi: #ffffff;
   --brand-glow: rgba(168, 85, 247, 0.45);
+
   color-scheme: dark;
 }
 
-/* Mint theme */
+/* ==================== Mint ==================== */
 :root[data-theme="mint"] {
   --bg-base: #05170f;
   --bg-base-2: #0a2418;
   --text-primary: rgba(236, 253, 245, 0.96);
   --text-secondary: rgba(209, 250, 229, 0.66);
   --text-faint: rgba(209, 250, 229, 0.4);
+
   --glass-bg: rgba(255, 255, 255, 0.07);
   --glass-border: rgba(255, 255, 255, 0.14);
   --glass-shadow: 0 8px 32px rgba(3, 24, 16, 0.42);
+
   --accent: #34d399;
   --accent-2: #22c55e;
   --accent-glow: rgba(52, 211, 153, 0.45);
+
   --bubble-out: linear-gradient(135deg, rgba(52, 211, 153, 0.92), rgba(34, 197, 94, 0.88));
   --bubble-in: rgba(255, 255, 255, 0.09);
+
   --glow-1: rgba(52, 211, 153, 0.24);
   --glow-2: rgba(34, 197, 94, 0.18);
   --glow-3: rgba(163, 230, 53, 0.1);
   --logo-glow: rgba(52, 211, 153, 0.55);
+
   --brand-1: #a7f3d0;
   --brand-2: #34d399;
   --brand-hi: #ffffff;
   --brand-glow: rgba(52, 211, 153, 0.45);
+
   color-scheme: dark;
 }
 
-/* Amber theme */
+/* ==================== Amber ==================== */
 :root[data-theme="amber"] {
   --bg-base: #1a1006;
   --bg-base-2: #241609;
   --text-primary: rgba(255, 247, 237, 0.96);
   --text-secondary: rgba(254, 235, 213, 0.66);
   --text-faint: rgba(254, 235, 213, 0.4);
+
   --glass-bg: rgba(255, 255, 255, 0.07);
   --glass-border: rgba(255, 255, 255, 0.14);
   --glass-shadow: 0 8px 32px rgba(38, 20, 4, 0.42);
+
   --accent: #fb923c;
   --accent-2: #fbbf24;
   --accent-glow: rgba(251, 146, 60, 0.45);
+
   --bubble-out: linear-gradient(135deg, rgba(251, 146, 60, 0.94), rgba(245, 158, 11, 0.9));
   --bubble-in: rgba(255, 255, 255, 0.09);
+
   --glow-1: rgba(251, 146, 60, 0.22);
   --glow-2: rgba(245, 158, 11, 0.16);
   --glow-3: rgba(248, 113, 113, 0.1);
   --logo-glow: rgba(251, 146, 60, 0.55);
+
   --brand-1: #fed7aa;
   --brand-2: #fb923c;
   --brand-hi: #ffffff;
   --brand-glow: rgba(251, 146, 60, 0.45);
+
   color-scheme: dark;
 }
 
-/* ---- Liquid Glass fluidity variables ---- */
-:root {
-  --glass-fluidity: 1;
-  --blur-val: calc(var(--glass-fluidity) * 44px);
-  --opacity-val: calc(var(--glass-fluidity) * 0.09);
-  --border-val: calc(var(--glass-fluidity) * 0.22);
-  --shadow-val: calc(var(--glass-fluidity) * 1);
-}
-
-/* ---- Logo animation durations ---- */
-:root {
-  --logo-float-dur: 6s;
-  --logo-shine-dur: 5.5s;
-  --logo-bloom-dur: 4.5s;
-}
-
 /* ---- Responsive chat column ---- */
-@media (min-width: 900px) {
-  :root { --chat-column: 880px; }
-}
-@media (min-width: 1100px) {
-  :root { --chat-column: 760px; }
-}
-@media (min-width: 1500px) {
-  :root { --chat-column: 820px; }
-}
+@media (min-width: 900px) { :root { --chat-column: 880px; } }
+@media (min-width: 1100px) { :root { --chat-column: 760px; } }
+@media (min-width: 1500px) { :root { --chat-column: 820px; } }

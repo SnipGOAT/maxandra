@@ -1,5 +1,6 @@
 /* ==================== index.css ==================== */
 /* Entry point for modular CSS — imports all styles in cascade order */
+
 @import './variables.css';
 @import './base.css';
 @import './glass.css';

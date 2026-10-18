@@ -1,5 +1,5 @@
 /* ==================== glass.css ==================== */
-/* Liquid Glass primitives and shared UI components */
+/* macOS Liquid Glass primitives */
 
 /* --- Aurora background (WebGL GPU simulation) --- */
 .aurora {
@@ -11,8 +11,8 @@
 }
 .aurora-webgl {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: 100vw;
+  height: 100vh;
 }
 .aurora::after {
   content: "";
@@ -59,7 +59,7 @@
   border-color: rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.3));
 }
 
-/* Liquid reflection on upper edge — makes glass "alive" */
+/* Liquid reflection on upper edge */
 .mac-glass-panel::before {
   content: "";
   position: absolute;
@@ -140,7 +140,7 @@
   pointer-events: none;
 }
 
-/* Live highlight (sweeping light) on glass panels on hover */
+/* Live highlight sweep on hover */
 .glass-panel::after,
 .mac-glass-panel::after {
   background: linear-gradient(115deg,
@@ -302,11 +302,7 @@
   height: 100%;
   object-fit: cover;
 }
-
-/* Online indicator (pulsing dot) */
-.glass-avatar.online {
-  position: relative;
-}
+.glass-avatar.online { position: relative; }
 .glass-avatar.online::after {
   content: "";
   position: absolute;
@@ -345,8 +341,6 @@
     drop-shadow(0 1px 1px rgba(4, 8, 18, 0.4))
     drop-shadow(0 10px 26px var(--brand-glow));
 }
-
-/* Specular highlight overlay on glass text */
 .glass-text::before {
   content: attr(data-text);
   position: absolute;
@@ -359,8 +353,6 @@
   opacity: 0.55;
   pointer-events: none;
 }
-
-/* Animated shine sweeping across letters */
 .glass-text::after {
   content: attr(data-text);
   position: absolute;
@@ -384,13 +376,7 @@
   0%, 58% { background-position: -120% 0; }
   88%, 100% { background-position: 220% 0; }
 }
-
-/* Light theme: softer highlight to avoid washing out contours */
-:root[data-theme="light"] .glass-text::before {
-  opacity: 0.4;
-}
-
-/* Fallback when background-clip: text is not supported */
+:root[data-theme="light"] .glass-text::before { opacity: 0.4; }
 @supports not ((-webkit-background-clip: text) or (background-clip: text)) {
   .glass-text {
     color: var(--brand-2);
@@ -415,10 +401,8 @@
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.15);
   outline: none;
-  background-size: 100% 100%;
   border: none;
   cursor: pointer;
-  transition: background 0.2s ease;
 }
 .glass-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -431,7 +415,6 @@
   border: 2px solid rgba(255, 255, 255, 0.35);
   cursor: pointer;
   transition: transform 0.18s var(--ease-spring), box-shadow 0.2s;
-  flex: none;
 }
 .glass-slider::-moz-range-thumb {
   width: 20px;
@@ -442,15 +425,7 @@
   border: 2px solid rgba(255, 255, 255, 0.35);
   cursor: pointer;
 }
-.glass-slider:hover::-webkit-slider-thumb {
-  transform: scale(1.15);
-}
-.glass-slider:active::-webkit-slider-thumb {
-  transform: scale(0.92);
-}
-.glass-slider:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px var(--accent-glow);
-}
-.glass-slider:focus-visible {
-  outline: none;
-}
+.glass-slider:hover::-webkit-slider-thumb { transform: scale(1.15); }
+.glass-slider:active::-webkit-slider-thumb { transform: scale(0.92); }
+.glass-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--accent-glow); }
+.glass-slider:focus-visible { outline: none; }

@@ -3,11 +3,12 @@
 
 /* --- App Shell --- */
 .app-shell {
-  position: fixed;
-  inset: 0;
   display: flex;
   flex-direction: column;
+  width: 100vw;
+  height: 100vh;
   overflow: hidden;
+  position: relative;
   color: var(--text-primary);
   background:
     radial-gradient(1200px 800px at 15% -10%, var(--glow-1), transparent 60%),
@@ -16,9 +17,14 @@
     var(--bg-base);
 }
 
-.app-shell.hide-dock .app-main {
-  padding-bottom: 0;
+/* On auth pages, allow vertical scroll instead of app-shell's overflow: hidden */
+.app-shell:has(.auth-body) {
+  overflow: auto;
+  overflow-x: hidden;
 }
+
+/* Hide dock padding when dock is hidden */
+.app-shell.hide-dock .app-main { padding-bottom: 0; }
 .app-shell:not(.hide-dock) .app-main {
   padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px));
 }
@@ -35,6 +41,7 @@
   position: relative;
   padding: 0 8px;
 }
+
 .app-main {
   flex: 1;
   min-width: 0;
@@ -42,6 +49,68 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* ==================== Responsive Grid ==================== */
+
+/* Desktop (min-width: 768px): sidebar + chat-view side by side */
+@media (min-width: 768px) {
+  .app-body {
+    flex-direction: row;
+    padding: 16px;
+    gap: 12px;
+  }
+
+  .sidebar {
+    flex: 0 0 350px;
+    max-width: 350px;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .chat-view {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .sidebar.hidden { display: none; }
+  .chat-view.full { flex: 1; }
+}
+
+/* Mobile (max-width: 767px): single column, sidebar slides over chat */
+@media (max-width: 767px) {
+  .sidebar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100%;
+    z-index: 100;
+    transform: translateX(0);
+    transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+    background: var(--bg-base);
+  }
+  .sidebar.hidden {
+    transform: translateX(-100%);
+  }
+
+  .chat-view {
+    width: 100%;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  .chat-view.full { width: 100%; }
+
+  /* When chat is active on mobile, slide sidebar off-screen */
+  .app-body.chat-active .sidebar {
+    transform: translateX(-100%);
+  }
 }
 
 /* --- Bottom Navigation Dock (floating Apple Dock style) --- */
@@ -276,71 +345,50 @@
   padding: 24px;
 }
 
-/* Icon button */
-.icon-btn {
-  padding: 10px;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
+/* --- Auth: Back button on mobile in chat pages --- */
+.mobile-back-btn {
+  display: none;
   flex: none;
 }
 
-/* --- Utility classes --- */
-.row { display: flex; align-items: center; gap: 10px; }
-.col { display: flex; flex-direction: column; gap: 10px; }
-.spacer { flex: 1; }
-.text-sm { font-size: 13px; color: var(--text-secondary); }
-.tap-target { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 18px; }
-.text-faint { color: var(--text-faint); font-size: 12px; }
-.gap-6 { gap: 6px; }
-.full { width: 100%; }
-.badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 650;
-  background: rgba(91, 140, 255, 0.15);
-  color: var(--accent);
-  border: 1px solid rgba(91, 140, 255, 0.3);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-.list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px;
-  width: 100%;
-  max-width: var(--chat-column, 880px);
-  margin: 0 auto;
-}
-.divider {
-  height: 1px;
-  background: var(--glass-border);
-  margin: 12px 0;
+/* ==================== Responsive Breakpoints ==================== */
+
+/* Small screens (< 380px): tighter nav */
+@media (max-width: 380px) {
+  .nav-btn { padding: 6px 7px; font-size: 9px; }
+  .nav-logo { padding: 5px 5px; }
 }
 
-/* --- Global theme transitions --- */
-body, .app-shell, .glass-panel {
-  transition: background-color var(--dur-slow) ease, border-color var(--dur-slow) ease, box-shadow var(--dur-slow) ease;
+/* Mobile (max-width: 560px) */
+@media (max-width: 560px) {
+  .nav-dock { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); padding: 5px; }
+  .nav-btn { padding: 6px 9px; font-size: 9px; }
+  .top-bar { top: 8px; right: calc(8px + env(safe-area-inset-right, 0px)); padding: 5px; }
+  .top-bar .glass-btn { width: 32px; height: 32px; border-radius: 10px; }
+  .app-shell:not(.hide-dock) .app-main {
+    padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+  }
+  .glass-input { padding: 11px 14px; font-size: 14px; }
+  .modal { width: min(92vw, 440px); padding: 18px; }
+  .theme-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 6px; padding: 4px 8px 8px; }
+  .folders-bar { padding: 6px 12px 2px; width: calc(100% - 16px); max-width: 100%; }
+
+  /* Show back button on mobile when in a chat */
+  .mobile-back-btn {
+    display: inline-flex;
+  }
 }
 
-/* Spring timing function for interactive elements (excludes bubbles/waveform/badges) */
-.glass-btn, .folder-chip, .nav-btn, .file-card, .image-thumb img,
-.msg-action, .voice-btn, .voice-play, .voice-record-btn, .lightbox-nav, .color-dot, .load-more,
-.composer, .page-head, .chat-item {
-  transition-timing-function: var(--ease-spring);
+/* Desktop (min-width: 900px): centered chat column */
+@media (min-width: 900px) {
+  .app-body { gap: 0; }
+  .page-head { margin: 16px 16px 0; width: calc(100% - 32px); max-width: var(--chat-column, 880px); }
+  .composer { margin: 14px 16px 16px; width: calc(100% - 32px); max-width: var(--chat-column, 880px); }
+  .messages { max-width: var(--chat-column, 880px); }
+  .chat-item { padding: 12px 16px; }
+  .folders-bar { width: calc(100% - 32px); max-width: var(--chat-column, 880px); margin: 0 auto; }
+  .list { max-width: var(--chat-column, 880px); }
 }
 
-/* Focus highlight on interactive elements */
-button:focus-visible,
-a:focus-visible,
-input:focus-visible,
-[tabindex]:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--accent-glow);
-  transition: box-shadow var(--dur-fast) ease;
-}
+@media (min-width: 1100px) { :root { --chat-column: 760px; } }
+@media (min-width: 1500px) { :root { --chat-column: 820px; } }
