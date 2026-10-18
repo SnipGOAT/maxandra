@@ -1,13 +1,10 @@
+import { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuthStore } from '../../store/useAuthStore'
 
-export function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const user = useAuthStore(s => s.user)
-  const location = useLocation()
-
-  if (!user) {
-    return <Navigate to="/login" state={{ from: location.pathname }} replace />
-  }
-
+export function ProtectedRoute({ children }: { children: ReactNode }) {
+  const token = useAuthStore(s => s.accessToken)
+  const loc = useLocation()
+  if (!token) return <Navigate to="/login" state={{ from: loc.pathname }} replace />
   return <>{children}</>
 }

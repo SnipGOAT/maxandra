@@ -1,33 +1,49 @@
-import { useEffect, useRef } from 'react'
 import { useThemeStore } from '../../store/useThemeStore'
-import { logoPngSources, logoPngFallback, type ResolvedTheme } from '../../lib/themes'
+import { LOGO_GLOW, logoPngFallback, logoPngSources, logoWebpSources, type ResolvedTheme } from '../../lib/themes'
 
-const canvasSize = (theme: ResolvedTheme): number => {
-  return 512
+interface LogoProps {
+  size?: number
+  /** плавающая анимация + блик (отключается для мелких превью) */
+  animated?: boolean
+  /** принудительный логотип темы — для превью в настройках */
+  theme?: ResolvedTheme
 }
 
-export function Logo({ size = 64 }: { size?: number }) {
-  const resolved = useThemeStore(s => s.resolved)
+export function Logo({ size = 44, animated = true, theme }: LogoProps) {
+  const resolvedTheme = useThemeStore(s => s.resolved)
+  const resolved = theme ?? resolvedTheme
 
-  const pngSrc = `/logos/${resolved === 'light' ? 'cyan' : resolved}-512.png`
-  const webpSrc = `/logos/${resolved === 'light' ? 'cyan' : resolved}-512.webp`
+  const inner = Math.round(size * 0.86)
+  const radius = Math.round(size * 0.28)
+  // превью чужой темы должно светиться её цветом
+  const glow = theme ? { ['--logo-glow' as string]: LOGO_GLOW[theme] } : undefined
+
+  // ключ пересоздаёт <picture> при смене темы и перезапускает анимацию появления
+  const media = (
+    <picture key={resolved} className={animated ? 'logo-media logo-glow' : 'logo-media'} style={{ display: 'block', lineHeight: 0 }}>
+      <source type="image/webp" srcSet={logoWebpSources(resolved)} />
+      <img
+        src={logoPngFallback(resolved)}
+        srcSet={logoPngSources(resolved)}
+        width={inner}
+        height={inner}
+        alt={theme ? '' : 'MAXandra'}
+        aria-hidden={theme ? true : undefined}
+        draggable={false}
+        decoding="async"
+        style={{ objectFit: 'contain', pointerEvents: 'none', display: 'block', width: inner, height: inner }}
+      />
+    </picture>
+  )
 
   return (
-    <img
-      src={pngSrc}
-      srcSet={logoPngSources(resolved)}
-      sizes={`${size}w`}
-      alt="MAXandra"
-      style={{
-        width: size,
-        height: size,
-        objectFit: 'contain',
-        filter: resolved === 'light'
-          ? 'brightness(0.25) contrast(1.2) saturate(0.8)'
-          : 'none',
-      }}
-      loading="eager"
-      decoding="async"
-    />
+    <span
+      className={animated ? 'logo-wrap' : 'logo-static'}
+      style={{ width: size, height: size, flex: 'none', verticalAlign: 'middle', ...glow }}
+    >
+      <span className="logo-bloom" style={{ borderRadius: radius + 4 }} aria-hidden="true" />
+      {media}
+      {animated && <span className="logo-shine" style={{ borderRadius: radius }} aria-hidden="true" />}
+    </span>
   )
 }

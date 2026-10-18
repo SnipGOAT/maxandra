@@ -1,435 +1,212 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useI18n } from '../i18n'
 import { useAuthStore } from '../store/useAuthStore'
 import { useChatStore } from '../store/useChatStore'
-import { useSettingsStore } from '../store/useSettingsStore'
-import { useWebSocket } from '../hooks/useWebSocket'
-import { getSocketAsync } from '../lib/socket'
-import { chatsApi, messagesApi, type Chat, type Message } from '../lib/api'
-import { timeShort, cn } from '../lib/utils'
+import { foldersApi, chatsApi, type Chat, type Folder, type FolderType } from '../lib/api'
+import { mediaPreviewKey } from '../lib/media'
 import { GlassAvatar, GlassButton } from '../components/common/Glass'
 import { Icon } from '../components/common/Icon'
-import { EmojiText } from '../components/emoji/EmojiText'
-
-const MOBILE_BREAK = 768
-
-function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia(query).matches
-  )
-  useEffect(() => {
-    const mq = window.matchMedia(query)
-    const onChange = () => setMatches(mq.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [query])
-  return matches
-}
+import { FoldersBar, type SystemFolder } from '../components/chat/FoldersBar'
+import { FolderModal } from '../components/chat/FolderModal'
+import { timeShort } from '../lib/utils'
 
 export default function ChatsPage() {
-  const { id } = useParams()
   const { t } = useI18n()
   const nav = useNavigate()
   const user = useAuthStore(s => s.user)
-  const isMobile = useMediaQuery(`(max-width: ${MOBILE_BREAK}px)`)
+  const { chats, loadChats, loadingChats } = useChatStore()
+  const [folder, setFolder] = useState<SystemFolder | string>('all')
+  const [folders, setFolders] = useState<Folder[]>([])
+  const [editing, setEditing] = useState<Folder | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [viewArchived, setViewArchived] = useState(false)
 
-  const {
-    chats,
-    messages,
-    activeChatId,
-    loadingChats,
-    loaded,
-    loadChats,
-    setActive,
-    setActiveChat,
-    loadMessages,
-    sendMessage,
-    setReplyToMessageId,
-    replyToMessageId,
-  } = useChatStore()
+  useEffect(() => { loadChats() }, [])
+  useEffect(() => { foldersApi.list().then(r => setFolders(r.data)).catch(() => {}) }, [])
 
-  const sendOnEnter = useSettingsStore(s => s.settings.sendOnEnter)
+  const refreshFolders = async () => {
+    const { data } = await foldersApi.list().catch(() => ({ data: [] as Folder[] }))
+    setFolders(data)
+  }
 
-  const [text, setText] = useState('')
-  const [chat, setChat] = useState<Chat | null>(null)
-  const [loadingMessages, setLoadingMessages] = useState(false)
-  const [showArchived, setShowArchived] = useState(false)
-  const scrollRef = useRef<HTMLDivElement>(null)
+  const visible = useMemo(() => {
+    const base = folder === 'all' || folders.some(f => f.id === folder)
+      ? chats
+      : chats.filter(c => c.type === folder)
+    // архив: показываем только архивные или только активные чаты
+    const filtered = viewArchived ? base.filter(c => Boolean(c.archived)) : base.filter(c => !Boolean(c.archived))
+    if (folder === 'all' || !folders.some(f => f.id === folder)) return filtered
+    const active = folders.find(f => f.id === folder)!
+    return filtered.filter(c => folderMatches(active, c))
+  }, [chats, folder, folders, viewArchived])
 
-  // Initialize WebSocket + load chats on mount
-  useWebSocket()
-  useEffect(() => {
-    void getSocketAsync()
-    if (!loaded) { void loadChats() }
-  }, [loaded, loadChats])
+  const sorted = useMemo(
+    () => [...visible].sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime()),
+    [visible],
+  )
 
-  // Sync active chat from URL param
-  useEffect(() => {
-    if (!id) {
-      setActive(null)
-      return
-    }
-    setActiveChat(id)
-    loadChat(id)
-  }, [id, setActiveChat, setActive, loadChat])
+  // Заголовки чатов: название группы, имя собеседника у личных (заполняет бэкенд)
+  const title = (c: Chat) => c.type === 'saved' ? t('saved') : c.title || t('chats')
 
-  async function loadChat(chatId: string) {
+  const open = (c: Chat) => nav(`/chats/${c.id}`)
+
+  const toggleArchive = async (c: Chat) => {
     try {
-      setLoadingMessages(true)
-      const detail = await chatsApi.detail(chatId)
-      setChat(detail.data)
-      const msgs = await loadMessages(chatId)
-      void msgs
-    } catch {
-      setChat(null)
-    } finally {
-      setLoadingMessages(false)
-    }
+      if (c.archived) await chatsApi.unarchive(c.id)
+      else await chatsApi.archive(c.id)
+      setChatsArchived(c.id, !c.archived)
+    } catch {}
   }
 
-  // Auto-scroll to bottom on new messages
-  useEffect(() => {
-    if (!scrollRef.current || !messages.length) return
-    const el = scrollRef.current
-    const isAtBottom = el.scrollHeight - el.scrollTop <= el.clientHeight + 60
-    if (isAtBottom) {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'auto' })
-    }
-  }, [messages.length])
-
-  const currentChat = chats.find(c => c.id === activeChatId) || chat
-  const sortedChats = useMemo(
-    () => [...chats].sort((a, b) => {
-      const ta = new Date(a.lastMessageAt || 0).getTime()
-      const tb = new Date(b.lastMessageAt || 0).getTime()
-      return tb - ta
-    }),
-    [chats]
-  )
-  const visibleChats = useMemo(
-    () => (showArchived ? sortedChats : sortedChats.filter(c => !c.archived)),
-    [sortedChats, showArchived]
-  )
-
-  const chatTitle = (c: Chat): string => {
-    if (c.type === 'saved') return t('saved')
-    return c.title || c.type === 'private' ? (user?.id === c.createdBy ? 'Вы' : '') : ''
+  const setChatsArchived = (id: string, archived: boolean) => {
+    useChatStore.setState(state => {
+      return {
+        chats: state.chats.map(chat => {
+          if (chat.id === id) return { ...chat, archived: archived }
+          return chat
+        }),
+      }
+    })
   }
 
-  const peer = currentChat?.type === 'private'
-    ? (useChatStore.getState().members[activeChatId || ''] || []).find((m: any) => m.id !== user?.id)
-    : null
-
-  const displayName = currentChat?.type === 'saved'
-    ? t('saved')
-    : currentChat?.title || peer?.nickname || peer?.login || ''
-
-  const isMuted = (c: Chat): boolean =>
-    Boolean(c.mutedUntil && new Date(c.mutedUntil) > new Date())
-
-  const handleBack = () => {
-    setActive(null)
-    nav('/chats', { replace: true })
+  const preview = (c: Chat) => {
+    const parts = previewParts(c)
+    const icon = parts.icon || 'file'
+    if (parts.kind === 'caption') return <span className="row gap-6" style={{ display: 'inline-flex' }}>{c.lastMessageType !== 'text' ? <Icon name={icon} size={13} /> : null}{parts.text}</span>
+    if (parts.kind === 'label') return <span className="row gap-6" style={{ display: 'inline-flex' }}><Icon name={icon} size={13} />{t(parts.labelKey as any)}{parts.detail}</span>
+    return <>{parts.text}</>
   }
-
-  const handleSend = async () => {
-    const value = text.trim()
-    if (!value || !activeChatId) return
-    setText('')
-    await sendMessage(activeChatId, value, { replyToMessageId: replyToMessageId || undefined })
-    setReplyToMessageId(null)
-  }
-
-  const handleKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && sendOnEnter) {
-      e.preventDefault()
-      void handleSend()
-    }
-  }
-
-  const openChat = (c: Chat) => {
-    setActiveChat(c.id)
-    nav(`/chats/${c.id}`, { replace: true })
-  }
-
-  const showSidebar = !isMobile || !activeChatId
-  const showChatView = !isMobile || Boolean(activeChatId)
 
   return (
-    <div className="chat-layout">
-      {/* ── Sidebar ── */}
-      <aside className={`sidebar${showSidebar ? '' : ' hidden'}`}>
-        <div className="sidebar-header">
-          <GlassButton
-            variant="primary"
-            style={{ flex: 1 }}
-            onClick={() => nav('/chats/new')}
-          >
-            <Icon name="plus" size={16} /> {t('newChat')}
-          </GlassButton>
-          <GlassButton onClick={() => setShowArchived(!showArchived)}>
-            <Icon name={showArchived ? 'bookmark' : 'clock'} size={16} />
-          </GlassButton>
-          <GlassButton onClick={() => nav('/settings')}>
-            <Icon name="settings" size={16} />
-          </GlassButton>
-        </div>
+    <div className="page" style={{ height: '100%', flex: 1, display: 'flex', flexDirection: 'column' }}>
+      <div className="mac-glass-panel page-head" style={{ '--glass-fluidity': 1 } as any}>
+        <h1 className="page-title">{t('chats')}</h1>
+        <span className="spacer" />
+        <GlassButton variant="primary" style={{ padding: '10px 14px' }} onClick={() => nav('/chats/new')}>
+          <Icon name="plus" size={18} /> {t('newChat')}
+        </GlassButton>
+        <GlassButton style={{ padding: '10px 14px' }} onClick={() => setViewArchived(!viewArchived)}>
+          <Icon name={viewArchived ? 'chat' : 'clock'} size={16} /> {viewArchived ? t('chatsActive') : t('chatsArchived')}
+        </GlassButton>
+      </div>
 
-        <div className="chat-list">
-          {loadingChats && !chats.length ? (
-            <div className="center-empty">
-              <div className="typing-dots"><span /><span /><span /></div>
-            </div>
-          ) : !visibleChats.length ? (
+      <FoldersBar
+        folders={folders}
+        active={folder}
+        onSelect={setFolder}
+        onCreate={() => setCreating(true)}
+        onEdit={setEditing}
+        onDelete={async id => {
+          await foldersApi.remove(id)
+          setFolder(prev => (prev === id ? 'all' : prev))
+          await refreshFolders()
+        }}
+      />
+
+      <div className="scroll" style={{ '--glass-fluidity': 0.8 } as any}>
+        <div className="list">
+          {loadingChats && !chats.length && <div className="center-empty"><div className="typing-dots"><span /><span /><span /></div></div>}
+          {!loadingChats && !sorted.length && (
             <div className="center-empty">
               <Icon name="chat" size={42} />
-              <h3>{t('noChats')}</h3>
-            </div>
-          ) : (
-            visibleChats.map((c, i) => (
-              <div
-                key={c.id}
-                className={cn(
-                  'chat-list-item',
-                  activeChatId === c.id && 'active',
-                  isMuted(c) && 'muted'
-                )}
-                style={{ ['--i' as string]: String(Math.min(i, 8)) }}
-                onClick={() => openChat(c)}
-              >
-                <div className="avatar">
-                  <GlassAvatar
-                    src={c.avatarUrl}
-                    name={c.title || t('saved')}
-                    size={48}
-                    online={c.lastMessageType !== 'text' && !c.archived}
-                  />
-                </div>
-                <div className="meta">
-                  <div className="row" style={{ gap: 6, alignItems: 'center' }}>
-                    <span className="name">{c.title || t('saved')}</span>
-                    {c.unreadCount && c.lastMessageSenderId !== user?.id && (
-                      <span className="unread-badge">{c.unreadCount > 99 ? '99+' : c.unreadCount}</span>
-                    )}
-                    <span className="spacer" />
-                    <span className="time">{timeShort(c.lastMessageAt)}</span>
-                  </div>
-                  <div className="preview">
-                    <EmojiText text={c.lastMessageText || ''} />
-                  </div>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </aside>
-
-      {/* ── Chat View ── */}
-      {showChatView && (
-        <div className="chat-view">
-          {/* Chat header */}
-          {/* Chat header */}
-          <div className="chat-header">
-            {isMobile && (
-              <button
-                className="glass-btn icon-btn chat-back-btn"
-                onClick={handleBack}
-                aria-label={t('back')}
-              >
-                <Icon name="arrowLeft" size={20} />
-              </button>
-            )}
-            <GlassAvatar
-              src={currentChat?.type === 'saved' ? undefined : (peer?.avatarUrl || currentChat?.avatarUrl)}
-              name={displayName}
-              size={42}
-              online={Boolean(peer)}
-            />
-            <div className="col" style={{ minWidth: 0, flex: 1 }}>
-              <span className="chat-title">{displayName}</span>
-              {peer && (
-                <span className="chat-subtitle">
-                  {peer?.nickname || peer?.login || t('online')}
-                </span>
-              )}
-            </div>
-            <div className="header-actions">
-              <button className="glass-btn icon-btn" aria-label={t('searchMessages')}>
-                <Icon name="search" size={18} />
-              </button>
-              <button className="glass-btn icon-btn" aria-label={t('mute')}>
-                <Icon name="bell" size={18} />
-              </button>
-              <button className="glass-btn icon-btn" aria-label="More">
-                <Icon name="moreVertical" size={16} />
-              </button>
-            </div>
-          </div>
-
-          {/* Messages */}
-          <div className="scroll messages" ref={scrollRef}>
-            {(!activeChatId || loadingMessages) ? (
-              <div className="center-empty">
-                <div className="typing-dots"><span /><span /><span /></div>
-              </div>
-            ) : !messages.length ? (
-              <div className="empty-state">
-                <div className="empty-icon">
-                  <Icon name="chat" size={56} />
-                </div>
-                <h3>{t('noMessages')}</h3>
-                <p>{t('messagePlaceholder')}</p>
-              </div>
-            ) : (
-              <div className="messages-inner">
-                {dayGroups(messages).map(group => (
-                  <div key={group.day} className="day-group">
-                    <div className="day-divider"><span>{group.label}</span></div>
-                    {group.items.map(m => renderMessage(m))}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Reply preview */}
-          {replyToMessageId && (
-            <div className="reply-preview">
-              <div className="reply-content">
-                <span className="reply-label">{t('reply')}</span>
-              </div>
-              <button
-                className="glass-btn icon-btn"
-                onClick={() => setReplyToMessageId(null)}
-                aria-label={t('cancel')}
-              >
-                <Icon name="close" size={14} />
-              </button>
-            </div>
-          )}
-
-          {/* Composer */}
-          <div className="composer">
-            <button
-              className="glass-btn icon-btn"
-              aria-label={t('attachFile')}
-              disabled={!activeChatId}
-            >
-              <Icon name="paperclip" size={18} />
-            </button>
-            <div className="composer-input-wrap">
-              <input
-                className="glass-input"
-                value={text}
-                onChange={e => setText(e.target.value)}
-                onKeyDown={handleKeyPress}
-                placeholder={activeChatId ? t('messagePlaceholder') : 'Выберите чат'}
-                disabled={!activeChatId || loadingMessages}
-              />
-            </div>
-            <div className="composer-actions">
-              <button
-                className="glass-btn icon-btn"
-                aria-label={t('emojiPicker')}
-                disabled={!activeChatId}
-              >
-                <Icon name="smile" size={18} />
-              </button>
-              <GlassButton
-                variant="primary"
-                className="send-btn"
-                onClick={handleSend}
-                disabled={!activeChatId || !text.trim() || loadingMessages}
-                aria-label={t('send') || 'Отправить'}
-              >
-                <Icon name="send" size={16} />
+              <h2 style={{ fontSize: 17 }}>{folder === 'all' || folders.some(f => f.id === folder) ? t('noChats') : t('folderEmpty')}</h2>
+              <GlassButton variant="primary" onClick={() => folder === 'all' ? nav('/chats/new') : setFolder('all')}>
+                <Icon name={folder === 'all' ? 'plus' : 'chat'} size={16} /> {folder === 'all' ? t('newChat') : t('allChats')}
               </GlassButton>
             </div>
-          </div>
+          )}
+          {sorted.map((c, i) => (
+            <div key={c.id} className={`chat-item${isMuted(c.mutedUntil) ? ' muted' : ''}`} style={{ ['--i' as string]: String(Math.min(i, 8)) }} onClick={() => open(c)}>
+              <GlassAvatar src={c.type === 'saved' ? undefined : c.avatarUrl} name={c.type === 'saved' ? t('saved') : title(c)} size={50} />
+              <div className="meta">
+                <div className="row">
+                  <span className="name">{title(c)}</span>
+                  {isMuted(c.mutedUntil) && <Icon name="bellOff" size={10} style={{ opacity: 0.5, marginRight: 4 }} />}
+                  <span className="time">{timeShort(c.lastMessageAt)}</span>
+                </div>
+                <div className="preview">
+                  {c.lastMessageText || c.lastMessageType && c.lastMessageType !== 'text' ? (
+                    <>{c.lastMessageSenderId === user?.id ? `${t('you')}: ` : ''}{preview(c)}</>
+                  ) : (c.type === 'saved' ? t('savedDesc') : '')}
+                </div>
+              </div>
+              {!!c.unreadCount && c.lastMessageSenderId !== user?.id && <span className="unread-badge">{c.unreadCount > 99 ? '99+' : c.unreadCount}</span>}
+              <button className="glass-btn icon-btn" onClick={e => { e.stopPropagation(); toggleArchive(c) }} aria-label={c.archived ? t('unarchiveChat') : t('archiveChat')}>
+                <Icon name="bookmark" size={15} />
+              </button>
+            </div>
+          ))}
         </div>
+      </div>
+
+      {(creating || editing) && (
+        <FolderModal
+          folder={editing}
+          chats={chats}
+          onClose={() => { setCreating(false); setEditing(null) }}
+          onSave={async dto => {
+            if (editing) await foldersApi.update(editing.id, dto)
+            else await foldersApi.create(dto)
+            await refreshFolders()
+            setCreating(false)
+            setEditing(null)
+          }}
+          onDelete={async id => {
+            await foldersApi.remove(id)
+            setFolder(prev => (prev === id ? 'all' : prev))
+            await refreshFolders()
+            setEditing(null)
+          }}
+        />
       )}
     </div>
   )
-
-  function renderMessage(m: Message) {
-    const mine = m.senderId === user?.id
-    const ts = new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    const reply = m.replyToMessageId ? messages.find(msg => msg.id === m.replyToMessageId) : null
-
-    return (
-      <div
-        key={m.id}
-        className={cn('msg-row', mine ? 'out' : 'in')}
-        data-message-id={m.id}
-      >
-        <div
-          className={cn(
-            'bubble',
-            mine ? 'out' : 'in',
-            m.type === 'voice' && 'voice-bubble',
-            m.type === 'video' && 'video'
-          )}
-        >
-          {reply && (
-            <div className="reply-hint">
-              <span className="reply-author">{reply.senderId === user?.id ? t('you') : ''}</span>
-              <span className="reply-text">
-                <EmojiText text={reply.text || ''} />
-              </span>
-            </div>
-          )}
-          {m.type === 'voice' && m.media && 'voice' in m.media && (
-            <div className="voice-msg" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Icon name="mic" size={16} />
-              <span>{Math.round((m.media as any).voice.duration)}s</span>
-            </div>
-          )}
-          {m.text && (
-            <div className="bubble-text">
-              <EmojiText text={m.text} />
-            </div>
-          )}
-          <div className="bubble-meta">
-            <span className="msg-time">{ts}</span>
-            {mine && (
-              <span className={cn('checks', m.status === 'read' && 'read', m.status === 'error' && 'error')}>
-                {m.status === 'sent' || !m.status ? '✓' : <Icon name="checkDouble" size={12} />}
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-    )
-  }
 }
 
-function dayKey(iso: string): string {
-  const d = new Date(iso.includes(' ') ? iso.replace(' ', 'T') + 'Z' : iso)
-  return d.toISOString().slice(0, 10)
+/**
+ * Что показывать в превью чата: подпись автора, метку вложения или обычный текст.
+ * Служебный текст отличаем явным флагом от бэкенда; для строк без флага (легаси,
+ * созданных до появления lastMessageIsService) — сверкой с русскими подписями.
+ */
+function isMuted(mutedUntil?: string | null): boolean { return Boolean(mutedUntil && new Date(mutedUntil) > new Date()) }
+
+export function previewParts(c: Chat): { kind: 'caption' | 'label' | 'text'; text: string; icon?: string; labelKey?: string; detail?: string } {  const type = c.lastMessageType || 'text'
+  const icon = type === 'video' ? 'video' : type === 'voice' ? 'mic' : type === 'image' ? 'image' : 'file'
+  // SQLite отдаёт boolean как 0/1 — приводим к три-state, иначе флаг не сработает
+  const isService = c.lastMessageIsService == null ? null : Boolean(c.lastMessageIsService)
+  const serviceText = isService === true || (isService == null && isBackendLabel(c.lastMessageText))
+  const authored = c.lastMessageText && !serviceText ? c.lastMessageText : ''
+  if (authored) return { kind: 'caption', text: authored, icon }
+  if (c.lastMessageLabel) {
+    return { kind: 'label', text: '', icon, labelKey: c.lastMessageLabel, detail: c.lastMessageDetail ? ` · ${c.lastMessageDetail}` : '' }
+  }
+  if (type !== 'text') {
+    const labelKey = mediaPreviewKey(type) || ''
+    return { kind: 'label', text: '', icon, labelKey, detail: '' }
+  }
+  return { kind: 'text', text: c.lastMessageText || '' }
 }
 
-function dayLabel(key: string, lang: string): string {
-  try {
-    const d = new Date(key)
-    const now = new Date()
-    const yesterday = new Date(now)
-    yesterday.setDate(yesterday.getDate() - 1)
-    if (d.toDateString() === now.toDateString()) return 'Сегодня'
-    if (d.toDateString() === yesterday.toDateString()) return 'Вчера'
-    return d.toLocaleDateString(lang, { day: 'numeric', month: 'long' })
-  } catch {
-    return key
-  }
+/** Чат попадает в папку, если добавлен вручную или подходит по типу. */
+export function folderMatches(folder: Folder, chat: Pick<Chat, 'id' | 'type'>): boolean {
+  const ids = Array.isArray(folder.chatIds) ? folder.chatIds : []
+  const types = Array.isArray(folder.types) ? folder.types : []
+  if (ids.includes(chat.id)) return true
+  if (chat.type && (types as FolderType[]).includes(chat.type)) return true
+  return false
 }
 
-function dayGroups(messages: Message[]) {
-  const out: { day: string; label: string; items: Message[] }[] = []
-  for (const m of messages) {
-    const day = dayKey(m.createdAt)
-    const last = out[out.length - 1]
-    if (last && last.day === day) last.items.push(m)
-    else out.push({ day, label: dayLabel(day, 'ru'), items: [m] })
-  }
-  return out
+/**
+ * Служебные подписи, которые бэкенд реально пишет в lastMessageText (см. mediaPreviewLabel
+ * и VIDEO_PREVIEW_FALLBACK). Нужны ТОЛЬКО для строк, сохранённых до появления
+ * lastMessageIsService: совпадение только по точному тексту или «подпись · деталь».
+ * 'Видеосообщение' сознательно отсутствует — для видео всегда пишется '[videomessage]'
+ * (см. updateLastMessage: видео исключено из ветки медиа-подписей).
+ */
+const BACKEND_LABELS = ['Голосовое сообщение', 'Фото', 'Файл', '[videomessage]']
+
+function isBackendLabel(text?: string): boolean {
+  if (!text) return false
+  return BACKEND_LABELS.some(l => text === l || text.startsWith(`${l} · `))
 }

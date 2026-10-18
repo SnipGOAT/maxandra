@@ -9,7 +9,6 @@ import { useChatStore, processOfflineMessages } from './store/useChatStore'
 function Boot() {
   useEffect(() => {
     useAuthStore.getState().init()
-    useChatStore.getState().loadChats().catch(() => void 0)
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {})
       navigator.serviceWorker.addEventListener('message', (event) => {
@@ -25,7 +24,6 @@ function Boot() {
     window.addEventListener('online', onOnline)
     return () => window.removeEventListener('online', onOnline)
   }, [])
-
   return (
     <I18nProvider>
       <App />
