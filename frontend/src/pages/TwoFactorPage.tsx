@@ -51,7 +51,7 @@ export default function TwoFactorPage() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell liquid-shell">
     <Aurora />
       <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <form className="glass-panel modal" onSubmit={submit} style={{ width: 'min(420px,100%)' }}>
@@ -105,7 +105,7 @@ export function TwoFactorSetupPage() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell liquid-shell">
     <Aurora />
       <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <form className="glass-panel modal" onSubmit={enable} style={{ width: 'min(460px,100%)' }}>
@@ -149,7 +149,7 @@ export function TwoFactorRecoveryPage() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell liquid-shell">
     <Aurora />
       <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <form className="glass-panel modal" onSubmit={submit} style={{ width: 'min(440px,100%)' }}>
@@ -184,7 +184,7 @@ export function TwoFactorResetPage() {
   }, [])
 
   return (
-    <div className="app-shell">
+    <div className="app-shell liquid-shell">
     <Aurora />
       <div className="app-body" style={{ alignItems: 'center', justifyContent: 'center', padding: 20 }}>
         <div className="glass-panel modal" style={{ width: 'min(440px,100%)', textAlign: 'center' }}>
