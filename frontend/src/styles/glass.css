@@ -1,0 +1,150 @@
+/* ── Core Liquid Glass Panel ── */
+.mac-glass-panel,
+.glass-panel {
+  position: relative;
+  border-radius: 16px;
+  backdrop-filter: blur(var(--blur-val));
+  -webkit-backdrop-filter: blur(var(--blur-val));
+  background: rgba(255, 255, 255, var(--opacity-val));
+  border: 1px solid rgba(255, 255, 255, var(--border-val));
+  box-shadow:
+    0 4px 24px 0 rgba(0, 0, 0, calc(var(--glass-fluidity) * 0.08)),
+    inset 0 1px 0 0 rgba(255, 255, 255, calc(var(--glass-fluidity) * 0.12));
+  will-change: backdrop-filter, transform;
+  transition: background 0.25s ease, border-color 0.25s ease;
+  overflow: hidden;
+}
+
+.mac-glass-panel {
+  background: rgba(255, 255, 255, var(--opacity-val));
+}
+
+/* ── Glass Button ── */
+.glass-btn {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, var(--border-val));
+  background: rgba(255, 255, 255, calc(var(--opacity-val) * 1.5));
+  backdrop-filter: blur(calc(var(--blur-val) * 0.5));
+  -webkit-backdrop-filter: blur(calc(var(--blur-val) * 0.5));
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  will-change: transform, background;
+}
+
+.glass-btn:hover {
+  background: rgba(255, 255, 255, calc(var(--opacity-val) * 2));
+  border-color: rgba(255, 255, 255, calc(var(--border-val) * 1.5));
+  transform: translateY(-1px);
+}
+
+.glass-btn:active {
+  transform: scale(0.97);
+}
+
+.glass-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.glass-btn.primary {
+  background: rgba(92, 206, 206, 0.3);
+  border-color: rgba(92, 206, 206, 0.4);
+}
+
+.glass-btn.primary:hover {
+  background: rgba(92, 206, 206, 0.4);
+}
+
+.glass-btn.icon-btn {
+  padding: 6px;
+  aspect-ratio: 1;
+  min-width: 36px;
+}
+
+/* ── Glass Input ── */
+.glass-input {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--input-bg);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  outline: none;
+  transition: border-color 0.2s ease, background 0.2s ease;
+  backdrop-filter: blur(calc(var(--blur-val) * 0.3));
+}
+
+.glass-input:focus {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, calc(var(--opacity-val) * 1.5));
+}
+
+.glass-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+/* ── Glass Avatar ── */
+.glass-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--accent-glow);
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 0.6em;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  backdrop-filter: blur(calc(var(--blur-val) * 0.4));
+  -webkit-backdrop-filter: blur(calc(var(--blur-val) * 0.4));
+}
+
+.glass-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.glass-avatar.online::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 25%;
+  height: 25%;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-base);
+}
+
+/* ── Modal overlay ── */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(4px);
+}
+
+.modal {
+  max-width: min(520px, 90vw);
+  width: 100%;
+  padding: 24px;
+  z-index: 85;
+}

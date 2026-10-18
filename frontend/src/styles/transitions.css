@@ -1,0 +1,115 @@
+/* ── Page transition animations ── */
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-4px) scale(1.02); }
+}
+
+.page-enter {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
+.page-enter-active {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.25s ease-out, transform 0.25s ease-out;
+}
+
+.page-exit {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.page-exit-active {
+  opacity: 0;
+  transform: translateY(-10px);
+  transition: opacity 0.22s ease-in, transform 0.22s ease-in;
+}
+
+.chat-bubble-appear {
+  animation: slideUp 0.3s ease-out both;
+}
+
+.chat-bubble-appear:nth-child(odd) {
+  animation-delay: 0.03s;
+}
+
+.chat-bubble-appear:nth-child(even) {
+  animation-delay: 0.06s;
+}
+
+.glass-panel {
+  animation: fadeIn 0.3s ease-out both;
+}
+
+.glass-panel:nth-child(2) { animation-delay: 0.05s; }
+.glass-panel:nth-child(3) { animation-delay: 0.1s; }
+.glass-panel:nth-child(4) { animation-delay: 0.15s; }
+
+/* Smooth backdrop-filter transitions */
+.mac-glass-panel,
+.nav-dock,
+.sidebar,
+.chat-view,
+.composer {
+  transition: backdrop-filter 0.3s ease, background 0.3s ease;
+}
+
+.nav-btn {
+  transition: all 0.2s ease;
+}
+
+.nav-btn:hover {
+  transform: translateY(-2px);
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .page-enter,
+  .page-exit-active {
+    transition: none;
+  }
+
+  .chat-bubble-appear {
+    animation: none;
+    opacity: 1;
+  }
+
+  .glass-panel {
+    animation: none;
+    opacity: 1;
+  }
+
+  .nav-btn:hover {
+    transform: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
