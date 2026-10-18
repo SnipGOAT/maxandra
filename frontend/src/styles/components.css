@@ -243,14 +243,24 @@
 
 /* --- Auth Pages --- */
 .auth-body {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 14px;
   padding: 20px;
+  box-sizing: border-box;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
 .auth-card { margin: auto; max-height: none; overflow: visible; }
+
+.app-shell:has(.auth-body) {
+  overflow: auto;
+  overflow-x: hidden;
+}
 
 .auth-lang {
   position: absolute;
