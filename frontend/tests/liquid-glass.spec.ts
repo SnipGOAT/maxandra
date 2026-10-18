@@ -74,7 +74,7 @@ test.describe('Fresh Liquid Glass frontend', () => {
     await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
 
     await page.getByRole('button', { name: 'Настройки' }).click()
-    await expect(page.getByRole('menu', { name: '' })).toBeVisible()
+    await expect(page.locator('#account-menu')).toBeVisible()
     await page.getByRole('menuitem', { name: 'Настройки', exact: true }).click()
     await expect(page).toHaveURL(/\/settings$/)
     await expect(page.locator('.app-sidebar')).toBeVisible()
