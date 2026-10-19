@@ -27,6 +27,7 @@ test.describe('Fresh Liquid Glass frontend', () => {
     await expect(card).toBeVisible()
     const metrics = await page.evaluate(() => ({
       viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
       documentWidth: document.documentElement.scrollWidth,
       card: document.querySelector('.auth-card')?.getBoundingClientRect().toJSON(),
     }))
@@ -34,6 +35,42 @@ test.describe('Fresh Liquid Glass frontend', () => {
     expect(metrics.card?.left).toBeGreaterThanOrEqual(-1)
     expect(metrics.card?.right).toBeLessThanOrEqual(metrics.viewportWidth + 1)
     expect(metrics.card?.top).toBeGreaterThanOrEqual(-1)
+    expect(metrics.card?.bottom).toBeLessThanOrEqual(metrics.viewportHeight + 1)
+  })
+
+  test('keeps the language control reachable on a short mobile screen', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 600 })
+    await page.goto('/login')
+
+    const card = page.locator('.auth-card')
+    const languageSwitch = page.locator('.auth-language')
+    await expect(card).toBeVisible()
+    await expect(languageSwitch).toBeVisible()
+
+    const metrics = await page.evaluate(() => {
+      const cardRect = document.querySelector('.auth-card')!.getBoundingClientRect()
+      const languageRect = document.querySelector('.auth-language')!.getBoundingClientRect()
+      const authBody = document.querySelector('.auth-body') as HTMLElement
+      return {
+        viewportWidth: window.innerWidth,
+        documentWidth: document.documentElement.scrollWidth,
+        card: cardRect.toJSON(),
+        language: languageRect.toJSON(),
+        overflowY: getComputedStyle(authBody).overflowY,
+      }
+    })
+
+    expect(metrics.documentWidth).toBeLessThanOrEqual(metrics.viewportWidth + 1)
+    expect(metrics.card.left).toBeGreaterThanOrEqual(-1)
+    expect(metrics.card.right).toBeLessThanOrEqual(metrics.viewportWidth + 1)
+    expect(metrics.language.left).toBeGreaterThanOrEqual(metrics.card.left - 1)
+    expect(metrics.language.right).toBeLessThanOrEqual(metrics.card.right + 1)
+    expect(metrics.overflowY).toBe('auto')
+
+    await page.getByRole('button', { name: 'English' }).click()
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+    await page.getByRole('button', { name: 'Русский' }).click()
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
   })
 
   test('switches language and password visibility using real controls', async ({ page }) => {
