@@ -4,6 +4,7 @@ import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel } from "../lib/utils";
 import { StoryViewer } from "./Stories";
+import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import {
   Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconImage, IconLogout, IconVideo, Spinner,
 } from "./ui";
@@ -19,6 +20,8 @@ export default function ProfileScreen() {
   const [ctab, setCtab] = useState<"media" | "files" | "stories">("media");
   const [viewerOpen, setViewerOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
+  const [showTerms, setShowTerms] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
   const avatarRef = useRef<HTMLInputElement>(null);
 
   const media = useMemo(() => (user ? db.myMedia(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -183,7 +186,14 @@ export default function ProfileScreen() {
           <GlassButton variant="danger" size="lg" className="w-full" onClick={logout}>
             <IconLogout size={18} /> Выйти из аккаунта
           </GlassButton>
-          <p className="text-center text-[12px] text-[var(--tx-faint)] mt-4 pb-2">MAXandra 2.0 · Liquid Glass</p>
+          <div className="text-center text-[12px] text-[var(--tx-faint)] mt-4 pb-2 flex flex-col items-center gap-1">
+            <span>MAXandra 2.0 · Liquid Glass</span>
+            <div className="flex items-center gap-2 text-[11px]">
+              <button onClick={() => setShowTerms(true)} className="text-[var(--acc)] hover:underline">Пользовательское соглашение</button>
+              <span>·</span>
+              <button onClick={() => setShowPrivacy(true)} className="text-[var(--acc)] hover:underline">Политика конфиденциальности</button>
+            </div>
+          </div>
         </motion.div>
       </div>
 
@@ -197,6 +207,8 @@ export default function ProfileScreen() {
           </motion.div>
         )}
       </AnimatePresence>
+      <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
+      <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
     </div>
   );
 }

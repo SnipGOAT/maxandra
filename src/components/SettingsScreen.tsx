@@ -3,9 +3,11 @@ import { motion } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useApp } from "../state/store";
+import { navigate } from "../lib/router";
 import { formatDayLabel, formatTime } from "../lib/utils";
 import { ModalShell } from "./ChatParts";
-import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle } from "./ui";
+import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
+import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone } from "./ui";
 import type { ThemeId } from "../lib/db";
 
 const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
@@ -19,9 +21,32 @@ const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
 
 /** Отдельная страница настроек мессенджера (оформление, чаты, уведомления, приватность, устройства). */
 export default function SettingsScreen() {
-  const { settings, updateSettings, cloud } = useApp();
+  const { settings, updateSettings, cloud, user, isAdmin, pushToast } = useApp();
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [showTerms, setShowTerms] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
+  const [showCookieSettings, setShowCookieSettings] = useState(false);
   const prefs = settings.prefs;
+
+  // Получаем статус согласий из БД (если пользователь залогинен)
+  const userConsent = user ? db.getUser(user.id) : null;
+  const termsAccepted = userConsent?.terms_accepted === 1;
+  const privacyAccepted = userConsent?.privacy_accepted === 1;
+  const legalVersion = userConsent?.legal_version || "—";
+  const legalAcceptedAt = userConsent?.legal_accepted_at ? new Date(userConsent.legal_accepted_at).toLocaleDateString("ru-RU") : "—";
+
+  const handleSupport = async () => {
+    try {
+      const res = await net.apiStartSupport();
+      if (res?.chatId) {
+        pushToast("success", "Чат с поддержкой создан", "Перейдите во вкладку «Чаты», чтобы открыть его");
+      } else {
+        pushToast("error", "Поддержка недоступна", "Администратор не найден");
+      }
+    } catch {
+      pushToast("error", "Ошибка", "Не удалось создать чат с поддержкой");
+    }
+  };
 
   return (
     <div className="h-full overflow-y-auto scroll-slim">
@@ -60,8 +85,14 @@ export default function SettingsScreen() {
               ))}
             </div>
           </SettingRow>
-          <SettingRow icon={<IconGlass size={19} />} title="Эффекты стекла" sub="Размытие и преломление" last>
-            <Toggle checked={settings.glass} onChange={(v) => updateSettings({ glass: v })} label="Эффекты стекла" />
+          <SettingRow icon={<IconGlass size={19} />} title="Эффекты стекла" sub="Интенсивность размытия и преломления" last>
+            <div className="flex items-center gap-3 w-full">
+              <span className="text-[12px] font-bold text-[var(--tx-faint)] w-8 text-right">{settings.glass}%</span>
+              <input type="range" min="0" max="100" step="5" value={settings.glass}
+                onChange={(e) => updateSettings({ glass: Number(e.target.value) })}
+                className="flex-1 h-2 -webkit-appearance-none appearance-none rounded-full bg-[var(--g-border)] cursor-pointer accent-[var(--acc)]"
+                onInput={(e) => updateSettings({ glass: Number((e.currentTarget as HTMLInputElement).value) })} />
+            </div>
           </SettingRow>
         </Section>
 
@@ -80,8 +111,14 @@ export default function SettingsScreen() {
 
         {/* ===== Уведомления ===== */}
         <Section title="Уведомления">
-          <SettingRow icon={<IconBell size={19} />} title="Уведомления" sub="Всплывающие уведомления в приложении" last>
+          <SettingRow icon={<IconBell size={19} />} title="Уведомления" sub="Пуши вне приложения и всплывающие внутри">
             <Toggle checked={settings.notifications} onChange={(v) => updateSettings({ notifications: v })} label="Уведомления" />
+          </SettingRow>
+          <SettingRow icon={<IconFileText size={19} />} title="Текст в уведомлениях" sub="Иначе — «Новое сообщение» без текста">
+            <Toggle checked={prefs.notifPreview} onChange={(v) => updateSettings({ prefs: { ...prefs, notifPreview: v } })} label="Текст в уведомлениях" />
+          </SettingRow>
+          <SettingRow icon={<IconVolume size={19} />} title="Звук уведомлений" sub="Воспроизводить звук при получении" last>
+            <Toggle checked={settings.sound} onChange={(v) => updateSettings({ sound: v })} label="Звук" />
           </SettingRow>
         </Section>
 
@@ -97,17 +134,91 @@ export default function SettingsScreen() {
 
         {/* ===== Безопасность ===== */}
         <Section title="Безопасность">
-          <SettingRow icon={<DeviceIcon />} title="Управление устройствами" sub="Устройства, где выполнен вход в аккаунт" last>
+          <SettingRow icon={<DeviceIcon />} title="Управление устройствами" sub="Устройства, где выполнен вход в аккаунт">
             <button onClick={() => setSessionsOpen(true)}
               className="rounded-xl px-3.5 py-2 text-[13px] font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]"
               style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.3)" }}>
               Открыть
             </button>
           </SettingRow>
+          <SettingRow icon={<IconMegaphone size={19} />} title="Поддержка" sub="Написать администратору / сообщить о проблеме" last>
+            <button onClick={handleSupport}
+              className="rounded-xl px-3.5 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer transition-colors hover:bg-[rgba(69,224,192,0.12)]"
+              style={{ background: "rgba(69,224,192,0.08)", border: "1px solid rgba(69,224,192,0.2)" }}>
+              Написать в поддержку
+            </button>
+          </SettingRow>
         </Section>
+
+        {/* ===== Правовые и приватность ===== */}
+        <Section title="Правовые и приватность">
+          <SettingRow icon={<IconFileText size={19} />} title="Пользовательское соглашение" sub={termsAccepted ? `Принято ${legalAcceptedAt} (v${legalVersion})` : "Не принято"} last>
+            <button onClick={() => setShowTerms(true)}
+              className="rounded-xl px-3.5 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer transition-colors hover:bg-[rgba(69,224,192,0.12)]"
+              style={{ background: "rgba(69,224,192,0.08)", border: "1px solid rgba(69,224,192,0.2)" }}>
+              {termsAccepted ? "Просмотреть" : "Принять"}
+            </button>
+          </SettingRow>
+          <SettingRow icon={
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+            } title="Политика конфиденциальности" sub={privacyAccepted ? `Принято ${legalAcceptedAt} (v${legalVersion})` : "Не принято"} last>
+            <button onClick={() => setShowPrivacy(true)}
+              className="rounded-xl px-3.5 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer transition-colors hover:bg-[rgba(69,224,192,0.12)]"
+              style={{ background: "rgba(69,224,192,0.08)", border: "1px solid rgba(69,224,192,0.2)" }}>
+              {privacyAccepted ? "Просмотреть" : "Принять"}
+            </button>
+          </SettingRow>
+          <SettingRow icon={
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 0 0 0-16 8 8 0 0 0 0 16z" />
+                <path d="M12 6v6l4 2" />
+              </svg>
+            } title="Cookies и локальное хранилище" sub="Настройки согласия на хранение данных" last>
+            <button onClick={() => setShowCookieSettings(true)}
+              className="rounded-xl px-3.5 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer transition-colors hover:bg-[rgba(69,224,192,0.12)]"
+              style={{ background: "rgba(69,224,192,0.08)", border: "1px solid rgba(69,224,192,0.2)" }}>
+              Настроить
+            </button>
+          </SettingRow>
+          {user && (
+            <SettingRow icon={<IconTrash size={19} />} title="Удалить аккаунт" sub="Полное удаление всех данных (необратимо)" last>
+              <button
+                className="rounded-xl px-3.5 py-2 text-[13px] font-bold text-[#ff5c7a] cursor-pointer transition-colors hover:bg-[rgba(255,92,122,0.12)]"
+                style={{ border: "1px solid rgba(255,92,122,0.2)" }}
+                onClick={() => {
+                  if (confirm("Вы уверены? Это действие необратимо. Все сообщения, чаты и данные будут удалены навсегда.")) {
+                    // TODO: Implement account deletion
+                    alert("Функция удаления аккаунта будет реализована в следующем обновлении");
+                  }
+                }}
+              >
+                Удалить аккаунт
+              </button>
+            </SettingRow>
+          )}
+        </Section>
+
+        {/* ===== Администрирование (только для админов) ===== */}
+        {isAdmin && (
+          <Section title="Администрирование">
+            <SettingRow icon={<IconGear size={19} />} title="Панель администратора" sub="Статистика, пользователи, рассылки, чаты поддержки" last>
+              <button onClick={() => navigate("/admin")}
+                className="rounded-xl px-3.5 py-2 text-[13px] font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]"
+                style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.3)" }}>
+                Открыть панель
+              </button>
+            </SettingRow>
+          </Section>
+        )}
       </div>
 
       <SessionsModal open={sessionsOpen} cloud={cloud} onClose={() => setSessionsOpen(false)} />
+      {/* Legal Document Modals */}
+      <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
+      <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
+      <LegalDocumentModal title="Настройки Cookies" content={PRIVACY_POLICY} onClose={() => setShowCookieSettings(false)} open={showCookieSettings} />
     </div>
   );
 }

@@ -16,6 +16,7 @@ export function CallUI() {
   const localRef = useRef<HTMLVideoElement>(null);
   const remoteRef = useRef<HTMLVideoElement>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null); // ← для звука собеседника
+  const endedTimeoutRef = useRef<number | null>(null);
 
   /* обновление состояния и имени собеседника */
   useEffect(() => {
@@ -31,9 +32,34 @@ export function CallUI() {
         setPeerName(user?.name || "Абонент");
         console.log('[CallUI] Peer name set:', user?.name || "Абонент");
       }
+      // Auto-close modal when call ends
+      if (ev.state === "ended") {
+        if (endedTimeoutRef.current) window.clearTimeout(endedTimeoutRef.current);
+        endedTimeoutRef.current = window.setTimeout(() => {
+          setState("idle");
+        }, 3000);
+      }
     });
-    return unsub;
+    return () => {
+      if (endedTimeoutRef.current) window.clearTimeout(endedTimeoutRef.current);
+      unsub();
+    };
   }, []);
+
+  // Escape key handler to close modal
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && state !== "idle") {
+        if (state === "ended") {
+          setState("idle");
+        } else {
+          calls.endCall();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [state]);
 
   /* загрузка потоков видео/аудио */
   const lsRef = useRef(calls.getLocalStream());
@@ -90,6 +116,12 @@ export function CallUI() {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       className="fixed inset-0 z-[90] flex flex-col items-center justify-center bg-black"
+      onClick={(e) => {
+        // Click outside to close when ended
+        if (isEnded && e.target === e.currentTarget) {
+          setState("idle");
+        }
+      }}
     >
       {/* скрытый audio элемент для проигрывания звука собеседника */}
       <audio ref={remoteAudioRef} autoPlay playsInline />
@@ -191,6 +223,8 @@ export function CallUI() {
               size="lg"
               onClick={() => calls.endCall()}
               className="w-16 h-16 rounded-full flex items-center justify-center"
+              title="Завершить звонок"
+              aria-label="Завершить звонок"
             >
               <IconClose size={28} />
             </GlassButton>
@@ -201,8 +235,11 @@ export function CallUI() {
             size="lg" 
             onClick={() => setState("idle")}
             className="px-8"
+            autoFocus
+            title="Завершить"
+            aria-label="Закрыть модал"
           >
-            Закрыть
+            Завершить
           </GlassButton>
         ) : null}
       </div>

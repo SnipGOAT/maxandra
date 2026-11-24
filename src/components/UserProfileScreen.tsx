@@ -2,20 +2,22 @@ import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
-import { formatBytes, formatDayLabel, formatTime } from "../lib/utils";
+import { formatBytes, formatDayLabel, formatLastSeen, formatTime } from "../lib/utils";
 import { StoryViewer } from "./Stories";
-import { Avatar, GlassButton, IconBookmark, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconUsers, IconVideo, Spinner } from "./ui";
+import { Avatar, GlassButton, IconBookmark, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconUsers, IconVideo, IconWarning, Spinner } from "./ui";
+import { ReportModal } from "./ReportModal";
 
 type PTab = "media" | "files" | "stories";
 
 /** Профиль другого пользователя: данные, медиа из общего чата, файлы и истории. */
 export default function UserProfileScreen({ userId, onClose }: { userId: string; onClose: () => void }) {
-  const { user, tick, presence, openChat, setTab, pushToast } = useApp();
+  const { user, tick, presence, lastSeen, openChat, setTab, pushToast } = useApp();
   const [ptab, setPtab] = useState<PTab>("media");
   const [viewerOpen, setViewerOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [imgLoading, setImgLoading] = useState(true);
   const [calling, setCalling] = useState(false); // состояние вызова
+  const [reportOpen, setReportOpen] = useState(false);
 
   const person = useMemo(() => db.getUser(userId), [userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const personSettings = useMemo(() => db.getSettings(userId), [userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -34,14 +36,15 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
   const stories = useMemo(() => (user ? db.userProfileStories(userId, user.id) : []), [user, userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!user || !person) return null;
-  const online = presence[userId] !== undefined;
-  const seenTs = person.last_seen ?? 0;
+  /* «Скрыл(а) время входа» — онлайн не показываем даже при устаревшей записи presence */
+  const online = userId === user.id || (presence[userId] !== undefined && !personSettings.prefs.hideLastSeen);
+  const seenTs = Math.max(person.last_seen ?? 0, lastSeen[userId] ?? 0);
   const subtitle = online
     ? "в сети"
     : personSettings.prefs.hideLastSeen
       ? "был(а) недавно"
       : seenTs > 0
-        ? `был(а) ${formatDayLabel(seenTs)}, ${formatTime(seenTs)}`
+        ? `был(а) ${formatLastSeen(seenTs)}`
         : "не в сети";
 
   const writeMessage = () => {
@@ -159,6 +162,13 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                 className="mt-2 text-[12px] font-bold text-[var(--acc)] hover:underline cursor-pointer">
                 <IconEdit size={13} /> {db.getContactName(person.id) ? "Переименовать" : "Задать контактное имя"}
               </button>
+              {user && user.id !== person.id && (
+                <button
+                  onClick={() => setReportOpen(true)}
+                  className="mt-2 text-[12px] font-bold text-[#ff9f43] hover:underline cursor-pointer">
+                  <IconWarning size={13} /> Пожаловаться на пользователя
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -276,6 +286,13 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
       </motion.div>
 
       <AnimatePresence>{viewerOpen && <StoryViewer userId={userId} onClose={() => setViewerOpen(false)} />}</AnimatePresence>
+      <ReportModal
+        open={reportOpen}
+        targetType="user"
+        targetId={person.id}
+        targetLabel={`пользователя ${person.name}`}
+        onClose={() => setReportOpen(false)}
+      />
       <AnimatePresence>
         {lightbox && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}

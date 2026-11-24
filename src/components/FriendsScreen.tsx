@@ -53,10 +53,12 @@ export default function FriendsScreen() {
                   const added = friendIds.has(p.id);
                   const mutual = added && db.isFriend(p.id, user.id);
                   const cname = db.getContactName(p.id);
+                  /* скрывший время входа не отображается «в сети» */
+                  const online = presence[p.id] !== undefined && !db.getSettings(p.id).prefs.hideLastSeen;
                   return (
                     <div key={p.id} className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.06)] transition-colors">
                       <button onClick={() => openUserProfile(p.id)} className="cursor-pointer shrink-0">
-                        <Avatar name={cname ?? p.name} avatar={p.avatar} size={44} online={presence[p.id] !== undefined} />
+                        <Avatar name={cname ?? p.name} avatar={p.avatar} size={44} online={online} />
                       </button>
                       <button onClick={() => openUserProfile(p.id)} className="flex-1 min-w-0 text-left cursor-pointer">
                         <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{cname ?? p.name}</span>
@@ -86,7 +88,8 @@ export default function FriendsScreen() {
               ) : (
                 <div className="space-y-1">
                   {friends.map((f, i) => {
-                    const online = presence[f.id] !== undefined;
+                    /* скрывший время входа не отображается «в сети» */
+                    const online = presence[f.id] !== undefined && !db.getSettings(f.id).prefs.hideLastSeen;
                     const cname = db.getContactName(f.id);
                     return (
                       <motion.div key={f.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}

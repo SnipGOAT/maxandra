@@ -15,6 +15,7 @@ export interface Snapshot {
   members: Array<Record<string, unknown>>;
   messages: Array<Record<string, unknown>>;
   reads: Array<Record<string, unknown>>;
+  deliveries?: Array<Record<string, unknown>>;
   reactions: Array<Record<string, unknown>>;
   settings: Array<Record<string, unknown>>;
   pinned: Array<Record<string, unknown>>;
@@ -52,7 +53,9 @@ let apiBase = "";
 let token: string | null = null;
 let clientId = "";
 let ws: WebSocket | null = null;
+let wsToken: string | null = null;
 let wsRetry = 0;
+let wsWasOpen = false;
 let handlers: NetHandlers | null = null;
 let snapshotPromise: Promise<Snapshot | null> | null = null;
 let snapshotWaiters: Array<(ok: boolean) => void> = [];
@@ -102,15 +105,45 @@ async function tryHealth(base: string): Promise<boolean> {
   return tryHealthOnce(base, 5000);
 }
 
-async function apiJson<T>(path: string, opts: RequestInit = {}): Promise<T> {
+/** Колбueb при истечении сессии (401) — сбрасываем токен и уведомляем UI. */
+let onSessionExpired: (() => void) | null = null;
+export function setSessionExpiredHandler(fn: (() => void) | null) {
+  onSessionExpired = fn;
+}
+
+async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage?: string): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as Record<string, string>) };
   if (token) headers.Authorization = "Bearer " + token;
   const res = await fetch(apiBase + path, { ...opts, headers });
   const text = await res.text();
   let body: unknown = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+  if (res.status === 401) {
+    /* Сессия истекла или недействительна — сбрасываем токен */
+    setToken(null);
+    onSessionExpired?.();
+    throw new Error("Сессия истекла. Войдите заново.");
+  }
+  if (res.status === 403) {
+    /* Для админ-эндпоинтов показываем понятное «нужны права админа», для
+       остальных — текст сервера (например, «Email не подтверждён»). */
+    throw new Error(forbiddenMessage ?? (body as { error?: string } | null)?.error ?? "Доступ запрещён: требуются права администратора");
+  }
   if (!res.ok) throw new Error((body as { error?: string } | null)?.error ?? `Ошибка сервера (${res.status})`);
   return body as T;
+}
+
+/** Admin API helpers — автоматически добавляют авторизацию и ведут на /api/admin/* */
+export async function adminGet<T>(path: string): Promise<T> {
+  return apiJson<T>(`/api/admin${path}`, { method: "GET" }, "Доступ запрещён: требуются права администратора");
+}
+
+export async function adminPost<T>(path: string, body: unknown): Promise<T> {
+  return apiJson<T>(`/api/admin${path}`, { method: "POST", body: JSON.stringify(body) }, "Доступ запрещён: требуются права администратора");
+}
+
+export async function adminDelete<T>(path: string): Promise<T> {
+  return apiJson<T>(`/api/admin${path}`, { method: "DELETE" }, "Доступ запрещён: требуются права администратора");
 }
 
 function connectWs() {
@@ -120,7 +153,16 @@ function connectWs() {
     const u = new URL(apiBase);
     const wsUrl = (u.protocol === "https:" ? "wss://" : "ws://") + u.host + "/ws?token=" + encodeURIComponent(token);
     ws = new WebSocket(wsUrl);
-    ws.onopen = () => { wsRetry = 0; };
+    wsToken = token;
+    ws.onopen = () => {
+      wsRetry = 0;
+      /* Переподключение после обрыва: пока сокета не было, могли прийти
+         сообщения, галочки прочтения и смены статусов. Забираем свежий
+         снапшот, иначе UI остаётся со старыми данными до перезагрузки. */
+      if (wsWasOpen) void loadSnapshot();
+      wsWasOpen = true;
+      flushDelivered();
+    };
     ws.onmessage = (ev) => {
       let d: Record<string, unknown>;
       try { d = JSON.parse(String(ev.data)) as Record<string, unknown>; } catch { return; }
@@ -139,6 +181,7 @@ function connectWs() {
     };
     ws.onclose = () => {
       ws = null;
+      wsToken = null;
       if (mode === "server" && token) { wsRetry = Math.min(wsRetry + 1, 6); window.setTimeout(connectWs, 1000 * wsRetry); }
     };
     ws.onerror = () => { try { ws?.close(); } catch { /* игнорируем */ } };
@@ -176,6 +219,26 @@ export function setToken(t: string | null) {
     if (t) { localStorage.setItem(TOKEN_KEY, t); sessionStorage.setItem(TOKEN_KEY, t); }
     else { localStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(TOKEN_KEY); }
   } catch { /* игнорируем */ }
+  /* Новый вход — это не «переподключение»: снапшот уже грузится ниже. */
+  if (!t) {
+    wsWasOpen = false;
+    pendingDelivered = new Set();
+    /* Закрываем сокет: иначе после выхода сервер продолжает считать нас онлайн
+       (сокет жив), а клиент — получать realtime-операции старого аккаунта. */
+    try { ws?.close(); } catch { /* игнорируем */ }
+    ws = null;
+    wsToken = null;
+  }
+  /* Смена аккаунта в этой же вкладке: сокет всё ещё привязан к прежнему токену.
+     Закрываем его, иначе connectWs увидит живой сокет и не переподключится —
+     realtime (typing, presence, доставка) продолжит идти от имени старого
+     пользователя, и сервер будет отбрасывать события. */
+  if (t && ws && wsToken && wsToken !== t) {
+    try { ws.close(); } catch { /* игнорируем */ }
+    ws = null;
+    wsToken = null;
+    wsWasOpen = false;
+  }
   if (t && mode === "server") { void loadSnapshot(); connectWs(); }
 }
 
@@ -216,17 +279,14 @@ export function setPushFailHandler(fn: ((msg: string) => void) | null) {
 }
 
 /* ---------- загрузка вложений на диск сервера (/data/uploads) ----------
- * ЛЮБОЕ вложение (фото/видео/голос/файл любого расширения и ЛЮБОГО размера)
- * отправляется одним запросом и сохраняется отдельным файлом в /data/uploads
- * на постоянном томе. В базе остаётся только ссылка file_ref.
- * Ограничений на размер нет. */
+ * Любое вложение (фото/видео/голос/файл любого расширения) отправляется кусками
+ * и сохраняется отдельным файлом в /data/uploads на постоянном томе. В базе
+ * остаётся только ссылка file_ref. Ограничение размера: 10 ГБ. */
 const HEAVY_THRESHOLD = 0; // любое непустое file_data уходит на диск
-/* Прокси Amvera отклоняет одиночные запросы больше своего лимита («payload too
-   large»), и поднять этот лимит из кода нельзя. Поэтому файл нарезается на куски
-   по ~440 КБ — такие запросы гарантированно проходят любой прокси, — а сервер
-   собирает их в один файл в /data/uploads. Это внутренняя механика: для
-   пользователя ограничений на размер и тип файла нет. */
-const CHUNK_B64_CHARS = 600_000; // кратно 4 символам ≈ 439 КБ двоичных данных за запрос
+/* Прокси отклоняет большие одиночные запросы, поэтому файл нарезается на куски
+   (~440 КБ). Для base64-данных это кратно 4 символам, для Blob — байты. */
+const CHUNK_B64_CHARS = 600_000; // ≈ 439 КБ двоичных данных
+const CHUNK_BYTES = 450 * 1024;  // для прямой загрузки File/Blob
 
 function nlog(...args: unknown[]) { console.info("[net]", ...args); }
 
@@ -235,10 +295,7 @@ function dataUrlB64(fileData: string): string {
   const i = fileData.indexOf(",");
   return i >= 0 ? fileData.slice(i + 1) : fileData;
 }
-/** ТОЧНЫЙ размер файла в байтах — без разворачивания base64 в память.
- *  ВАЖНО: base64 дополняется паддингом «=»/«==», поэтому «длина/4*3» даёт
- *  завышенное значение для ~2/3 файлов (размер не кратен 3). Вычитаем паддинг —
- *  иначе сервер отклоняет файл проверкой целостности («получен не полностью»). */
+/** ТОЧНЫЙ размер файла в байтах — без разворачивания base64 в память. */
 function dataUrlByteLength(fileData: string): number {
   const b64 = dataUrlB64(fileData);
   let n = Math.floor(b64.length / 4) * 3;
@@ -246,7 +303,6 @@ function dataUrlByteLength(fileData: string): number {
   else if (b64.endsWith("=")) n -= 1;
   return n;
 }
-/** Точный размер для уже выделенной base64-строки. */
 function b64ExactBytes(b64: string): number {
   let n = Math.floor(b64.length / 4) * 3;
   if (b64.endsWith("==")) n -= 2;
@@ -257,7 +313,6 @@ function b64ExactBytes(b64: string): number {
 class NoChunkEndpoint extends Error {
   constructor() { super("no-chunk-endpoint"); }
 }
-/** Декодирует один срез base64 (кратно 4 символам). */
 function b64PieceToBytes(piece: string): Uint8Array {
   const bin = atob(piece);
   const arr = new Uint8Array(bin.length);
@@ -265,7 +320,6 @@ function b64PieceToBytes(piece: string): Uint8Array {
   return arr;
 }
 
-/** Отправка одного куска с повторами — прокси изредка рвёт соединения. */
 async function postChunk(upId: string, bytes: Uint8Array): Promise<void> {
   let lastErr: unknown = null;
   for (let i = 0; i < 3; i++) {
@@ -289,14 +343,7 @@ async function postChunk(upId: string, bytes: Uint8Array): Promise<void> {
   throw lastErr;
 }
 
-/** Загрузка файла кусками → /data/uploads/<id>. Возвращает id файла.
- *  В памяти держится только текущий кусок (~440 КБ), поэтому файлы любого
- *  размера (хоть гигабайты) отправляются без ограничений. */
-async function uploadFile(name: string, mime: string, fileData: string): Promise<string> {
-  const b64 = dataUrlB64(fileData);
-  const size = b64ExactBytes(b64); // точный размер (с учётом паддинга)
-
-  /* init — raw fetch, чтобы отличить 404 (устаревший сервер) от прочих ошибок */
+async function initUpload(name: string, mime: string, size: number): Promise<string> {
   const initRes = await fetch(apiBase + "/api/upload/init", {
     method: "POST",
     headers: { Authorization: "Bearer " + (token ?? ""), "Content-Type": "application/json" },
@@ -308,8 +355,13 @@ async function uploadFile(name: string, mime: string, fileData: string): Promise
     try { msg = ((await initRes.json()) as { error?: string }).error ?? msg; } catch { /* без тела */ }
     throw new Error(msg);
   }
-  const upId = ((await initRes.json()) as { id: string }).id;
+  return ((await initRes.json()) as { id: string }).id;
+}
 
+async function uploadFile(name: string, mime: string, fileData: string): Promise<string> {
+  const b64 = dataUrlB64(fileData);
+  const size = b64ExactBytes(b64);
+  const upId = await initUpload(name, mime, size);
   for (let off = 0; off < b64.length; off += CHUNK_B64_CHARS) {
     await postChunk(upId, b64PieceToBytes(b64.slice(off, off + CHUNK_B64_CHARS)));
   }
@@ -320,35 +372,50 @@ async function uploadFile(name: string, mime: string, fileData: string): Promise
   return done.id;
 }
 
-async function pushHeavy(op: SyncOp, info: MsgInfo | null, fileData: string, field: "row" | "update"): Promise<void> {
+/** Загрузка File/Blob кусками без чтения всего файла в память. */
+async function uploadBlob(name: string, mime: string, blob: Blob, size: number): Promise<string> {
+  const upId = await initUpload(name, mime, size);
+  for (let off = 0; off < size; off += CHUNK_BYTES) {
+    const slice = blob.slice(off, Math.min(off + CHUNK_BYTES, size));
+    const bytes = new Uint8Array(await slice.arrayBuffer());
+    await postChunk(upId, bytes);
+  }
+  const done = await apiJson<{ id: string }>("/api/upload/finish", {
+    method: "POST",
+    body: JSON.stringify({ id: upId }),
+  });
+  return done.id;
+}
+
+type HeavyData = { kind: "b64"; data: string } | { kind: "blob"; blob: Blob; size: number };
+
+async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, field: "row" | "update"): Promise<void> {
   const row = (op.row ?? null) as { file_name?: unknown; file_mime?: unknown } | null;
   const name = field === "update" ? String((op as unknown as { fileName?: unknown }).fileName ?? "file") : String(row?.file_name ?? "file");
   const mime = field === "update" ? String((op as unknown as { fileMime?: unknown }).fileMime ?? "application/octet-stream") : String(row?.file_mime ?? "application/octet-stream");
-  nlog("вложение", name, dataUrlByteLength(fileData), "байт");
+  const sz = data.kind === "b64" ? dataUrlByteLength(data.data) : data.size;
+  nlog("вложение", name, sz, "байт");
 
   let fileId: string;
   try {
-    fileId = await uploadFile(name, mime, fileData);
+    fileId = data.kind === "blob"
+      ? await uploadBlob(name, mime, data.blob, data.size)
+      : await uploadFile(name, mime, data.data);
   } catch (e) {
     if (e instanceof NoChunkEndpoint) {
-      /* Сервер устарел (нет кусковой загрузки — сборка не прошла, см. ошибку 503).
-         Небольшой файл ещё можно отправить инлайн; большой требует пересборки сервера. */
-      if (fileData.length <= 900_000) {
+      if (data.kind === "b64" && data.data.length <= 900_000) {
         nlog("сервер без кусковой загрузки — отправляю инлайн", name);
         await apiJson("/api/sync", { method: "POST", body: JSON.stringify({ op, info: info ?? null, src: clientId }) });
         return;
       }
       throw new Error(
         "Сервер ещё не обновлён до версии с кусковой загрузкой, поэтому большие файлы не проходят. " +
-        "Пересоберите приложение в Amvera (кнопка «Пересобрать»). Если сборка падает с ошибкой 503 — " +
-        "это временный сбой реестра, просто повторите сборку через 2–5 минут. " +
-        "Проверить версию сервера: откройте /api/debug — должно быть \"uploads\": \"chunked-v1\"."
+        "Пересоберите приложение в Amvera (кнопка «Пересобрать»)."
       );
     }
     throw e;
   }
 
-  /* Файл на сервере — подставляем ссылку вместо данных */
   if (field === "update") {
     (op as unknown as { fileRef: string }).fileRef = fileId;
     (op as unknown as { fileData: null }).fileData = null;
@@ -357,29 +424,40 @@ async function pushHeavy(op: SyncOp, info: MsgInfo | null, fileData: string, fie
     (op.row as { file_data: null }).file_data = null;
   }
 
-  /* СНАЧАЛА синхронизируем сообщение (оно должно оказаться на сервере),
-     и только ПОТОМ выкидываем локальную тяжёлую копию — иначе при сбое
-     синхронизации файл «пропадёт» после перезагрузки. */
   await apiJson("/api/sync", { method: "POST", body: JSON.stringify({ op, info: info ?? null, src: clientId }) });
 
   const msgId = field === "update" ? String((op as unknown as { id?: unknown }).id ?? "") : String(((op.row ?? {}) as { id?: unknown }).id ?? "");
-  if (msgId) onHeavyDone?.(msgId, fileId);
+  if (msgId) {
+    // Отправляем msg.update с file_ref, чтобы остальные участники чата получили ссылку на файл
+    await apiJson("/api/sync", {
+      method: "POST",
+      body: JSON.stringify({
+        op: { kind: "msg.update", id: msgId, fileRef: fileId },
+        info: null,
+        src: clientId,
+      }),
+    });
+    onHeavyDone?.(msgId, fileId);
+  }
   nlog("вложение отправлено", name, "→", fileId);
 }
 
-/** Отправить операцию на сервер с повторами. Возвращает true при успехе —
- *  по false клиент помечает сообщение «не отправлено» (значок «!») и даёт повторить. */
-export function push(op: SyncOp, info?: MsgInfo | null): Promise<boolean> {
-  if (mode !== "server" || !token) return Promise.resolve(true); // локальный режим — всегда «доставлено»
+/** Отправить операцию на сервер с повторами. Возвращает true при успехе. */
+export function push(op: SyncOp, info?: MsgInfo | null, file?: { blob: Blob; size: number } | null): Promise<boolean> {
+  if (mode !== "server" || !token) return Promise.resolve(true);
   const row = (op.row ?? null) as { file_data?: unknown } | null;
   const rowData = typeof row?.file_data === "string" ? row.file_data : null;
   const updateData = typeof (op as unknown as { fileData?: unknown }).fileData === "string" ? ((op as unknown as { fileData: string }).fileData) : null;
-  const bigData = rowData && rowData.length > HEAVY_THRESHOLD ? rowData : updateData && updateData.length > HEAVY_THRESHOLD ? updateData : null;
-  const field: "row" | "update" = rowData ? "row" : "update";
+  const b64Data = rowData ?? updateData;
+  const b64Field: "row" | "update" = rowData ? "row" : "update";
+  const heavy: HeavyData | null = file && file.size >= 0
+    ? { kind: "blob", blob: file.blob, size: file.size }
+    : b64Data && b64Data.length > HEAVY_THRESHOLD ? { kind: "b64", data: b64Data } : null;
+  const field: "row" | "update" = heavy?.kind === "blob" ? (op.kind === "msg.update" ? "update" : "row") : b64Field;
 
   const attempt = (left: number): Promise<boolean> => {
-    const job = bigData
-      ? pushHeavy(op, info ?? null, bigData, field)
+    const job = heavy
+      ? pushHeavy(op, info ?? null, heavy, field)
       : apiJson("/api/sync", { method: "POST", body: JSON.stringify({ op, info: info ?? null, src: clientId }) }).then(() => undefined);
     return job
       .then(() => true)
@@ -418,6 +496,16 @@ export function fileUrl(fileRef: string): string {
   return base + "/api/file/" + encodeURIComponent(fileRef) + "?token=" + encodeURIComponent(tok) + "&inline=1";
 }
 
+/* ---------- поиск людей ---------- */
+/** Профили вне моих чатов не попадают в снапшот, поэтому ищем их на сервере. */
+export function apiSearchUsers(q: string): Promise<Array<Record<string, unknown>>> {
+  if (mode !== "server" || !token) return Promise.resolve([]);
+  return apiJson<unknown>("/api/users/search?q=" + encodeURIComponent(q))
+    /* сервер исторически отдаёт массив, новая версия — { users } */
+    .then((r) => (Array.isArray(r) ? r : (r as { users?: Array<Record<string, unknown>> })?.users ?? []))
+    .catch(() => []);
+}
+
 /* ---------- каналы ---------- */
 export function apiCheckChannelLink(link: string): Promise<{ free: boolean }> {
   if (mode !== "server" || !token) return Promise.resolve({ free: false });
@@ -431,6 +519,25 @@ export function apiPublicChannels(): Promise<PublicChannel[]> {
 export function apiJoinChannel(link: string): Promise<{ chatId: string; title: string } | null> {
   if (mode !== "server" || !token) return Promise.resolve(null);
   return apiJson<{ chatId: string; title: string }>("/api/channels/join", { method: "POST", body: JSON.stringify({ link }) }).catch(() => null);
+}
+
+/* ---------- жалобы пользователей ---------- */
+export interface ReportPayload {
+  target_type: "user" | "chat" | "message";
+  target_id: string;
+  reason: string;
+  details?: string;
+  chat_id?: string;
+  message_id?: string;
+}
+export function apiReport(payload: ReportPayload): Promise<{ success: boolean; id?: string }> {
+  if (mode !== "server" || !token) {
+    return Promise.reject(new Error("Жалобы доступны только при подключении к серверу"));
+  }
+  return apiJson<{ success: boolean; id?: string }>("/api/reports", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 export interface ChannelPreview {
   id: string; title: string; description: string; avatar: string | null;
@@ -475,17 +582,124 @@ export function getDeviceId(): string {
     return "dev-" + clientId;
   }
 }
-export function authRegister(name: string, username: string, password: string): Promise<{ user: Record<string, unknown>; token: string }> {
-  return apiJson("/api/auth/register", { method: "POST", body: JSON.stringify({ name, username, password, deviceId: getDeviceId() }) });
+export function authRegister(name: string, username: string, password: string, email?: string, termsAccepted?: boolean, privacyAccepted?: boolean): Promise<{ user: Record<string, unknown>; token: string }> {
+  return apiJson("/api/auth/register", { method: "POST", body: JSON.stringify({ name, username, password, email, deviceId: getDeviceId(), termsAccepted, privacyAccepted }) });
 }
-export function authLogin(username: string, password: string): Promise<{ user: Record<string, unknown>; token: string }> {
+export function authLogin(username: string, password: string): Promise<{ user: Record<string, unknown>; token: string; totp_required?: boolean }> {
   return apiJson("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password, deviceId: getDeviceId() }) });
 }
-export function authResetPassword(username: string, password: string): Promise<void> {
-  return apiJson("/api/auth/reset-password", { method: "POST", body: JSON.stringify({ username, password }) }).then(() => undefined);
+/* Запрос ссылки на сброс пароля по email (SMTP). Сервер шлёт письмо со сбросным токеном. */
+export function authForgotPassword(username: string): Promise<void> {
+  return apiJson("/api/auth/forgot-password", { method: "POST", body: JSON.stringify({ username }) }).then(() => undefined);
+}
+/* Сброс пароля по сбросному токену из письма (SMTP). */
+export function authResetPasswordToken(token: string, newPassword: string): Promise<void> {
+  return apiJson("/api/auth/reset-password", { method: "POST", body: JSON.stringify({ token, newPassword }) }).then(() => undefined);
+}
+/* Запрос повторной отправки письма с подтверждением email. */
+export function authRequestVerification(username: string): Promise<void> {
+  return apiJson("/api/auth/request-verification", { method: "POST", body: JSON.stringify({ username }) }).then(() => undefined);
+}
+/* Подтверждение email по ссылке из письма. */
+export function authVerifyEmail(token: string): Promise<void> {
+  return apiJson("/api/auth/verify-email", { method: "GET" }).then(() => undefined);
+}
+
+/* ---------- уведомления (Notification Center) ---------- */
+export interface Notification {
+  id: string;
+  type: string;
+  title: string;
+  body: string | null;
+  payload: string | null;
+  read: number;
+  created_at: number;
+}
+export interface NotificationsResponse {
+  notifications: Notification[];
+  unreadCount: number;
+}
+
+export function apiNotifications(limit = 50, offset = 0, unreadOnly = false): Promise<NotificationsResponse> {
+  if (mode !== "server" || !token) return Promise.resolve({ notifications: [], unreadCount: 0 });
+  return apiJson<NotificationsResponse>(`/api/notifications?limit=${limit}&offset=${offset}&unreadOnly=${unreadOnly}`)
+    .catch(() => ({ notifications: [], unreadCount: 0 }));
+}
+
+export function apiNotificationRead(ids: string[]): Promise<boolean> {
+  if (mode !== "server" || !token) return Promise.resolve(false);
+  return apiJson("/api/notifications/read", { method: "POST", body: JSON.stringify({ ids }) })
+    .then(() => true)
+    .catch(() => false);
+}
+
+export function apiNotificationReadAll(): Promise<boolean> {
+  if (mode !== "server" || !token) return Promise.resolve(false);
+  return apiJson("/api/notifications/read-all", { method: "POST" })
+    .then(() => true)
+    .catch(() => false);
+}
+
+export function apiNotificationDelete(id: string): Promise<boolean> {
+  if (mode !== "server" || !token) return Promise.resolve(false);
+  return apiJson("/api/notifications/" + encodeURIComponent(id), { method: "DELETE" })
+    .then(() => true)
+    .catch(() => false);
+}
+
+/** Открыть обращение в поддержку: сервер создаёт/возвращает прямой чат с админом. */
+export function apiStartSupport(): Promise<{ chatId: string } | null> {
+  if (mode !== "server" || !token) return Promise.resolve(null);
+  return apiJson<{ chatId: string }>("/api/support/start", { method: "POST" }).catch(() => null);
+}
+
+export function apiNotificationsClear(): Promise<boolean> {
+  if (mode !== "server" || !token) return Promise.resolve(false);
+  return apiJson("/api/notifications", { method: "DELETE" })
+    .then(() => true)
+    .catch(() => false);
+}
+
+/* ================= TOTP (2FA) ================= */
+/* Настроить 2FA (сгенерировать секрет + QR-код). Требует аутентификации. */
+export function authTOTPSetup(): Promise<{ secret: string; qrUrl: string }> {
+  return apiJson("/api/auth/totp/setup", { method: "POST" });
+}
+/* Включить 2FA после проверки кода. Требует аутентификации. */
+export function authTOTPEnable(secret: string, code: string): Promise<void> {
+  return apiJson("/api/auth/totp/enable", { method: "POST", body: JSON.stringify({ secret, code }) }).then(() => undefined);
+}
+/* Выключить 2FA. Требует аутентификации. */
+export function authTOTPDisable(): Promise<void> {
+  return apiJson("/api/auth/totp/disable", { method: "POST" }).then(() => undefined);
+}
+/* Статус 2FA. Требует аутентификации. */
+export function authTOTPStatus(): Promise<{ enabled: boolean }> {
+  return apiJson("/api/auth/totp/status");
+}
+/* Подтвердить TOTP код и получить токен (для 2FA). */
+export function authVerifyTOTP(userId: string, code: string): Promise<{ user: Record<string, unknown>; token: string }> {
+  return apiJson("/api/auth/totp/verify", { method: "POST", body: JSON.stringify({ userId, code }) });
 }
 export function rtPresence(userId: string) { if (mode === "server") wsSend({ t: "presence", userId }); }
 export function rtTyping(chatId: string, userId: string, name: string) { if (mode === "server") wsSend({ t: "typing", chatId, userId, name }); }
+
+/* Подтверждения доставки копятся, пока сокет закрыт, и уходят сразу после
+   подключения. Так «доставлено» не теряется при переподключении. */
+let pendingDelivered = new Set<string>();
+function flushDelivered() {
+  if (!ws || ws.readyState !== WebSocket.OPEN || !pendingDelivered.size) return;
+  const ids = [...pendingDelivered];
+  pendingDelivered = new Set();
+  for (let i = 0; i < ids.length; i += 500) wsSend({ t: "delivered", ids: ids.slice(i, i + 500) });
+}
+/** Подтверждение доставки: получатель сообщает серверу, какие сообщения дошли. */
+export function rtDelivered(ids: string[]): boolean {
+  if (mode !== "server" || !token || !ids.length) return false;
+  ids.forEach((id) => pendingDelivered.add(id));
+  flushDelivered();
+  return true;
+}
 
 /* ---------- видеозвонки: WebRTC-сигнализация через WebSocket ---------- */
 let callHandler: ((msg: Record<string, unknown>) => void) | null = null;

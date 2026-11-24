@@ -1,5 +1,5 @@
 # ---------- Этап 1: сборка фронтенда ----------
-FROM node:20-alpine AS web
+FROM node:22-alpine AS web
 WORKDIR /web
 ENV NODE_ENV=development
 COPY package*.json ./
@@ -9,14 +9,14 @@ RUN npm run build
 RUN test -f dist/index.html || (echo "dist/index.html не найден после npm run build" && exit 1)
 
 # ---------- Этап 2: компиляция серверных зависимостей (better-sqlite3 — нативный модуль) ----------
-FROM node:20-alpine AS serverdeps
+FROM node:22-alpine AS serverdeps
 RUN apk add --no-cache python3 make g++
 WORKDIR /build
 COPY server/package.json ./
 RUN npm install --omit=dev
 
 # ---------- Этап 3: финальный образ (без компиляторов — минимальный размер, быстрый пуш) ----------
-FROM node:20-alpine
+FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 
@@ -24,6 +24,8 @@ ENV NODE_ENV=production
 COPY --from=serverdeps /build/node_modules ./server/node_modules
 COPY server/package.json ./server/package.json
 COPY server/index.js ./server/index.js
+COPY server/admin-core.cjs ./server/admin-core.cjs
+COPY server/realtime-audience.cjs ./server/realtime-audience.cjs
 COPY server/service-account-key.json ./server/service-account-key.json
 COPY --from=web /web/dist ./dist
 

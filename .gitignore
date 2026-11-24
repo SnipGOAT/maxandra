@@ -1,2 +1,47 @@
-Nothing should be ignored based on the provided file changes. The only modified file is `server/index.js`, which is a source code file and should not be added to .gitignore.
-node_modules
+# Dependencies
+node_modules/
+server/node_modules/
+
+# Build outputs
+dist/
+build/
+
+# Environment / secrets
+.env
+.env.local
+.env.*.local
+server/data/
+server/service-account-key.json
+
+# Firebase configs (contain project identifiers — do not commit)
+google-services.json
+GoogleService-Info.plist
+android/app/google-services.json
+ios/App/App/GoogleService-Info.plist
+
+# IDE
+.idea/
+*.iml
+.vscode/
+android/.idea/
+ios/.idea/
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+*.DS_Store
+Thumbs.db
+
+# Coverage / test results
+coverage/
+test-results/
+
+# Kilo config (machine-specific)
+.kilo/
+
+# Misc
+*.orig
+*.tmp

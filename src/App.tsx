@@ -13,7 +13,10 @@ import ProfileScreen from "./components/ProfileScreen";
 import UserProfileScreen from "./components/UserProfileScreen";
 import InvitePreviewModal from "./components/InvitePreview";
 import SettingsScreen from "./components/SettingsScreen";
-import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner } from "./components/ui";
+import { AdminApp } from "./components/admin/AdminApp";
+import { navigate } from "./lib/router";
+import { CookieConsentBanner } from "./components/LegalDocuments";
+import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
 
 export default function App() {
   return (
@@ -126,6 +129,8 @@ function Root() {
             {user && invitePreview && <InvitePreviewModal key="invite-preview" />}
           </AnimatePresence>
           <Toasts />
+          {/* Cookie Consent Banner — показывается только если пользователь не дал согласия */}
+          <CookieConsentBanner />
         </ErrorBoundary>
       </MotionConfig>
     </div>
@@ -170,6 +175,7 @@ function Shell() {
   const { user, tab, chatId, setTab } = useApp();
   if (!user) return null;
   const chatOpen = tab === "chats" && !!chatId;
+  const adminOpen = tab === "admin";
   return (
     <div className="h-full flex">
       {/* левая навигация (desktop) */}
@@ -178,12 +184,15 @@ function Shell() {
         <NavBtn t="chats" label="Чаты"><IconChats size={23} /></NavBtn>
         <NavBtn t="friends" label="Друзья"><IconUsers size={23} /></NavBtn>
         <NavBtn t="settings" label="Настройки"><IconGear size={23} /></NavBtn>
+        {user.is_admin && (
+          <NavBtn t="admin" label="Админка"><IconShieldCheck size={23} /></NavBtn>
+        )}
         <div className="flex-1" />
         <NavBtn t="profile" label="Профиль"><IconProfile size={23} /></NavBtn>
       </nav>
 
       {/* список чатов */}
-      <aside className={`${chatOpen ? "hidden md:flex" : "flex"} w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col border-r border-[var(--g-border)]`}>
+      <aside className={`${adminOpen ? "hidden" : chatOpen ? "hidden md:flex" : "flex"} w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col border-r border-[var(--g-border)]`}>
         {tab === "chats" && <ChatsList />}
         {tab === "friends" && <FriendsScreen />}
         {tab === "settings" && <div className="h-full overflow-hidden"><SettingsScreen /></div>}
@@ -191,8 +200,10 @@ function Shell() {
       </aside>
 
       {/* диалог */}
-      <main className={`${chatOpen ? "flex" : "hidden md:flex"} flex-1 min-w-0 flex-col`}>
-        {tab === "chats" && chatId ? (
+      <main className={`${adminOpen ? "flex" : chatOpen ? "flex" : "hidden md:flex"} flex-1 min-w-0 flex-col`}>
+        {adminOpen ? (
+          <AdminApp />
+        ) : tab === "chats" && chatId ? (
           <ChatView key={chatId} chatId={chatId} />
         ) : (
           <div className="flex-1 flex items-center justify-center">
@@ -208,11 +219,15 @@ function Shell() {
       </main>
 
       {/* нижняя навигация (mobile) */}
-      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-soft border-t border-[var(--g-border)] rounded-none grid grid-cols-4"
-        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-soft border-t border-[var(--g-border)] rounded-none grid"
+        style={{
+          paddingBottom: "env(safe-area-inset-bottom)",
+          gridTemplateColumns: user.is_admin ? "repeat(5, 1fr)" : "repeat(4, 1fr)",
+        }}>
         <MobileTabBtn t="chats" label="Чаты"><IconChats size={21} /></MobileTabBtn>
         <MobileTabBtn t="friends" label="Друзья"><IconUsers size={21} /></MobileTabBtn>
         <MobileTabBtn t="settings" label="Настройки"><IconGear size={21} /></MobileTabBtn>
+        {user.is_admin && <MobileTabBtn t="admin" label="Админка"><IconShieldCheck size={21} /></MobileTabBtn>}
         <MobileTabBtn t="profile" label="Профиль"><IconProfile size={21} /></MobileTabBtn>
       </div>
       {/* отступ под нижнюю панель на мобильных */}
@@ -231,7 +246,7 @@ function NavBtn({ t, label, children }: { t: Tab; label: string; children: React
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, t, tick]);
   return (
-    <button onClick={() => setTab(t)} title={label} aria-label={label}
+    <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))} title={label} aria-label={label}
       className={`relative w-[52px] h-[46px] rounded-2xl flex items-center justify-center transition-all duration-200 cursor-pointer ${
         active ? "text-[var(--acc-ink)] shadow-[0_6px_18px_rgba(0,0,0,0.3)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}
       style={active ? { background: "var(--acc-grad)" } : undefined}>
@@ -249,7 +264,7 @@ function MobileTabBtn({ t, label, children }: { t: Tab; label: string; children:
   const { tab, setTab } = useApp();
   const active = tab === t;
   return (
-    <button onClick={() => setTab(t)}
+    <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))}
       className={`flex-1 py-2.5 flex flex-col items-center gap-0.5 text-[10.5px] font-bold transition-colors cursor-pointer ${active ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}`}>
       {children}
       {label}

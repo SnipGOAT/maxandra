@@ -31,6 +31,11 @@ export function formatDayLabel(ts: number): string {
   if (isSameDay(d, yest)) return "Вчера";
   return dayFmt.format(d);
 }
+/** «был(а) в 12:30» для сегодня и «был(а) Вчера в 12:30» для остальных дней. */
+export function formatLastSeen(ts: number): string {
+  const sameDay = new Date(ts).toDateString() === new Date().toDateString();
+  return sameDay ? `в ${formatTime(ts)}` : `${formatDayLabel(ts)} в ${formatTime(ts)}`;
+}
 export function formatListTime(ts: number): string {
   const d = new Date(ts); const now = new Date();
   if (isSameDay(d, now)) return timeFmt.format(d);
@@ -106,13 +111,39 @@ export function compressImage(file: File, maxSide = 1920, quality = 0.85): Promi
 
 /* ---------- звук ---------- */
 let audioCtx: AudioContext | null = null;
+let notificationAudio: HTMLAudioElement | null = null;
+
+/** Звук уведомления из public/notification-sound.mp3 (с откатом на wav). */
+export function playNotificationSound(): void {
+  try {
+    if (!notificationAudio) {
+      notificationAudio = new Audio('/notification-sound.mp3');
+      notificationAudio.preload = 'auto';
+    }
+    const audio = notificationAudio;
+    audio.volume = 0.7;
+    audio.currentTime = 0;
+    void audio.play().catch(() => {
+      try {
+        const fallback = new Audio('/notification-sound.wav');
+        fallback.volume = 0.7;
+        void fallback.play().catch(() => undefined);
+      } catch { /* без звука */ }
+    });
+  } catch { /* без звука */ }
+}
+
 export function playPing(kind: "msg" | "call" = "msg") {
+  if (kind === "msg") {
+    playNotificationSound();
+    return;
+  }
   try {
     audioCtx = audioCtx ?? new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
     const ctx = audioCtx;
     if (ctx.state === "suspended") void ctx.resume();
     const t = ctx.currentTime;
-    const notes = kind === "msg" ? [880, 1318] : [660, 880, 660];
+    const notes = [660, 880, 660];
     notes.forEach((f, i) => {
       const o = ctx.createOscillator(); const g = ctx.createGain();
       o.type = "sine"; o.frequency.value = f;

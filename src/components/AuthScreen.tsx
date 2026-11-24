@@ -2,8 +2,10 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useApp } from "../state/store";
 import * as db from "../lib/db";
+import * as net from "../lib/net";
 import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, Spinner, Toggle } from "./ui";
 import type { ThemeId } from "../lib/db";
+import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 
 const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
   { id: "midnight", label: "Полночь", bg: "linear-gradient(160deg,#0a1626,#040a13)" },
@@ -22,33 +24,85 @@ const FEATURES = [
 ];
 
 export default function AuthScreen() {
-  const { login, register, settings, updateSettings } = useApp();
+  const { login, register, verifyTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
   const [step, setStep] = useState(0); // 0 — приветствие, 1 — оформление, 2 — вход
   const [dir, setDir] = useState(1);
   const [mode, setMode] = useState<"login" | "register">("login");
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
   const [remember, setRemember] = useState(false);
+  /* Согласия */
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [privacyAccepted, setPrivacyAccepted] = useState(false);
+  /* Модалки документов */
+  const [showTerms, setShowTerms] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /* восстановление пароля */
+  /* восстановление пароля через email */
   const [resetOpen, setResetOpen] = useState(false);
+  const [resetStep, setResetStep] = useState<"request" | "token">("request");
   const [resetUser, setResetUser] = useState("");
+  const [resetToken, setResetToken] = useState("");
   const [resetPass, setResetPass] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetDone, setResetDone] = useState(false);
+  /* 2FA ввод кода */
+  const [totpCode, setTotpCode] = useState("");
+  const [totpBusy, setTotpBusy] = useState(false);
 
   const go = (n: number) => { setDir(n > step ? 1 : -1); setStep(n); };
 
+  const handleSupport = async () => {
+    const { user, login } = useApp();
+    if (!user) {
+      // Не залогинен — ставим флаг и переходим к входу
+      localStorage.setItem("pendingSupportChat", "true");
+      pushToast("info", "Требуется вход", "Авторизуйтесь, чтобы написать в поддержку");
+      go(2); // Переходим к шагу входа
+      return;
+    }
+    try {
+      const res = await net.apiStartSupport();
+      if (res?.chatId) {
+        localStorage.setItem("pendingSupportChat", res.chatId);
+        pushToast("success", "Чат с поддержкой создан", "Перейдите во вкладку «Чаты\", чтобы открыть его");
+      } else {
+        pushToast("error", "Поддержка недоступна", "Администратор не найден");
+      }
+    } catch {
+      pushToast("error", "Ошибка", "Не удалось создать чат с поддержкой");
+    }
+  };
+
   const submit = async () => {
     if (busy) return;
+    if (mode === "register") {
+      if (!termsAccepted) { setError("Необходимо согласие с Пользовательским соглашением"); return; }
+      if (!privacyAccepted) { setError("Необходимо согласие с Политикой конфиденциальности"); return; }
+    }
     setBusy(true);
     setError(null);
     try {
       if (mode === "login") await login(username, password, remember);
-      else await register(name, username, password, remember);
+      else await register(name, username, password, email, remember, termsAccepted, privacyAccepted);
+      
+      // После успешного входа/регистрации проверяем флаг поддержки
+      const pendingSupport = localStorage.getItem("pendingSupportChat");
+      if (pendingSupport) {
+        localStorage.removeItem("pendingSupportChat");
+        try {
+          const res = await net.apiStartSupport();
+          if (res?.chatId) {
+            pushToast("success", "Чат с поддержкой создан", "Перейдите во вкладку «Чаты\", чтобы открыть его");
+          }
+        } catch {
+          pushToast("error", "Ошибка", "Не удалось создать чат с поддержкой");
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Что-то пошло не так");
     } finally {
@@ -60,10 +114,14 @@ export default function AuthScreen() {
     if (resetBusy) return;
     setResetBusy(true);
     setResetError(null);
-    setResetDone(false);
     try {
-      await db.resetPassword(resetUser, resetPass);
-      setResetDone(true);
+      if (resetStep === "request") {
+        await db.resetPasswordRequest(resetUser);
+        setResetStep("token");
+      } else {
+        await db.resetPasswordConfirm(resetToken, resetPass);
+        setResetDone(true);
+      }
     } catch (e) {
       setResetError(e instanceof Error ? e.message : "Не удалось сбросить пароль");
     } finally {
@@ -215,7 +273,13 @@ export default function AuthScreen() {
                       Почувствуйте современность мессенджера. Если у вас слабое устройство — отключите данную функцию.
                     </div>
                   </div>
-                  <Toggle checked={settings.glass} onChange={(v) => updateSettings({ glass: v })} label="Liquid Glass" />
+                  <div className="flex items-center gap-3 w-[140px]">
+                    <span className="text-[12px] font-bold text-[var(--tx-faint)] w-8 text-right">{settings.glass}%</span>
+                    <input type="range" min="0" max="100" step="5" value={settings.glass}
+                      onChange={(e) => updateSettings({ glass: Number(e.target.value) })}
+                      className="flex-1 h-2 -webkit-appearance-none appearance-none rounded-full bg-[var(--g-border)] cursor-pointer accent-[var(--acc)]"
+                      onInput={(e) => updateSettings({ glass: Number((e.currentTarget as HTMLInputElement).value) })} />
+                  </div>
                 </div>
 
                 <div className="flex gap-3 mt-7">
@@ -256,16 +320,43 @@ export default function AuthScreen() {
                       <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
                         <input className="field" placeholder="Имя и фамилия" value={name} maxLength={40}
                           onChange={(e) => setName(e.target.value)} autoComplete="name" />
+                        <input className="field" placeholder="Email (для восстановления аккаунта)" value={email} maxLength={254}
+                          onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
                       </motion.div>
                     )}
                   </AnimatePresence>
-                  <input className="field" placeholder="Логин" value={username} maxLength={24}
+                    <input className="field" placeholder="Логин" value={username} maxLength={24}
                     onChange={(e) => setUsername(e.target.value)} autoComplete="username"
                     onKeyDown={(e) => e.key === "Enter" && void submit()} />
                   <input className="field" placeholder="Пароль" type="password" value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete={mode === "login" ? "current-password" : "new-password"}
                     onKeyDown={(e) => e.key === "Enter" && void submit()} />
+
+                  {mode === "register" && (
+                    <div className="space-y-2 pt-1 animate-in fade-in slide-in-from-top-2 duration-300">
+                      <label className="flex items-start gap-3 cursor-pointer select-none">
+                        <button type="button" role="checkbox" aria-checked={termsAccepted} onClick={() => setTermsAccepted((v) => !v)}
+                          className={`w-[22px] h-[22px] rounded-md flex items-center justify-center transition-all cursor-pointer shrink-0 mt-0.5 ${termsAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
+                          style={termsAccepted ? { background: "var(--acc-grad)", boxShadow: "0 2px 10px rgba(0,0,0,0.3)" } : undefined}>
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                        </button>
+                        <span className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
+                          Согласен с <button type="button" onClick={(e) => { e.stopPropagation(); setShowTerms(true); }} className="text-[var(--acc)] hover:underline font-medium">Пользовательским соглашением</button>
+                        </span>
+                      </label>
+                      <label className="flex items-start gap-3 cursor-pointer select-none">
+                        <button type="button" role="checkbox" aria-checked={privacyAccepted} onClick={() => setPrivacyAccepted((v) => !v)}
+                          className={`w-[22px] h-[22px] rounded-md flex items-center justify-center transition-all cursor-pointer shrink-0 mt-0.5 ${privacyAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
+                          style={privacyAccepted ? { background: "var(--acc-grad)", boxShadow: "0 2px 10px rgba(0,0,0,0.3)" } : undefined}>
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                        </button>
+                        <span className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
+                          Согласен с <button type="button" onClick={(e) => { e.stopPropagation(); setShowPrivacy(true); }} className="text-[var(--acc)] hover:underline font-medium">Политикой конфиденциальности</button>
+                        </span>
+                      </label>
+                    </div>
+                  )}
 
                   <label className="flex items-center gap-3 cursor-pointer select-none pt-1">
                     <button type="button" role="checkbox" aria-checked={remember} onClick={() => setRemember((v) => !v)}
@@ -277,7 +368,7 @@ export default function AuthScreen() {
                   </label>
 
                   {mode === "login" && (
-                    <button type="button" onClick={() => { setResetOpen(true); setResetError(null); setResetDone(false); }}
+                    <button type="button" onClick={() => { setResetOpen(true); setResetStep("request"); setResetError(null); setResetDone(false); }}
                       className="text-[12.5px] font-semibold text-[var(--acc)] hover:underline cursor-pointer">
                       Забыли пароль?
                     </button>
@@ -312,6 +403,13 @@ export default function AuthScreen() {
         </AnimatePresence>
       </div>
 
+      {/* ===== Кнопка поддержки на приветственном экране (шаг 0) ===== */}
+      {step === 0 && (
+        <GlassButton variant="soft" size="md" className="w-full max-w-[560px] mt-4" onClick={handleSupport}>
+          <IconMegaphone size={16} /> Написать в поддержку
+        </GlassButton>
+      )}
+
       {/* ===== Сброс пароля ===== */}
       <AnimatePresence>
         {resetOpen && (
@@ -332,19 +430,17 @@ export default function AuthScreen() {
                     Войдите с новым паролем.
                   </div>
                   <GlassButton variant="primary" size="md" className="w-full mt-4"
-                    onClick={() => { setResetOpen(false); setResetDone(false); setPassword(""); }}>
+                    onClick={() => { setResetOpen(false); setResetDone(false); setResetStep("request"); setPassword(""); }}>
                     Войти
                   </GlassButton>
                 </div>
-              ) : (
+              ) : resetStep === "request" ? (
                 <>
+                  <div className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
+                    Введите логин — на него придёт письмо со ссылкой для сброса пароля.
+                  </div>
                   <input className="field mb-3" placeholder="Логин" value={resetUser} maxLength={24}
                     onChange={(e) => setResetUser(e.target.value)} autoComplete="username" autoFocus />
-                  <input className="field mb-3" placeholder="Новый пароль (минимум 6 символов)" type="password"
-                    value={resetPass} onChange={(e) => setResetPass(e.target.value)}
-                    autoComplete="new-password"
-                    onKeyDown={(e) => e.key === "Enter" && void doReset()} />
-
                   <AnimatePresence>
                     {resetError && (
                       <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
@@ -354,10 +450,36 @@ export default function AuthScreen() {
                       </motion.div>
                     )}
                   </AnimatePresence>
-
                   <div className="flex gap-2">
                     <GlassButton variant="soft" className="flex-1" onClick={() => setResetOpen(false)}>Отмена</GlassButton>
-                    <GlassButton variant="primary" className="flex-1" onClick={() => void doReset()} disabled={resetBusy}>
+                    <GlassButton variant="primary" className="flex-1" onClick={() => void doReset()} disabled={resetBusy || !resetUser}>
+                      {resetBusy ? <Spinner size={16} /> : "Отправить ссылку"}
+                    </GlassButton>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
+                    Введите код из письма и новый пароль (минимум 6 символов).
+                  </div>
+                  <input className="field mb-3" placeholder="Код подтверждения (токен)" value={resetToken} maxLength={128}
+                    onChange={(e) => setResetToken(e.target.value)} autoComplete="off" />
+                  <input className="field mb-3" placeholder="Новый пароль (минимум 6 символов)" type="password"
+                    value={resetPass} onChange={(e) => setResetPass(e.target.value)}
+                    autoComplete="new-password"
+                    onKeyDown={(e) => e.key === "Enter" && void doReset()} />
+                  <AnimatePresence>
+                    {resetError && (
+                      <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                        className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
+                        style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                        {resetError}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                  <div className="flex gap-2">
+                    <GlassButton variant="soft" className="flex-1" onClick={() => { setResetStep("request"); setResetError(null); }}>Назад</GlassButton>
+                    <GlassButton variant="primary" className="flex-1" onClick={() => void doReset()} disabled={resetBusy || !resetToken || !resetPass}>
                       {resetBusy ? <Spinner size={16} /> : "Сбросить"}
                     </GlassButton>
                   </div>
@@ -367,6 +489,69 @@ export default function AuthScreen() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* 2FA подтверждение кода */}
+      {pendingTotpUser && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="fixed inset-0 z-[80] flex items-center justify-center p-6"
+          style={{ background: "rgba(2,6,12,0.7)", backdropFilter: "blur(10px)" }}
+          onClick={() => { setTotpCode(""); }}
+        >
+          <motion.div
+            initial={{ scale: 0.92, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0.94, opacity: 0 }}
+            transition={{ type: "spring", stiffness: 360, damping: 30 }}
+            className="glass-deep rounded-[26px] p-6 w-full max-w-[400px]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Подтверждение 2FA</div>
+            <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
+              Введите код из приложения аутентификации для {pendingTotpUser.username}.
+            </p>
+            <input
+              className="field mb-3"
+              placeholder="6-значный код"
+              value={totpCode}
+              maxLength={6}
+              onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              autoComplete="off"
+              autoFocus
+            />
+            {totpCode.length !== 6 && (
+              <div className="text-[11px] text-[#ffb3c4] mb-3">Введите все 6 цифр кода</div>
+            )}
+            <div className="flex gap-2">
+              <GlassButton variant="soft" className="flex-1" onClick={() => { setTotpCode(""); }}>Отмена</GlassButton>
+              <GlassButton
+                variant="primary"
+                className="flex-1"
+                onClick={async () => {
+                  if (totpCode.length !== 6) return;
+                  setTotpBusy(true);
+                  try {
+                    await verifyTotp(totpCode);
+                    setTotpCode("");
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : "Неверный код");
+                  } finally {
+                    setTotpBusy(false);
+                  }
+                }}
+                disabled={totpBusy || totpCode.length !== 6}
+              >
+                {totpBusy ? <Spinner size={16} /> : "Подтвердить"}
+              </GlassButton>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+      {/* ===== Модалки документов ===== */}
+      <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
+      <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { Capacitor } from '@capacitor/core';
 import { PushNotifications, ActionPerformed, Token } from '@capacitor/push-notifications';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { getApiBase } from './net';
+import { playNotificationSound } from './utils';
 
 // Типы
 export interface PushSubscriptionInfo {
@@ -322,10 +323,14 @@ async function initCapacitorPush(): Promise<void> {
     // Клик по уведомлению (когда приложение было в фоне или закрыто)
     PushNotifications.addListener('pushNotificationActionPerformed', (action: ActionPerformed) => {
       console.log('[MAXandra Push] 👆 Notification action performed:', JSON.stringify(action, null, 2));
-      
+
       const { notification } = action;
       const data = notification.data as any;
-      
+
+      /* Уведомление о звонке не привязано к чату: приложение уже открыто
+         CallUI и показывает входящий звонок сам. */
+      if (data?.type === 'call') return;
+
       if (data?.chatId) {
         console.log('[MAXandra Push] Navigating to chat:', data.chatId);
         // Навигируем к чату
@@ -340,6 +345,7 @@ async function initCapacitorPush(): Promise<void> {
 
     // Регистрируем плагин Push Notifications (после установки всех слушателей)
     console.log('[MAXandra Push] Calling PushNotifications.register()...');
+    await ensureMessageChannel();
     await PushNotifications.register();
     console.log('[MAXandra Push] Registration initiated');
 
@@ -580,46 +586,72 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
  * поэтому создаём локальное уведомление через @capacitor/local-notifications.
  */
 let localNotifId = 1;
+let localActionListenerAttached = false;
+
+/* Канал уведомлений о сообщениях: свой звук из res/raw (Android 8+).
+   На iOS имя файла передаётся в самом уведомлении. */
+const MESSAGE_CHANNEL_ID = 'messages';
+const ANDROID_SOUND = 'notification_sound.mp3';
+const IOS_SOUND = 'notification-sound.mp3';
+
+async function ensureMessageChannel(): Promise<void> {
+  if (Capacitor.getPlatform() !== 'android') return;
+  try {
+    await LocalNotifications.createChannel({
+      id: MESSAGE_CHANNEL_ID,
+      name: 'Сообщения',
+      description: 'Уведомления о новых сообщениях',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+      sound: ANDROID_SOUND,
+    });
+  } catch (e) {
+    console.warn('[MAXandra Push] Не удалось создать канал сообщений:', e);
+  }
+}
+
+/* Слушатель клика по локальному уведомлению регистрируем один раз: раньше он
+   добавлялся на каждое уведомление, и один тап открывал столько чатов,
+   сколько уведомлений было показано. */
+function attachLocalActionListener(): void {
+  if (localActionListenerAttached) return;
+  localActionListenerAttached = true;
+  try {
+    LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
+      const extra = action.notification?.extra;
+      if (extra?.type === 'call') return;
+      if (extra?.chatId) navigateToChat(extra.chatId);
+    });
+  } catch (e) {
+    localActionListenerAttached = false;
+    console.warn('[MAXandra Push] Local action listener failed:', e);
+  }
+}
+
 async function showLocalNotification(notification: any): Promise<void> {
   try {
     const title = notification.title || notification.data?.title || 'MAXandra';
     const body = notification.body || notification.data?.body || 'Новое сообщение';
     const data = notification.data || {};
-    const id = localNotifId++;
+    const id = localNotifId++ & 0x7fffffff;
 
+    attachLocalActionListener();
+    await ensureMessageChannel();
+
+    const isAndroid = Capacitor.getPlatform() === 'android';
     await LocalNotifications.schedule({
       notifications: [{
         id,
         title: String(title),
         body: String(body),
-        extra: { chatId: String(data.chatId ?? ''), messageId: String(data.messageId ?? '') },
+        sound: isAndroid ? ANDROID_SOUND : IOS_SOUND,
+        ...(isAndroid ? { channelId: MESSAGE_CHANNEL_ID } : {}),
+        extra: { chatId: String(data.chatId ?? ''), messageId: String(data.messageId ?? ''), type: String(data.type ?? '') },
       }],
-    });
-
-    // Обработка клика по локальному уведомлению
-    LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
-      const extra = action.notification?.extra;
-      if (extra?.chatId) {
-        navigateToChat(extra.chatId);
-      }
     });
   } catch (e) {
     console.warn('[MAXandra Push] Local notification failed:', e);
-  }
-}
-
-/**
- * Воспроизведение звука уведомления.
- */
-function playNotificationSound(): void {
-  try {
-    const audio = new Audio('/notification-sound.mp3');
-    audio.volume = 0.5;
-    audio.play().catch(() => {
-      // Игнорируем ошибки автовоспроизведения
-    });
-  } catch {
-    // Файл звука не найден
   }
 }
 

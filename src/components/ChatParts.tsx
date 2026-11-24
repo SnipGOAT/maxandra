@@ -31,8 +31,9 @@ function internalPath(href: string): string | null {
 }
 
 export function renderLinked(text: string): ReactNode {
-  const parts = text.split(URL_RE);
-  return parts.map((part, i) => {
+  // First, split by URLs
+  const urlParts = text.split(URL_RE);
+  return urlParts.map((part, i) => {
     if (/^(https?:\/\/|www\.)/i.test(part)) {
       const href = /^https?:\/\//i.test(part) ? part : "https://" + part;
       const internal = internalPath(href);
@@ -51,6 +52,24 @@ export function renderLinked(text: string): ReactNode {
           className="text-[var(--acc)] underline decoration-[var(--acc)] decoration-1 underline-offset-2 break-all hover:opacity-80 transition-opacity">
           {part}
         </a>
+      );
+    }
+    // For non-URL parts, highlight @mentions
+    return highlightMentions(part);
+  });
+}
+
+function highlightMentions(text: string): ReactNode {
+  const mentionRegex = /@([a-z0-9_.-]{4,24})/gi;
+  const parts = text.split(mentionRegex);
+  return parts.map((part, i) => {
+    if (i % 2 === 1) {
+      // This is a mention (username)
+      return (
+        <span key={i} className="text-[var(--acc)] font-semibold cursor-pointer hover:underline transition-colors"
+          onClick={(e) => { e.stopPropagation(); }}>
+          @{part}
+        </span>
       );
     }
     return part;
@@ -85,33 +104,37 @@ export function VoicePlayer({ src, dur }: { src: string; dur: number }) {
   useEffect(() => () => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
   const [playing, setPlaying] = useState(false);
   const [prog, setProg] = useState(0);
+  const [buffered, setBuffered] = useState(0);
+  const [error, setError] = useState(false);
   const toggle = () => {
     const a = ref.current;
-    if (!a) return;
+    if (!a || error) return;
     if (playing) { a.pause(); setPlaying(false); return; }
-    const go = () => a.play().then(() => setPlaying(true)).catch(() => {
-      /* однократный повтор после догрузки — гарантирует старт с первого нажатия */
+    const go = () => a.play().then(() => setPlaying(true)).catch((err) => {
+      console.warn("[VoicePlayer] play failed:", err);
       a.load();
-      a.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+      a.play().then(() => setPlaying(true)).catch(() => { setPlaying(false); setError(true); });
     });
     if (a.readyState >= 2) void go();
     else { a.load(); void go(); }
   };
-  /* перемотка: позиция указателя по горизонтали → доля длительности */
+  /* плавная перемотка: позиция указателя по горизонтали → доля длительности */
   const seekTo = (clientX: number) => {
     const a = ref.current; const el = waveRef.current;
-    if (!a || !el) return;
+    if (!a || !el || !a.duration) return;
     const rect = el.getBoundingClientRect();
     const frac = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    if (a.duration) a.currentTime = frac * a.duration;
+    a.currentTime = frac * a.duration;
     setProg(frac);
   };
   const bars = 26;
   return (
-    <div className="flex items-center gap-2.5 py-1 min-w-[210px]">
+    <div className="relative flex items-center gap-2.5 py-1 min-w-[210px]">
       <audio ref={ref} src={url} preload="auto"
         onTimeUpdate={(e) => { if (!dragRef.current) setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }}
-        onEnded={() => { setPlaying(false); setProg(0); }} />
+        onEnded={() => { setPlaying(false); setProg(0); }}
+        onError={() => setError(true)}
+        onProgress={(e) => { const a = e.currentTarget; if (a.buffered.length && a.duration) setBuffered(a.buffered.end(a.buffered.length - 1) / a.duration); }} />
       <button onClick={toggle} aria-label={playing ? "Пауза" : "Слушать"}
         className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer transition-transform hover:scale-105"
         style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.35)" }}>
@@ -120,7 +143,7 @@ export function VoicePlayer({ src, dur }: { src: string; dur: number }) {
       <div
         ref={waveRef}
         title="Перемотать"
-        className="flex items-center gap-[2.5px] h-8 flex-1 cursor-pointer touch-none select-none"
+        className="flex items-center gap-[2.5px] h-8 flex-1 cursor-pointer touch-none select-none relative"
         onPointerDown={(e) => {
           dragRef.current = true;
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -130,13 +153,37 @@ export function VoicePlayer({ src, dur }: { src: string; dur: number }) {
         onPointerUp={() => { dragRef.current = false; }}
         onPointerCancel={() => { dragRef.current = false; }}
       >
-        {Array.from({ length: bars }).map((_, i) => {
-          const h = 6 + ((i * 7919) % 18);
-          const on = i / bars <= prog;
-          return <span key={i} className="w-[3px] rounded-full transition-colors" style={{ height: h, background: on ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
-        })}
+        {/* фон волны */}
+        <div className="absolute inset-0 flex items-center gap-[2.5px]" style={{ opacity: 0.2 }}>
+          {Array.from({ length: bars }).map((_, i) => {
+            const h = 6 + ((i * 7919) % 18);
+            return <span key={i} className="w-[3px] rounded-full" style={{ height: h, background: "var(--tx-faint)" }} />;
+          })}
+        </div>
+        {/* буферизация */}
+        <div className="absolute inset-0 flex items-center gap-[2.5px]" style={{ opacity: 0.4 }}>
+          {Array.from({ length: bars }).map((_, i) => {
+            const h = 6 + ((i * 7919) % 18);
+            const on = i / bars <= buffered;
+            return <span key={i} className="w-[3px] rounded-full" style={{ height: h, background: on ? "var(--acc)" : "transparent" }} />;
+          })}
+        </div>
+        {/* прогресс — плавная анимация */}
+        <div className="absolute inset-0 flex items-center gap-[2.5px] overflow-hidden" style={{ transition: "width 0.1s linear", willChange: "width" }}>
+          {Array.from({ length: bars }).map((_, i) => {
+            const h = 6 + ((i * 7919) % 18);
+            const on = i / bars <= prog;
+            return <span key={i} className="w-[3px] rounded-full transition-all duration-75" style={{ height: h, background: on ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
+          })}
+        </div>
       </div>
       <span className="text-[11px] font-bold text-[var(--tx-faint)] w-8 text-right">{formatDuration(Math.round(dur))}</span>
+      {/* кнопка скачивания голосового */}
+      <a href={url} download="voice.webm" onClick={(e) => e.stopPropagation()}
+        className="absolute -right-10 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110"
+        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.4)" }} aria-label="Скачать" title="Скачать голосовое">
+        <IconDownload size={14} sw={2.2} />
+      </a>
     </div>
   );
 }
@@ -155,53 +202,88 @@ function blobUrl(dataUrl: string): string {
   }
 }
 
-/* ---------- видеокружок (с перемоткой по кольцу) ---------- */
+/* ---------- видеосообщение в квадрате (плавная перемотка по периметру, воспроизведение по клику) ---------- */
 export function VideoCircle({ src, dur, poster }: { src: string; dur: number; poster: string | null }) {
   const ref = useRef<HTMLVideoElement>(null);
   const ringRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef(false);
-  /* blob-URL создаётся синхронно — к первому нажатию источник уже готов */
-  const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
-  useEffect(() => () => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
   const [playing, setPlaying] = useState(false);
   const [prog, setProg] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [muted, setMuted] = useState(false); // по умолчанию со звуком при клике
+  const [hovered, setHovered] = useState(false);
+  const [buffered, setBuffered] = useState(0);
+
+  /* blob-URL создаётся синхронно — к первому нажатию источник уже готов */
+  const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
+  useEffect(() => () => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
+
   const toggle = () => {
     const v = ref.current;
     if (!v || failed) return;
     if (playing) { v.pause(); setPlaying(false); return; }
-    const go = () => v.play().then(() => setPlaying(true)).catch(() => {
-      /* однократный повтор после догрузки — гарантирует старт с первого нажатия */
+    // Включаем звук при ручном запуске
+    setMuted(false);
+    v.muted = false;
+    v.play().then(() => setPlaying(true)).catch(() => {
       v.load();
       v.play().then(() => setPlaying(true)).catch(() => setFailed(true));
     });
-    if (v.readyState >= 2) void go();
-    else { v.load(); void go(); }
   };
-  /* перемотка: угол указателя вокруг центра кружка → доля длительности (0 = сверху) */
+
+  const toggleMute = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const v = ref.current;
+    if (!v) return;
+    setMuted((m) => {
+      const next = !m;
+      v.muted = next;
+      return next;
+    });
+  };
+
+  /* плавная перемотка: позиция по периметру квадрата → доля длительности */
   const seekTo = (clientX: number, clientY: number) => {
     const v = ref.current; const el = ringRef.current;
-    if (!v || !el) return;
+    if (!v || !el || !v.duration) return;
     const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    let ang = Math.atan2(clientY - cy, clientX - cx) + Math.PI / 2;
-    if (ang < 0) ang += 2 * Math.PI;
-    const frac = Math.min(0.999, ang / (2 * Math.PI));
-    if (v.duration) v.currentTime = frac * v.duration;
+    const size = rect.width;
+    const cx = rect.left + size / 2;
+    const cy = rect.top + size / 2;
+    const half = size / 2;
+    let frac = 0;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    if (absX >= absY) {
+      if (dx > 0) frac = 0.25 + 0.25 * ((dy + half) / size);
+      else { frac = 0.75 + 0.25 * ((half - dy) / size); if (frac >= 1) frac = 0; }
+    } else {
+      if (dy < 0) frac = 0.25 * ((half - dx) / size);
+      else frac = 0.5 + 0.25 * ((dx + half) / size);
+    }
+    frac = Math.min(0.999, Math.max(0, frac));
+    v.currentTime = frac * v.duration;
     setProg(frac);
   };
-  const R = 52;
-  const C = 2 * Math.PI * R;
+
+  const SIZE = 128;
+  const STROKE = 4;
+  const PERIMETER = SIZE * 4;
+  const progressOffset = PERIMETER * (1 - prog);
+  const bufferedOffset = PERIMETER * (1 - buffered);
+
   return (
-    <div className="relative w-[128px] h-[128px] my-0.5">
-      <button onClick={toggle} className="relative w-full h-full rounded-full overflow-hidden cursor-pointer block border-2 border-[color-mix(in_srgb,var(--acc)_45%,transparent)] shadow-[0_6px_24px_rgba(0,0,0,0.4)]" aria-label="Видеосообщение">
-        {poster && <img src={poster} alt="" className={`absolute inset-0 w-full h-full object-cover ${playing ? "opacity-0" : "opacity-100"} transition-opacity`} />}
-        <video ref={ref} src={url} playsInline preload="auto"
+    <div className="relative w-[128px] h-[128px] my-0.5" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+      <button onClick={toggle} className="relative w-full h-full rounded-xl overflow-hidden cursor-pointer block border-2 border-[color-mix(in_srgb,var(--acc)_45%,transparent)] shadow-[0_6px_24px_rgba(0,0,0,0.4)]" aria-label="Видеосообщение">
+        {poster && <img src={poster} alt="" className={`absolute inset-0 w-full h-full object-cover ${playing ? "opacity-0" : "opacity-100"} transition-opacity duration-150`} />}
+        <video ref={ref} src={url} playsInline preload="auto" muted={muted}
           className="w-full h-full object-cover"
           onTimeUpdate={(e) => { if (!dragRef.current) setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }}
           onEnded={() => { setPlaying(false); setProg(0); }}
-          onError={() => setFailed(true)} />
+          onError={() => setFailed(true)}
+          onProgress={(e) => { const v = e.currentTarget; if (v.buffered.length && v.duration) setBuffered(v.buffered.end(v.buffered.length - 1) / v.duration); }} />
         {!playing && !failed && (
           <span className="absolute inset-0 flex items-center justify-center" style={{ background: "rgba(2,6,12,0.32)" }}>
             <span className="w-10 h-10 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(2,6,12,0.5)", backdropFilter: "blur(6px)", border: "1px solid rgba(255,255,255,0.35)" }}>
@@ -210,19 +292,40 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
           </span>
         )}
       </button>
-      {/* кольцо прогресса + зона перемотки по ободку.
-          ВАЖНО: pointer-events-none на корне — иначе SVG перехватывает клики по кнопке play;
-          события ловит только невидимый толстый ободок (pointerEvents="stroke"). */}
-      <svg ref={ringRef} className="absolute -inset-1.5 touch-none pointer-events-none" width="140" height="140" viewBox="-6 -6 140 140">
-        <circle cx="64" cy="64" r={R} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="3" />
-        <circle cx="64" cy="64" r={R} fill="none" stroke="var(--acc)" strokeWidth="3" strokeLinecap="round"
-          strokeDasharray={C} strokeDashoffset={C * (1 - prog)} transform="rotate(-90 64 64)" />
-        {/* невидимый толстый ободок — ловит pointer-события только по кольцу */}
-        <circle cx="64" cy="64" r={R} fill="none" stroke="transparent" strokeWidth="18" pointerEvents="stroke"
+      {/* SVG — периметр квадрата с прогрессом, буфером и зоной перемотки */}
+      <svg ref={ringRef} className="absolute -inset-1.5 touch-none pointer-events-none" width={SIZE + 8} height={SIZE + 8} viewBox={`-4 -4 ${SIZE + 8} ${SIZE + 8}`}>
+        {/* фон периметра */}
+        <rect x="0" y="0" width={SIZE} height={SIZE} rx="12" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth={STROKE} />
+        {/* буферизация — более прозрачный слой */}
+        <path
+          d={`M ${SIZE} 0 L 0 0 L 0 ${SIZE} L ${SIZE} ${SIZE} L ${SIZE} 0`}
+          fill="none"
+          stroke="var(--acc)"
+          strokeWidth={STROKE}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray={PERIMETER}
+          strokeDashoffset={bufferedOffset}
+          opacity={0.3}
+        />
+        {/* прогресс по периметру — один путь по периметру квадрата */}
+        <path
+          d={`M ${SIZE} 0 L 0 0 L 0 ${SIZE} L ${SIZE} ${SIZE} L ${SIZE} 0`}
+          fill="none"
+          stroke="var(--acc)"
+          strokeWidth={STROKE}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray={PERIMETER}
+          strokeDashoffset={progressOffset}
+          style={{ transition: "stroke-dashoffset 0.1s linear", willChange: "stroke-dashoffset" }}
+        />
+        {/* невидимый толстый ободок — ловит pointer-события только по периметру */}
+        <rect x="0" y="0" width={SIZE} height={SIZE} rx="12" fill="none" stroke="transparent" strokeWidth="20" pointerEvents="stroke"
           style={{ cursor: "pointer" }}
           onPointerDown={(e) => {
             dragRef.current = true;
-            (e.currentTarget as SVGCircleElement).setPointerCapture(e.pointerId);
+            (e.currentTarget as SVGRectElement).setPointerCapture(e.pointerId);
             seekTo(e.clientX, e.clientY);
           }}
           onPointerMove={(e) => { if (dragRef.current) seekTo(e.clientX, e.clientY); }}
@@ -233,13 +336,31 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
       <span className="absolute bottom-1.5 right-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ background: "rgba(2,6,12,0.6)", backdropFilter: "blur(4px)" }}>
         {formatDuration(Math.round(dur))}
       </span>
+      {/* кнопка звука — появляется при наведении или если видео играет с звуком */}
+      {(hovered || (!muted && playing)) && (
+        <button onClick={toggleMute} className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer transition-all"
+          style={{ background: "rgba(2,6,12,0.6)", backdropFilter: "blur(4px)", border: "1px solid rgba(255,255,255,0.2)" }} aria-label={muted ? "Включить звук" : "Выключить звук"}>
+          {muted ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <line x1="23" y1="9" x2="17" y2="15" />
+              <line x1="17" y1="9" x2="23" y2="15" />
+            </svg>
+          ) : (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <line x1="15.5" y1="5" x2="15.5" y2="19" />
+            </svg>
+          )}
+        </button>
+      )}
       <a href={url} download="videomessage.mp4" onClick={(e) => e.stopPropagation()}
         className="absolute -top-1 -right-1 w-8 h-8 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110"
         style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.4)" }} aria-label="Скачать" title="Скачать видео">
         <IconDownload size={15} sw={2.2} />
       </a>
       {failed && (
-        <span className="absolute inset-0 rounded-full flex items-center justify-center text-[11px] font-bold text-white text-center px-4" style={{ background: "rgba(2,6,12,0.7)" }}>
+        <span className="absolute inset-0 rounded-xl flex items-center justify-center text-[11px] font-bold text-white text-center px-4" style={{ background: "rgba(2,6,12,0.7)" }}>
           Не воспроизводится здесь — скачайте
         </span>
       )}
@@ -281,7 +402,7 @@ export function PollBubble({ m, meId, votes, onVote }: { m: db.MessageRow; meId:
 
 /* ---------- пузырь сообщения ---------- */
 export interface BubbleProps {
-  m: db.MessageRow; mine: boolean; showSender: boolean; senderName: string; read: boolean;
+  m: db.MessageRow; mine: boolean; showSender: boolean; senderName: string; read: boolean; delivered: boolean;
   reactions: db.ReactionRow[]; meId: string; highlighted: boolean;
   replyToMsg: db.MessageRow | null; replyToSender: string | null;
   votes: db.VoteRow[]; onVote: (optionId: string) => void; pinned: boolean;
@@ -289,6 +410,7 @@ export interface BubbleProps {
   pickerOpen: boolean; onTogglePicker: () => void; onReact: (emoji: string) => void;
   onImage: () => void; onReplyClick?: () => void; onContextMenu: (e: React.MouseEvent) => void;
   onDelete: () => void; onSenderClick?: (userId: string) => void;
+  onOpenVideoModal: (src: string, name: string, poster: string | null) => void;
 }
 /* ---------- встроенный просмотр видео/аудио, отправленных как файлы ----------
    Видео и аудио ЛЮБОГО расширения можно просмотреть прямо в чате. Если браузер
@@ -312,28 +434,56 @@ function isPlayableAudioFile(m: db.MessageRow): boolean {
 function fileAttSize(m: db.MessageRow): number {
   return Number(db.parseExtra(m).size) || (m.file_data ? Math.round(((m.file_data.length - m.file_data.indexOf(",") - 1) * 3) / 4) : 0);
 }
-function InlineVideo({ m, src }: { m: db.MessageRow; src: string }) {
+/* ---------- превью видеофайла (клик → модалка) ---------- */
+function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; onOpenModal: (src: string, name: string, poster: string | null) => void }) {
   const [failed, setFailed] = useState(false);
   const size = fileAttSize(m);
+  const poster = useMemo(() => {
+    try {
+      const ex = db.parseExtra(m);
+      return ex.poster ?? null;
+    } catch { return null; }
+  }, [m]);
+
   if (failed) {
     return (
-      <div className="flex items-center gap-3 py-1 pr-2">
+      <div className="flex items-center gap-3 py-1 pr-2 cursor-pointer" onClick={() => onOpenModal(src, m.file_name ?? "video.mp4", poster)}>
         <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
           <IconVideo size={19} sw={2.1} />
         </span>
         <span className="min-w-0">
           <span className="block font-bold text-[14px] text-[var(--tx)] truncate max-w-[200px]">{m.file_name ?? "Видео"}</span>
-          <span className="block text-[12px] text-[var(--tx-dim)]">браузер не может воспроизвести этот формат — скачайте файл (меню → «Скачать»)</span>
+          <span className="block text-[12px] text-[var(--tx-dim)]">Нажмите, чтобы открыть в плеере</span>
         </span>
       </div>
     );
   }
+
   return (
-    <div className="mb-1">
-      <video controls preload="metadata" playsInline src={src} onError={() => setFailed(true)} onClick={(e) => e.stopPropagation()}
-        className="rounded-xl max-h-[300px] border border-[rgba(255,255,255,0.14)] bg-black/40" style={{ width: "min(100%, 340px)" }} />
-      <div className="text-[11.5px] text-[var(--tx-dim)] truncate mt-1" style={{ maxWidth: 340 }}>
-        {m.file_name ?? "видео"}{size ? ` · ${formatBytes(size)}` : ""}
+    <div className="mb-1 cursor-pointer" onClick={() => onOpenModal(src, m.file_name ?? "video.mp4", poster)}>
+      <div className="relative">
+        <div className="rounded-xl max-h-[300px] border border-[rgba(255,255,255,0.14)] bg-black/40" style={{ width: "min(100%, 340px)" }}>
+          {poster ? (
+            <img src={poster} alt="" className="w-full h-full object-cover rounded-xl" />
+          ) : (
+            <div className="w-full h-[200px] flex items-center justify-center">
+              <IconVideo size={48} className="text-[var(--tx-faint)]" />
+            </div>
+          )}
+        </div>
+        <div className="absolute inset-0 flex items-center justify-center">
+          <span className="w-14 h-14 rounded-full flex items-center justify-center text-white"
+            style={{ background: "rgba(2,6,12,0.5)", backdropFilter: "blur(8px)", border: "1px solid rgba(255,255,255,0.2)" }}>
+            <span className="ml-1 w-0 h-0 border-l-[14px] border-l-solid border-t-[8px] border-t-transparent border-b-[8px] border-b-transparent" />
+          </span>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 mt-1.5 px-1">
+        <span className="text-[11.5px] text-[var(--tx-dim)] truncate flex-1">{m.file_name ?? "видео"}{size ? ` · ${formatBytes(size)}` : ""}</span>
+        <a href={src} download={m.file_name ?? "video.mp4"} className="p-1.5 rounded-lg text-[var(--acc-ink)] cursor-pointer"
+          style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.3)" }} aria-label="Скачать" title="Скачать">
+          <IconDownload size={14} sw={2.2} />
+        </a>
       </div>
     </div>
   );
@@ -363,7 +513,7 @@ function InlineAudio({ m, src }: { m: db.MessageRow; src: string }) {
 }
 
 function BubbleInner(p: BubbleProps) {
-  const { m, mine, showSender, senderName, read, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onContextMenu, onDelete, onSenderClick } = p;
+  const { m, mine, showSender, senderName, read, delivered, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onContextMenu, onDelete, onSenderClick, onOpenVideoModal } = p;
   const [c1] = gradientFor(m.sender_id);
   const grouped = new Map<string, number>();
   reactions.forEach((r) => grouped.set(r.emoji, (grouped.get(r.emoji) ?? 0) + 1));
@@ -373,6 +523,69 @@ function BubbleInner(p: BubbleProps) {
   const fileBytes = m.file_data ? Math.round(((m.file_data.length - m.file_data.indexOf(",") - 1) * 3) / 4) : 0;
   const fileSize = Number(db.parseExtra(m).size) || fileBytes;
   const longPress = useRef<number | null>(null);
+
+  /* --- свайп влево для ответа (только тач) --- */
+  const [swipeX, setSwipeX] = useState(0);
+  const swipeRef = useRef<HTMLDivElement>(null);
+  const isDragging = useRef(false);
+  const startX = useRef(0);
+  const maxSwipe = 120; // макс. смещение
+  const threshold = 60; // порог для ответа
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    // Только для тач-устройств (мобильные)
+    if (e.pointerType !== "touch") return;
+    // Только для чужих сообщений, не для своих
+    if (mine) return;
+    // Не начинать свайп, если клик по вложению/кнопке
+    const target = e.target as HTMLElement;
+    if (target.closest('button, a, video, audio, img')) return;
+    
+    isDragging.current = true;
+    startX.current = e.clientX;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!isDragging.current || e.pointerType !== "touch") return;
+    const dx = startX.current - e.clientX; // положительное = свайп влево
+    if (dx > 0) {
+      setSwipeX(Math.min(dx, maxSwipe));
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (!isDragging.current || e.pointerType !== "touch") return;
+    isDragging.current = false;
+    const dx = startX.current - e.clientX;
+    if (dx >= threshold) {
+      // Свайп достаточно длинный — отвечаем
+      setSwipeX(0);
+      onReplyClick?.();
+      // Фокус на поле ввода будет в onReplyClick (ChatView)
+    } else {
+      // Недостаточно — анимируем обратно
+      setSwipeX(0);
+    }
+    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent) => {
+    if (e.pointerType !== "touch") return;
+    isDragging.current = false;
+    setSwipeX(0);
+  };
+
+  const swipeStyle = {
+    transform: `translateX(${-swipeX}px)`,
+    transition: isDragging.current ? "none" : "transform 0.2s cubic-bezier(0.25, 0.46, 0.45, 0.94)",
+  } as React.CSSProperties;
+
+  const replyHintStyle = {
+    opacity: swipeX / threshold,
+    transform: `translateX(${Math.max(0, swipeX - 40)}px)`,
+  } as React.CSSProperties;
+  /* --- конец свайп --- */
 
   return (
     <motion.div
@@ -387,11 +600,36 @@ function BubbleInner(p: BubbleProps) {
           onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.left + 40, clientY: Math.min(r.top, window.innerHeight - 280) } as unknown as React.MouseEvent);
           try { navigator.vibrate?.(30); } catch { /* нет вибрации */ }
         }, 460);
+        // Swipe-to-reply: только для чужих сообщений
+        if (!mine) {
+          handlePointerDown(e);
+        }
       }}
-      onPointerUp={() => { if (longPress.current) window.clearTimeout(longPress.current); }}
-      onPointerMove={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; } }}
+      onPointerMove={(e) => {
+        if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
+        if (!mine) handlePointerMove(e);
+      }}
+      onPointerUp={(e) => {
+        if (longPress.current) window.clearTimeout(longPress.current);
+        if (!mine) handlePointerUp(e);
+      }}
+      onPointerCancel={(e) => {
+        if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
+        handlePointerCancel(e);
+      }}
+      onPointerLeave={(e) => {
+        if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
+        handlePointerCancel(e);
+      }}
     >
-      <div className={`relative max-w-[82%] sm:max-w-[68%] ${mine ? "items-end" : "items-start"}`}>
+      <div className={`relative max-w-[82%] sm:max-w-[68%] ${mine ? "items-end" : "items-start"}`} style={swipeStyle}>
+        {/* Подсказка «Ответить» при свайпе */}
+        {!mine && swipeX > 0 && (
+          <div className="absolute right-full top-1/2 -translate-y-1/2 mr-3 flex items-center gap-1.5 text-[var(--acc-ink)] text-[11px] font-bold whitespace-nowrap pointer-events-none"
+            style={replyHintStyle}>
+            <IconReply size={14} /> Ответить
+          </div>
+        )}
         <div className={`px-3.5 py-2.5 transition-shadow ${mine ? "bubble-me rounded-2xl rounded-br-md" : "bubble-other rounded-2xl rounded-bl-md"} ${highlighted ? "!shadow-[0_0_0_2px_var(--acc),0_0_24px_color-mix(in_srgb,var(--acc)_50%,transparent)]" : ""}`}>
           {m.forwarded_from && (
             <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc-2)] mb-1">
@@ -432,7 +670,7 @@ function BubbleInner(p: BubbleProps) {
           )}
           {m.kind === "file" && (
             attUrl ? (
-              isPlayableVideoFile(m) ? <InlineVideo m={m} src={attUrl} />
+              isPlayableVideoFile(m) ? <InlineVideo m={m} src={attUrl} onOpenModal={onOpenVideoModal} />
               : isPlayableAudioFile(m) ? <InlineAudio m={m} src={attUrl} />
               : (
               <a href={attUrl} download={m.file_name ?? "file"} onClick={(e) => e.stopPropagation()} className="flex items-center gap-3 py-1 pr-2 cursor-pointer">
@@ -480,8 +718,11 @@ function BubbleInner(p: BubbleProps) {
               ) : sendState === "sending" ? (
                 <span className="text-[var(--tx-faint)]" title="Отправляется…"><IconClock size={13} sw={2.2} /></span>
               ) : (
-                <span className={read ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}>
-                  {read ? <IconChecks size={14} sw={2.2} /> : <IconCheck size={14} sw={2.2} />}
+                <span
+                  className={read ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}
+                  title={read ? "Прочитано" : delivered ? "Доставлено" : "Отправлено"}
+                >
+                  {read || delivered ? <IconChecks size={14} sw={2.2} /> : <IconCheck size={14} sw={2.2} />}
                 </span>
               )
             )}
@@ -535,7 +776,7 @@ function bubbleEqual(a: BubbleProps, b: BubbleProps): boolean {
     a.m.id === b.m.id && a.m.text === b.m.text && a.m.kind === b.m.kind && a.m.edited === b.m.edited &&
     a.m.file_name === b.m.file_name && a.m.file_data === b.m.file_data && a.m.file_ref === b.m.file_ref && a.m.reply_to === b.m.reply_to &&
     a.m.forwarded_from === b.m.forwarded_from && a.m.extra === b.m.extra && a.m.created_at === b.m.created_at &&
-    a.mine === b.mine && a.read === b.read && a.highlighted === b.highlighted && a.pinned === b.pinned &&
+    a.mine === b.mine && a.read === b.read && a.delivered === b.delivered && a.highlighted === b.highlighted && a.pinned === b.pinned &&
     a.sendState === b.sendState &&
     a.pickerOpen === b.pickerOpen && a.reactions.length === b.reactions.length &&
     a.reactions.every((r, i) => b.reactions[i] && r.emoji === b.reactions[i].emoji && r.user_id === b.reactions[i].user_id) &&
@@ -552,22 +793,28 @@ export function VoicePreviewPanel({ src, dur, onSend, onCancel, onRerecord }: {
   const urlRef = useRef<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [prog, setProg] = useState(0);
+  const [error, setError] = useState(false);
   useEffect(() => {
-    urlRef.current = blobUrl(src);
+    try {
+      urlRef.current = blobUrl(src);
+    } catch {
+      setError(true);
+    }
     return () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current); };
   }, [src]);
   const toggle = () => {
     const a = audioRef.current;
-    if (!a) return;
+    if (!a || error) return;
     if (playing) { a.pause(); setPlaying(false); }
-    else { void a.play().then(() => setPlaying(true)).catch(() => undefined); }
+    else { void a.play().then(() => setPlaying(true)).catch(() => { a.load(); void a.play().then(() => setPlaying(true)).catch(() => setError(true)); }); }
   };
   return (
     <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}
       className="glass rounded-[22px] p-3 flex items-center gap-3">
       <audio ref={audioRef} src={urlRef.current ?? src}
         onTimeUpdate={(e) => setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)}
-        onEnded={() => { setPlaying(false); setProg(0); }} />
+        onEnded={() => { setPlaying(false); setProg(0); }}
+        onError={() => setError(true)} />
       <button onClick={toggle} aria-label={playing ? "Пауза" : "Прослушать"}
         className="w-11 h-11 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer transition-transform hover:scale-105"
         style={{ background: "var(--acc-grad)", boxShadow: "0 3px 14px rgba(0,0,0,0.35)" }}>

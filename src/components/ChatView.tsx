@@ -8,16 +8,17 @@ import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
 import {
   Avatar, GlassButton, IconAttach, IconBack, IconCamera, IconCheck, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
   IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconPhone, IconPin, IconPoll, IconReply, IconSearch,
-  IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, MenuRow, Spinner,
+  IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconWarning, MenuRow, Spinner,
 } from "./ui";
 import { Bubble, DangerConfirm, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
+import { NotificationBell } from "./NotificationBell";
 
 const INPUT_EMOJIS = ["😀", "😂", "🥰", "😎", "🤔", "😅", "👍", "🙏", "👏", "💪", "❤️", "🔥", "🎉", "✨", "🌊", "☕", "🍕", "⚽", "🚀", "😴", "🤝", "💡", "🎵", "🌸"];
 
 interface MenuState { msg: db.MessageRow; x: number; y: number }
 
 export default function ChatView({ chatId }: { chatId: string }) {
-  const { user, tick, closeChat, presence, lastSeen, typing, sendTyping, pushToast, settings, highlight, clearHighlight, openUserProfile } = useApp();
+  const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, markAllNotificationsRead, clearAllNotifications } = useApp();
 
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<db.MessageRow | null>(null);
@@ -25,10 +26,20 @@ export default function ChatView({ chatId }: { chatId: string }) {
   const [editReplace, setEditReplace] = useState<{ kind: "image" | "file"; b64: string; name: string; mime: string } | null>(null);
   const editReplaceRef = useRef(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  
+  // Mention autocomplete
+  const [mentionQuery, setMentionQuery] = useState("");
+  const [mentionSuggestions, setMentionSuggestions] = useState<Array<{ id: string; name: string; username: string; avatar: string | null }>>([]);
+  const [showMentions, setShowMentions] = useState(false);
+  const mentionTriggerRef = useRef<number>(-1);
+
   const [pickerFor, setPickerFor] = useState<string | null>(null);
+  const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
+  const hoverTimeoutRef = useRef<number | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
+  const [videoModal, setVideoModal] = useState<{ src: string; name: string; poster: string | null } | null>(null);
   const [pendingImage, setPendingImage] = useState<{ b64: string; name: string } | null>(null);
   const [caption, setCaption] = useState("");
   const [sendingFile, setSendingFile] = useState(false);
@@ -86,6 +97,7 @@ export default function ChatView({ chatId }: { chatId: string }) {
   const messages = useMemo(() => db.listMessages(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const reactions = useMemo(() => db.reactionsForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const readSet = useMemo(() => (user ? db.readsByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const deliveredSet = useMemo(() => (user ? db.deliveriesByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinnedMsgs = useMemo(() => db.pinnedMessagesForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const votes = useMemo(() => db.pollVotesForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const votesFor = useCallback((msgId: string) => votes.filter((v) => v.message_id === msgId), [votes]);
@@ -549,6 +561,15 @@ export default function ChatView({ chatId }: { chatId: string }) {
         )}
 
         <div className="ml-auto flex items-center gap-1 shrink-0">
+          <NotificationBell
+            count={unreadNotificationsCount}
+            notifications={notifications.slice(0, 50)}
+            onMarkRead={() => {}}
+            onMarkAllRead={markAllNotificationsRead}
+            onDelete={() => {}}
+            onClearAll={clearAllNotifications}
+            onOpenChat={(cid) => { if (cid !== chatId) openChat(cid); }}
+          />
           <button onClick={(e) => { e.stopPropagation(); setSearchOpen((v) => !v); }} aria-label="Поиск"
             className={`p-2.5 rounded-xl transition-colors cursor-pointer ${searchOpen ? "text-[var(--acc)] bg-[rgba(255,255,255,0.07)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)]"}`}>
             <IconSearch size={19} />
@@ -659,36 +680,40 @@ export default function ChatView({ chatId }: { chatId: string }) {
                   <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, color-mix(in srgb, var(--acc) 50%, transparent), transparent)" }} />
                 </div>
               ) : (
-                <div key={item.m.id} ref={(el) => { if (el) msgEls.current.set(item.m.id, el); }}>
-                  <Bubble
-                    m={item.m}
-                    mine={item.m.sender_id === user.id}
-                    showSender={!isDirect && item.m.sender_id !== user.id}
-                    senderName={memberById.get(item.m.sender_id)?.name ?? "…"}
-                    read={readSet.has(item.m.id)}
-                    reactions={reactionArr(item.m.id)}
-                    meId={user.id}
-                    highlighted={highlightId === item.m.id}
-                    replyToMsg={item.m.reply_to ? msgById.get(item.m.reply_to) ?? null : null}
-                    replyToSender={item.m.reply_to && msgById.get(item.m.reply_to) ? (msgById.get(item.m.reply_to)!.sender_id === user.id ? "Вы" : memberById.get(msgById.get(item.m.reply_to)!.sender_id)?.name ?? "…") : null}
-                    votes={votesFor(item.m.id)}
-                    onVote={(optId) => db.vote(item.m.id, user.id, optId)}
-                    pinned={pinnedIds.has(item.m.id)}
-                    sendState={db.getSendState(item.m.id)}
-                    onRetry={() => db.retrySend(item.m.id)}
-                    pickerOpen={pickerFor === item.m.id}
-                    onTogglePicker={() => setPickerFor((p) => (p === item.m.id ? null : item.m.id))}
-                    onReact={(e) => db.toggleReaction(item.m.id, user.id, e)}
-                    onImage={() => setLightbox(db.attachmentUrl(item.m))}
-                    onReplyClick={item.m.reply_to ? () => scrollToMessage(item.m.reply_to!) : undefined}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setMenu({ msg: item.m, x: Math.min(e.clientX, window.innerWidth - 210), y: Math.min(e.clientY, window.innerHeight - 280) });
-                    }}
-                    onDelete={() => setConfirmDel(item.m)}
-                    onSenderClick={openUserProfile}
-                  />
+<div key={item.m.id} ref={(el) => { if (el) msgEls.current.set(item.m.id, el); }}
+                     onMouseEnter={() => { if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current); setHoveredMsg(item.m.id); }}
+                     onMouseLeave={() => { hoverTimeoutRef.current = window.setTimeout(() => setHoveredMsg(null), 150); }}>
+                    <Bubble
+                      m={item.m}
+                      mine={item.m.sender_id === user.id}
+                      showSender={!isDirect && item.m.sender_id !== user.id}
+                      senderName={memberById.get(item.m.sender_id)?.name ?? "…"}
+                      read={readSet.has(item.m.id)}
+                      delivered={readSet.has(item.m.id) || deliveredSet.has(item.m.id)}
+                      reactions={reactionArr(item.m.id)}
+                      meId={user.id}
+                      highlighted={highlightId === item.m.id}
+                      replyToMsg={item.m.reply_to ? msgById.get(item.m.reply_to) ?? null : null}
+                      replyToSender={item.m.reply_to && msgById.get(item.m.reply_to) ? (msgById.get(item.m.reply_to)!.sender_id === user.id ? "Вы" : memberById.get(msgById.get(item.m.reply_to)!.sender_id)?.name ?? "…") : null}
+                      votes={votesFor(item.m.id)}
+                      onVote={(optId) => db.vote(item.m.id, user.id, optId)}
+                      pinned={pinnedIds.has(item.m.id)}
+                      sendState={db.getSendState(item.m.id)}
+                      onRetry={() => db.retrySend(item.m.id)}
+                      pickerOpen={pickerFor === item.m.id || hoveredMsg === item.m.id}
+                      onTogglePicker={() => setPickerFor((p) => (p === item.m.id ? null : item.m.id))}
+                      onReact={(e) => db.toggleReaction(item.m.id, user.id, e)}
+                      onImage={() => setLightbox(db.attachmentUrl(item.m))}
+                      onReplyClick={item.m.reply_to ? () => scrollToMessage(item.m.reply_to!) : undefined}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setMenu({ msg: item.m, x: Math.min(e.clientX, window.innerWidth - 210), y: Math.min(e.clientY, window.innerHeight - 280) });
+                      }}
+                      onDelete={() => setConfirmDel(item.m)}
+                      onSenderClick={openUserProfile}
+                      onOpenVideoModal={(src, name, poster) => setVideoModal({ src, name, poster })}
+                    />
                 </div>
               )
             )}
@@ -833,16 +858,49 @@ export default function ChatView({ chatId }: { chatId: string }) {
                 <textarea ref={taRef} rows={1} value={text} placeholder="Сообщение…"
                   className="flex-1 bg-transparent outline-none resize-none text-[15px] text-[var(--tx)] placeholder-[var(--tx-faint)] px-1 py-2.5 max-h-[130px] scroll-slim"
                   onChange={(e) => {
-                    setText(e.target.value);
+                    const value = e.target.value;
+                    setText(value);
                     sendTyping(chatId);
-                    db.setDraft(user.id, chatId, e.target.value);
+                    db.setDraft(user.id, chatId, value);
                     const el = e.target;
                     el.style.height = "auto";
                     el.style.height = Math.min(el.scrollHeight, 130) + "px";
+                    
+                    // Mention autocomplete: detect @username
+                    const cursorPos = el.selectionStart;
+                    const beforeCursor = value.slice(0, cursorPos);
+                    const atMatch = beforeCursor.match(/@([a-z0-9_.-]{0,24})$/i);
+                    if (atMatch) {
+                      const query = atMatch[1].toLowerCase();
+                      setMentionQuery(query);
+                      mentionTriggerRef.current = cursorPos - query.length - 1;
+                      // Filter chat members by username
+                      const members = meta?.members || [];
+                      const suggestions = members
+                        .filter(m => m.username.toLowerCase().startsWith(query) && m.id !== user.id)
+                        .slice(0, 8);
+                      setMentionSuggestions(suggestions);
+                      setShowMentions(suggestions.length > 0);
+                    } else {
+                      setShowMentions(false);
+                      setMentionSuggestions([]);
+                    }
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === "Escape") { setReplyTo(null); setEditing(null); }
+                    if (e.key === "Escape") { setReplyTo(null); setEditing(null); setShowMentions(false); }
                     if (e.key === "Enter" && !e.shiftKey && settings.prefs.enterSend) { e.preventDefault(); send(); }
+                    if (e.key === "Tab" && showMentions && mentionSuggestions.length > 0) {
+                      e.preventDefault();
+                      const selected = mentionSuggestions[0];
+                      const beforeCursor = text.slice(0, mentionTriggerRef.current);
+                      const afterCursor = text.slice(mentionTriggerRef.current);
+                      const spaceIdx = afterCursor.indexOf(" ");
+                      const newText = beforeCursor + "@" + selected.username + " " + (spaceIdx !== -1 ? afterCursor.slice(spaceIdx) : "");
+                      setText(newText);
+                      setShowMentions(false);
+                      setMentionSuggestions([]);
+                      setTimeout(() => taRef.current?.focus(), 0);
+                    }
                   }} />
                 {sendingFile ? (
                   <span className="p-2.5 text-[var(--acc)] flex items-center gap-1.5">
@@ -881,6 +939,41 @@ export default function ChatView({ chatId }: { chatId: string }) {
           </div>
           <input ref={fileImgRef} type="file" accept="image/*" hidden onChange={(e) => { void onPickImage(e.target.files?.[0]); e.target.value = ""; }} />
           <input ref={fileDocRef} type="file" hidden onChange={(e) => { void onPickDoc(e.target.files?.[0]); e.target.value = ""; }} />
+          
+          {/* Mention autocomplete dropdown */}
+          <AnimatePresence>
+            {showMentions && mentionSuggestions.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                className="absolute bottom-full left-0 mb-2 w-[260px] glass-deep rounded-2xl p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.4)] z-30"
+              >
+                {mentionSuggestions.map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => {
+                      const beforeCursor = text.slice(0, mentionTriggerRef.current);
+                      const afterCursor = text.slice(mentionTriggerRef.current);
+                      const spaceIdx = afterCursor.indexOf(" ");
+                      const newText = beforeCursor + "@" + m.username + " " + (spaceIdx !== -1 ? afterCursor.slice(spaceIdx) : "");
+                      setText(newText);
+                      setShowMentions(false);
+                      setMentionSuggestions([]);
+                      setTimeout(() => taRef.current?.focus(), 0);
+                    }}
+                    className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-[rgba(255,255,255,0.07)] cursor-pointer"
+                  >
+                    <Avatar name={m.name} avatar={m.avatar} size={30} />
+                    <span className="flex-1 min-w-0">
+                      <span className="font-semibold text-[13.5px] text-[var(--tx)] truncate block">{m.name}</span>
+                      <span className="text-[11.5px] text-[var(--tx-faint)] truncate block">@{m.username}</span>
+                    </span>
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
 
@@ -1045,6 +1138,23 @@ export default function ChatView({ chatId }: { chatId: string }) {
               )}
             </motion.div>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* видеофайл (просмотр во встроенной модалке) */}
+      <AnimatePresence>
+        {videoModal && (
+          <ModalShell onClose={() => setVideoModal(null)} width={720}>
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div className="font-display font-bold text-[15px] text-[var(--tx)] truncate">{videoModal.name}</div>
+              <button onClick={() => setVideoModal(null)} aria-label="Закрыть"
+                className="glass-soft rounded-xl p-2 text-[var(--tx-dim)] hover:text-[var(--acc)] hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
+                <IconClose size={18} />
+              </button>
+            </div>
+            <video src={videoModal.src} poster={videoModal.poster ?? undefined} controls autoPlay playsInline
+              className="w-full max-h-[70vh] rounded-2xl bg-black" />
+          </ModalShell>
         )}
       </AnimatePresence>
 

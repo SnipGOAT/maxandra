@@ -36,18 +36,51 @@ export function showWebCallNotification(title: string, body: string): void {
 }
 
 /* ================= CAPACITOR LOCAL NOTIFICATIONS ================= */
+/** Канал уведомлений о звонках: IMPORTANCE_HIGH даёт всплывающее окно на Android. */
+const CALL_CHANNEL_ID = "calls";
 let capacitorNotifsReady = false;
+
+/* LocalNotifications принимает id только как 32-битное целое: Date.now() (13 цифр)
+   приводит к «id must be a 32-bit integer» и уведомление не показывается вовсе.
+   Id детерминированный по callId — чтобы то же уведомление можно было отменить. */
+const callNotifIds = new Map<string, number>();
+let callNotifIdSeq = 1;
+function callNotifId(callId: string): number {
+  const known = callNotifIds.get(callId);
+  if (known !== undefined) return known;
+  let id = 0;
+  for (let i = 0; i < callId.length; i++) id = (id * 31 + callId.charCodeAt(i)) | 0;
+  id = id & 0x7fffffff;
+  if (id === 0) id = callNotifIdSeq++;
+  callNotifIds.set(callId, id);
+  return id;
+}
 
 /** Инициализация Capacitor Local Notifications (только для нативных приложений). */
 export async function initCapacitorNotifications(): Promise<void> {
   if (typeof window === "undefined") return;
-  
+
   try {
     const { Capacitor } = await import("@capacitor/core");
     if (!Capacitor.isNativePlatform()) return;
-    
+
     const { LocalNotifications } = await import("@capacitor/local-notifications");
-    
+
+    if (Capacitor.getPlatform() === "android") {
+      try {
+        await LocalNotifications.createChannel({
+          id: CALL_CHANNEL_ID,
+          name: "Звонки",
+          description: "Входящие звонки",
+          importance: 5,
+          visibility: 1,
+          vibration: true,
+        });
+      } catch (e) {
+        console.warn("[notifications] Не удалось создать канал звонков:", e);
+      }
+    }
+
     // Запросить разрешение
     const perm = await LocalNotifications.requestPermissions();
     if ((perm as any).receive === "granted") {
@@ -66,23 +99,39 @@ export async function showNativeCallNotification(
   fromUserId: string
 ): Promise<void> {
   if (!capacitorNotifsReady) return;
-  
+
   try {
     const { LocalNotifications } = await import("@capacitor/local-notifications");
     await LocalNotifications.schedule({
       notifications: [
         {
+          id: callNotifId(callId),
           title,
           body,
-          id: Date.now(),
           schedule: { at: new Date() },
           extra: { callId, fromUserId, type: "call" },
           sound: "default",
+          channelId: CALL_CHANNEL_ID,
+          ongoing: true,
+          autoCancel: false,
         },
       ],
     });
   } catch (e) {
     console.warn("[notifications] Не удалось показать native notification:", e);
+  }
+}
+
+/** Убрать уведомление о звонке: принят, отклонён или завершён. */
+export async function cancelCallNotification(callId: string): Promise<void> {
+  const id = callNotifIds.get(callId);
+  callNotifIds.delete(callId);
+  if (id === undefined || !capacitorNotifsReady) return;
+  try {
+    const { LocalNotifications } = await import("@capacitor/local-notifications");
+    await LocalNotifications.cancel({ notifications: [{ id }] });
+  } catch (e) {
+    console.warn("[notifications] Не удалось отменить уведомление о звонке:", e);
   }
 }
 

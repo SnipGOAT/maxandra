@@ -38,54 +38,20 @@
         </service>
     </application>
 
-    <!-- Permissions -->
+    <!-- Permissions (только необходимые для мессенджера) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Чтение из внешней памяти (устарело для Android 13+) -->
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <!-- Запись во внешнюю память (устарело для Android 13+) -->
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
-    <!-- Полный доступ к файловой системе (требует одобрения Google Play) -->
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
-
     <!-- Раздельный доступ к медиафайлам (Android 13+) -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
-    <!-- Чтение контактов пользователя -->
-    <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- Изменение контактов пользователя -->
-    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
-    <!-- Доступ к списку аккаунтов в службах -->
-    <uses-permission android:name="android.permission.GET_ACCOUNTS" />
-    <!-- Чтение календаря -->
-    <uses-permission android:name="android.permission.READ_CALENDAR" />
-    <!-- Изменение календаря -->
-    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
-    <!-- Получение уведомления об окончании загрузки ОС (автозапуск) -->
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Показ окон поверх других приложений (overlay) -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- Запрет перехода процессора в спящий режим -->
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Изменение настроек системы -->
-    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
-    <!-- Управление вибросигналом -->
-    <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Использование сканеров отпечатков пальцев / биометрии -->
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
     <!-- Отправка уведомлений (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Запуск фоновых служб (Foreground Service для Android 9+) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <!-- Запрос на установку других APK-пакетов -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Запрос на игнорирование оптимизации батареи -->
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- Доступ к списку установленных приложений (Android 11+) -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Управление вибросигналом -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>

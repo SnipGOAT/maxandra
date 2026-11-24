@@ -4,25 +4,37 @@ import * as db from "../lib/db";
 import * as net from "../lib/net";
 import * as router from "../lib/router";
 import { uid, playPing } from "../lib/utils";
+import type { TypingLike } from "../lib/realtime";
+import { mergeLastSeen, mergePresenceAll, prunePresenceMap } from "../lib/realtime";
 import { resetPushInitialization, unsubscribeFromPush, initPushNotifications } from "../lib/push";
 import { initCalls } from "../lib/calls";
 import { CallUI } from "../components/CallUI";
 
 const SESSION_KEY = "maxandra.session";
 
-export type Tab = "chats" | "friends" | "settings" | "profile";
-export interface SessionUser { id: string; name: string; username: string; avatar: string | null; status: string }
-export interface Settings { theme: db.ThemeId; sound: boolean; notifications: boolean; glass: boolean; calls_seen: number; prefs: db.Prefs }
-export interface TypingInfo { userId: string; name: string; until: number }
+export type Tab = "chats" | "friends" | "settings" | "profile" | "admin";
+export interface SessionUser { id: string; name: string; username: string; avatar: string | null; status: string; is_admin?: number }
+export interface Settings { theme: db.ThemeId; sound: boolean; notifications: boolean; glass: number; calls_seen: number; prefs: db.Prefs }
+export interface AudioTrack { msgId: string; chatId: string; src: string; title: string; artist: string; duration: number }
+export interface TypingInfo extends TypingLike { userId: string }
 export interface Toast { id: string; kind: "success" | "error" | "info"; title: string; text?: string }
+export interface Notification {
+  id: string;
+  type: string;
+  title: string;
+  body: string | null;
+  payload: string | null;
+  read: number;
+  created_at: number;
+}
 
 const DEFAULT_SETTINGS: Settings = {
-  theme: "midnight", sound: true, notifications: true, glass: true, calls_seen: 0, prefs: { ...db.DEFAULT_PREFS },
+  theme: "midnight", sound: true, notifications: true, glass: 100, calls_seen: 0, prefs: { ...db.DEFAULT_PREFS },
 };
 
 /* Пред-настройки оформления: применяются и сохраняются ещё до входа/регистрации. */
 const APPEARANCE_KEY = "maxandra.appearance";
-export interface Appearance { theme?: db.ThemeId; glass?: boolean; bgMotion?: "off" | "calm" | "lively" }
+export interface Appearance { theme?: db.ThemeId; glass?: number; bgMotion?: "off" | "calm" | "lively" }
 function loadAppearance(): Appearance {
   try {
     const raw = localStorage.getItem(APPEARANCE_KEY);
@@ -57,6 +69,7 @@ interface AppCtx {
   booted: boolean;
   cloud: boolean;
   user: SessionUser | null;
+  pendingTotpUser: SessionUser | null;
   settings: Settings;
   effectiveTheme: Exclude<db.ThemeId, "auto">;
   tab: Tab;
@@ -66,12 +79,20 @@ interface AppCtx {
   toasts: Toast[];
   presence: Record<string, number>;
   lastSeen: Record<string, number>;
-  typing: Record<string, TypingInfo>;
+  /* chatId → userId → кто печатает. В группе одновременно могут печатать
+     несколько человек, поэтому прежняя схема «один на чат» теряла авторов. */
+  typing: Record<string, Record<string, TypingInfo>>;
   profileUserId: string | null;
   invitePreview: InvitePreview | null;
   joiningInvite: boolean;
   acceptInvite: () => Promise<void>;
   closeInvitePreview: () => void;
+  
+  // Notifications
+  notifications: Notification[];
+  unreadNotificationsCount: number;
+  notificationsLoaded: boolean;
+  
   setTab: (t: Tab) => void;
   openChat: (id: string, opts?: { highlight?: string }) => void;
   closeChat: () => void;
@@ -81,11 +102,31 @@ interface AppCtx {
   pushToast: (kind: Toast["kind"], title: string, text?: string) => void;
   dismissToast: (id: string) => void;
   login: (username: string, password: string, remember: boolean) => Promise<void>;
-  register: (name: string, username: string, password: string, remember: boolean) => Promise<void>;
+  register: (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean) => Promise<void>;
+  verifyTotp: (code: string) => Promise<void>;
   logout: () => void;
   saveProfile: (patch: { name?: string; username?: string; status?: string; avatar?: string | null }) => Promise<void>;
   updateSettings: (patch: Partial<Omit<Settings, "prefs">> & { prefs?: db.Prefs }) => void;
   sendTyping: (chatId: string) => void;
+  /** Снимает отметку «печатает…» для пользователя (например, когда пришло его сообщение). */
+  clearTyping: (chatId: string, userId: string) => void;
+  isAdmin: boolean;
+  
+  // Notification actions
+  loadNotifications: () => Promise<void>;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  deleteNotification: (id: string) => Promise<void>;
+  clearAllNotifications: () => Promise<void>;
+  
+  // Audio Player State
+  currentTrack: AudioTrack | null;
+  isPlaying: boolean;
+  playTrack: (track: AudioTrack, playlist: AudioTrack[]) => void;
+  togglePlay: () => void;
+  nextTrack: () => void;
+  prevTrack: () => void;
+  playlist: AudioTrack[];
 }
 
 const Ctx = createContext<AppCtx | null>(null);
@@ -103,6 +144,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [booted, setBooted] = useState(false);
   const [cloud, setCloud] = useState(false);
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [pendingTotpUser, setPendingTotpUser] = useState<SessionUser | null>(null);
   const [settings, setSettings] = useState<Settings>(() => settingsWithAppearance(DEFAULT_SETTINGS, loadAppearance()));
   const [effectiveTheme, setEffectiveTheme] = useState<Exclude<db.ThemeId, "auto">>("midnight");
   const [tab, setTab] = useState<Tab>("chats");
@@ -112,10 +154,64 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [presence, setPresence] = useState<Record<string, number>>({});
   const [lastSeen, setLastSeen] = useState<Record<string, number>>({});
-  const [typing, setTyping] = useState<Record<string, TypingInfo>>({});
+  const [typing, setTyping] = useState<Record<string, Record<string, TypingInfo>>>({});
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null);
   const [joiningInvite, setJoiningInvite] = useState(false);
+  
+  const [currentTrack, setCurrentTrack] = useState<AudioTrack | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playlist, setPlaylist] = useState<AudioTrack[]>([]);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  
+  // Notifications state
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [notificationsLoaded, setNotificationsLoaded] = useState(false);
+  const notificationsLoadingRef = useRef(false);
+
+  useEffect(() => {
+    if (!audioRef.current) {
+      const a = new Audio();
+      a.onended = () => nextTrack();
+      a.onplay = () => setIsPlaying(true);
+      a.onpause = () => setIsPlaying(false);
+      audioRef.current = a;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const playTrack = useCallback((track: AudioTrack, pList: AudioTrack[]) => {
+    setCurrentTrack(track);
+    setPlaylist(pList);
+    if (audioRef.current) {
+      audioRef.current.src = track.src;
+      audioRef.current.play().catch(console.error);
+    }
+  }, []);
+
+  const togglePlay = useCallback(() => {
+    if (audioRef.current) {
+      if (isPlaying) audioRef.current.pause();
+      else audioRef.current.play().catch(console.error);
+    }
+  }, [isPlaying]);
+
+  const nextTrack = useCallback(() => {
+    if (!currentTrack || playlist.length === 0) return;
+    const idx = playlist.findIndex(t => t.msgId === currentTrack.msgId);
+    if (idx !== -1 && idx < playlist.length - 1) {
+      playTrack(playlist[idx + 1], playlist);
+    }
+  }, [currentTrack, playlist, playTrack]);
+
+  const prevTrack = useCallback(() => {
+    if (!currentTrack || playlist.length === 0) return;
+    const idx = playlist.findIndex(t => t.msgId === currentTrack.msgId);
+    if (idx > 0) {
+      playTrack(playlist[idx - 1], playlist);
+    }
+  }, [currentTrack, playlist, playTrack]);
 
   const userRef = useRef(user);
   const settingsRef = useRef(settings);
@@ -162,7 +258,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const sender = String(raw.userId ?? "");
       if (!chatIdMsg || sender === me.id) return;
       const until = Date.now() + 3200;
-      setTyping((prev) => ({ ...prev, [chatIdMsg]: { userId: sender, name: String(raw.name ?? "…"), until } }));
+      const info: TypingInfo = { userId: sender, name: String(raw.name ?? "…"), until };
+      setTyping((prev) => ({ ...prev, [chatIdMsg]: { ...(prev[chatIdMsg] ?? {}), [sender]: info } }));
+      return;
+    }
+    if (t === "presence-off") {
+      /* Локальный режим: вкладка закрылась/вышла — сразу гасим «в сети»,
+         не дожидаясь 30-секундного протухания heartbeat. */
+      const sender = String(raw.userId ?? "");
+      if (sender && sender !== me.id) {
+        setPresence((p) => {
+          if (!(sender in p)) return p;
+          const next = { ...p };
+          delete next[sender];
+          return next;
+        });
+        setLastSeen((ls) => ({ ...ls, [sender]: Date.now() }));
+        setTyping((prev) => {
+          const chatIds = Object.keys(prev).filter((cid) => prev[cid]?.[sender]);
+          if (!chatIds.length) return prev;
+          const next = { ...prev };
+          for (const cid of chatIds) {
+            const chat = { ...next[cid] };
+            delete chat[sender];
+            if (Object.keys(chat).length) next[cid] = chat;
+            else delete next[cid];
+          }
+          return next;
+        });
+      }
       return;
     }
     if (t === "presence") {
@@ -173,26 +297,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setLastSeen((ls) => ({ ...ls, [sender]: nowTs }));
       }
     }
-  }, []);
+    // In-app notifications via WebSocket
+    if (t === "notification" && raw.notification) {
+      const n = raw.notification as Notification;
+      setNotifications((prev) => {
+        // Avoid duplicates
+        if (prev.some((x) => x.id === n.id)) return prev;
+        return [n, ...prev].slice(0, 500); // Keep max 500 notifications
+      });
+      setUnreadNotificationsCount((prev) => prev + 1);
+      // Play notification sound if enabled
+      const s = settingsRef.current;
+      if (s.sound && s.notifications) {
+        try { playPing("msg"); } catch { /* ignore */ }
+      }
+      // Show toast if not in app or not focused
+      if (s.notifications && document.hidden) {
+        pushToast("info", n.title, s.prefs.notifPreview ? (n.body || "") : "Новое уведомление");
+      }
+      return;
+    }
+  }, [pushToast]);
 
   const handlePresenceAll = useCallback((online: string[], ls: Record<string, number>) => {
     const me = userRef.current;
-    const nowTs = Date.now();
     /* не создаём новые объекты без необходимости: иначе весь интерфейс
        перерисовывается на каждую рассылку статусов (заметные лаги на мобильных) */
-    setPresence((prev) => {
-      const incoming = online.filter((id) => !me || id !== me.id);
-      const keys = Object.keys(prev);
-      if (keys.length === incoming.length && incoming.every((id) => prev[id] !== undefined)) return prev;
-      const map: Record<string, number> = {};
-      incoming.forEach((id) => { map[id] = nowTs; });
-      return map;
-    });
-    setLastSeen((prev) => {
-      let changed = false;
-      for (const k of Object.keys(ls)) if (prev[k] !== ls[k]) { changed = true; break; }
-      return changed ? { ...prev, ...ls } : prev;
-    });
+    setPresence((prev) => mergePresenceAll(prev, online, me?.id, Date.now()));
+    /* Время входа онлайн-пользователей не храним: их статус отображается как
+       «в сети», а момент ухода приходит отдельным extraLastSeen. Иначе объект
+       lastSeen менялся бы каждые 15 с. */
+    setLastSeen((prev) => mergeLastSeen(prev, ls, online));
   }, []);
 
   /* ---------- инициализация ---------- */
@@ -202,6 +337,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await db.initDatabase({
         onInfo: handleInfo, onPresence: handlePresenceAll, onRt: handleRt,
         onPushFail: (m) => pushToast("error", "Не удалось отправить", m),
+      });
+      net.setSessionExpiredHandler(() => {
+        setUser(null);
+        net.setToken(null);
+        pushToast("error", "Сессия истекла", "Войдите в аккаунт заново");
       });
       if (cancelled) return;
       // Инициализация модуля видеозвонков
@@ -214,7 +354,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (u) {
           db.setCurrentUser(u.id);
           db.ensureSavedChat(u.id);
-          setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status });
+          db.ackIncomingDeliveries(u.id);
+          setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin });
           setSettings(db.getSettings(u.id));
         } else if (net.isServer() && net.getToken()) {
           // сессия есть, но снапшот ещё не пришёл — дождёмся и попробуем снова
@@ -223,7 +364,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (u2 && !cancelled) {
             db.setCurrentUser(u2.id);
             db.ensureSavedChat(u2.id);
-            setUser({ id: u2.id, name: u2.name, username: u2.username, avatar: u2.avatar, status: u2.status });
+            db.ackIncomingDeliveries(u2.id);
+            setUser({ id: u2.id, name: u2.name, username: u2.username, avatar: u2.avatar, status: u2.status, is_admin: u2.is_admin });
             setSettings(db.getSettings(u2.id));
           }
         }
@@ -260,20 +402,46 @@ export function AppProvider({ children }: { children: ReactNode }) {
     post();
     const iv = window.setInterval(post, 8000);
     // чистим устаревшие статусы (новый объект — только если реально что-то изменилось,
-    // чтобы не вызывать лишние перерисовки интерфейса)
-    const prune = window.setInterval(() => {
-      const nowTs = Date.now();
-      setPresence((p) => {
-        const next = Object.fromEntries(Object.entries(p).filter(([, ts]) => nowTs - ts < 30000));
-        return Object.keys(next).length === Object.keys(p).length ? p : next;
-      });
-      setTyping((prev) => {
-        const next = Object.fromEntries(Object.entries(prev).filter(([, v]) => v.until > nowTs));
-        return Object.keys(next).length === Object.keys(prev).length ? prev : next;
-      });
+    // чтобы не вызывать лишние перерисовки интерфейса).
+    // В облачном режиме НЕ чистим: presence-all каждые 15 с полностью заменяет
+    // карту, а протухание по метке стирало бы живые записи — «в сети» мигал.
+    const prunePresence = window.setInterval(() => {
+      if (net.isServer()) return;
+      setPresence((p) => prunePresenceMap(p, Date.now()));
     }, 5000);
-    return () => { window.clearInterval(iv); window.clearInterval(prune); };
-  }, [user]);
+    /* «Печатает…» живёт ~3,2 с — проверяем чаще, чтобы индикатор не зависал
+       на лишние секунды после того, как собеседник перестал печатать. */
+    const pruneTyping = window.setInterval(() => {
+      const nowTs = Date.now();
+      setTyping((prev) => {
+        let changed = false;
+        const next: Record<string, Record<string, TypingInfo>> = {};
+        for (const [cid, users] of Object.entries(prev)) {
+          const alive = Object.fromEntries(Object.entries(users).filter(([, v]) => v.until > nowTs));
+          if (Object.keys(alive).length !== Object.keys(users).length) changed = true;
+          if (Object.keys(alive).length) next[cid] = alive;
+        }
+        return changed ? next : prev;
+      });
+    }, 1000);
+    /* При закрытии вкладки/выходе мгновенно сообщаем локальным вкладкам,
+       что пользователь больше не в сети (в серверном режиме это сделает
+       закрытие WebSocket). */
+    const announceOffline = () => {
+      try { rtRef.current?.postMessage({ t: "presence-off", userId: user.id }); } catch { /* игнорируем */ }
+    };
+    window.addEventListener("pagehide", announceOffline);
+    return () => {
+      window.clearInterval(iv);
+      window.clearInterval(prunePresence);
+      window.clearInterval(pruneTyping);
+      window.removeEventListener("pagehide", announceOffline);
+      announceOffline();
+    };
+    // Зависимость — только идентификатор: смена имени/аватара не должна
+    // на миг «выключать» присутствие пользователя.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   /* ---------- тема и оформление ---------- */
   useEffect(() => {
@@ -295,17 +463,89 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     const p = settings.prefs;
     root.dataset.motion = p.bgMotion ?? "lively";
-  }, [settings.prefs]);
+    // Glass intensity: 0-100 -> 0-1
+    root.style.setProperty("--glass-intensity", String(settings.glass / 100));
+    // Also set data attribute for CSS selectors
+    if (settings.glass === 0) {
+      root.dataset.glass = "0";
+    } else {
+      root.dataset.glass = "1";
+    }
+  }, [settings.prefs, settings.glass]);
 
   /* ---------- действия ---------- */
+  // Notification actions
+  /* Зависимость от userRef, а не от состояния user: функцию вызывают сразу
+     после setUser() в login/verifyTotp, когда state ещё не обновился —
+     иначе ранний return оставлял колокольчик пустым до перезагрузки. */
+  const loadNotifications = useCallback(async () => {
+    if (!userRef.current || notificationsLoadingRef.current) return;
+    notificationsLoadingRef.current = true;
+    try {
+      const res = await net.apiNotifications(50, 0, false);
+      setNotifications(res.notifications);
+      setUnreadNotificationsCount(res.unreadCount);
+      setNotificationsLoaded(true);
+    } catch (e) {
+      console.error("[notifications] load failed:", e);
+    } finally {
+      notificationsLoadingRef.current = false;
+    }
+  }, []);
+
+  /* Первичная загрузка уведомлений после восстановления сессии/входа:
+     иначе колокольчик остаётся пустым до следующего входа. */
+  useEffect(() => {
+    if (booted && user && !notificationsLoaded) void loadNotifications();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [booted, user, notificationsLoaded]);
+
+  const markNotificationRead = useCallback(async (id: string) => {
+    if (!user) return;
+    await net.apiNotificationRead([id]);
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: 1 } : n)));
+    setUnreadNotificationsCount((prev) => Math.max(0, prev - 1));
+  }, [user]);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    if (!user) return;
+    await net.apiNotificationReadAll();
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: 1 })));
+    setUnreadNotificationsCount(0);
+  }, [user]);
+
+  const deleteNotification = useCallback(async (id: string) => {
+    if (!user) return;
+    await net.apiNotificationDelete(id);
+    setNotifications((prev) => {
+      const n = prev.find((x) => x.id === id);
+      if (n && !n.read) setUnreadNotificationsCount((c) => Math.max(0, c - 1));
+      return prev.filter((x) => x.id !== id);
+    });
+  }, [user]);
+
+  const clearAllNotifications = useCallback(async () => {
+    if (!user) return;
+    await net.apiNotificationsClear();
+    setNotifications([]);
+    setUnreadNotificationsCount(0);
+  }, [user]);
+
   const login = useCallback(async (username: string, password: string, remember: boolean) => {
-    const u = await db.loginUser(username, password);
+    const r = await db.loginUser(username, password);
+    const u = r.user;
+    if (r.totp_required) {
+      /* Требуется подтверждение 2FA — сохраняем пользователя во временном состоянии */
+      setPendingTotpUser(u);
+      return;
+    }
     try {
       if (remember) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
     db.setCurrentUser(u.id);
-    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status });
+    db.ackIncomingDeliveries(u.id);
+    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin });
     setSettings(db.getSettings(u.id));
     setProfileUserId(null);
     /* применить текущий адрес: обычный вход ведёт на список чатов,
@@ -313,26 +553,56 @@ export function AppProvider({ children }: { children: ReactNode }) {
     router.navigate(router.currentPath(), true);
     void db.resyncNow().then(() => {
       const fresh = db.getUser(u.id);
-      if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status });
+      if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin });
       setSettings(db.getSettings(u.id));
       /* «Избранное» создаём уже после снапшота — так не возникает второго такого чата */
       db.ensureSavedChat(u.id);
       
       // Инициализируем push-уведомления после успешной синхронизации
       initPushNotifications(u.id).catch(console.error);
+      // Загружаем уведомления
+      loadNotifications();
     });
     pushToast("success", `Добро пожаловать, ${u.name}!`);
-  }, [pushToast]);
+  }, [pushToast, loadNotifications]);
 
-  const register = useCallback(async (name: string, username: string, password: string, remember: boolean) => {
-    const u = await db.registerUser(name, username, password);
+  const verifyTotp = useCallback(async (code: string) => {
+    const u = pendingTotpUser;
+    if (!u) throw new Error("Нет пользователя для подтверждения 2FA");
+    const r = await net.authVerifyTOTP(u.id, code);
+    net.setToken(r.token);
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+      localStorage.setItem(SESSION_KEY, u.id);
+    } catch { /* игнорируем */ }
+    db.setCurrentUser(u.id);
+    db.ackIncomingDeliveries(u.id);
+    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin });
+    setSettings(db.getSettings(u.id));
+    setProfileUserId(null);
+    setPendingTotpUser(null);
+    router.navigate(router.currentPath(), true);
+    void db.resyncNow().then(() => {
+      const fresh = db.getUser(u.id);
+      if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin });
+      setSettings(db.getSettings(u.id));
+      db.ensureSavedChat(u.id);
+      initPushNotifications(u.id).catch(console.error);
+      loadNotifications();
+    });
+    pushToast("success", `Добро пожаловать, ${u.name}!`);
+  }, [pendingTotpUser, pushToast, loadNotifications]);
+
+  const register = useCallback(async (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean) => {
+    const u = await db.registerUser(name, username, password, email || undefined, termsAccepted, privacyAccepted);
     try {
       if (remember) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
     db.setCurrentUser(u.id);
     db.ensureSavedChat(u.id);
-    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status });
+    db.ackIncomingDeliveries(u.id);
+    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin });
     // Новый аккаунт: закрепляем выбранное на онбординге оформление в его настройках
     const merged = settingsWithAppearance(db.getSettings(u.id), loadAppearance());
     db.saveSettings(u.id, merged);
@@ -342,9 +612,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void db.resyncNow().then(() => {
       // Инициализируем push-уведомления после успешной регистрации и синхронизации
       initPushNotifications(u.id).catch(console.error);
+      loadNotifications();
     });
     pushToast("success", `Аккаунт создан. Добро пожаловать, ${u.name}!`);
-  }, [pushToast]);
+  }, [pushToast, loadNotifications]);
 
   const logout = useCallback(() => {
     // Синхронно сбрасываем флаг инициализации push, чтобы при следующем входе
@@ -364,6 +635,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setChatId(null);
     setHighlight(null);
     setProfileUserId(null);
+    /* не показываем статусы предыдущей сессии при входе другим аккаунтом */
+    setPresence({});
+    setLastSeen({});
+    setTyping({});
+    setNotifications([]);
+    setUnreadNotificationsCount(0);
+    setNotificationsLoaded(false);
     setTab("chats");
     router.navigate("/", true); // сброс адреса на список чатов
   }, []);
@@ -376,7 +654,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       throw new Error("Логин: 4–24 символа, латиница, цифры, «_», «.» и «-»");
     db.updateUserProfile(me.id, patch);
     const fresh = db.getUser(me.id);
-    if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status });
+    if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin });
     pushToast("success", "Профиль обновлён");
   }, [pushToast]);
 
@@ -399,7 +677,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const chatPath = useCallback((id: string) => {
     const me = userRef.current;
     const meta = me ? db.getChatMeta(id, me.id) : null;
-    const chLink = meta && (meta.type === "channel" || meta.type === "group") && meta.inviteLink ? meta.inviteLink : null;
+
+    /* Прямые чаты раньше адресовались как /<username>. Это ломало навигацию,
+       когда логин совпадал с зарезервированным маршрутом (/admin, /friends,
+       /settings, /profile, /user, /c): такой чат невозможно было открыть,
+       а неадмину показывался тост «Доступ запрещён». Канонический адрес —
+       /chat/<id>, а короткие /<username> остаются валидными для входящих ссылок. */
+    if (!meta) return "/chat/" + id;
+
+    const chLink = (meta.type === "channel" || meta.type === "group") && meta.inviteLink ? meta.inviteLink : null;
     return chLink ? "/+" + chLink : "/chat/" + id;
   }, []);
   const openChat = useCallback((id: string, opts?: { highlight?: string }) => {
@@ -516,12 +802,67 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setTab("chats"); setChatId(null); setProfileUserId(null); break;
         case "chat":
           setTab("chats"); setChatId(r.chatId); setProfileUserId(null); break;
+        case "userChat": {
+          const me = userRef.current;
+          if (me) {
+            const users = db.searchUsers(r.username, me.id);
+            const userMatch = users.find(u => u.username === r.username);
+            if (userMatch) {
+              const chatId = db.openDirectChat(me.id, userMatch.id);
+              setTab("chats"); setChatId(chatId); setProfileUserId(null);
+            } else {
+              /* Профиль мог не попасть в локальный снапшот — доискиваем на сервере. */
+              void net.apiSearchUsers(r.username).then((rows) => {
+                const match = rows.find(u => String(u.username) === r.username);
+                if (!match) { setTab("chats"); setChatId(null); setProfileUserId(null); return; }
+                db.cachePublicUsers(rows);
+                const chatId = db.openDirectChat(me.id, String(match.id));
+                setTab("chats"); setChatId(chatId); setProfileUserId(null);
+              });
+            }
+          }
+          break;
+        }
+        case "savedMessages": {
+          const me = userRef.current;
+          if (me && me.username === r.username) {
+            const chatId = db.ensureSavedChat(me.id);
+            setTab("chats"); setChatId(chatId); setProfileUserId(null);
+          } else {
+            setTab("chats"); setChatId(null); setProfileUserId(null);
+          }
+          break;
+        }
         case "friends":
           setTab("friends"); setChatId(null); setProfileUserId(null); break;
         case "profile":
           setTab("profile"); setChatId(null); setProfileUserId(null); break;
         case "settings":
           setTab("settings"); setChatId(null); setProfileUserId(null); break;
+        case "adminDashboard":
+        case "adminUsers":
+        case "adminUserDetail":
+        case "adminChats":
+        case "adminChatDetail":
+        case "adminChannels":
+        case "adminGroups":
+        case "adminMessages":
+        case "adminSecurity":
+        case "adminAudit":
+        case "adminModeration":
+        case "adminInvestigate":
+        case "adminSupport":
+        case "adminSupportTicket":
+        case "adminSettings":
+        case "adminAutomation":
+          if (userRef.current?.is_admin) {
+            setTab("admin"); setChatId(null); setProfileUserId(null);
+          } else {
+            pushToast("error", "Доступ запрещён", "Эти страницы доступны только администраторам");
+            setTab("chats"); setChatId(null); setProfileUserId(null);
+            router.navigate("/", true);
+          }
+          break;
         case "user":
           setProfileUserId(r.userId); break; // лежащая в основе страница сохраняется
         case "channelLink":
@@ -544,17 +885,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
     net.rtTyping(cid, me.id, me.name);
   }, []);
 
+  const clearTyping = useCallback((cid: string, uid: string) => {
+    setTyping((prev) => {
+      const chat = prev[cid];
+      if (!chat || !chat[uid]) return prev;
+      const nextChat = { ...chat };
+      delete nextChat[uid];
+      const next = { ...prev };
+      if (Object.keys(nextChat).length) next[cid] = nextChat;
+      else delete next[cid];
+      return next;
+    });
+  }, []);
+
   const value = useMemo<AppCtx>(
     () => ({
-      booted, cloud, user, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
+      booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
       invitePreview, joiningInvite, acceptInvite, closeInvitePreview,
       setTab: setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, logout, saveProfile, updateSettings, sendTyping,
+      login, register, verifyTotp, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      currentTrack, isPlaying, playTrack, togglePlay, nextTrack, prevTrack, playlist,
+      isAdmin: user?.is_admin === 1,
+      // Notifications
+      notifications, unreadNotificationsCount, notificationsLoaded,
+      loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
     }),
-    [booted, cloud, user, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
+    [booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
       invitePreview, joiningInvite, acceptInvite, closeInvitePreview,
       openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, logout, saveProfile, updateSettings, sendTyping]
+      login, register, verifyTotp, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      currentTrack, isPlaying, playTrack, togglePlay, nextTrack, prevTrack, playlist,
+      notifications, unreadNotificationsCount, notificationsLoaded,
+      loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications]
   );
 
   return (

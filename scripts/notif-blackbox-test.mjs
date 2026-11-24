@@ -1,0 +1,150 @@
+/**
+ * Black-box проверка пушей на работающем сервере (по умолчанию http://localhost:8080).
+ * Проверяет:
+ *  1. Пуш уходит только получателям, не отправителю.
+ *  2. settings.notifications=0 отключает пуши.
+ *  3. prefs.notifPreview=false убирает текст из пуша.
+ *  4. Регистрация iOS-токена (platform=ios) работает.
+ *  5. Мьют чата (muted_chats) отключает пуши только для этого чата.
+ *
+ * Эндпоинты подписок — домен .invalid: web-push падает по DNS мгновенно,
+ * подписка при этом не удаляется (нет 404/410), поэтому проверки шагов не зависят друг от друга.
+ */
+import { execSync } from "node:child_process";
+
+const BASE = process.env.BASE || "http://localhost:8080";
+const CONTAINER = process.env.CONTAINER || "maxandra";
+const uniq = Date.now().toString(36);
+const results = [];
+const ok = (name, cond, extra = "") => {
+  results.push({ name, pass: !!cond, extra });
+  console.log(`${cond ? "✅" : "❌"} ${name}${extra ? " — " + extra : ""}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const logs = (since = "25s") => execSync(`docker logs ${CONTAINER} --since ${since} 2>&1`).toString();
+/** Хвост логов после последнего вхождения маркера (текста отправленного сообщения). */
+const after = (text, marker) => {
+  const i = text.lastIndexOf(marker);
+  return i < 0 ? "" : text.slice(i);
+};
+
+async function api(path, body, token) {
+  const res = await fetch(BASE + path, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, json: await res.json().catch(() => null) };
+}
+
+const fakeSub = (u) => ({
+  endpoint: `https://push.invalid/${u}-${uniq}`,
+  keys: { p256dh: "BFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFakeFAKE", auth: "FAKEAUTH" },
+  platform: "web",
+});
+
+const A = { name: "Notif A", username: `na_${uniq}`.slice(0, 24) };
+const B = { name: "Notif B", username: `nb_${uniq}`.slice(0, 24) };
+
+const regA = (await api("/api/auth/register", { ...A, password: "pass1234", email: "", termsAccepted: true, privacyAccepted: true })).json;
+const regB = (await api("/api/auth/register", { ...B, password: "pass1234", email: "", termsAccepted: true, privacyAccepted: true })).json;
+ok("регистрация A и B", !!regA?.token && !!regB?.token, JSON.stringify({ a: regA?.error, b: regB?.error }));
+if (!regA?.token || !regB?.token) process.exit(1);
+const AID = regA.user.id;
+const BID = regB.user.id;
+
+ok("web-push подписка A", (await api("/api/push/register", fakeSub("A"), regA.token)).status === 200);
+ok("web-push подписка B", (await api("/api/push/register", fakeSub("B"), regB.token)).status === 200);
+ok("iOS-токен B (platform=ios)", (await api("/api/push/register", { token: `ios-fake-${uniq}`, platform: "ios" }, regB.token)).status === 200);
+
+const chatId = `chat-${uniq}`;
+const chatRes = await api("/api/sync", {
+  op: {
+    kind: "chat.upsert",
+    row: { id: chatId, type: "direct", title: null, avatar: null, created_by: AID, created_at: Date.now() },
+    members: [
+      { chat_id: chatId, user_id: AID, role: "owner", joined_at: Date.now() },
+      { chat_id: chatId, user_id: BID, role: "member", joined_at: Date.now() },
+    ],
+  },
+}, regA.token);
+ok("чат A↔B создан", chatRes.status === 200, JSON.stringify(chatRes.json));
+
+let seq = 0;
+async function send(who, text) {
+  const id = `msg-${uniq}-${++seq}`;
+  const res = await api("/api/sync", {
+    op: { kind: "msg.upsert", row: { id, chat_id: chatId, sender_id: who === "A" ? AID : BID, kind: "text", text, created_at: Date.now() } },
+  }, who === "A" ? regA.token : regB.token);
+  await sleep(3000);
+  return { id, status: res.status, error: res.json?.error };
+}
+
+// 1. A пишет B: пуш только B
+let r1 = await send("A", "Привет, это тест уведомлений");
+ok("сообщение A доставлено на сервер", r1.status === 200, JSON.stringify(r1));
+let L = logs();
+ok("получатель пуша — только B", L.includes(`Получатели: ${BID}`), `A=${AID} B=${BID}`);
+ok("пуш A не отправлялся", !L.includes(`У пользователя ${AID} найдено`));
+ok("web-push ушёл на endpoint B", L.includes("push.invalid/B-"));
+ok("FCM-пуш ушёл на iOS-токен B", L.includes("ios-fake-"));
+ok("текст сообщения попал в payload", L.includes('"body":"Привет, это тест уведомлений"'));
+
+// 2. B выключает уведомления
+const offB = await api("/api/sync", { op: { kind: "settings.upsert", row: { user_id: BID, theme: "midnight", sound: 1, notifications: 0, glass: 1, calls_seen: 0, prefs: "{}" } } }, regB.token);
+ok("settings B: notifications=0 сохранено", offB.status === 200, JSON.stringify(offB.json));
+await send("A", "Второе сообщение при выключенных уведомлениях");
+L = after(logs(), "Второе сообщение при выключенных");
+ok("пуш пропущен: уведомления выключены", L.includes(`Уведомления выключены пользователем ${BID}`));
+ok("текст второго сообщения не ушёл в пуш", !L.includes('"body":"Второе сообщение'));
+
+// 3. B включает уведомления, но выключает превью текста
+const onB = await api("/api/sync", { op: { kind: "settings.upsert", row: { user_id: BID, theme: "midnight", sound: 1, notifications: 1, glass: 1, calls_seen: 0, prefs: JSON.stringify({ notifPreview: false }) } } }, regB.token);
+ok("settings B: notifPreview=false сохранено", onB.status === 200, JSON.stringify(onB.json));
+await send("A", "Секретный текст третьего сообщения");
+L = after(logs(), "Секретный текст третьего сообщения");
+ok("пуш отправлен без текста", L.includes('"body":"Новое сообщение"'));
+ok("секретный текст не попал в пуш", !L.includes('"body":"Секретный текст'));
+
+// 4. Мьют чата у B: пуши в этот чат не идут
+const mute = await api("/api/sync", { op: { kind: "mute.set", user_id: BID, chat_id: chatId } }, regB.token);
+ok("чат замучен у B", mute.status === 200, JSON.stringify(mute.json));
+await send("A", "Сообщение в замученный чат");
+L = after(logs(), "Сообщение в замученный чат");
+ok("мьют: пуш пропущен", L.includes(`заглушил чат ${chatId}`));
+
+// 5. B отвечает: пуш получает A (мьют был только на чат, и он снят)
+const un = await api("/api/sync", { op: { kind: "mute.del", user_id: BID, chat_id: chatId } }, regB.token);
+ok("мьют снят", un.status === 200, JSON.stringify(un.json));
+await send("B", "Ответ от B");
+L = after(logs(), "Ответ от B");
+ok("ответ B: пуш пошёл A", L.includes("push.invalid/A-"));
+ok("ответ B: себе пуш не ушёл", !L.includes(`У пользователя ${BID} найдено`));
+
+// 6. Снапшот: подписки на месте (не удалены из-за .invalid)
+const dbg = await api("/api/push/debug", undefined, regB.token);
+const summary = JSON.stringify(dbg.json);
+ok("push/debug: у B 2 подписки (web+ios)", /"platform":"(web|ios)"/g.test(summary) && (summary.match(/"platform"/g) || []).length >= 2, summary.slice(0, 300));
+
+// 7. /api/call-notify: доступ только для авторизованных, без «звонка самому себе»
+const anon = await fetch(`${BASE}/api/call-notify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: BID, callId: "c1" }) });
+ok("call-notify без токена — 401", anon.status === 401, `status=${anon.status}`);
+const self = await api("/api/call-notify", { userId: AID, callId: "c1" }, regA.token);
+ok("call-notify себе — 400", self.status === 400, JSON.stringify(self.json));
+const badId = await api("/api/call-notify", { userId: BID, callId: "не-валидный <id>" }, regA.token);
+ok("call-notify с плохим callId — 400", badId.status === 400, JSON.stringify(badId.json));
+const ghost = await api("/api/call-notify", { userId: "00000000-0000-0000-0000-000000000000", callId: "c1" }, regA.token);
+ok("call-notify несуществующему — 404", ghost.status === 404, JSON.stringify(ghost.json));
+const good = await api("/api/call-notify", { userId: BID, callId: "call-ok-1" }, regA.token);
+ok("call-notify существующему — 200", good.status === 200, JSON.stringify(good.json));
+let limited = 0;
+for (let i = 0; i < 32; i++) {
+  const r = await api("/api/call-notify", { userId: BID, callId: `call-flood-${i}` }, regA.token);
+  if (r.status === 429) limited++;
+}
+ok("call-notify: флуд ограничен (429)", limited > 0, `429=${limited}`);
+
+const failed = results.filter((x) => !x.pass);
+console.log(`\n==== ИТОГ: ${results.length - failed.length}/${results.length} ====`);
+if (failed.length) { console.log("ПРОВАЛЕНО:"); failed.forEach((f) => console.log(" -", f.name, f.extra)); }
+process.exit(failed.length ? 1 : 0);

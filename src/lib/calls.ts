@@ -3,29 +3,52 @@
  *
  * Архитектура:
  *  - WebRTC для прямого P2P-соединения (видео + аудио).
- *  - Сигнализация через существующий WebSocket сервер (call.offer/answer/ice).
- *  - Публичные STUN-серверы Google (бесплатно, без ключей).
+ *  - Сигнализация через существующий WebSocket сервера (call.offer/answer/ice).
+ *  - Публичные ICE-серверы (без своего сервера и оплаты):
+ *      TURN Metered Open Relay (публичный бесплатный релей, статические
+ *      credentials) по TCP/UDP на 80/443/3478 — пробивает сети, где UDP и
+ *      Google-СТАN заблокированы (актуально для РФ);
+ *      несколько STUN для srflx-кандидатов (Cloudflare, sipnet, Google).
  *  - В локальном режиме (без сервера) — BroadcastChannel для сигнализации.
  *
- * Сценарий:
- *  1. Абонент A нажимает «Позвонить» → создаёт RTCPeerConnection, получает
- *     локальный поток с камеры/микрофона, создаёт offer, отправляет через
- *     сигнализацию абоненту B.
- *  2. Абонент B видит входящий звонок → принимает → создаёт answer,
- *     отправляет обратно.
- *  3. Обмен ICE-кандидатами → P2P-соединение установлено → видео идёт.
- *  4. Любой может завершить звонок (send call.end).
+ * ВАЖНО про публичные TURN: статические credentials (openrelayproject) —
+ * best-effort и с лимитами. Если в сети пользователя релей недоступен,
+ * звонки всё равно могут проходить через STUN (srflx) или в одной локальной
+ * сети (host). Для стабильного продакшена рекомендуется бесплатный ключ
+ * Cloudflare TURN или Metered (без оплаты, но с регистрацией) — тогда его
+ * достаточно добавить первым в ICE_SERVERS.
+ *
+ * Диагностика: после сбора ICE в консоль печатаются типы кандидатов
+ * (host/srflx/relay) — если relay отсутствует, значит TURN в этой сети
+ * недоступен.
  */
-
 import * as net from "./net";
 import * as callNotifs from "./callNotifications";
 import * as db from "./db";
 
-/** Публичные STUN-серверы — бесплатно, без ключей. */
+/** Публичные ICE-серверы — без ключей, без своего сервера, без оплаты. */
 const ICE_SERVERS: RTCIceServer[] = [
+  /* TURN Metered Open Relay: TCP 80/443 пробивают почти любой файрвол,
+     UDP-варианты работают там, где UDP не резан. Один и тот же релей,
+     разные транспорты — браузер сам выберет рабочий. */
+  {
+    urls: [
+      "turn:openrelay.metered.ca:80?transport=tcp",
+      "turn:openrelay.metered.ca:80",
+      "turn:openrelay.metered.ca:443?transport=tcp",
+      "turn:openrelay.metered.ca:443",
+      "turn:openrelay.metered.ca:3478?transport=tcp",
+      "turn:openrelay.metered.ca:3478",
+    ],
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+  /* STUN для srflx-кандидатов: несколько провайдеров на случай блокировки
+     одного из них (в РФ Google STUN часто недоступен). */
+  { urls: "stun:stun.cloudflare.com:3478" },
+  { urls: "stun:stun.sipnet.net:3478" },
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
-  { urls: "stun:stun2.l.google.com:19302" },
 ];
 
 export type CallType = "video" | "audio";
@@ -327,6 +350,14 @@ function createPeerConnection(): RTCPeerConnection {
   const config: RTCConfiguration = { iceServers: ICE_SERVERS };
   pc = new RTCPeerConnection(config);
 
+  /* Диагностика ICE: типы собранных кандидатов (host/srflx/relay).
+     Если relay не появился — публичный TURN в этой сети недоступен
+     (полезно при отладке звонков в сетях с блокировками). */
+  const iceTypes = new Set<string>();
+  pc.onicegatheringstatechange = () => {
+    console.log(`[call] ICE gathering: ${pc?.iceGatheringState}`);
+  };
+
   pc.ontrack = (ev: RTCTrackEvent) => {
     console.log(`[call] Remote track received: ${ev.track.kind}`);
     remoteStream = ev.streams[0] ?? remoteStream;
@@ -339,6 +370,10 @@ function createPeerConnection(): RTCPeerConnection {
   };
 
   pc.onicecandidate = (ev: { candidate: RTCIceCandidate | null }) => {
+    if (ev.candidate?.type) iceTypes.add(ev.candidate.type);
+    if (!ev.candidate) {
+      console.log(`[call] ICE candidates gathered: ${[...iceTypes].join(", ") || "нет"}`);
+    }
     if (ev.candidate && currentPeerId && currentCallId) {
       console.log(`[call] ICE candidate ready, sending to ${currentPeerId}`);
       sendSignal(currentPeerId, { type: "ice", candidate: ev.candidate.toJSON() }, currentCallId);
@@ -367,6 +402,8 @@ function createPeerConnection(): RTCPeerConnection {
 
 function cleanup(): void {
   if (callTimeout) { window.clearTimeout(callTimeout); callTimeout = null; }
+  /* Уведомление «входящий звонок» не должно висеть после конца звонка. */
+  if (currentCallId) void callNotifs.cancelCallNotification(currentCallId);
   localStream?.getTracks().forEach((t) => t.stop());
   localStream = null;
   remoteStream = null;
@@ -407,6 +444,19 @@ export async function startCall(myId: string, peerId: string, callType: CallType
   console.log(`[call] Peer name: ${currentPeerName}`);
   
   notify("outgoing", { to: peerId, callId: currentCallId, callType });
+
+  /* Пуш о звонке — страховка для тех, у кого приложение в фоне: там WebSocket
+     может быть недоступен и offer просто не дойдёт. Не блокируем звонок. */
+  try {
+    const token = net.getToken();
+    if (token) {
+      await fetch("/api/call-notify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ userId: peerId, callId: currentCallId }),
+      });
+    }
+  } catch { /* звонок важнее пуша */ }
 
   /* таймаут — если никто не ответил за 45 секунд, сбрасываем */
   callTimeout = window.setTimeout(() => {
@@ -463,6 +513,7 @@ export async function startAudioCall(myId: string, peerId: string): Promise<void
 export async function acceptCall(): Promise<void> {
   if (currentState !== "incoming" || !currentPeerId || !currentCallId) return;
   if (callTimeout) { window.clearTimeout(callTimeout); callTimeout = null; }
+  void callNotifs.cancelCallNotification(currentCallId);
 
   // Проверяем, что есть offer
   if (!pendingOffer) {

@@ -21,9 +21,24 @@ export default defineConfig({
         // Service Worker должен быть в корне dist/, а не в assets/
         entryFileNames: '[name].js',
         chunkFileNames: 'assets/[name]-[hash].js',
-        assetFileNames: 'assets/[name]-[hash].[ext]'
+        assetFileNames: 'assets/[name]-[hash].[ext]',
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom', 'react-dom/client'],
+          'vendor-router': ['react-router-dom'],
+          'vendor-motion': ['framer-motion'],
+          'vendor-dnd': ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
+          'vendor-sql': ['sql.js'],
+          'vendor-charts': ['recharts'],
+          'vendor-capacitor': ['@capacitor/core', '@capacitor/local-notifications', '@capacitor/push-notifications'],
+          'vendor-utils': ['date-fns', 'uuid', 'canvas-confetti'],
+          'vendor-webpush': ['web-push'],
+          'vendor-ffmpeg': ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
+          'vendor-supabase': ['@supabase/supabase-js'],
+          'vendor-firebase': ['firebase-admin'],
+        }
       }
-    }
+    },
+    chunkSizeWarningLimit: 600
   },
   publicDir: 'public'
 });

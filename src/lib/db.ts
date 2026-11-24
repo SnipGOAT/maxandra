@@ -8,6 +8,7 @@ import initSqlJs from "sql.js";
 import type { Database, SqlValue } from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
 import { b64decode, b64encode, uid } from "./utils";
+import { onlyVisibleReads, groupAllRead } from "./realtime";
 import { hashPassword, randomSaltHex } from "./crypto";
 import * as net from "./net";
 
@@ -18,6 +19,16 @@ const SETTINGS_CACHE = "maxandra.settings.cache";
 export interface UserRow {
   id: string; name: string; username: string; avatar: string | null;
   status: string; created_at: number; last_seen: number;
+  /** Согласие с Пользовательским соглашением */
+  terms_accepted: number;
+  /** Согласие с Политикой конфиденциальности */
+  privacy_accepted: number;
+  /** Версия принятых документов */
+  legal_version: string;
+  /** Timestamp принятия */
+  legal_accepted_at: number;
+  /** Администратор */
+  is_admin: number;
 }
 export type ThemeId = "midnight" | "light" | "emerald" | "sunset" | "amethyst" | "auto";
 export interface Prefs {
@@ -35,11 +46,11 @@ export const DEFAULT_PREFS: Prefs = {
   bgMotion: "lively", vibration: true, hideLastSeen: false, readReceipts: true, notifPreview: true,
 };
 export interface SettingsRow {
-  theme: ThemeId; sound: boolean; notifications: boolean; glass: boolean; calls_seen: number; prefs: Prefs;
+  theme: ThemeId; sound: boolean; notifications: boolean; glass: number; calls_seen: number; prefs: Prefs;
 }
 export interface MessageRow {
   id: string; chat_id: string; sender_id: string;
-  kind: "text" | "image" | "file" | "voice" | "video" | "poll";
+  kind: "text" | "image" | "file" | "voice" | "video" | "poll" | "audio";
   text: string; file_name: string | null; file_mime: string | null; file_data: string | null;
   /** Ссылка на вложение, хранящееся файлом на сервере (/data/uploads). Приоритетнее file_data. */
   file_ref: string | null;
@@ -51,6 +62,8 @@ export interface PinnedMessageRow { id: string; chat_id: string; message_id: str
 export interface ChatListItem {
   id: string; type: "direct" | "group" | "channel"; title: string; avatar: string | null; created_at: number;
   last: MessageRow | null; unread: number; other: UserRow | null;
+  /** Последнее сообщение — моё: прочитано/доставлено хотя бы одним собеседником. */
+  lastRead: boolean; lastDelivered: boolean;
   pinned: boolean; draft: string; archived: boolean; muted: boolean;
 }
 export interface ChatMeta {
@@ -65,6 +78,10 @@ export interface StoryRow {
 }
 export interface StoryViewRow { story_id: string; user_id: string; viewed_at: number }
 export interface FriendRow { user_id: string; friend_id: string; created_at: number }
+export interface NotificationRow {
+  id: string; user_id: string; type: string; title: string; body: string | null;
+  payload: string | null; read: number; created_at: number;
+}
 export interface MsgInfo { chatId: string; senderId: string; senderName: string; preview: string; kind?: string }
 
 /* ======================= ЯДРО ======================= */
@@ -90,7 +107,9 @@ function persist() {
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
-    pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0);
+    pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
+    terms_accepted INTEGER DEFAULT 0, privacy_accepted INTEGER DEFAULT 0, legal_version TEXT DEFAULT '', legal_accepted_at INTEGER DEFAULT 0,
+    is_admin INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
     title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
     created_by TEXT, created_at INTEGER NOT NULL);
@@ -100,6 +119,7 @@ const SCHEMA = `
     kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
     reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
   CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+  CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS reactions(message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
     notifications INTEGER DEFAULT 1, glass INTEGER DEFAULT 1, calls_seen INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
@@ -113,8 +133,12 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS stories(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, data TEXT NOT NULL, caption TEXT,
     created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
+  CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL,
+    title TEXT NOT NULL, body TEXT, payload TEXT, read INTEGER DEFAULT 0, created_at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_members_user ON chat_members(user_id);
+  CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(user_id, read, created_at);
 `;
 
 function schema(d: Database) {
@@ -131,6 +155,11 @@ function schema(d: Database) {
     "ALTER TABLE chats ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE chats ADD COLUMN privacy TEXT DEFAULT 'public'",
     "ALTER TABLE chats ADD COLUMN invite_link TEXT",
+    "ALTER TABLE users ADD COLUMN terms_accepted INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN privacy_accepted INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN legal_version TEXT DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN legal_accepted_at INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0",
   ]) {
     try { d.run(sql); } catch { /* колонка уже есть */ }
   }
@@ -184,6 +213,9 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
     if (net.getToken()) await net.waitForSnapshot(8000);
   } else {
     db = openLocal();
+    /* Догоняем схему для уже сохранённой локальной базы: иначе новые таблицы
+       (например, message_deliveries) появлялись бы только у новых установок. */
+    schema(db);
     persist();
     if (typeof BroadcastChannel !== "undefined") {
       channel = new BroadcastChannel("maxandra-db");
@@ -282,14 +314,17 @@ export function attachmentUrl(m: { file_ref?: string | null; file_data?: string 
 }
 
 /* ---------- пользователи ---------- */
-export async function registerUser(name: string, username: string, password: string): Promise<UserRow> {
+export async function registerUser(name: string, username: string, password: string, email?: string, termsAccepted?: boolean, privacyAccepted?: boolean): Promise<UserRow> {
   const n = name.trim();
   const u = username.trim().toLowerCase();
+  const mail = String(email || "").trim().toLowerCase();
   if (n.length < 2) throw new Error("Введите имя (минимум 2 символа)");
   if (!/^[a-z0-9_.-]{4,24}$/.test(u)) throw new Error("Логин: 4–24 символа, латиница, цифры, «_», «.» и «-»");
   if (password.length < 6) throw new Error("Пароль: минимум 6 символов");
+  if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) throw new Error("Некорректный email");
+  // При регистрации через сервер согласия передаются отдельно, здесь — только локальный режим
   if (serverMode) {
-    const r = await net.authRegister(n, u, password);
+    const r = await net.authRegister(n, u, password, mail || undefined, termsAccepted, privacyAccepted);
     net.setToken(r.token);
     const user = r.user as unknown as RawUser;
     return toUser(user);
@@ -299,43 +334,98 @@ export async function registerUser(name: string, username: string, password: str
   const passHash = await hashPassword(password, salt);
   const id = uid();
   const nowTs = Date.now();
-  const row = { id, name: n, username: u, pass_hash: passHash, salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs };
+  const legalVersion = "1.0.0"; // версия документов
+  const row = { id, name: n, username: u, pass_hash: passHash, salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: termsAccepted ? 1 : 0, privacy_accepted: privacyAccepted ? 1 : 0, legal_version: legalVersion, legal_accepted_at: nowTs, is_admin: 0 };
   mutate((d) => {
-    d.run("INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen) VALUES(?,?,?,?,?,?,?,?)", [id, n, u, passHash, salt, null, "", nowTs, nowTs]);
+    d.run("INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [id, n, u, passHash, salt, null, "", nowTs, nowTs, termsAccepted ? 1 : 0, privacyAccepted ? 1 : 0, legalVersion, nowTs, 0]);
     d.run("INSERT OR IGNORE INTO settings(user_id) VALUES(?)", [id]);
   });
   net.push({ kind: "user.upsert", row });
-  return { id, name: n, username: u, avatar: null, status: "", created_at: nowTs, last_seen: nowTs };
+  return { id, name: n, username: u, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: termsAccepted ? 1 : 0, privacy_accepted: privacyAccepted ? 1 : 0, legal_version: legalVersion, legal_accepted_at: nowTs, is_admin: 0 };
 }
 
-export async function loginUser(username: string, password: string): Promise<UserRow> {
+export async function loginUser(username: string, password: string): Promise<{ user: UserRow; totp_required: boolean }> {
   const u = username.trim().toLowerCase();
   if (serverMode) {
     const r = await net.authLogin(u, password);
+    if (r.totp_required) {
+      return { user: toUser(r.user as unknown as RawUser), totp_required: true };
+    }
     net.setToken(r.token);
-    return toUser(r.user as unknown as RawUser);
+    return { user: toUser(r.user as unknown as RawUser), totp_required: false };
   }
   const row = get<RawUser & { pass_hash: string; salt: string }>("SELECT * FROM users WHERE username=?", [u]);
   if (!row) throw new Error("Пользователь с таким логином не найден");
   const hash = await hashPassword(password, row.salt);
   if (hash !== row.pass_hash) throw new Error("Неверный пароль");
   mutate((d) => d.run("UPDATE users SET last_seen=? WHERE id=?", [Date.now(), row.id]));
-  return toUser(row);
+  return { user: toUser(row), totp_required: false };
 }
 
 export function logoutLocal(): void { currentUser = null; }
 
-/** Сброс пароля по логину (только для облачного режима; локальный режим — без сервера). */
-export async function resetPassword(username: string, password: string): Promise<void> {
-  if (!serverMode) throw new Error("Сброс пароля доступен только при подключении к серверу");
-  await net.authResetPassword(username, password);
+/** Запрос ссылки на сброс пароля по email (сервер шлёт письмо со сбросным токеном). */
+export async function resetPasswordRequest(username: string): Promise<void> {
+  if (!serverMode) throw new Error("Восстановление пароля доступно только при подключении к серверу");
+  await net.authForgotPassword(username);
 }
+
+/** Подтверждение сброса пароля по сбросному токену из письма. */
+export async function resetPasswordConfirm(token: string, newPassword: string): Promise<void> {
+  if (!serverMode) throw new Error("Восстановление пароля доступно только при подключении к серверу");
+  if (newPassword.length < 6) throw new Error("Пароль: минимум 6 символов");
+  await net.authResetPasswordToken(token, newPassword);
+}
+
+/* Старый сброс по логину+паролю удалён на сервере — используйте email-поток выше. */
 
 export function getUser(id: string): UserRow | null {
   const r = get<RawUser>("SELECT * FROM users WHERE id=?", [id]);
   return r ? toUser(r) : null;
 }
+/* Профили вне моих чатов больше не приходят в снапшоте, поэтому поиск
+   дополняется серверным запросом. Локальный результат отдаём сразу, а
+   найденные на сервере профили кэшируем и перерисовываем список. */
+let userSearchTimer: number | null = null;
+let lastUserSearch = "";
+let lastUserSearchAt = 0;
+
+export function cachePublicUsers(rows: Array<Record<string, unknown>>): void {
+  if (!db || !rows.length) return;
+  mutate((d) => {
+    for (const r of rows) {
+      const id = str(r.id);
+      if (!id) continue;
+      d.run(
+        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin)
+         VALUES(?,?,?,'','',?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username,
+           avatar=excluded.avatar, status=excluded.status, last_seen=excluded.last_seen`,
+        [id, str(r.name) ?? "", str(r.username) ?? "", str(r.avatar), str(r.status) ?? "",
+          num(r.created_at), num(r.last_seen), num(r.terms_accepted), num(r.privacy_accepted),
+          str(r.legal_version) ?? "", num(r.legal_accepted_at), num(r.is_admin)]
+      );
+    }
+  });
+}
+
+function scheduleUserSearch(q: string) {
+  if (!serverMode || typeof window === "undefined") return;
+  const term = q.trim();
+  if (!term) return;
+  if (term === lastUserSearch && Date.now() - lastUserSearchAt < 5000) return;
+  if (userSearchTimer !== null) window.clearTimeout(userSearchTimer);
+  userSearchTimer = window.setTimeout(() => {
+    userSearchTimer = null;
+    if (!serverMode) return;
+    lastUserSearch = term;
+    lastUserSearchAt = Date.now();
+    void net.apiSearchUsers(term).then((rows) => cachePublicUsers(rows));
+  }, 250);
+}
+
 export function searchUsers(q: string, excludeId: string): UserRow[] {
+  scheduleUserSearch(q);
   const s = `%${q.trim().toLowerCase()}%`;
   return all<RawUser>("SELECT * FROM users WHERE id<>? AND (LOWER(name) LIKE ? OR LOWER(username) LIKE ?) ORDER BY name LIMIT 30", [excludeId, s, s]).map(toUser);
 }
@@ -354,6 +444,42 @@ export function updateUserProfile(id: string, patch: { name?: string; username?:
 export function touchLastSeen(id: string): void {
   if (!db) return;
   try { db.run("UPDATE users SET last_seen=? WHERE id=?", [Date.now(), id]); } catch { /* игнорируем */ }
+}
+
+/* ---------- чат поддержки ----------
+ * Находит или создаёт личный чат между пользователем и админом.
+ * Используется при нажатии кнопки "Поддержка" в списке чатов. */
+export function findOrCreateSupportChat(userId: string): string | null {
+  if (!db) return null;
+  try {
+    // Находим любого админа
+    const admin = (db.prepare("SELECT id FROM users WHERE is_admin=1 LIMIT 1") as any).get() as { id: string } | null;
+    if (!admin) return null;
+    const adminId = admin.id;
+    
+    // Проверяем, есть ли уже прямой чат между пользователем и админом
+    const existing = (db.prepare(`
+      SELECT c.id FROM chats c
+      JOIN chat_members m1 ON m1.chat_id = c.id AND m1.user_id = ?
+      JOIN chat_members m2 ON m2.chat_id = c.id AND m2.user_id = ?
+      WHERE c.type = 'direct'
+      LIMIT 1
+    `) as any).get(userId, adminId) as { id: string } | null;
+    
+    if (existing) return existing.id;
+    
+    // Создаём новый прямой чат
+    const chatId = uid();
+    const nowTs = Date.now();
+    db.run("INSERT INTO chats(id, type, created_at, created_by) VALUES(?,?,?,?)", [chatId, "direct", nowTs, userId]);
+    db.run("INSERT INTO chat_members(chat_id, user_id, role, joined_at) VALUES(?,?,?,?)", [chatId, userId, "member", nowTs]);
+    db.run("INSERT INTO chat_members(chat_id, user_id, role, joined_at) VALUES(?,?,?,?)", [chatId, adminId, "member", nowTs]);
+    // Снапшотне не нужен — операция пойдёт через sync
+    return chatId;
+  } catch (e) {
+    console.error("findOrCreateSupportChat error:", e);
+    return null;
+  }
 }
 
 /* ---------- контактные имена (локальные псевдонимы для других пользователей) ----------
@@ -394,13 +520,31 @@ function cachedSettings(): SettingsRow | null {
     if (!raw) return null;
     const j = JSON.parse(raw) as { theme?: ThemeId; prefs?: Partial<Prefs> };
     return {
-      theme: j.theme ?? "midnight", sound: true, notifications: true, glass: true, calls_seen: 0,
+      theme: j.theme ?? "midnight", sound: true, notifications: true, glass: 1, calls_seen: 0,
       prefs: { ...DEFAULT_PREFS, ...(j.prefs ?? {}) },
     };
   } catch { return null; }
 }
+/** Предпочтения пользователя строго из БД (без локального кэша текущего устройства).
+ *  Нужны, чтобы читать чужие приватные флаги — иначе настройки этого устройства
+ *  «протекали» бы в профили других людей. */
+function prefsOfUser(userId: string): Prefs {
+  const r = get<{ prefs: unknown }>("SELECT prefs FROM settings WHERE user_id=?", [userId]);
+  let prefs: Prefs = { ...DEFAULT_PREFS };
+  if (r?.prefs) {
+    try { prefs = { ...prefs, ...(JSON.parse(String(r.prefs)) as Partial<Prefs>) }; } catch { /* значения по умолчанию */ }
+  }
+  return prefs;
+}
+/** Показывает ли пользователь отчёты о прочтении (по умолчанию — да). */
+export function readReceiptsEnabled(userId: string): boolean {
+  return prefsOfUser(userId).readReceipts !== false;
+}
 export function getSettings(userId: string): SettingsRow {
-  const cached = cachedSettings();
+  /* Локальный кэш — это настройки ТЕКУЩЕГО пользователя на этом устройстве.
+     Для чужого профиля его нельзя подмешивать (иначе «скрывать время входа»
+     и прочие флаги одного человека отображались бы у всех остальных). */
+  const cached = currentUser && userId === currentUser ? cachedSettings() : null;
   const r = get<{ theme: unknown; sound: unknown; notifications: unknown; glass: unknown; calls_seen: unknown; prefs: unknown }>(
     "SELECT theme,sound,notifications,glass,calls_seen,prefs FROM settings WHERE user_id=?", [userId]
   );
@@ -410,11 +554,14 @@ export function getSettings(userId: string): SettingsRow {
   }
   const rawTheme = (r?.theme as string | undefined) ?? cached?.theme ?? "midnight";
   const theme: ThemeId = ["light", "emerald", "sunset", "amethyst", "auto"].includes(rawTheme) ? (rawTheme as ThemeId) : "midnight";
+  // glass: 0-100 (0 = no glass, 100 = max glass). Default 100 for backward compat.
+  const rawGlass = r ? Number(r.glass) : (cached?.glass ?? 100);
+  const glass = isNaN(rawGlass) ? 100 : Math.max(0, Math.min(100, rawGlass));
   return {
     theme,
     sound: r ? Number(r.sound) === 1 : true,
     notifications: r ? Number(r.notifications) === 1 : true,
-    glass: r ? Number(r.glass) === 1 : true,
+    glass,
     calls_seen: r ? Number(r.calls_seen) || 0 : 0,
     prefs: { ...prefs, themeMode: theme },
   };
@@ -422,16 +569,17 @@ export function getSettings(userId: string): SettingsRow {
 export function saveSettings(userId: string, s: SettingsRow): void {
   const prefs: Prefs = { ...DEFAULT_PREFS, ...s.prefs, themeMode: s.theme };
   const prefsJson = JSON.stringify(prefs);
-  try { localStorage.setItem(SETTINGS_CACHE, JSON.stringify({ theme: s.theme, prefs })); } catch { /* игнорируем */ }
+  const glassValue = Math.max(0, Math.min(100, Math.round(s.glass)));
+  try { localStorage.setItem(SETTINGS_CACHE, JSON.stringify({ theme: s.theme, glass: glassValue, prefs })); } catch { /* игнорируем */ }
   mutate((d) =>
     d.run(
       `INSERT INTO settings(user_id,theme,sound,notifications,glass,calls_seen,prefs) VALUES(?,?,?,?,?,?,?)
        ON CONFLICT(user_id) DO UPDATE SET theme=excluded.theme, sound=excluded.sound, notifications=excluded.notifications,
        glass=excluded.glass, calls_seen=excluded.calls_seen, prefs=excluded.prefs`,
-      [userId, s.theme, s.sound ? 1 : 0, s.notifications ? 1 : 0, s.glass ? 1 : 0, s.calls_seen, prefsJson]
+      [userId, s.theme, s.sound ? 1 : 0, s.notifications ? 1 : 0, glassValue, s.calls_seen, prefsJson]
     )
   );
-  net.push({ kind: "settings.upsert", row: { user_id: userId, theme: s.theme, sound: s.sound ? 1 : 0, notifications: s.notifications ? 1 : 0, glass: s.glass ? 1 : 0, calls_seen: s.calls_seen, prefs: prefsJson } });
+  net.push({ kind: "settings.upsert", row: { user_id: userId, theme: s.theme, sound: s.sound ? 1 : 0, notifications: s.notifications ? 1 : 0, glass: glassValue, calls_seen: s.calls_seen, prefs: prefsJson } });
 }
 
 /* ---------- чаты ---------- */
@@ -443,6 +591,7 @@ export function listChats(meId: string): ChatListItem[] {
   const pinned = new Set(all<{ chat_id: string }>("SELECT chat_id FROM pinned_chats WHERE user_id=?", [meId]).map((p) => p.chat_id));
   const archived = new Set(all<{ chat_id: string }>("SELECT chat_id FROM archived_chats WHERE user_id=?", [meId]).map((p) => p.chat_id));
   const muted = new Set(all<{ chat_id: string }>("SELECT chat_id FROM muted_chats WHERE user_id=?", [meId]).map((p) => p.chat_id));
+  const receiptOff = readReceiptsOffLocal();
   const items: ChatListItem[] = [];
   for (const c of chats) {
     // только лёгкие метаданные последнего сообщения — без file_data (оптимизация)
@@ -456,20 +605,48 @@ export function listChats(meId: string): ChatListItem[] {
       [c.id, meId, meId]
     );
     let other: UserRow | null = null;
+    let memberCount = 0;
     if (c.type === "direct") {
       const o = get<RawUser>("SELECT u.* FROM users u JOIN chat_members m ON m.user_id=u.id WHERE m.chat_id=? AND u.id<>?", [c.id, meId]);
       other = o ? toUser(o) : null;
+      memberCount = Number(get<{ n: number }>("SELECT COUNT(*) n FROM chat_members WHERE chat_id=?", [c.id])?.n ?? 0);
     }
     const draftRow = get<{ text: string }>("SELECT text FROM drafts WHERE user_id=? AND chat_id=?", [meId, c.id]);
-    const saved = c.type === "direct" && !other;
+    /* Статус последнего сообщения, если оно моё: «доставлено» (хотя бы один
+       участник получил) и «прочитано» (в группе — всеми, с учётом чужих
+       отчётов о прочтении). */
+    let lastRead = false;
+    let lastDelivered = false;
+    if (last && String(last.sender_id ?? "") === meId) {
+      const mid = String(last.id);
+      lastDelivered = !!get("SELECT 1 FROM message_deliveries WHERE message_id=? AND user_id<>? LIMIT 1", [mid, meId]);
+      const readRows = all<{ user_id: string }>(
+        "SELECT user_id FROM message_reads WHERE message_id=? AND user_id<>?", [mid, meId]);
+      const readers = readRows.map((r) => r.user_id).filter((uid) => !receiptOff.has(uid));
+      if (c.type === "group") {
+        const others = all<{ user_id: string }>(
+          "SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?", [c.id, meId]
+        ).map((r) => r.user_id).filter((uid) => !receiptOff.has(uid));
+        lastRead = groupAllRead(readers, others);
+      } else {
+        lastRead = readers.length > 0;
+      }
+    }
+    /* «Избранное» — это личный чат с самим собой (один участник). Если в прямом
+       чате два участника, но данные собеседника ещё не подгрузились (например,
+       чат только что пришёл по WebSocket), показываем нейтральное «Чат», а не
+       «Избранное» — иначе входящий диалог выглядит как личные заметки. */
+    const saved = c.type === "direct" && memberCount <= 1;
+    const unresolvedDirect = c.type === "direct" && !saved && !other;
     items.push({
       id: c.id, type: c.type,
-      title: saved ? "Избранное" : (typeof c.title === "string" ? c.title : ""),
+      title: saved ? "Избранное" : unresolvedDirect ? "Чат" : (typeof c.title === "string" ? c.title : ""),
       avatar: typeof c.avatar === "string" ? c.avatar : null,
       created_at: c.created_at,
       last: last ? normMsg(last) : null,
       unread: unreadRow?.n ?? 0,
       other,
+      lastRead, lastDelivered,
       pinned: pinned.has(c.id),
       draft: draftRow?.text ?? "",
       archived: archived.has(c.id),
@@ -792,10 +969,10 @@ export function retrySend(id: string): void {
 }
 
 export function sendMessage(args: {
-  chatId: string; senderId: string; senderName: string;
-  kind: "text" | "image" | "file" | "voice" | "video" | "poll";
-  text?: string; fileName?: string; fileMime?: string; fileData?: string;
-  replyTo?: string | null; forwardedFrom?: string | null; extra?: string | null;
+chatId: string; senderId: string; senderName: string;
+kind: "text" | "image" | "file" | "voice" | "video" | "poll" | "audio";
+text?: string; fileName?: string; fileMime?: string; fileData?: string;
+replyTo?: string | null; forwardedFrom?: string | null; extra?: string | null;
 }): MessageRow {
   const row: MessageRow = {
     id: uid(), chat_id: args.chatId, sender_id: args.senderId, kind: args.kind,
@@ -808,6 +985,7 @@ export function sendMessage(args: {
     args.kind === "voice" ? "Голосовое сообщение" :
     args.kind === "video" ? "Видеосообщение" :
     args.kind === "poll" ? "Опрос" :
+    args.kind === "audio" ? `Аудио · ${row.file_name || "Трек"}` :
     args.kind === "file" ? `Файл · ${row.file_name}` : row.text;
   mutate((d) =>
     d.run(
@@ -839,6 +1017,7 @@ export function deleteMessage(id: string): void {
     d.run("DELETE FROM messages WHERE id=?", [id]);
     d.run("DELETE FROM reactions WHERE message_id=?", [id]);
     d.run("DELETE FROM message_reads WHERE message_id=?", [id]);
+    d.run("DELETE FROM message_deliveries WHERE message_id=?", [id]);
     d.run("DELETE FROM poll_votes WHERE message_id=?", [id]);
   });
   net.push({ kind: "msg.delete", id });
@@ -857,13 +1036,106 @@ export function toggleReaction(messageId: string, userId: string, emoji: string)
     net.push({ kind: "react.set", row: { message_id: messageId, user_id: userId, emoji, created_at: nowTs } });
   }
 }
+/** Пользователи с выключенными отчётами о прочтении — одним сканом настроек
+ *  (чтобы не ходить в БД на каждого участника группы). */
+function readReceiptsOffLocal(): Set<string> {
+  const out = new Set<string>();
+  for (const r of all<{ user_id: string; prefs: string }>("SELECT user_id, prefs FROM settings")) {
+    try {
+      if ((JSON.parse(r.prefs || "{}") as { readReceipts?: boolean }).readReceipts === false) out.add(r.user_id);
+    } catch { /* игнорируем */ }
+  }
+  return out;
+}
 export function readsByOthers(chatId: string, meId: string): Set<string> {
-  const rows = all<{ message_id: string }>(
-    `SELECT DISTINCT r.message_id FROM message_reads r JOIN messages m ON m.id=r.message_id
+  const chat = get<{ type: string }>("SELECT type FROM chats WHERE id=?", [chatId]);
+  if (chat?.type === "group") {
+    /* Группа: «прочитано» = прочли ВСЕ участники с включёнными отчётами.
+       Частичное прочтение падает в «доставлено» (бледные галочки). */
+    const off = readReceiptsOffLocal();
+    const others = all<{ user_id: string }>(
+      "SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?", [chatId, meId]
+    ).map((r) => r.user_id).filter((uid) => !off.has(uid));
+    if (!others.length) return new Set();
+    const rows = all<{ message_id: string; user_id: string }>(
+      `SELECT DISTINCT r.message_id, r.user_id FROM message_reads r JOIN messages m ON m.id=r.message_id
+       WHERE m.chat_id=? AND m.sender_id=? AND r.user_id<>?`,
+      [chatId, meId, meId]
+    );
+    const byMsg = new Map<string, Set<string>>();
+    for (const r of onlyVisibleReads(rows, readReceiptsEnabled)) {
+      let s = byMsg.get(r.message_id);
+      if (!s) { s = new Set(); byMsg.set(r.message_id, s); }
+      s.add(r.user_id);
+    }
+    const out = new Set<string>();
+    for (const [mid, readers] of byMsg) {
+      if (groupAllRead(readers, others)) out.add(mid);
+    }
+    return out;
+  }
+  const rows = all<{ message_id: string; user_id: string }>(
+    `SELECT DISTINCT r.message_id, r.user_id FROM message_reads r JOIN messages m ON m.id=r.message_id
      WHERE m.chat_id=? AND m.sender_id=? AND r.user_id<>?`,
     [chatId, meId, meId]
   );
+  return new Set(onlyVisibleReads(rows, readReceiptsEnabled).map((r) => r.message_id));
+}
+/** Доставленные, но ещё не прочитанные мои сообщения (две бледные галочки). */
+export function deliveriesByOthers(chatId: string, meId: string): Set<string> {
+  const rows = all<{ message_id: string }>(
+    `SELECT DISTINCT d.message_id FROM message_deliveries d JOIN messages m ON m.id=d.message_id
+     WHERE m.chat_id=? AND m.sender_id=? AND d.user_id<>?`,
+    [chatId, meId, meId]
+  );
   return new Set(rows.map((r) => r.message_id));
+}
+/* Подтверждения, уже отправленные в этом сеансе: не дублируем их на каждый
+   тик интерфейса. Сервер идемпотентен, но лишний трафик ни к чему. */
+const deliveredAcked = new Set<string>();
+/** Подтверждает доставку конкретных входящих сообщений. */
+export function markMessagesDelivered(messageIds: string[], userId: string): void {
+  if (!db || !messageIds.length) return;
+  const ids = [...new Set(messageIds.filter(Boolean))];
+  if (!ids.length) return;
+  if (serverMode) {
+    const fresh = ids.filter((id) => !deliveredAcked.has(id));
+    /* Сервер принимает пачками до 500 id — режем на небольшие части. */
+    for (let i = 0; i < fresh.length; i += 400) {
+      const chunk = fresh.slice(i, i + 400);
+      if (!net.rtDelivered(chunk)) break; // сокет закрыт — повторим позже
+      chunk.forEach((id) => deliveredAcked.add(id));
+    }
+    return;
+  }
+  const nowTs = Date.now();
+  mutate((d) => {
+    for (const id of ids) {
+      d.run("INSERT OR IGNORE INTO message_deliveries(message_id,user_id,delivered_at) VALUES(?,?,?)", [id, userId, nowTs]);
+    }
+  });
+}
+/** Получатель подтверждает доставку входящих сообщений открытого чата. */
+export function markChatDelivered(chatId: string, userId: string): void {
+  const rows = all<{ id: string }>(
+    `SELECT m.id FROM messages m WHERE m.chat_id=? AND m.sender_id<>?
+     AND NOT EXISTS(SELECT 1 FROM message_deliveries d WHERE d.message_id=m.id AND d.user_id=?)`,
+    [chatId, userId, userId]
+  );
+  markMessagesDelivered(rows.map((r) => r.id), userId);
+}
+/** Подтверждает всё, что уже лежит локально: вызывается после входа и
+ *  импорта снапшота, чтобы отправители увидели «доставлено» даже без
+ *  открытия конкретного чата. */
+export function ackIncomingDeliveries(userId: string): void {
+  const rows = all<{ id: string }>(
+    `SELECT m.id FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
+     WHERE cm.user_id=? AND m.sender_id<>?
+     AND NOT EXISTS(SELECT 1 FROM message_deliveries d WHERE d.message_id=m.id AND d.user_id=?)
+     ORDER BY m.created_at DESC LIMIT 500`,
+    [userId, userId, userId]
+  );
+  markMessagesDelivered(rows.map((r) => r.id), userId);
 }
 export function hasUnread(chatId: string, userId: string): boolean {
   return !!get(
@@ -871,6 +1143,18 @@ export function hasUnread(chatId: string, userId: string): boolean {
      AND NOT EXISTS(SELECT 1 FROM message_reads r WHERE r.message_id=m.id AND r.user_id=?) LIMIT 1`,
     [chatId, userId, userId]
   );
+}
+/** Первое входящее сообщение, не прочитанное мной — для разделителя
+ *  «НОВЫЕ СООБЩЕНИЯ» (раньше разделитель всегда вставал перед самым первым
+ *  входящим сообщением чата). */
+export function firstUnreadId(chatId: string, userId: string): string | null {
+  const r = get<{ id: string }>(
+    `SELECT m.id FROM messages m WHERE m.chat_id=? AND m.sender_id<>?
+     AND NOT EXISTS(SELECT 1 FROM message_reads r WHERE r.message_id=m.id AND r.user_id=?)
+     ORDER BY m.created_at ASC, m.rowid ASC LIMIT 1`,
+    [chatId, userId, userId]
+  );
+  return r?.id ?? null;
 }
 export function markChatRead(chatId: string, userId: string): void {
   // сначала собираем непрочитанные (до вставки отметок), чтобы отправить их на сервер
@@ -893,10 +1177,11 @@ export function markChatRead(chatId: string, userId: string): void {
 }
 export interface ReadDetail { user_id: string; name: string; avatar: string | null; read_at: number }
 export function readDetails(messageId: string, meId: string): ReadDetail[] {
-  return all<ReadDetail & { avatar: unknown }>(
+  const rows = all<ReadDetail & { avatar: unknown }>(
     "SELECT r.user_id, r.read_at, u.name, u.avatar FROM message_reads r JOIN users u ON u.id=r.user_id WHERE r.message_id=? AND r.user_id<>? ORDER BY r.read_at ASC",
     [messageId, meId]
-  ).map((r) => ({ ...r, avatar: typeof r.avatar === "string" ? r.avatar : null }));
+  );
+  return onlyVisibleReads(rows, readReceiptsEnabled).map((r) => ({ ...r, avatar: typeof r.avatar === "string" ? r.avatar : null }));
 }
 
 /* ---------- опросы ---------- */
@@ -1054,10 +1339,10 @@ export function storyViews(storyId: string): StoryViewDetail[] {
 
 /* ---------- медиа ---------- */
 export function chatMedia(chatId: string): MessageRow[] {
-  return listMessages(chatId).filter((m) => m.kind === "image" || m.kind === "video" || m.kind === "file");
+  return listMessages(chatId).filter((m) => m.kind === "image" || m.kind === "video" || m.kind === "file" || m.kind === "audio");
 }
 export function myMedia(meId: string): MessageRow[] {
-  return all<Record<string, unknown>>("SELECT * FROM messages WHERE sender_id=? AND (kind='image' OR kind='video') ORDER BY created_at DESC LIMIT 120", [meId]).map(normMsg);
+  return listMessages(meId).filter((m) => m.sender_id === meId && (m.kind === "image" || m.kind === "video" || m.kind === "file" || m.kind === "audio"));
 }
 export function myFiles(meId: string): MessageRow[] {
   return all<Record<string, unknown>>("SELECT * FROM messages WHERE sender_id=? AND kind='file' ORDER BY created_at DESC LIMIT 120", [meId]).map(normMsg);
@@ -1129,14 +1414,22 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       d.run("DELETE FROM messages WHERE id=?", [id]);
       d.run("DELETE FROM reactions WHERE message_id=?", [id]);
       d.run("DELETE FROM message_reads WHERE message_id=?", [id]);
+      d.run("DELETE FROM message_deliveries WHERE message_id=?", [id]);
       break;
     }
-    case "msg.update":
-      d.run(
-        "UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime), file_data=COALESCE(?,file_data), edited=1 WHERE id=?",
-        [str(o.text), str(o.fileName), str(o.fileMime), str(o.fileData), str(o.id)]
-      );
+    case "msg.update": {
+      const id = str(g(o, "id")) ?? "";
+      const result = d.run(
+        `UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime), file_data=COALESCE(?,fileData), file_ref=COALESCE(?,file_ref), edited=1 WHERE id=?`,
+        [str(o.text), str(o.fileName), str(o.fileMime), str(o.fileData), str(o.fileRef), str(o.id)]
+      ) as unknown as { changes: number };
+      // If no rows were updated, the message doesn't exist locally yet — request a refetch
+      if (result.changes === 0) {
+        console.warn("[db] msg.update affected 0 rows, scheduling refetch for", id);
+        setTimeout(() => { void net.fetchMessage(id); }, 0);
+      }
       break;
+    }
     case "react.set":
       d.run("INSERT OR REPLACE INTO reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)", [str(g(o, "message_id")), str(g(o, "user_id")), str(g(o, "emoji")), num(g(o, "created_at"))]);
       break;
@@ -1146,6 +1439,11 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
     case "read.add": {
       const rows = (o.rows as Array<Record<string, unknown>>) ?? [];
       rows.forEach((r) => d.run("INSERT OR IGNORE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)", [str(r.message_id), str(r.user_id), num(r.read_at)]));
+      break;
+    }
+    case "delivery.add": {
+      const rows = (o.rows as Array<Record<string, unknown>>) ?? [];
+      rows.forEach((r) => d.run("INSERT OR IGNORE INTO message_deliveries(message_id,user_id,delivered_at) VALUES(?,?,?)", [str(r.message_id), str(r.user_id), num(r.delivered_at)]));
       break;
     }
     case "chat.upsert": {
@@ -1173,6 +1471,7 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       break;
     case "chat.delete": {
       const cid = str(g(o, "chat_id"));
+      d.run("DELETE FROM message_deliveries WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)", [cid]);
       d.run("DELETE FROM messages WHERE chat_id=?", [cid]);
       d.run("DELETE FROM chat_members WHERE chat_id=?", [cid]);
       d.run("DELETE FROM pinned_chats WHERE chat_id=?", [cid]);
@@ -1258,9 +1557,9 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
     case "user.upsert": {
       const r = (o.row ?? o) as Record<string, unknown>;
       d.run(
-        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen) VALUES(?,?,?,?,?,?,?,?,?)
+        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username, avatar=excluded.avatar, status=excluded.status, last_seen=excluded.last_seen`,
-        [str(r.id), str(r.name), str(r.username), str(r.pass_hash) ?? "", str(r.salt) ?? "", str(r.avatar), str(r.status) ?? "", num(r.created_at), num(r.last_seen)]
+        [str(r.id), str(r.name), str(r.username), str(r.pass_hash) ?? "", str(r.salt) ?? "", str(r.avatar), str(r.status) ?? "", num(r.created_at), num(r.last_seen), num(r.terms_accepted), num(r.privacy_accepted), str(r.legal_version), num(r.legal_accepted_at), num(r.is_admin)]
       );
       break;
     }
@@ -1272,11 +1571,30 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
     }
     case "settings.upsert": {
       const r = (o.row ?? o) as Record<string, unknown>;
+      const uid = str(r.user_id);
+      if (!uid) break;
+      /* Сервер присылает чужие настройки урезанными (только приватные
+         переключатели), поэтому prefs объединяем с уже известными, а
+         отсутствующие поля не затираем значениями по умолчанию. */
+      let prefsJson: string | null = null;
+      if (r.prefs != null) {
+        let prev: Record<string, unknown> = {};
+        const stmt = d.prepare("SELECT prefs FROM settings WHERE user_id=?");
+        stmt.bind([uid]);
+        let raw: unknown = null;
+        if (stmt.step()) raw = stmt.getAsObject().prefs;
+        stmt.free();
+        if (raw) { try { prev = JSON.parse(String(raw)) as Record<string, unknown>; } catch { prev = {}; } }
+        try { prefsJson = JSON.stringify({ ...prev, ...(JSON.parse(String(r.prefs)) as Record<string, unknown>) }); }
+        catch { prefsJson = String(r.prefs); }
+      }
+      d.run("INSERT OR IGNORE INTO settings(user_id) VALUES(?)", [uid]);
       d.run(
-        `INSERT INTO settings(user_id,theme,sound,notifications,glass,calls_seen,prefs) VALUES(?,?,?,?,?,?,?)
-         ON CONFLICT(user_id) DO UPDATE SET theme=excluded.theme, sound=excluded.sound, notifications=excluded.notifications,
-         glass=excluded.glass, calls_seen=excluded.calls_seen, prefs=excluded.prefs`,
-        [str(r.user_id), str(r.theme) ?? "midnight", num(r.sound), num(r.notifications), num(r.glass), num(r.calls_seen), str(r.prefs) ?? "{}"]
+        `UPDATE settings SET theme=COALESCE(?,theme), sound=COALESCE(?,sound),
+         notifications=COALESCE(?,notifications), glass=COALESCE(?,glass),
+         calls_seen=COALESCE(?,calls_seen), prefs=COALESCE(?,prefs) WHERE user_id=?`,
+        [str(r.theme), r.sound == null ? null : num(r.sound), r.notifications == null ? null : num(r.notifications),
+          r.glass == null ? null : num(r.glass), r.calls_seen == null ? null : num(r.calls_seen), prefsJson, uid]
       );
       break;
     }
@@ -1285,10 +1603,31 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
   }
 }
 
+let chatResyncTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleChatResync(): void {
+  if (!serverMode) return;
+  if (chatResyncTimer) return;
+  chatResyncTimer = setTimeout(() => {
+    chatResyncTimer = null;
+    void resyncNow();
+  }, 1200);
+}
+
 function applyRemoteOp(op: SyncOpLike): void {
   if (!db) return;
   try {
     applyOpLocal(op, db);
+    /* Новый чат/участник может ссылаться на пользователя, которого ещё нет в
+       локальном кэше (в списке чатов он отобразится как «Чат»). Один отложенный
+       ресинк подтягивает снапшот и заполняет имена/аватары. */
+    if (op.kind === "chat.upsert" || op.kind === "member.add") scheduleChatResync();
+    /* Живое сообщение подтверждаем сразу при получении, не дожидаясь, пока
+       получатель откроет чат: иначе отправитель долго видит одну галочку. */
+    if (op.kind === "msg.upsert" && currentUser) {
+      const r = (op.row ?? op) as Record<string, unknown>;
+      const id = r.id == null ? "" : String(r.id);
+      if (id && String(r.sender_id ?? "") !== currentUser) markMessagesDelivered([id], currentUser);
+    }
     if (!serverMode) persist();
     emit();
   } catch (e) {
@@ -1299,16 +1638,27 @@ function applyRemoteOp(op: SyncOpLike): void {
 function importSnapshot(s: net.Snapshot): void {
   if (!db) return;
   try {
-    for (const t of ["users", "chats", "chat_members", "messages", "message_reads", "reactions", "settings",
+    /* Сохраняем локальные сообщения, которые ещё не подтвердил сервер
+       («Отправляется…»/«Не отправлено»): снапшот их не содержит, а без этого
+       они бы бесследно исчезали после переподключения/ресинхронизации. */
+    const pending: MessageRow[] = [];
+    if (sendStates.size) {
+      for (const id of sendStates.keys()) {
+        const m = get<MessageRow>("SELECT * FROM messages WHERE id=?", [id]);
+        if (m) pending.push(m);
+      }
+    }
+    for (const t of ["users", "chats", "chat_members", "messages", "message_reads", "message_deliveries", "reactions", "settings",
       "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views"]) {
       db.run(`DELETE FROM ${t}`);
     }
     const ins = {
-      user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen) VALUES(?,?,?,?,?,?,?,?,?)"),
+      user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)"),
       member: db.prepare("INSERT OR REPLACE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)"),
       msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       read: db.prepare("INSERT OR REPLACE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)"),
+      delivery: db.prepare("INSERT OR REPLACE INTO message_deliveries(message_id,user_id,delivered_at) VALUES(?,?,?)"),
       react: db.prepare("INSERT OR REPLACE INTO reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)"),
       set: db.prepare("INSERT OR REPLACE INTO settings(user_id,theme,sound,notifications,glass,calls_seen,prefs) VALUES(?,?,?,?,?,?,?)"),
       pin: db.prepare("INSERT OR REPLACE INTO pinned_chats(user_id,chat_id,pinned_at) VALUES(?,?,?)"),
@@ -1321,11 +1671,15 @@ function importSnapshot(s: net.Snapshot): void {
       story: db.prepare("INSERT OR REPLACE INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved) VALUES(?,?,?,?,?,?,?,?)"),
       sview: db.prepare("INSERT OR REPLACE INTO story_views(story_id,user_id,viewed_at) VALUES(?,?,?)"),
     };
-    for (const u of s.users) ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.status) ?? "", num(u.created_at), num(u.last_seen)]);
+    /* is_admin обязан пережить импорт снапшота: иначе после перезагрузки
+       администратор теряет доступ к админ-центру (кнопка исчезает, /admin
+       отвечает «Доступ запрещён»). */
+    for (const u of s.users) ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin)]);
     for (const c of s.chats) ins.chat.run([str(c.id), str(c.type), str(c.title), str(c.avatar), str(c.description) ?? "", str(c.privacy) ?? "public", str(c.invite_link), str(c.created_by), num(c.created_at)]);
     for (const m of s.members) ins.member.run([str(m.chat_id), str(m.user_id), str(m.role) ?? "member", num(m.joined_at)]);
     for (const m of s.messages) ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra)]);
     for (const r of s.reads) ins.read.run([str(r.message_id), str(r.user_id), num(r.read_at)]);
+    for (const r of s.deliveries ?? []) ins.delivery.run([str(r.message_id), str(r.user_id), num(r.delivered_at)]);
     for (const r of s.reactions) ins.react.run([str(r.message_id), str(r.user_id), str(r.emoji), num(r.created_at)]);
     for (const st of s.settings) ins.set.run([str(st.user_id), str(st.theme) ?? "midnight", num(st.sound), num(st.notifications), num(st.glass), num(st.calls_seen), str(st.prefs) ?? "{}"]);
     for (const p of s.pinned) ins.pin.run([str(p.user_id), str(p.chat_id), num(p.pinned_at)]);
@@ -1337,6 +1691,12 @@ function importSnapshot(s: net.Snapshot): void {
     for (const f of s.friends ?? []) ins.friend.run([str(f.user_id), str(f.friend_id), num(f.created_at)]);
     for (const st of s.stories ?? []) ins.story.run([str(st.id), str(st.user_id), str(st.data), str(st.caption), num(st.created_at), num(st.duration_h) || 24, str(st.privacy) ?? "all", num(st.saved)]);
     for (const sv of s.storyViews ?? []) ins.sview.run([str(sv.story_id), str(sv.user_id), num(sv.viewed_at)]);
+    for (const m of pending) {
+      ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra)]);
+    }
+    /* После снапшота подтверждаем доставку всего входящего: получатель мог не
+       открывать чаты, но устройства сообщения уже получили. */
+    if (currentUser) ackIncomingDeliveries(currentUser);
     emit();
   } catch (e) {
     console.warn("[db] snapshot import failed:", e);

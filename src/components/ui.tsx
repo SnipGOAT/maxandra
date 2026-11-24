@@ -103,6 +103,59 @@ export const IconGear = (p: IconProps) => (
 export const IconInfo = (p: IconProps) => (<svg {...base(p)}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 7.8h.01" strokeWidth={2.2} /></svg>);
 export const IconStop = (p: IconProps) => (<svg {...base(p)}><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none" /></svg>);
 
+/* --- иконки админ-панели --- */
+export const IconShield = (p: IconProps) => (
+  <svg {...base(p)}><path d="M12 3.2 19 6v5.4c0 4.4-2.9 7.6-7 9.4-4.1-1.8-7-5-7-9.4V6l7-2.8Z" /></svg>
+);
+export const IconShieldCheck = (p: IconProps) => (
+  <svg {...base(p)}><path d="M12 3.2 19 6v5.4c0 4.4-2.9 7.6-7 9.4-4.1-1.8-7-5-7-9.4V6l7-2.8Z" /><path d="m9 11.6 2 2 4-4" /></svg>
+);
+export const IconActivity = (p: IconProps) => (
+  <svg {...base(p)}><path d="M3.5 12h3.2l2.1-5.2 3.3 10.4 2.4-7.2 1.4 2H20.5" /></svg>
+);
+export const IconTrendingUp = (p: IconProps) => (
+  <svg {...base(p)}><path d="m3.5 17 5.2-5.1 3.4 3.3 7.4-7.6" /><path d="M15.2 7.6h4.3v4.3" /></svg>
+);
+export const IconRefreshCw = (p: IconProps) => (
+  <svg {...base(p)}><path d="M20 5.5v5h-5" /><path d="M19.2 10.5A7.5 7.5 0 0 0 5.4 7.4L4 9" /><path d="M4 18.5v-5h5" /><path d="M4.8 13.5a7.5 7.5 0 0 0 13.8 3.1L20 15" /></svg>
+);
+export const IconMessageCircle = (p: IconProps) => (
+  <svg {...base(p)}><path d="M20.5 11.6c0 4.2-3.8 7.6-8.5 7.6-1.1 0-2.2-.2-3.2-.5L4 20.5l1.2-4.2a7.2 7.2 0 0 1-1.7-4.7C3.5 7.4 7.3 4 12 4s8.5 3.4 8.5 7.6Z" /></svg>
+);
+export const IconFilter = (p: IconProps) => (
+  <svg {...base(p)}><path d="M4 5.5h16l-6.2 7.3v5.3l-3.6 1.4v-6.7L4 5.5Z" /></svg>
+);
+export const IconEye = (p: IconProps) => (
+  <svg {...base(p)}><path d="M2.8 12S6 6.8 12 6.8 21.2 12 21.2 12 18 17.2 12 17.2 2.8 12 2.8 12Z" /><circle cx="12" cy="12" r="2.6" /></svg>
+);
+export const IconLock = (p: IconProps) => (
+  <svg {...base(p)}><rect x="4.5" y="10" width="15" height="10.5" rx="2.5" /><path d="M8 10V7.5a4 4 0 0 1 8 0V10" /></svg>
+);
+export const IconLockOpen = (p: IconProps) => (
+  <svg {...base(p)}><rect x="4.5" y="10" width="15" height="10.5" rx="2.5" /><path d="M8 10V7.5a4 4 0 0 1 7.5-1.9" /></svg>
+);
+export const IconBan = (p: IconProps) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="8.2" /><path d="m6.2 6.2 11.6 11.6" /></svg>
+);
+export const IconUserPlus = (p: IconProps) => (
+  <svg {...base(p)}><circle cx="9" cy="8.5" r="3.2" /><path d="M3.5 19.5c.6-3 2.8-4.7 5.5-4.7 1 0 2 .2 2.8.7" /><path d="M17 11.5v6M14 14.5h6" /></svg>
+);
+export const IconMoreVertical = (p: IconProps) => (
+  <svg {...base(p)}><circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" /><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none" /></svg>
+);
+export const IconMail = (p: IconProps) => (
+  <svg {...base(p)}><rect x="3.5" y="5.5" width="17" height="13" rx="2.5" /><path d="m4.5 7 7.5 6 7.5-6" /></svg>
+);
+export const IconSettings = (p: IconProps) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="3" /><path d="M19.2 13.4a7.6 7.6 0 0 0 0-2.8l1.6-1.2-1.8-3.1-1.9.7a7.5 7.5 0 0 0-2.4-1.4L14.4 3h-3.6l-.3 2.6a7.5 7.5 0 0 0-2.4 1.4l-1.9-.7-1.8 3.1 1.6 1.2a7.6 7.6 0 0 0 0 2.8l-1.6 1.2 1.8 3.1 1.9-.7a7.5 7.5 0 0 0 2.4 1.4l.3 2.6h3.6l.3-2.6a7.5 7.5 0 0 0 2.4-1.4l1.9.7 1.8-3.1-1.6-1.2Z" /></svg>
+);
+export const IconHistory = (p: IconProps) => (
+  <svg {...base(p)}><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6" /><path d="M3.5 4.5V9H8" /><path d="M12 8v4.2l2.8 1.7" /></svg>
+);
+export const IconWarning = (p: IconProps) => (
+  <svg {...base(p)}><path d="M12 3.8 21 20H3l9-16.2Z" /><path d="M12 9v4.5M12 16.6h.01" strokeWidth={2.2} /></svg>
+);
+
 export function LogoMark({ size = 40, className = "" }: { size?: number; className?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden>
@@ -238,3 +291,9 @@ export function MenuRow({ icon, label, onClick, danger = false }: { icon: ReactN
     </button>
   );
 }
+
+
+// Need to add IconAtSign for mentions
+export const IconAtSign = (p: IconProps) => (
+  <svg {...base(p)}><circle cx="12" cy="12" r="8.2" /><path d="M9.5 9.5c0-1.6 1.3-2.9 2.9-2.9s2.9 1.3 2.9 2.9-1.3 2.9-2.9 2.9-2.9-1.3-2.9-2.9Z" /><path d="M12 16.5c-2.5 0-4.5-2-4.5-4.5S9.5 7.5 12 7.5s4.5 2 4.5 4.5" /></svg>
+);

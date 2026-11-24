@@ -3,17 +3,20 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useApp } from "../state/store";
+import type { TypingInfo } from "../state/store";
 import { formatListTime, plural } from "../lib/utils";
+import { typingPreviewMany } from "../lib/realtime";
 import {
-  Avatar, ConfirmModal, EmptyState, GlassButton, IconArchive, IconBellOff, IconBookmark, IconChats, IconCheck,
+  Avatar, ConfirmModal, EmptyState, GlassButton, IconArchive, IconBellOff, IconBookmark, IconChats, IconCheck, IconChecks,
   IconClose, IconMegaphone, IconPin, IconPlus, IconSearch, IconTrash, IconUsers, MenuRow, Spinner,
 } from "./ui";
+import { NotificationBell } from "./NotificationBell";
 import { StoriesBar } from "./Stories";
 
 type Folder = "all" | "direct" | "group" | "channel";
 
 export default function ChatsList() {
-  const { user, tick, chatId, openChat, presence, pushToast, setTab } = useApp();
+  const { user, tick, chatId, openChat, presence, typing, pushToast, setTab, unreadNotificationsCount, notifications, markAllNotificationsRead, clearAllNotifications, loadNotifications } = useApp();
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState<Folder>("all");
   const [showNew, setShowNew] = useState(false);
@@ -26,6 +29,15 @@ export default function ChatsList() {
 
   const chats = useMemo(() => (user ? db.listChats(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setChatMenu(null); }, [chats.length]);
+  /* Скрывшие время входа: «в сети» им не показываем, даже если запись presence
+     ещё не успела устареть (сервер убирает их из списка онлайн, но не мгновенно). */
+  const hiddenSeen = useMemo(() => {
+    const s = new Set<string>();
+    for (const c of chats) {
+      if (c.other && db.getSettings(c.other.id).prefs.hideLastSeen) s.add(c.other.id);
+    }
+    return s;
+  }, [chats]);
 
   if (!user) return null;
 
@@ -68,11 +80,46 @@ export default function ChatsList() {
           </motion.button>
           <h2 className="font-display font-bold text-[21px] text-[var(--tx)] truncate">Чаты</h2>
         </div>
-        <motion.button whileTap={{ scale: 0.92 }} whileHover={{ rotate: 90 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
-          onClick={() => setShowNew(true)} aria-label="Новый чат"
-          className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)]">
-          <IconPlus size={20} sw={2.2} />
-        </motion.button>
+        <div className="flex items-center gap-1.5">
+          <NotificationBell
+            count={unreadNotificationsCount}
+            notifications={notifications.slice(0, 50)}
+            onMarkRead={() => {}}
+            onMarkAllRead={markAllNotificationsRead}
+            onDelete={() => {}}
+            onClearAll={clearAllNotifications}
+            onOpenChat={(cid) => openChat(cid)}
+          />
+          <motion.button whileTap={{ scale: 0.92 }} whileHover={{ rotate: 90 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
+            onClick={() => setShowNew(true)} aria-label="Новый чат"
+            className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)]">
+            <IconPlus size={20} sw={2.2} />
+          </motion.button>
+          {/* Кнопка поддержки */}
+          <motion.button whileTap={{ scale: 0.92 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
+            onClick={async () => {
+              if (db.isServer()) {
+                const r = await net.apiStartSupport();
+                if (r?.chatId) {
+                  await db.resyncNow();
+                  openChat(r.chatId);
+                } else {
+                  pushToast("error", "Поддержка недоступна", "Администратор не найден");
+                }
+                return;
+              }
+              const chatId = db.findOrCreateSupportChat(user.id);
+              if (chatId) {
+                openChat(chatId);
+              } else {
+                pushToast("error", "Нет доступных администраторов");
+              }
+            }} aria-label="Поддержка"
+            className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)]"
+            title="Поддержка">
+            <IconMegaphone size={20} sw={2.2} />
+          </motion.button>
+        </div>
       </div>
 
       {/* Поиск */}
@@ -118,7 +165,8 @@ export default function ChatsList() {
             <AnimatePresence initial={false}>
               {filtered.map((c, i) => (
                 <ChatRow key={c.id} c={c} meId={user.id} active={chatId === c.id}
-                  online={c.type === "direct" && !!c.other && presence[c.other.id] !== undefined}
+                  online={c.type === "direct" && !!c.other && presence[c.other.id] !== undefined && !hiddenSeen.has(c.other.id)}
+                  typists={typing[c.id] ? Object.values(typing[c.id]) : undefined}
                   index={i}
                   onOpen={() => openChat(c.id)}
                   onMenu={(x, y) => openMenuFor(c, x, y)} />
@@ -140,7 +188,8 @@ export default function ChatsList() {
                 <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
                   {archived.map((c) => (
                     <ChatRow key={c.id} c={c} meId={user.id} active={chatId === c.id} dimmed index={0}
-                      online={c.type === "direct" && !!c.other && presence[c.other.id] !== undefined}
+                      online={c.type === "direct" && !!c.other && presence[c.other.id] !== undefined && !hiddenSeen.has(c.other.id)}
+                      typists={typing[c.id] ? Object.values(typing[c.id]) : undefined}
                       onOpen={() => openChat(c.id)}
                       onMenu={(x, y) => openMenuFor(c, x, y)} />
                   ))}
@@ -194,8 +243,8 @@ export default function ChatsList() {
 }
 
 /* ================= СТРОКА ЧАТА ================= */
-function ChatRow({ c, meId, active, online, index, onOpen, onMenu, dimmed = false }: {
-  c: db.ChatListItem; meId: string; active: boolean; online: boolean; index: number;
+function ChatRow({ c, meId, active, online, typists, index, onOpen, onMenu, dimmed = false }: {
+  c: db.ChatListItem; meId: string; active: boolean; online: boolean; typists?: TypingInfo[]; index: number;
   onOpen: () => void; onMenu: (x: number, y: number) => void; dimmed?: boolean;
 }) {
   const longPress = useRef<number | null>(null);
@@ -205,12 +254,16 @@ function ChatRow({ c, meId, active, online, index, onOpen, onMenu, dimmed = fals
   const name = saved ? "Избранное" : isDirect ? (c.other?.name ?? "Диалог") : c.title;
   const avatar = isDirect ? c.other?.avatar : c.avatar;
   const hasDraft = c.draft.length > 0;
-  const preview = hasDraft
-    ? `Черновик: ${c.draft}`
-    : c.last
-      ? (c.last.sender_id === meId ? "Вы: " : "") +
-        (c.last.kind === "image" ? "Фотография" : c.last.kind === "voice" ? "Голосовое" : c.last.kind === "video" ? "Видеосообщение" : c.last.kind === "poll" ? "Опрос" : c.last.kind === "file" ? `Файл · ${c.last.file_name}` : c.last.text)
-      : "Нет сообщений";
+  /* «Печатает…» важнее последнего сообщения и черновика — так видно, что
+     собеседник уже активно набирает ответ. */
+  const typingLabel = typingPreviewMany(typists, c.type);
+  const typingActive = typingLabel !== null;
+  const preview = typingLabel ?? (hasDraft
+      ? `Черновик: ${c.draft}`
+      : c.last
+        ? (c.last.sender_id === meId ? "Вы: " : "") +
+          (c.last.kind === "image" ? "Фотография" : c.last.kind === "voice" ? "Голосовое" : c.last.kind === "video" ? "Видеосообщение" : c.last.kind === "poll" ? "Опрос" : c.last.kind === "file" ? `Файл · ${c.last.file_name}` : c.last.text)
+        : "Нет сообщений");
 
   return (
     <motion.button
@@ -241,16 +294,27 @@ function ChatRow({ c, meId, active, online, index, onOpen, onMenu, dimmed = fals
         <Avatar name={name} avatar={avatar} size={50} online={online} layoutId={active ? `avatar-${c.id}` : undefined} />
       )}
       <span className="flex-1 min-w-0 block">
-        <span className="flex items-baseline justify-between gap-2">
-          <span className="font-bold text-[15px] text-[var(--tx)] truncate inline-flex items-center gap-1.5">
-            {c.pinned && <IconPin size={13} className="text-[var(--acc)] shrink-0" />}
-            {c.type === "channel" && <IconMegaphone size={13} className="text-[var(--acc-2)] shrink-0" />}
-            {name}
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="font-bold text-[15px] text-[var(--tx)] truncate inline-flex items-center gap-1.5">
+              {c.pinned && <IconPin size={13} className="text-[var(--acc)] shrink-0" />}
+              {c.type === "channel" && <IconMegaphone size={13} className="text-[var(--acc-2)] shrink-0" />}
+              {name}
+            </span>
+            {c.last && (
+              <span className="flex items-center gap-1 shrink-0">
+                {/* статус последнего сообщения, если оно моё: отправлено / доставлено / прочитано */}
+                {c.last.sender_id === meId && (
+                  <span className={c.lastRead ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}
+                    title={c.lastRead ? "Прочитано" : c.lastDelivered ? "Доставлено" : "Отправлено"}>
+                    {c.lastRead || c.lastDelivered ? <IconChecks size={13} sw={2.2} /> : <IconCheck size={13} sw={2.2} />}
+                  </span>
+                )}
+                <span className="text-[11.5px] text-[var(--tx-faint)]">{formatListTime(c.last.created_at)}</span>
+              </span>
+            )}
           </span>
-          {c.last && <span className="text-[11.5px] text-[var(--tx-faint)] shrink-0">{formatListTime(c.last.created_at)}</span>}
-        </span>
         <span className="flex items-center justify-between gap-2 mt-0.5">
-          <span className={`text-[13.5px] truncate ${hasDraft ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-dim)]"}`}>{preview}</span>
+          <span className={`text-[13.5px] truncate ${typingActive ? "text-[var(--acc)] font-semibold" : hasDraft ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-dim)]"}`}>{preview}</span>
           <span className="flex items-center gap-1.5 shrink-0">
             {c.muted && <IconBellOff size={14} className="text-[var(--tx-faint)]" />}
             {c.unread > 0 && (
@@ -367,7 +431,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
                 <div className="text-center py-8">
                   <div className="glass-soft w-14 h-14 rounded-2xl mx-auto flex items-center justify-center text-[var(--acc)] mb-3"><IconUsers size={26} /></div>
                   <p className="text-[14px] text-[var(--tx-dim)] max-w-[260px] mx-auto leading-relaxed">
-                    {query ? "Пользователи не найдены." : "Других пользователей пока нет — зарегистрируйте второй аккаунт, и он появится здесь."}
+                    {query ? "Пользователи не найдены." : "Начните вводить имя или логин, чтобы найти людей."}
                   </p>
                 </div>
               ) : (
