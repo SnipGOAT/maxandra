@@ -6,6 +6,7 @@ import { useApp } from "../state/store";
 import { navigate } from "../lib/router";
 import { formatDayLabel, formatTime } from "../lib/utils";
 import { ModalShell } from "./ChatParts";
+import SupportChat from "./SupportChat";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone } from "./ui";
 import type { ThemeId } from "../lib/db";
@@ -23,6 +24,7 @@ const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
 export default function SettingsScreen() {
   const { settings, updateSettings, cloud, user, isAdmin, pushToast } = useApp();
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [showCookieSettings, setShowCookieSettings] = useState(false);
@@ -35,17 +37,8 @@ export default function SettingsScreen() {
   const legalVersion = userConsent?.legal_version || "—";
   const legalAcceptedAt = userConsent?.legal_accepted_at ? new Date(userConsent.legal_accepted_at).toLocaleDateString("ru-RU") : "—";
 
-  const handleSupport = async () => {
-    try {
-      const res = await net.apiStartSupport();
-      if (res?.chatId) {
-        pushToast("success", "Чат с поддержкой создан", "Перейдите во вкладку «Чаты», чтобы открыть его");
-      } else {
-        pushToast("error", "Поддержка недоступна", "Администратор не найден");
-      }
-    } catch {
-      pushToast("error", "Ошибка", "Не удалось создать чат с поддержкой");
-    }
+  const handleSupport = () => {
+    setSupportOpen(true);
   };
 
   return (
@@ -219,6 +212,7 @@ export default function SettingsScreen() {
       <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
       <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
       <LegalDocumentModal title="Настройки Cookies" content={PRIVACY_POLICY} onClose={() => setShowCookieSettings(false)} open={showCookieSettings} />
+      {supportOpen && <SupportChat onClose={() => setSupportOpen(false)} />}
     </div>
   );
 }

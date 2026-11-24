@@ -588,6 +588,10 @@ export function authRegister(name: string, username: string, password: string, e
 export function authLogin(username: string, password: string): Promise<{ user: Record<string, unknown>; token: string; totp_required?: boolean }> {
   return apiJson("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password, deviceId: getDeviceId() }) });
 }
+/* Получить профиль текущего пользователя по токену (для восстановления сессии после перезагрузки). */
+export function authMe(): Promise<Record<string, unknown>> {
+  return apiJson("/api/auth/me", { method: "GET" });
+}
 /* Запрос ссылки на сброс пароля по email (SMTP). Сервер шлёт письмо со сбросным токеном. */
 export function authForgotPassword(username: string): Promise<void> {
   return apiJson("/api/auth/forgot-password", { method: "POST", body: JSON.stringify({ username }) }).then(() => undefined);
@@ -651,6 +655,21 @@ export function apiNotificationDelete(id: string): Promise<boolean> {
 export function apiStartSupport(): Promise<{ chatId: string } | null> {
   if (mode !== "server" || !token) return Promise.resolve(null);
   return apiJson<{ chatId: string }>("/api/support/start", { method: "POST" }).catch(() => null);
+}
+
+/** Отправить сообщение в поддержку (через отдельную форму, не ЛС). */
+export function apiSupportSend(message: string): Promise<{ id: string; created_at: number } | null> {
+  if (mode !== "server" || !token) return Promise.resolve(null);
+  return apiJson<{ id: string; created_at: number }>("/api/support/message", {
+    method: "POST",
+    body: JSON.stringify({ message }),
+  }).catch(() => null);
+}
+
+/** Получить историю сообщений поддержки пользователя. */
+export function apiSupportList(): Promise<{ messages: Array<{ id: string; message: string; created_at: number; sender_id: string }> } | null> {
+  if (mode !== "server" || !token) return Promise.resolve(null);
+  return apiJson<{ messages: Array<{ id: string; message: string; created_at: number; sender_id: string }> }>("/api/support/messages").catch(() => null);
 }
 
 export function apiNotificationsClear(): Promise<boolean> {

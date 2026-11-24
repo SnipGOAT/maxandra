@@ -367,6 +367,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
             db.ackIncomingDeliveries(u2.id);
             setUser({ id: u2.id, name: u2.name, username: u2.username, avatar: u2.avatar, status: u2.status, is_admin: u2.is_admin });
             setSettings(db.getSettings(u2.id));
+          } else if (!cancelled && net.getToken()) {
+            // fallback: профиль не попал в локальный снапшот — запрашиваем с сервера
+            try {
+              const me = await net.authMe();
+              if (me && me.id) {
+                const userRow = {
+                  id: String(me.id), name: String(me.name || ""), username: String(me.username || ""),
+                  avatar: me.avatar ?? null, status: String(me.status || ""), is_admin: Number(me.is_admin || 0)
+                };
+                db.setCurrentUser(userRow.id);
+                db.ensureSavedChat(userRow.id);
+                db.ackIncomingDeliveries(userRow.id);
+                setUser({ id: userRow.id, name: userRow.name, username: userRow.username, avatar: userRow.avatar as string | null, status: userRow.status as string, is_admin: userRow.is_admin });
+                setSettings(db.getSettings(userRow.id) as any);
+                void db.resyncNow();
+              }
+            } catch { /* authMe не удалось — пользователь увидит экран входа */ }
           }
         }
       }

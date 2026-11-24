@@ -2,10 +2,10 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useApp } from "../state/store";
 import * as db from "../lib/db";
-import * as net from "../lib/net";
 import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, Spinner, Toggle } from "./ui";
 import type { ThemeId } from "../lib/db";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
+import SupportChat from "./SupportChat";
 
 const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
   { id: "midnight", label: "Полночь", bg: "linear-gradient(160deg,#0a1626,#040a13)" },
@@ -26,6 +26,7 @@ const FEATURES = [
 export default function AuthScreen() {
   const { login, register, verifyTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
   const [step, setStep] = useState(0); // 0 — приветствие, 1 — оформление, 2 — вход
+  const [supportOpen, setSupportOpen] = useState(false);
   const [dir, setDir] = useState(1);
   const [mode, setMode] = useState<"login" | "register">("login");
   const [name, setName] = useState("");
@@ -57,7 +58,7 @@ export default function AuthScreen() {
   const go = (n: number) => { setDir(n > step ? 1 : -1); setStep(n); };
 
   const handleSupport = async () => {
-    const { user, login } = useApp();
+    const { user } = useApp();
     if (!user) {
       // Не залогинен — ставим флаг и переходим к входу
       localStorage.setItem("pendingSupportChat", "true");
@@ -65,17 +66,7 @@ export default function AuthScreen() {
       go(2); // Переходим к шагу входа
       return;
     }
-    try {
-      const res = await net.apiStartSupport();
-      if (res?.chatId) {
-        localStorage.setItem("pendingSupportChat", res.chatId);
-        pushToast("success", "Чат с поддержкой создан", "Перейдите во вкладку «Чаты\", чтобы открыть его");
-      } else {
-        pushToast("error", "Поддержка недоступна", "Администратор не найден");
-      }
-    } catch {
-      pushToast("error", "Ошибка", "Не удалось создать чат с поддержкой");
-    }
+    setSupportOpen(true);
   };
 
   const submit = async () => {
@@ -94,14 +85,7 @@ export default function AuthScreen() {
       const pendingSupport = localStorage.getItem("pendingSupportChat");
       if (pendingSupport) {
         localStorage.removeItem("pendingSupportChat");
-        try {
-          const res = await net.apiStartSupport();
-          if (res?.chatId) {
-            pushToast("success", "Чат с поддержкой создан", "Перейдите во вкладку «Чаты\", чтобы открыть его");
-          }
-        } catch {
-          pushToast("error", "Ошибка", "Не удалось создать чат с поддержкой");
-        }
+        setSupportOpen(true);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Что-то пошло не так");
@@ -552,6 +536,7 @@ export default function AuthScreen() {
       {/* ===== Модалки документов ===== */}
       <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
       <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
+      {supportOpen && <SupportChat onClose={() => setSupportOpen(false)} />}
     </div>
   );
 }

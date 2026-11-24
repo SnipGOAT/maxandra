@@ -95,30 +95,6 @@ export default function ChatsList() {
             className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)]">
             <IconPlus size={20} sw={2.2} />
           </motion.button>
-          {/* Кнопка поддержки */}
-          <motion.button whileTap={{ scale: 0.92 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
-            onClick={async () => {
-              if (db.isServer()) {
-                const r = await net.apiStartSupport();
-                if (r?.chatId) {
-                  await db.resyncNow();
-                  openChat(r.chatId);
-                } else {
-                  pushToast("error", "Поддержка недоступна", "Администратор не найден");
-                }
-                return;
-              }
-              const chatId = db.findOrCreateSupportChat(user.id);
-              if (chatId) {
-                openChat(chatId);
-              } else {
-                pushToast("error", "Нет доступных администраторов");
-              }
-            }} aria-label="Поддержка"
-            className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)]"
-            title="Поддержка">
-            <IconMegaphone size={20} sw={2.2} />
-          </motion.button>
         </div>
       </div>
 

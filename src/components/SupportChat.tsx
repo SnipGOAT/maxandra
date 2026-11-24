@@ -1,0 +1,109 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
+import * as net from "../lib/net";
+import { useApp } from "../state/store";
+import { GlassButton, IconClose, IconSend, IconShield } from "./ui";
+import { ModalShell } from "./ChatParts";
+
+export default function SupportChat({ onClose }: { onClose: () => void }) {
+  const { user, pushToast } = useApp();
+  const [messages, setMessages] = useState<Array<{ id: string; message: string; created_at: number; sender_id: string }>>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      const data = await net.apiSupportList();
+      if (data?.messages) setMessages(data.messages);
+    } catch { /* ignored */ } finally {
+      setLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const scrollBottom = () => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  };
+
+  useEffect(() => { scrollBottom(); }, [messages]);
+
+  const send = async () => {
+    if (!input.trim() || sending) return;
+    const text = input.trim();
+    setInput("");
+    setSending(true);
+    try {
+      const res = await net.apiSupportSend(text);
+      if (res) {
+        setMessages((prev) => [...prev, { id: res.id, message: text, created_at: res.created_at, sender_id: user?.id ?? "" }]);
+        scrollBottom();
+      } else {
+        pushToast("error", "Ошибка", "Не удалось отправить сообщение");
+      }
+    } catch {
+      pushToast("error", "Ошибка", "Не удалось отправить сообщение");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (!user) return null;
+
+  return (
+    <ModalShell onClose={onClose} width={420}>
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center gap-2">
+          <IconShield size={20} />
+          <h3 className="font-bold text-[var(--tx)]">Поддержка</h3>
+        </div>
+        <p className="text-[12.5px] text-[var(--tx-dim)]">
+          Напишите ваше сообщение в поддержку. Администратор ответит в этом чате.
+        </p>
+
+        <div className="flex-1 min-h-0 overflow-y-auto pr-2 scroll-slim" ref={scrollRef}>
+          {loading ? (
+            <div className="py-4 text-center text-[var(--tx-faint)]">Загрузка…</div>
+          ) : messages.length === 0 ? (
+            <div className="py-4 text-center text-[var(--tx-faint)]">Сообщений ещё нет. Напишите первое.</div>
+          ) : (
+            <div className="flex flex-col gap-2.5 px-2">
+              {messages.map((m) => (
+                <div key={m.id} className={`flex ${m.sender_id === user.id ? "justify-end" : "justify-start"}`}>
+                  <div className={`max-w-[80%] px-3 py-2 rounded-[14px] text-[13px] leading-relaxed ${
+                    m.sender_id === user.id
+                      ? "bg-[var(--acc-ink)] text-white rounded-tr-none"
+                      : "bg-[rgba(255,255,255,0.06)] text-[var(--tx)] rounded-tl-none"
+                  }`}>
+                    {m.message}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-3 flex items-center gap-2 border-t border-[var(--g-border)] pt-3">
+          <input
+            className="flex-1 field bg-transparent text-[var(--tx)] placeholder-[var(--tx-faint)]"
+            placeholder="Ваше сообщение…"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") send(); }}
+            disabled={sending || !user}
+          />
+          <GlassButton variant="primary" size="sm" onClick={send} disabled={sending || !input.trim() || !user}>
+            <IconSend size={18} />
+          </GlassButton>
+          <GlassButton variant="soft" size="sm" onClick={onClose}>
+            <IconClose size={18} />
+          </GlassButton>
+        </div>
+      </div>
+    </ModalShell>
+  );
+}

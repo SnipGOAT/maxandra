@@ -372,6 +372,16 @@ db.exec(`
     last_message_at INTEGER DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status, last_message_at);
+  CREATE TABLE IF NOT EXISTS support_messages(
+    id TEXT PRIMARY KEY,
+    ticket_id TEXT,
+    user_id TEXT NOT NULL,
+    sender_id TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    read INTEGER DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_support_messages_user ON support_messages(user_id, created_at);
 
   CREATE TABLE IF NOT EXISTS admin_settings(
     key TEXT PRIMARY KEY,
@@ -2117,6 +2127,19 @@ app.post("/api/auth/logout", (req, res) => {
   if (sess) db.prepare("DELETE FROM sessions WHERE token=?").run(sess.token);
   res.json({ ok: true });
 });
+app.get("/api/auth/me", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const row = db.prepare("SELECT id,name,username,avatar,status,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,banned_until,locked_until FROM users WHERE id=?").get(me);
+  if (!row) return res.status(404).json({ error: "user not found" });
+  res.json({
+    id: row.id, name: row.name, username: row.username, avatar: row.avatar, status: row.status,
+    email: row.email, email_verified: row.email_verified, terms_accepted: row.terms_accepted,
+    privacy_accepted: row.privacy_accepted, legal_version: row.legal_version,
+    legal_accepted_at: row.legal_accepted_at, is_admin: row.is_admin,
+    banned_until: row.banned_until, locked_until: row.locked_until
+  });
+});
 app.get("/api/sessions", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
@@ -2548,6 +2571,11 @@ app.post("/api/support/start", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   try {
+    /* Запрет создания ЛС с админом для обычных пользователей — поддержка через отдельную форму. */
+    const isAdmin = db.prepare("SELECT is_admin FROM users WHERE id=?").get(me);
+    if (!isAdmin || isAdmin.is_admin !== 1) {
+      return res.status(403).json({ error: "forbidden: support DM not available for regular users" });
+    }
     let adminId = null;
     if (req.body && req.body.adminId) {
       const asked = db.prepare("SELECT id FROM users WHERE id=? AND is_admin=1").get(String(req.body.adminId));
@@ -2579,6 +2607,38 @@ app.post("/api/support/start", (req, res) => {
     res.json({ chatId: id });
   } catch (e) {
     console.error("support/start error:", e);
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
+/* Отправить сообщение в поддержку (для обычных пользователей — через отдельную форму, не ЛС). */
+app.post("/api/support/message", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  try {
+    const { message } = req.body || {};
+    if (!message || !String(message).trim()) return res.status(400).json({ error: "empty message" });
+    const admin = db.prepare("SELECT id FROM users WHERE is_admin=1 ORDER BY created_at LIMIT 1").get();
+    if (!admin) return res.status(404).json({ error: "no admin" });
+    const id = crypto.randomUUID();
+    const ts = now();
+    db.prepare("INSERT INTO support_messages(id,ticket_id,user_id,sender_id,message,created_at,read) VALUES(?,?,?,?,?,?,0)").run(id, null, me, me, String(message).trim(), ts);
+    res.json({ id, created_at: ts });
+  } catch (e) {
+    console.error("support/message error:", e);
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
+/* Получить историю сообщений поддержки пользователя. */
+app.get("/api/support/messages", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  try {
+    const rows = db.prepare("SELECT id,message,created_at,sender_id FROM support_messages WHERE user_id=? ORDER BY created_at ASC").all(me);
+    res.json({ messages: rows });
+  } catch (e) {
+    console.error("support/messages error:", e);
     res.status(500).json({ error: "internal error" });
   }
 });

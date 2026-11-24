@@ -452,7 +452,9 @@ export function touchLastSeen(id: string): void {
 export function findOrCreateSupportChat(userId: string): string | null {
   if (!db) return null;
   try {
-    // Находим любого админа
+    /* Запрет ЛС с админом для обычных пользователей — поддержка через отдельную форму. */
+    const me = (db.prepare("SELECT is_admin FROM users WHERE id=?") as any).get(userId) as { is_admin: number } | undefined;
+    if (!me || me.is_admin !== 1) return null;
     const admin = (db.prepare("SELECT id FROM users WHERE is_admin=1 LIMIT 1") as any).get() as { id: string } | null;
     if (!admin) return null;
     const adminId = admin.id;

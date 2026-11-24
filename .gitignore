@@ -18,6 +18,7 @@ google-services.json
 GoogleService-Info.plist
 android/app/google-services.json
 ios/App/App/GoogleService-Info.plist
+service-account-key.json
 
 # IDE
 .idea/
