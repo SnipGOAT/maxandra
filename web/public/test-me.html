@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Test Auth Me</title>
+</head>
+<body>
+  <h1>Test /api/auth/me</h1>
+  <button id="testBtn">Test Auth Me</button>
+  <pre id="result"></pre>
+  <script>
+    document.getElementById('testBtn').onclick = async () => {
+      const token = localStorage.getItem('token');
+      document.getElementById('result').textContent = 'Token: ' + (token ? token.substring(0, 50) + '...' : 'none');
+      const response = await fetch('/api/auth/me', {
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+      const data = await response.json();
+      document.getElementById('result').textContent += '\n\nStatus: ' + response.status + '\nResponse: ' + JSON.stringify(data, null, 2);
+    };
+  </script>
+</body>
+</html>

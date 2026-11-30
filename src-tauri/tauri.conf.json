@@ -5,7 +5,9 @@
   "identifier": "com.maxandra.app",
   "build": {
     "frontendDist": "../dist",
-    "devUrl": "http://localhost:5173"
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [
@@ -18,17 +20,68 @@
         "resizable": true,
         "fullscreen": false,
         "hiddenTitle": true,
-        "titleBarStyle": "Overlay"
+        "titleBarStyle": "Overlay",
+        "visible": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: wss:; style-src 'self' 'unsafe-inline'"
-    }
+      "csp": "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: wss: http: ws:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; worker-src 'self' blob:;"
+    },
+    "withGlobalTauri": true
   },
   "plugins": {
-    "dialog": {},
-    "shell": {},
-    "notification": {}
+    "dialog": {
+      "all": true
+    },
+    "shell": {
+      "all": true
+    },
+    "notification": {},
+    "fs": {
+      "all": true,
+      "scope": {
+        "allow": [
+          "$APPDATA/**",
+          "$APPCONFIG/**",
+          "$CACHE/**",
+          "$LOCALDATA/**",
+          "$TEMP/**",
+          "$DOWNLOAD/**",
+          "$DOCUMENT/**",
+          "$RESOURCE/**",
+          "$EXE/**"
+        ]
+      }
+    },
+    "http": {
+      "all": true,
+      "scope": {
+        "allow": [
+          "https://**",
+          "http://localhost:**",
+          "http://127.0.0.1:**",
+          "http://10.0.2.2:**"
+        ]
+      }
+    },
+    "clipboard": {
+      "all": true
+    },
+    "store": {},
+    "opener": {},
+    "deep-link": {
+      "schemes": ["maxandra"]
+    },
+    "push": {
+      "android": {
+        "senderId": "your-firebase-project-id"
+      },
+      "ios": {}
+    },
+    "local-notifications": {},
+    "sql": {
+      "all": true
+    }
   },
   "bundle": {
     "active": true,
@@ -39,6 +92,41 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "android": {
+      "minSdkVersion": 24,
+      "targetSdkVersion": 34,
+      "versionCode": 2,
+      "versionName": "2.0.0",
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+        "android.permission.WAKE_LOCK",
+        "android.permission.VIBRATE",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
+      ],
+      "useLegacyExternalStorage": false
+    },
+    "ios": {
+      "minVersion": "15.0",
+      "version": "2.0.0",
+      "buildNumber": "2",
+      "infoPlist": {
+        "UIBackgroundModes": ["remote-notification", "voip"],
+        "NSCameraUsageDescription": "MAXandra нуждается в доступе к камере для видеозвонков",
+        "NSMicrophoneUsageDescription": "MAXandra нуждается в доступе к микрофону для голосовых и видеозвонков",
+        "NSPhotoLibraryUsageDescription": "MAXandra нуждается в доступе к фото для отправки изображений",
+        "NSLocalNetworkUsageDescription": "MAXandra использует локальную сеть для обнаружения устройств",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
+      }
+    }
   }
 }

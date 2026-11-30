@@ -360,28 +360,28 @@ function ChatDrawer({
               <p className="text-[12px] text-[var(--tx-dim)] mt-2">Сообщений нет.</p>
             ) : (
               <ul className="mt-2 space-y-1.5 max-h-[220px] overflow-y-auto scroll-slim">
-                {detail!.messages!.map((m) => (
-                  <li key={m.id} className="rounded-xl border border-[var(--g-border)] px-3 py-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[10.5px] text-[var(--tx-faint)]">{m.sender_name || m.sender_id} · {adminDate(m.created_at)}</div>
-                        <div className="text-[12px] text-[var(--tx)] break-words">{m.kind === "text" ? m.text : `[${m.kind}]`}</div>
-                        {m.file_ref && (m.file_mime?.startsWith("image/") ? (
-                          <a href={net.fileUrl(m.file_ref)} target="_blank" rel="noreferrer" className="block mt-1">
-                            <img src={net.fileUrl(m.file_ref)} alt={m.file_name || "вложение"} className="max-h-28 rounded-lg border border-[var(--g-border)]" loading="lazy" />
-                          </a>
-                        ) : (
-                          <a href={net.fileUrl(m.file_ref)} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--acc)] underline break-all">
-                            Вложение: {m.file_name || m.file_ref}
-                          </a>
-                        ))}
-                      </div>
-                      <AdminButton variant="danger" onClick={() => onDeleteMessage(m.id)}>
-                        <IconTrash size={13} />
-                      </AdminButton>
-                    </div>
-                  </li>
-                ))}
+{detail!.messages!.map((m) => (
+  <li key={m.id} className="rounded-xl border border-[var(--g-border)] px-3 py-2">
+    <div className="flex items-start justify-between gap-2">
+      <div className="min-w-0">
+        <div className="text-[10.5px] text-[var(--tx-faint)]">{m.sender_name || m.sender_id} · {adminDate(m.created_at)}</div>
+        <div className="text-[12px] text-[var(--tx)] break-words">{m.kind === "text" ? m.text : `[${m.kind}]`}</div>
+        {m.file_ref && (m.file_mime?.startsWith("image/") ? (
+          <a href={net.fileUrlSync(m.file_ref)} target="_blank" rel="noreferrer" className="block mt-1">
+            <img src={net.fileUrlSync(m.file_ref)} alt={m.file_name || "вложение"} className="max-h-28 rounded-lg border border-[var(--g-border)]" loading="lazy" />
+          </a>
+        ) : (
+          <a href={net.fileUrlSync(m.file_ref)} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--acc)] underline break-all">
+            Вложение: {m.file_name || m.file_ref}
+          </a>
+        ))}
+      </div>
+      <AdminButton variant="danger" onClick={() => onDeleteMessage(m.id)}>
+        <IconTrash size={13} />
+      </AdminButton>
+    </div>
+  </li>
+))}
               </ul>
             )}
           </>

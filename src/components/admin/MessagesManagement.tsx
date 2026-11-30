@@ -129,11 +129,11 @@ export function AdminMessages() {
                     <div className="text-[12px] text-[var(--tx)] break-words line-clamp-2">
                       {m.kind === "text" ? m.text || "(пусто)" : `[${m.kind}] ${m.text || ""}`}
                     </div>
-                    {m.file_ref && (
-                      <a href={net.fileUrl(m.file_ref)} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--acc)] underline break-all">
-                        Вложение: {m.file_name || m.file_ref}
-                      </a>
-                    )}
+{m.file_ref && (
+  <a href={net.fileUrlSync(m.file_ref)} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--acc)] underline break-all">
+    Вложение: {m.file_name || m.file_ref}
+  </a>
+)}
                   </td>
                   <td className="px-3 py-2.5 text-[11.5px] text-[var(--tx-dim)] truncate max-w-[160px]">{m.sender_name || m.sender_id}</td>
                   <td className="px-3 py-2.5 text-[11.5px] text-[var(--tx-dim)] truncate max-w-[160px]">{m.chat_title || m.chat_id}</td>

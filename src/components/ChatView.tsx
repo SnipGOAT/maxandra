@@ -9,6 +9,7 @@ import {
   Avatar, GlassButton, IconAttach, IconBack, IconCamera, IconCheck, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
   IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconPhone, IconPin, IconPoll, IconReply, IconSearch,
   IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconWarning, MenuRow, Spinner,
+  ErrorBoundary,
 } from "./ui";
 import { Bubble, DangerConfirm, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
 import { NotificationBell } from "./NotificationBell";
@@ -17,8 +18,8 @@ const INPUT_EMOJIS = ["😀", "😂", "🥰", "😎", "🤔", "😅", "👍", "�
 
 interface MenuState { msg: db.MessageRow; x: number; y: number }
 
-export default function ChatView({ chatId }: { chatId: string }) {
-  const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, markAllNotificationsRead, clearAllNotifications } = useApp();
+function ChatViewInner({ chatId }: { chatId: string }) {
+  const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications } = useApp();
 
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<db.MessageRow | null>(null);
@@ -564,9 +565,9 @@ export default function ChatView({ chatId }: { chatId: string }) {
           <NotificationBell
             count={unreadNotificationsCount}
             notifications={notifications.slice(0, 50)}
-            onMarkRead={() => {}}
+            onMarkRead={markNotificationRead}
             onMarkAllRead={markAllNotificationsRead}
-            onDelete={() => {}}
+            onDelete={deleteNotification}
             onClearAll={clearAllNotifications}
             onOpenChat={(cid) => { if (cid !== chatId) openChat(cid); }}
           />
@@ -1803,5 +1804,27 @@ function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: stri
         </>
       )}
     </ModalShell>
+  );
+}
+
+export default function ChatView({ chatId }: { chatId: string }) {
+  return (
+    <ErrorBoundary name="ChatView" fallback={
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="glass-deep rounded-[26px] p-8 max-w-[400px] text-center">
+          <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в чате</div>
+          <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
+            Не удалось загрузить чат. Попробуйте открыть другой чат.
+          </p>
+          <button onClick={() => window.location.reload()}
+            className="mt-5 px-6 py-2.5 rounded-2xl font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]"
+            style={{ background: "var(--acc-grad)", boxShadow: "0 6px 20px rgba(0,0,0,0.35)" }}>
+            Перезагрузить
+          </button>
+        </div>
+      </div>
+    }>
+      <ChatViewInner chatId={chatId} />
+    </ErrorBoundary>
   );
 }

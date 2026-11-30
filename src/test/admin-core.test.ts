@@ -1,8 +1,6 @@
-import { describe, it, expect } from "vitest";
-import { createRequire } from "node:module";
+import { describe, it, expect, beforeAll } from "vitest";
 
-const require = createRequire(import.meta.url);
-const core = require("../../server/admin-core.cjs") as {
+let core: {
   DEFAULT_ADMIN_SETTINGS: Record<string, number>;
   sanitizeSettings: (patch: Record<string, unknown>) => Record<string, number | string>;
   classifySeverity: (type: string) => "low" | "medium" | "high" | "critical";
@@ -15,6 +13,16 @@ const core = require("../../server/admin-core.cjs") as {
   isValidReportTarget: (targetType: string) => boolean;
   isValidSupportStatus: (status: string) => boolean;
 };
+
+beforeAll(async () => {
+  // Dynamic import for CJS module in ESM environment
+  const mod = await import("../../server/admin-core.cjs");
+  // CJS modules loaded via ESM have exports on the default property or directly
+  core = (mod.default || mod) as typeof core;
+  if (!core || !core.DEFAULT_ADMIN_SETTINGS) {
+    throw new Error("Failed to load admin-core.cjs: " + JSON.stringify(Object.keys(mod || {})));
+  }
+});
 
 describe("admin-core: настройки", () => {
   it("содержит безопасные значения по умолчанию", () => {
@@ -57,9 +65,9 @@ describe("admin-core: классификация инцидентов", () => {
 
 describe("admin-core: обнаружение спама", () => {
   const nowTs = 1_700_000_000_000;
-  const settings = { ...core.DEFAULT_ADMIN_SETTINGS, spam_messages_per_minute: 5, spam_window_ms: 60_000 };
 
   it("находит пользователя, превысившего порог сообщений в окне", () => {
+    const settings = { ...core.DEFAULT_ADMIN_SETTINGS, spam_messages_per_minute: 5, spam_window_ms: 60_000 };
     const rows = Array.from({ length: 7 }, () => ({
       sender_id: "u1",
       chat_id: "c1",
@@ -71,6 +79,7 @@ describe("admin-core: обнаружение спама", () => {
   });
 
   it("игнорирует сообщения вне окна и нормальную активность", () => {
+    const settings = { ...core.DEFAULT_ADMIN_SETTINGS, spam_messages_per_minute: 5, spam_window_ms: 60_000 };
     const rows = [
       ...Array.from({ length: 7 }, () => ({ sender_id: "old", chat_id: "c1", created_at: nowTs - 10 * 60_000 })),
       ...Array.from({ length: 3 }, () => ({ sender_id: "ok", chat_id: "c2", created_at: nowTs - 1000 })),

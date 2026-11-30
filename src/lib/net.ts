@@ -60,6 +60,23 @@ let handlers: NetHandlers | null = null;
 let snapshotPromise: Promise<Snapshot | null> | null = null;
 let snapshotWaiters: Array<(ok: boolean) => void> = [];
 
+// Server config (fetch from /api/config after connection)
+let serverConfig: { typingTtlMs: number; presenceIntervalMs: number; maxUploadSizeBytes: number } | null = null;
+
+export function getTypingTtlMs(): number {
+  return serverConfig?.typingTtlMs ?? 3200;
+}
+
+export async function fetchServerConfig(): Promise<void> {
+  if (mode !== "server" || !token) return;
+  try {
+    serverConfig = await apiJson<{ typingTtlMs: number; presenceIntervalMs: number; maxUploadSizeBytes: number }>("/api/config");
+  } catch {
+    // Use defaults if config fetch fails
+    serverConfig = { typingTtlMs: 3200, presenceIntervalMs: 15000, maxUploadSizeBytes: 10 * 1024 * 1024 * 1024 };
+  }
+}
+
 try {
   clientId = sessionStorage.getItem("maxandra.client") ?? "";
   if (!clientId) { clientId = Math.random().toString(36).slice(2) + Date.now().toString(36); sessionStorage.setItem("maxandra.client", clientId); }
@@ -146,22 +163,43 @@ export async function adminDelete<T>(path: string): Promise<T> {
   return apiJson<T>(`/api/admin${path}`, { method: "DELETE" }, "Доступ запрещён: требуются права администратора");
 }
 
+// Mutex для предотвращения одновременных попыток переподключения
+let wsConnecting = false;
+let wsReconnectTimeout: number | null = null;
+
 function connectWs() {
   if (mode !== "server" || !token) return;
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  if (wsConnecting) return; // уже пытаемся подключиться
+  
+  // Валидация токена перед подключением
+  try {
+    const payload = JSON.parse(atob(token.split(".")[1]));
+    if (payload.exp && Date.now() > payload.exp * 1000) {
+      console.warn("[net] Token expired, not reconnecting WebSocket");
+      setToken(null);
+      onSessionExpired?.();
+      return;
+    }
+  } catch {
+    // Если не можем распарсить, продолжаем - сервер вернёт 401
+  }
+
+  wsConnecting = true;
   try {
     const u = new URL(apiBase);
     const wsUrl = (u.protocol === "https:" ? "wss://" : "ws://") + u.host + "/ws?token=" + encodeURIComponent(token);
     ws = new WebSocket(wsUrl);
     wsToken = token;
     ws.onopen = () => {
+      wsConnecting = false;
       wsRetry = 0;
-      /* Переподключение после обрыва: пока сокета не было, могли прийти
-         сообщения, галочки прочтения и смены статусов. Забираем свежий
-         снапшот, иначе UI остаётся со старыми данными до перезагрузки. */
-      if (wsWasOpen) void loadSnapshot();
       wsWasOpen = true;
       flushDelivered();
+      // Переподключение после обрыва: пока сокета не было, могли прийти
+      // сообщения, галочки прочтения и смены статусов. Забираем свежий
+      // снапшот, иначе UI остаётся со старыми данными до перезагрузки.
+      if (wsWasOpen) void loadSnapshot();
     };
     ws.onmessage = (ev) => {
       let d: Record<string, unknown>;
@@ -182,10 +220,32 @@ function connectWs() {
     ws.onclose = () => {
       ws = null;
       wsToken = null;
-      if (mode === "server" && token) { wsRetry = Math.min(wsRetry + 1, 6); window.setTimeout(connectWs, 1000 * wsRetry); }
+      wsConnecting = false;
+      if (wsReconnectTimeout) {
+        clearTimeout(wsReconnectTimeout);
+        wsReconnectTimeout = null;
+      }
+      if (mode === "server" && token) {
+        // Jittered exponential backoff: 1000ms * 2^retry + random(0-500)
+        const baseDelay = 1000 * Math.pow(2, Math.min(wsRetry, 6));
+        const jitter = Math.random() * 500;
+        const delay = baseDelay + jitter;
+        wsRetry = Math.min(wsRetry + 1, 6);
+        wsReconnectTimeout = window.setTimeout(connectWs, delay);
+      }
     };
     ws.onerror = () => { try { ws?.close(); } catch { /* игнорируем */ } };
-  } catch { /* игнорируем */ }
+  } catch (e) {
+    wsConnecting = false;
+    console.warn("[net] WebSocket connection failed:", e);
+    if (mode === "server" && token) {
+      const baseDelay = 1000 * Math.pow(2, Math.min(wsRetry, 6));
+      const jitter = Math.random() * 500;
+      const delay = baseDelay + jitter;
+      wsRetry = Math.min(wsRetry + 1, 6);
+      wsReconnectTimeout = window.setTimeout(connectWs, delay);
+    }
+  }
 }
 function wsSend(msg: unknown) {
   try { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); } catch { /* игнорируем */ }
@@ -202,6 +262,8 @@ export function init(h: NetHandlers): Promise<boolean> {
         mode = "server";
         handlers.onModeChange(true);
         if (token) { void loadSnapshot(); connectWs(); }
+        // Fetch server config (typing TTL, etc.)
+        void fetchServerConfig();
         return true;
       }
     }
@@ -362,29 +424,54 @@ async function uploadFile(name: string, mime: string, fileData: string): Promise
   const b64 = dataUrlB64(fileData);
   const size = b64ExactBytes(b64);
   const upId = await initUpload(name, mime, size);
-  for (let off = 0; off < b64.length; off += CHUNK_B64_CHARS) {
-    await postChunk(upId, b64PieceToBytes(b64.slice(off, off + CHUNK_B64_CHARS)));
+  try {
+    for (let off = 0; off < b64.length; off += CHUNK_B64_CHARS) {
+      await postChunk(upId, b64PieceToBytes(b64.slice(off, off + CHUNK_B64_CHARS)));
+    }
+    const done = await apiJson<{ id: string }>("/api/upload/finish", {
+      method: "POST",
+      body: JSON.stringify({ id: upId }),
+    });
+    return done.id;
+  } catch (e) {
+    // Cleanup partial upload on failure
+    await cleanupUpload(upId).catch(() => {});
+    throw e;
   }
-  const done = await apiJson<{ id: string }>("/api/upload/finish", {
-    method: "POST",
-    body: JSON.stringify({ id: upId }),
-  });
-  return done.id;
 }
 
 /** Загрузка File/Blob кусками без чтения всего файла в память. */
 async function uploadBlob(name: string, mime: string, blob: Blob, size: number): Promise<string> {
   const upId = await initUpload(name, mime, size);
-  for (let off = 0; off < size; off += CHUNK_BYTES) {
-    const slice = blob.slice(off, Math.min(off + CHUNK_BYTES, size));
-    const bytes = new Uint8Array(await slice.arrayBuffer());
-    await postChunk(upId, bytes);
+  try {
+    for (let off = 0; off < size; off += CHUNK_BYTES) {
+      const slice = blob.slice(off, Math.min(off + CHUNK_BYTES, size));
+      const bytes = new Uint8Array(await slice.arrayBuffer());
+      await postChunk(upId, bytes);
+    }
+    const done = await apiJson<{ id: string }>("/api/upload/finish", {
+      method: "POST",
+      body: JSON.stringify({ id: upId }),
+    });
+    return done.id;
+  } catch (e) {
+    // Cleanup partial upload on failure
+    await cleanupUpload(upId).catch(() => {});
+    throw e;
   }
-  const done = await apiJson<{ id: string }>("/api/upload/finish", {
-    method: "POST",
-    body: JSON.stringify({ id: upId }),
-  });
-  return done.id;
+}
+
+async function cleanupUpload(upId: string): Promise<void> {
+  try {
+    await fetch(apiBase + "/api/upload/cleanup", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + (token ?? ""),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ id: upId }),
+    });
+  } catch { /* ignore cleanup errors */ }
 }
 
 type HeavyData = { kind: "b64"; data: string } | { kind: "blob"; blob: Blob; size: number };
@@ -396,31 +483,29 @@ async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, fiel
   const sz = data.kind === "b64" ? dataUrlByteLength(data.data) : data.size;
   nlog("вложение", name, sz, "байт");
 
+  // Retry entire upload up to 3 times with exponential backoff
   let fileId: string;
-  try {
-    fileId = data.kind === "blob"
-      ? await uploadBlob(name, mime, data.blob, data.size)
-      : await uploadFile(name, mime, data.data);
-  } catch (e) {
-    if (e instanceof NoChunkEndpoint) {
-      if (data.kind === "b64" && data.data.length <= 900_000) {
-        nlog("сервер без кусковой загрузки — отправляю инлайн", name);
-        await apiJson("/api/sync", { method: "POST", body: JSON.stringify({ op, info: info ?? null, src: clientId }) });
-        return;
-      }
-      throw new Error(
-        "Сервер ещё не обновлён до версии с кусковой загрузкой, поэтому большие файлы не проходят. " +
-        "Пересоберите приложение в Amvera (кнопка «Пересобрать»)."
-      );
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      fileId = data.kind === "blob"
+        ? await uploadBlob(name, mime, data.blob, data.size)
+        : await uploadFile(name, mime, data.data);
+      break; // success
+    } catch (e) {
+      if (attempt === 2) throw e; // last attempt failed
+      nlog(`вложение загрузка не удалась (попытка ${attempt + 1}/3), повтор через ${1000 * Math.pow(2, attempt)}мс`, name);
+      await new Promise((r) => window.setTimeout(r, 1000 * Math.pow(2, attempt)));
     }
-    throw e;
   }
 
+  // fileId is guaranteed to be assigned here (loop throws on failure)
+  const finalFileId = fileId!;
+
   if (field === "update") {
-    (op as unknown as { fileRef: string }).fileRef = fileId;
+    (op as unknown as { fileRef: string }).fileRef = finalFileId;
     (op as unknown as { fileData: null }).fileData = null;
   } else if (op.row) {
-    (op.row as { file_ref: string }).file_ref = fileId;
+    (op.row as { file_ref: string }).file_ref = finalFileId;
     (op.row as { file_data: null }).file_data = null;
   }
 
@@ -432,14 +517,14 @@ async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, fiel
     await apiJson("/api/sync", {
       method: "POST",
       body: JSON.stringify({
-        op: { kind: "msg.update", id: msgId, fileRef: fileId },
+        op: { kind: "msg.update", id: msgId, fileRef: finalFileId },
         info: null,
         src: clientId,
       }),
     });
-    onHeavyDone?.(msgId, fileId);
+    onHeavyDone?.(msgId, finalFileId);
   }
-  nlog("вложение отправлено", name, "→", fileId);
+  nlog("вложение отправлено", name, "→", finalFileId);
 }
 
 /** Отправить операцию на сервер с повторами. Возвращает true при успехе. */
@@ -478,13 +563,74 @@ export function fetchMessage(id: string): Promise<Record<string, unknown> | null
     .catch(() => null);
 }
 
-/** URL вложения, хранящегося на сервере (/data/uploads). Токен — в query,
- *  т.к. <img>/<video>/<a download> не могут послать заголовок Authorization.
+/** URL вложения, хранящегося на сервере (/data/uploads). 
+ *  Использует короткоживущий file access token (15 мин) вместо основного JWT,
+ *  чтобы не утекали основные токены доступа в URL файлов.
  *  inline=1 — отдавать без Content-Disposition: attachment (для плееров и картинок). */
-export function fileUrl(fileRef: string): string {
+const fileTokenCache = new Map<string, { token: string; expires: number }>();
+
+async function getFileToken(fileRef: string): Promise<string | null> {
+  if (mode !== "server" || !token) return null;
+  const cached = fileTokenCache.get(fileRef);
+  const now = Date.now();
+  if (cached && cached.expires > now) return cached.token;
+  try {
+    const res = await apiJson<{ token: string; expiresIn: number }>("/api/file-token?fileRef=" + encodeURIComponent(fileRef));
+    if (res.token) {
+      const expires = now + res.expiresIn * 1000;
+      fileTokenCache.set(fileRef, { token: res.token, expires });
+      // Чистим устаревшие записи
+      if (fileTokenCache.size > 500) {
+        for (const [key, val] of fileTokenCache.entries()) {
+          if (val.expires <= now) fileTokenCache.delete(key);
+        }
+      }
+      return res.token;
+    }
+  } catch (e) {
+    console.warn("[net] getFileToken failed:", e);
+  }
+  return null;
+}
+
+export async function fileUrl(fileRef: string): Promise<string> {
   /* Должен работать всегда, даже пока сеть ещё определяется после перезагрузки:
-     apiBase берётся из сохранённого, иначе — origin страницы; токен — из localStorage.
-     Иначе вложения «исчезают» из чата на время health-пробы. */
+     apiBase берётся из сохранённого, иначе — origin страницы. */
+  let base = apiBase;
+  if (!base) {
+    try { base = localStorage.getItem("maxandra.api")?.replace(/\/$/, "") ?? ""; } catch { base = ""; }
+  }
+  if (!base) { try { base = window.location.origin; } catch { return ""; } }
+
+  // Сначала пробуем получить file access token
+  const fileToken = await getFileToken(fileRef);
+  if (fileToken) {
+    return base + "/api/file/" + encodeURIComponent(fileRef) + "?file_token=" + encodeURIComponent(fileToken) + "&inline=1";
+  }
+
+  // Fallback: основной JWT (для обратной совместимости, если сервер старый)
+  let tok = token;
+  if (!tok) { try { tok = localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY); } catch { tok = null; } }
+  if (!tok) return "";
+  return base + "/api/file/" + encodeURIComponent(fileRef) + "?token=" + encodeURIComponent(tok) + "&inline=1";
+}
+
+/** Синхронная версия для немедленного рендера.
+ *  Приоритет: кэшированный file access token (15 мин) → основной JWT (fallback). */
+export function fileUrlSync(fileRef: string): string {
+  // Сначала проверяем кэш file access token (не блокируем)
+  const cached = fileTokenCache.get(fileRef);
+  const now = Date.now();
+  if (cached && cached.expires > now) {
+    let base = apiBase;
+    if (!base) {
+      try { base = localStorage.getItem("maxandra.api")?.replace(/\/$/, "") ?? ""; } catch { base = ""; }
+    }
+    if (!base) { try { base = window.location.origin; } catch { return ""; } }
+    return base + "/api/file/" + encodeURIComponent(fileRef) + "?file_token=" + encodeURIComponent(cached.token) + "&inline=1";
+  }
+
+  // Fallback: основной JWT (для обратной совместимости / если токен ещё не загружен)
   let tok = token;
   if (!tok) { try { tok = localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY); } catch { tok = null; } }
   if (!tok) return "";
@@ -493,6 +639,7 @@ export function fileUrl(fileRef: string): string {
     try { base = localStorage.getItem("maxandra.api")?.replace(/\/$/, "") ?? ""; } catch { base = ""; }
   }
   if (!base) { try { base = window.location.origin; } catch { return ""; } }
+  // ВНИМАНИЕ: использует основной JWT — только как fallback
   return base + "/api/file/" + encodeURIComponent(fileRef) + "?token=" + encodeURIComponent(tok) + "&inline=1";
 }
 
@@ -588,9 +735,41 @@ export function authRegister(name: string, username: string, password: string, e
 export function authLogin(username: string, password: string): Promise<{ user: Record<string, unknown>; token: string; totp_required?: boolean }> {
   return apiJson("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password, deviceId: getDeviceId() }) });
 }
-/* Получить профиль текущего пользователя по токену (для восстановления сессии после перезагрузки). */
-export function authMe(): Promise<Record<string, unknown>> {
-  return apiJson("/api/auth/me", { method: "GET" });
+/* Получить профиль текущего пользователя по токену (для восстановления сессии после перезагрузки).
+   С retry и валидацией токена перед запросом. */
+export async function authMe(maxRetries = 3): Promise<Record<string, unknown>> {
+  // Валидация токена перед запросом
+  const tok = token ?? localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY);
+  if (!tok) throw new Error("No auth token");
+  
+  // Проверка expiry (JWT exp claim)
+  try {
+    const payload = JSON.parse(atob(tok.split(".")[1]));
+    if (payload.exp && Date.now() > payload.exp * 1000) {
+      throw new Error("Token expired");
+    }
+  } catch {
+    // Если не можем распарсить, продолжаем - сервер вернёт 401
+  }
+
+  let lastErr: Error | null = null;
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      return await apiJson("/api/auth/me", { method: "GET" });
+    } catch (e) {
+      lastErr = e instanceof Error ? e : new Error(String(e));
+      // Не ретраим на 401/403 - токен невалиден
+      if (lastErr.message.includes("401") || lastErr.message.includes("403")) {
+        throw lastErr;
+      }
+      if (attempt < maxRetries - 1) {
+        const delay = 1000 * Math.pow(2, attempt) + Math.random() * 500; // exponential backoff + jitter
+        console.warn(`[net] authMe failed (attempt ${attempt + 1}/${maxRetries}), retrying in ${Math.round(delay)}ms:`, lastErr.message);
+        await new Promise((r) => window.setTimeout(r, delay));
+      }
+    }
+  }
+  throw lastErr || new Error("authMe failed after retries");
 }
 /* Запрос ссылки на сброс пароля по email (SMTP). Сервер шлёт письмо со сбросным токеном. */
 export function authForgotPassword(username: string): Promise<void> {

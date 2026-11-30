@@ -72,6 +72,7 @@ export function NotificationBell({
 }: NotificationBellProps) {
   const [open, setOpen] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(50);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const bellRef = useRef<HTMLButtonElement>(null);
 
@@ -96,6 +97,7 @@ export function NotificationBell({
       document.addEventListener('keydown', handleKeyDown);
       return () => document.removeEventListener('keydown', handleKeyDown);
     }
+    return undefined;
   }, [open]);
 
   // Group notifications by date
@@ -121,6 +123,11 @@ export function NotificationBell({
     if (date.toDateString() === yesterday.toDateString()) return 'Вчера';
     return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
   };
+
+  // Pagination: show limited number of notifications, with "Load more"
+  const visibleNotifications = useMemo(() => notifications.slice(0, visibleCount), [notifications, visibleCount]);
+  const hasMore = notifications.length > visibleCount;
+  const loadMore = () => setVisibleCount((prev) => prev + 50);
 
   if (!open && count === 0 && notifications.length === 0) {
     return (
@@ -254,6 +261,13 @@ export function NotificationBell({
                       })}
                     </div>
                   ))}
+                  {hasMore && (
+                    <div className="pt-4 text-center">
+                      <GlassButton variant="ghost" size="sm" onClick={loadMore}>
+                        Загрузить ещё ({notifications.length - visibleCount} осталось)
+                      </GlassButton>
+                    </div>
+                  )}
                 </>
               )}
             </div>

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Admin Login</title>
+</head>
+<body>
+  <h1>Admin Login Test</h1>
+  <button id="loginBtn">Login as Admin</button>
+  <pre id="result"></pre>
+  <script>
+    document.getElementById('loginBtn').onclick = async () => {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: 'admin123' })
+      });
+      const data = await response.json();
+      document.getElementById('result').textContent = JSON.stringify(data, null, 2);
+      if (data.token) {
+        localStorage.setItem('token', data.token);
+        alert('Token saved! Reloading...');
+        window.location.href = '/';
+      } else {
+        alert('Login failed: ' + (data.error || 'unknown'));
+      }
+    };
+  </script>
+</body>
+</html>

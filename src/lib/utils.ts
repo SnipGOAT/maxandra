@@ -133,6 +133,19 @@ export function playNotificationSound(): void {
   } catch { /* без звука */ }
 }
 
+/* ---------- санитизация отображаемого имени ---------- */
+/* Защита от XSS через имя/фамилию: имя используется в UI, уведомлениях и
+   письмах, поэтому при сохранении удаляем HTML-теги, обработчики событий
+   on* и javascript: схемы, а также кавычки (вырыв из HTML-атрибута). */
+export function sanitizeDisplayName(value: unknown): string {
+  let s = String(value ?? "");
+  s = s.replace(/<[^>]*>/g, "");
+  s = s.replace(/\bon[a-zA-Z]+\s*=/gi, "");
+  s = s.replace(/javascript\s*:/gi, "");
+  s = s.replace(/["'`]/g, "");
+  return s.trim();
+}
+
 export function playPing(kind: "msg" | "call" = "msg") {
   if (kind === "msg") {
     playNotificationSound();

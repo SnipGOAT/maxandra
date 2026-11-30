@@ -7,7 +7,7 @@
 import initSqlJs from "sql.js";
 import type { Database, SqlValue } from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
-import { b64decode, b64encode, uid } from "./utils";
+import { b64decode, b64encode, uid, sanitizeDisplayName } from "./utils";
 import { onlyVisibleReads, groupAllRead } from "./realtime";
 import { hashPassword, randomSaltHex } from "./crypto";
 import * as net from "./net";
@@ -40,10 +40,14 @@ export interface Prefs {
   hideLastSeen: boolean;
   readReceipts: boolean;
   notifPreview: boolean;
+  fontScale: number;
+  reducedMotion: boolean;
 }
 export const DEFAULT_PREFS: Prefs = {
   themeMode: "midnight", wallpaper: "none", enterSend: true,
   bgMotion: "lively", vibration: true, hideLastSeen: false, readReceipts: true, notifPreview: true,
+  fontScale: 1,
+  reducedMotion: false,
 };
 export interface SettingsRow {
   theme: ThemeId; sound: boolean; notifications: boolean; glass: number; calls_seen: number; prefs: Prefs;
@@ -135,10 +139,13 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
   CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL,
     title TEXT NOT NULL, body TEXT, payload TEXT, read INTEGER DEFAULT 0, created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, name TEXT, mime TEXT, size INTEGER DEFAULT 0,
+    created_at INTEGER NOT NULL, owner_id TEXT);
   CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_members_user ON chat_members(user_id);
   CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(user_id, read, created_at);
+  CREATE INDEX IF NOT EXISTS idx_files_owner ON files(owner_id);
 `;
 
 function schema(d: Database) {
@@ -148,18 +155,11 @@ function schema(d: Database) {
     "ALTER TABLE messages ADD COLUMN edited INTEGER DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN forwarded_from TEXT",
     "ALTER TABLE messages ADD COLUMN extra TEXT",
-    "ALTER TABLE messages ADD COLUMN file_ref TEXT",
     "ALTER TABLE settings ADD COLUMN prefs TEXT DEFAULT '{}'",
-    "ALTER TABLE users ADD COLUMN last_seen INTEGER DEFAULT 0",
     "ALTER TABLE stories ADD COLUMN saved INTEGER DEFAULT 0",
     "ALTER TABLE chats ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE chats ADD COLUMN privacy TEXT DEFAULT 'public'",
     "ALTER TABLE chats ADD COLUMN invite_link TEXT",
-    "ALTER TABLE users ADD COLUMN terms_accepted INTEGER DEFAULT 0",
-    "ALTER TABLE users ADD COLUMN privacy_accepted INTEGER DEFAULT 0",
-    "ALTER TABLE users ADD COLUMN legal_version TEXT DEFAULT ''",
-    "ALTER TABLE users ADD COLUMN legal_accepted_at INTEGER DEFAULT 0",
-    "ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0",
   ]) {
     try { d.run(sql); } catch { /* колонка уже есть */ }
   }
@@ -217,14 +217,37 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
        (например, message_deliveries) появлялись бы только у новых установок. */
     schema(db);
     persist();
+    
+    // Cross-tab sync: BroadcastChannel with localStorage fallback
+    // BroadcastChannel works in most modern browsers but not Safari < 15.4, Firefox private mode
+    // Fallback: custom event system using localStorage + same-tab event dispatch
     if (typeof BroadcastChannel !== "undefined") {
       channel = new BroadcastChannel("maxandra-db");
       channel.onmessage = (ev: MessageEvent) => {
         const d = ev.data as { src?: string } | null;
         if (d && d.src !== net.getClientId()) reloadRemote();
       };
+    } else {
+      // Fallback: use localStorage + custom events for same-tab + cross-tab
+      const LOCAL_STORAGE_EVENT = "maxandra-db-change";
+      
+      // Listen for storage events from OTHER tabs
+      window.addEventListener("storage", (e) => {
+        if (e.key === DB_KEY) reloadRemote();
+      });
+      
+      // Listen for custom events from SAME tab (when we trigger persist)
+      window.addEventListener(LOCAL_STORAGE_EVENT, () => reloadRemote());
+      
+      // Override persist to also dispatch custom event
+      const originalPersist = persist;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (window as any).__maxandraPersist = () => {
+        originalPersist();
+        // Dispatch custom event for same-tab listeners
+        window.dispatchEvent(new Event(LOCAL_STORAGE_EVENT));
+      };
     }
-    window.addEventListener("storage", (e) => { if (e.key === DB_KEY) reloadRemote(); });
   }
   startScheduledPoller();
   emit();
@@ -245,8 +268,15 @@ export function mutate<T>(fn: (d: Database) => T, info?: MsgInfo): T {
   if (!serverMode) reloadRemote();
   const res = fn(db);
   if (!serverMode) {
-    persist();
-    try { channel?.postMessage({ t: "db", src: net.getClientId() }); } catch { /* игнорируем */ }
+    // Use new persist mechanism that works with BroadcastChannel fallback
+    if (typeof BroadcastChannel !== "undefined" && channel) {
+      persist();
+      try { channel.postMessage({ t: "db", src: net.getClientId() }); } catch { /* игнорируем */ }
+    } else {
+      // Fallback: use custom event system
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (window as any).__maxandraPersist?.();
+    }
   }
   emit();
   return res;
@@ -304,10 +334,20 @@ function normMsg(m: Record<string, unknown>): MessageRow {
 }
 
 /** URL вложения для <img>/<video>/<audio>/<a download>:
- *  file_ref (файл на сервере) имеет приоритет, иначе инлайн-data (локальный режим). */
+ *  file_ref (файл на сервере) имеет приоритет, иначе инлайн-data (локальный режим).
+ *  Синхронная версия использует основной JWT для немедленного рендера. */
 export function attachmentUrl(m: { file_ref?: string | null; file_data?: string | null }): string | null {
   if (m.file_ref) {
-    const u = net.fileUrl(m.file_ref);
+    const u = net.fileUrlSync(m.file_ref);
+    if (u) return u;
+  }
+  return m.file_data ?? null;
+}
+
+/** Асинхронная версия: получает короткоживущий file access token (15 мин) вместо JWT. */
+export async function getAttachmentUrl(m: { file_ref?: string | null; file_data?: string | null }): Promise<string | null> {
+  if (m.file_ref) {
+    const u = await net.fileUrl(m.file_ref);
     if (u) return u;
   }
   return m.file_data ?? null;
@@ -315,7 +355,7 @@ export function attachmentUrl(m: { file_ref?: string | null; file_data?: string 
 
 /* ---------- пользователи ---------- */
 export async function registerUser(name: string, username: string, password: string, email?: string, termsAccepted?: boolean, privacyAccepted?: boolean): Promise<UserRow> {
-  const n = name.trim();
+  const n = sanitizeDisplayName(name);
   const u = username.trim().toLowerCase();
   const mail = String(email || "").trim().toLowerCase();
   if (n.length < 2) throw new Error("Введите имя (минимум 2 символа)");
@@ -431,7 +471,7 @@ export function searchUsers(q: string, excludeId: string): UserRow[] {
 }
 export function updateUserProfile(id: string, patch: { name?: string; username?: string; status?: string; avatar?: string | null }): void {
   mutate((d) => {
-    if (patch.name !== undefined) d.run("UPDATE users SET name=? WHERE id=?", [patch.name.trim(), id]);
+    if (patch.name !== undefined) d.run("UPDATE users SET name=? WHERE id=?", [sanitizeDisplayName(patch.name), id]);
     if (patch.username !== undefined) d.run("UPDATE users SET username=? WHERE id=?", [patch.username.trim().toLowerCase(), id]);
     if (patch.status !== undefined) d.run("UPDATE users SET status=? WHERE id=?", [patch.status, id]);
     if (patch.avatar !== undefined) d.run("UPDATE users SET avatar=? WHERE id=?", [patch.avatar, id]);
@@ -1630,7 +1670,15 @@ function applyRemoteOp(op: SyncOpLike): void {
       const id = r.id == null ? "" : String(r.id);
       if (id && String(r.sender_id ?? "") !== currentUser) markMessagesDelivered([id], currentUser);
     }
-    if (!serverMode) persist();
+    if (!serverMode) {
+      if (typeof BroadcastChannel !== "undefined" && channel) {
+        persist();
+        try { channel.postMessage({ t: "db", src: net.getClientId() }); } catch { /* игнорируем */ }
+      } else {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (window as any).__maxandraPersist?.();
+      }
+    }
     emit();
   } catch (e) {
     console.warn("[db] applyOp failed:", op.kind, e);

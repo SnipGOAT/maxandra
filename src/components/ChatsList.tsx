@@ -16,7 +16,7 @@ import { StoriesBar } from "./Stories";
 type Folder = "all" | "direct" | "group" | "channel";
 
 export default function ChatsList() {
-  const { user, tick, chatId, openChat, presence, typing, pushToast, setTab, unreadNotificationsCount, notifications, markAllNotificationsRead, clearAllNotifications, loadNotifications } = useApp();
+  const { user, tick, chatId, openChat, presence, typing, pushToast, setTab, unreadNotificationsCount, notifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications } = useApp();
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState<Folder>("all");
   const [showNew, setShowNew] = useState(false);
@@ -84,9 +84,9 @@ export default function ChatsList() {
           <NotificationBell
             count={unreadNotificationsCount}
             notifications={notifications.slice(0, 50)}
-            onMarkRead={() => {}}
+            onMarkRead={markNotificationRead}
             onMarkAllRead={markAllNotificationsRead}
-            onDelete={() => {}}
+            onDelete={deleteNotification}
             onClearAll={clearAllNotifications}
             onOpenChat={(cid) => openChat(cid)}
           />

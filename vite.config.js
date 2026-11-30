@@ -28,17 +28,22 @@ export default defineConfig({
           'vendor-motion': ['framer-motion'],
           'vendor-dnd': ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
           'vendor-sql': ['sql.js'],
-          'vendor-charts': ['recharts'],
-          'vendor-capacitor': ['@capacitor/core', '@capacitor/local-notifications', '@capacitor/push-notifications'],
           'vendor-utils': ['date-fns', 'uuid', 'canvas-confetti'],
           'vendor-webpush': ['web-push'],
           'vendor-ffmpeg': ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
           'vendor-supabase': ['@supabase/supabase-js'],
-          'vendor-firebase': ['firebase-admin'],
         }
       }
     },
-    chunkSizeWarningLimit: 600
+    chunkSizeWarningLimit: 600,
+    minify: 'terser',
+    terserOptions: {
+      compress: {
+        drop_console: true,
+        drop_debugger: true,
+        pure_funcs: ['console.log', 'console.info', 'console.debug', 'console.trace']
+      }
+    }
   },
   publicDir: 'public'
 });

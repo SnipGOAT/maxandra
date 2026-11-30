@@ -1148,6 +1148,42 @@ function forceRecoverDatabase() {
   dbRecoveryInProgress = true;
   console.log(`🔄 Принудительное восстановление БД...`);
   
+  // Сначала пробуем восстановить из последнего бэкапа
+  try {
+    const backups = fs.readdirSync(BACKUP_DIR)
+      .filter(f => f.startsWith("backup-") && f.endsWith(".sqlite3"))
+      .sort()
+      .reverse();
+    
+    if (backups.length > 0) {
+      const latestBackup = path.join(BACKUP_DIR, backups[0]);
+      console.log(`🔄 Попытка восстановления из бэкапа: ${backups[0]}`);
+      
+      // Закрываем текущую БД
+      try { if (db) { db.close(); } } catch {}
+      db = null;
+      
+      // Копируем бэкап поверх текущей БД
+      fs.copyFileSync(latestBackup, DB_FILE);
+      
+      // Переподключаемся
+      const Database = require("better-sqlite3");
+      db = new Database(DB_FILE, { fileMustExist: true });
+      db.pragma("journal_mode = WAL");
+      db.pragma("foreign_keys = ON");
+      db.pragma("busy_timeout = 5000");
+      
+      // Пересоздаем таблицы (на случай изменения схемы)
+      initializeDatabase();
+      
+      console.log(`✅ БД восстановлена из бэкапа: ${backups[0]}`);
+      dbRecoveryInProgress = false;
+      return true;
+    }
+  } catch (e) {
+    console.warn(`⚠️ Не удалось восстановить из бэкапа, создаём новую БД:`, e.message);
+  }
+  
   // Закрываем текущую БД если открыта
   try { if (db) { db.close(); } } catch {}
   db = null;
@@ -1244,6 +1280,9 @@ function forceRecoverDatabase() {
 /* ================= EXPRESS ================= */
 const app = express();
 
+/* Trust proxy для корректного req.ip за прокси (nginx, Docker, load balancers) */
+app.set('trust proxy', true);
+
 /* ================= Security middleware ================= */
 app.use(helmet({
   contentSecurityPolicy: {
@@ -1292,6 +1331,134 @@ app.get("/api/recover-db", requireSupport, (req, res) => {
     res.status(500).json({ ok: false, message: "Не удалось восстановить БД. Проверьте логи." });
   }
 });
+
+/* ================= BACKUP / RESTORE ================= */
+const BACKUP_DIR = path.join(DATA_DIR, "backups");
+if (!fs.existsSync(BACKUP_DIR)) {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+}
+
+/* Создать бэкап БД */
+app.post("/api/admin/backup", requireSupport, (req, res) => {
+  try {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backupFile = path.join(BACKUP_DIR, `backup-${timestamp}.sqlite3`);
+    
+    // Используем SQLite .backup для атомарного бэкапа
+    const backupDb = new (require("better-sqlite3"))(backupFile);
+    db.backup(backupDb);
+    backupDb.close();
+    
+    // Оставляем только последние 7 бэкапов
+    const backups = fs.readdirSync(BACKUP_DIR)
+      .filter(f => f.startsWith("backup-") && f.endsWith(".sqlite3"))
+      .sort()
+      .reverse();
+    
+    if (backups.length > 7) {
+      for (let i = 7; i < backups.length; i++) {
+        fs.unlinkSync(path.join(BACKUP_DIR, backups[i]));
+      }
+    }
+    
+    console.log(`💾 Backup created: ${backupFile}`);
+    res.json({ ok: true, file: path.basename(backupFile), timestamp });
+  } catch (e) {
+    console.error("Backup failed:", e);
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* Список доступных бэкапов */
+app.get("/api/admin/backups", requireSupport, (req, res) => {
+  try {
+    const backups = fs.readdirSync(BACKUP_DIR)
+      .filter(f => f.startsWith("backup-") && f.endsWith(".sqlite3"))
+      .map(f => {
+        const stats = fs.statSync(path.join(BACKUP_DIR, f));
+        return { file: f, size: stats.size, created: stats.mtime.toISOString() };
+      })
+      .sort((a, b) => b.created.localeCompare(a.created));
+    res.json({ backups });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* Восстановить БД из бэкапа */
+app.post("/api/admin/restore", requireSupport, (req, res) => {
+  const { file } = req.body || {};
+  if (!file || !/^backup-[^\/]+\.sqlite3$/.test(file)) {
+    return res.status(400).json({ error: "Invalid backup file name" });
+  }
+  
+  const backupPath = path.join(BACKUP_DIR, file);
+  if (!fs.existsSync(backupPath)) {
+    return res.status(404).json({ error: "Backup file not found" });
+  }
+  
+  try {
+    // Закрываем текущее соединение
+    db.close();
+    
+    // Копируем бэкап поверх текущей БД
+    fs.copyFileSync(backupPath, DB_FILE);
+    
+    // Переподключаемся
+    const Database = require("better-sqlite3");
+    global.db = new Database(DB_FILE, { fileMustExist: true });
+    global.db.pragma("journal_mode = WAL");
+    global.db.pragma("foreign_keys = ON");
+    global.db.pragma("busy_timeout = 5000");
+    
+    // Пересоздаем таблицы (на случай изменения схемы)
+    initializeDatabase();
+    
+    console.log(`🔄 Database restored from: ${backupPath}`);
+    res.json({ ok: true, message: "Database restored successfully" });
+  } catch (e) {
+    console.error("Restore failed:", e);
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* Автоматический ежедневный бэкап (каждый день в 03:00) */
+if (process.env.NODE_ENV !== "test") {
+  const scheduleDailyBackup = () => {
+    const now = new Date();
+    const tomorrow = new Date(now);
+    tomorrow.setHours(3, 0, 0, 0); // 03:00
+    if (tomorrow <= now) tomorrow.setDate(tomorrow.getDate() + 1);
+    const msUntil = tomorrow - now;
+    
+    setTimeout(() => {
+      try {
+        const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+        const backupFile = path.join(BACKUP_DIR, `backup-${timestamp}.sqlite3`);
+        const backupDb = new (require("better-sqlite3"))(backupFile);
+        db.backup(backupDb);
+        backupDb.close();
+        console.log(`💾 Daily backup created: ${backupFile}`);
+        
+        // Чистка старых бэкапов
+        const backups = fs.readdirSync(BACKUP_DIR)
+          .filter(f => f.startsWith("backup-") && f.endsWith(".sqlite3"))
+          .sort()
+          .reverse();
+        if (backups.length > 7) {
+          for (let i = 7; i < backups.length; i++) {
+            fs.unlinkSync(path.join(BACKUP_DIR, backups[i]));
+          }
+        }
+      } catch (e) {
+        console.error("Daily backup failed:", e);
+      }
+      scheduleDailyBackup(); // планируем следующий
+    }, msUntil);
+  };
+  scheduleDailyBackup();
+  console.log("⏰ Daily backup scheduled for 03:00");
+}
 
 /* ================= PUSH УВЕДОМЛЕНИЯ ================= */
 // Таблица для хранения подписок на push-уведомления
@@ -1845,7 +2012,87 @@ app.delete("/api/notifications", (req, res) => {
   res.json({ ok: true });
 });
 
+/* ================= FILE ACCESS TOKEN (для защиты JWT в URL файлов) ================= */
+/* Выдаёт короткоживущий токен (15 мин) для доступа к конкретному файлу.
+   Используется вместо основного JWT в URL вложений. */
+const FILE_TOKEN_SECRET = process.env.FILE_TOKEN_SECRET || crypto.randomBytes(32).toString("hex");
+const FILE_TOKEN_EXPIRES_MS = 15 * 60 * 1000; // 15 минут
+
+function generateFileToken(userId, fileRef) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode({ alg: "HS256", typ: "JWT" });
+  const payload = base64UrlEncode({ sub: userId, fileRef, iat: now, exp: now + Math.floor(FILE_TOKEN_EXPIRES_MS / 1000) });
+  const sig = crypto.createHmac("sha256", FILE_TOKEN_SECRET).update(`${header}.${payload}`).digest("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${header}.${payload}.${sig}`;
+}
+
+function verifyFileToken(token) {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const [headerB64, payloadB64, sigB64] = parts;
+    const expectedSig = crypto.createHmac("sha256", FILE_TOKEN_SECRET).update(`${headerB64}.${payloadB64}`).digest("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    if (sigB64 !== expectedSig) return null;
+    const payload = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
+    if (payload.exp && Math.floor(Date.now() / 1000) > payload.exp) return null;
+    return { userId: payload.sub, fileRef: payload.fileRef };
+  } catch { return null; }
+}
+
+/* Кэш выданных токенов по fileRef (в памяти, достаточно для 15 мин) */
+const fileTokenCache = new Map();
+
+app.get("/api/file-token", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const fileRef = String(req.query.fileRef || "");
+  if (!fileRef || !/^[0-9a-f-]{36}$/.test(fileRef)) return res.status(400).json({ error: "bad fileRef" });
+
+  /* Проверяем доступ к файлу */
+  const fileMetaPath = path.join(UPLOADS_DIR, fileRef + ".meta");
+  if (!fs.existsSync(fileMetaPath)) return res.status(404).json({ error: "file not found" });
+  let meta;
+  try { meta = JSON.parse(fs.readFileSync(fileMetaPath, "utf8")); } catch { return res.status(500).json({ error: "bad meta" }); }
+
+  let allowed = String(meta.owner || "") === me;
+  if (!allowed) {
+    try {
+      allowed = !!db.prepare(
+        `SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
+         WHERE m.file_ref=? AND cm.user_id=? LIMIT 1`
+      ).get(fileRef, me);
+    } catch { allowed = false; }
+  }
+  if (!allowed) return res.status(403).json({ error: "forbidden" });
+
+  /* Проверяем кэш */
+  const cached = fileTokenCache.get(fileRef);
+  const now = Date.now();
+  if (cached && cached.expires > now) {
+    return res.json({ token: cached.token, expiresIn: Math.floor((cached.expires - now) / 1000) });
+  }
+
+  /* Генерируем новый токен */
+  const token = generateFileToken(me, fileRef);
+  const expires = now + FILE_TOKEN_EXPIRES_MS;
+  fileTokenCache.set(fileRef, { token, expires });
+
+  /* Чистим устаревшие записи кэша раз в минуту */
+  if (fileTokenCache.size > 1000) {
+    for (const [key, val] of fileTokenCache.entries()) {
+      if (val.expires <= now) fileTokenCache.delete(key);
+    }
+  }
+
+  res.json({ token, expiresIn: Math.floor(FILE_TOKEN_EXPIRES_MS / 1000) });
+});
+
 app.get("/api/health", (_req, res) => res.json({ ok: true, name: "maxandra", ts: now(), persistent: DATA_PERSISTENT }));
+app.get("/api/config", (_req, res) => res.json({
+  typingTtlMs: 3200, // TTL для индикатора «печатает…» в мс
+  presenceIntervalMs: 15000, // интервал presence-all broadcast
+  maxUploadSizeBytes: MAX_UPLOAD_BYTES,
+}));
 app.get("/api/debug", requireSupport, (_req, res) => res.json({
   name: "maxandra",
   mode: fs.existsSync(path.join(DIST_DIR, "index.html")) ? "web+api" : "api-only",
@@ -1854,9 +2101,67 @@ app.get("/api/debug", requireSupport, (_req, res) => res.json({
 }));
 
 /* --- авторизация --- */
+function sanitizeDisplayName(value) {
+  let s = String(value ?? "");
+  s = s.replace(/<[^>]*>/g, "");
+  s = s.replace(/\bon[a-zA-Z]+\s*=/gi, "");
+  s = s.replace(/javascript\s*:/gi, "");
+  s = s.replace(/["'`]/g, "");
+  return s.trim();
+}
+
+/* Расширения, которые никогда не принимаются к загрузке (скрипты, исполняемые файлы, макросы). */
+const DANGEROUS_EXTS = new Set([
+  "html","htm","xhtml","js","jsx","ts","tsx","mjs","cjs",
+  "php","phtml","php3","php4","php5","phps","phar",
+  "exe","bat","cmd","com","msi","dll","sys","vbs","vbe","wsf","wsh","ps1","psm1","ps1xml",
+  "sh","bash","zsh","ksh","csh","py","pyc","pyo","rb","pl","cgi","asp","aspx","ashx","mx",
+  "jar","class","war","ear",
+  "dmg","pkg","app","deb","rpm",
+  "reg","inf","lnk","scf","sct","wsc",
+]);
+function dangerousExtension(filename) {
+  const m = String(filename || "").match(/\.([^.]+)$/);
+  return m ? DANGEROUS_EXTS.has(m[1].toLowerCase()) : false;
+}
+/* Безопасные медиа MIME, которым можно отдавать inline (всё остальное — только attachment). */
+const SAFE_MEDIA_MIME = new Set([
+  "image/jpeg","image/png","image/gif","image/webp","image/svg+xml","image/bmp","image/ico",
+  "audio/mpeg","audio/wav","audio/ogg","audio/webm","audio/mp4","audio/aac","audio/flac",
+  "video/mp4","video/webm","video/ogg","video/quicktime","video/x-matroska",
+]);
+function isSafeMedia(mime) {
+  return SAFE_MEDIA_MIME.has(String(mime || "").toLowerCase());
+}
+
+/* Защита от подбора TOTP-кодов: без этого злоумышленник мог бы перебирать
+   6-значный код бесконечно (маршрут не имел лимита и блокировки). */
+const totpAttempts = new Map(); // userId -> { fail, lockedUntil }
+const TOTP_MAX_FAIL = 5;
+const TOTP_LOCKOUT_MS = 60 * 60 * 1000; // 1 час
+function totpLockStatus(userId) {
+  const rec = totpAttempts.get(userId);
+  const nowTs = Date.now();
+  if (rec && rec.lockedUntil && nowTs < rec.lockedUntil) return { locked: true, retryAfter: Math.ceil((rec.lockedUntil - nowTs) / 1000) };
+  if (rec && rec.lockedUntil && nowTs >= rec.lockedUntil) totpAttempts.delete(userId);
+  return { locked: false };
+}
+function totpFail(userId) {
+  const nowTs = Date.now();
+  const rec = totpAttempts.get(userId) || { fail: 0, lockedUntil: 0 };
+  rec.fail += 1;
+  if (rec.fail >= TOTP_MAX_FAIL) { rec.lockedUntil = nowTs + TOTP_LOCKOUT_MS; rec.fail = 0; }
+  totpAttempts.set(userId, rec);
+}
+function totpOk(userId) { totpAttempts.delete(userId); }
+
 app.post("/api/auth/register", async (req, res) => {
-  const { name = "", username = "", password = "", email = "", termsAccepted = false, privacyAccepted = false } = req.body || {};
-  const n = String(name).trim();
+  const { name = "", username = "", password = "", email = "", termsAccepted = false, privacyAccepted = false, is_admin } = req.body || {};
+  // ЯВНАЯ ЗАЩИТА: отклоняем любую попытку передать is_admin при регистрации
+  if (is_admin === true || is_admin === 1 || is_admin === "1") {
+    return res.status(400).json({ error: "Недопустимое поле: is_admin" });
+  }
+  const n = sanitizeDisplayName(String(name));
   const u = String(username).trim().toLowerCase();
   const mail = String(email || "").trim().toLowerCase();
   // Валидация обязательного согласия с документами
@@ -1913,6 +2218,17 @@ app.post("/api/auth/login", async (req, res) => {
   /* Успешный вход — сбрасываем счётчик неудачных попыток и блокировку */
   db.prepare("UPDATE users SET last_seen=?, failed_logins=0, locked_until=0 WHERE id=?").run(now(), row.id);
   if (row.email && Number(row.email_verified) !== 1) return res.status(403).json({ error: "Email не подтверждён" });
+  
+  /* ПРИНУДИТЕЛЬНЫЙ 2FA ДЛЯ АДМИНОВ: админ не может войти без включённого 2FA */
+  if (Number(row.is_admin || 0) === 1 && Number(row.totp_enabled || 0) !== 1) {
+    return res.status(403).json({ 
+      error: "Для входа в админ-аккаунт необходимо включить двухфакторную аутентификацию (2FA)",
+      totp_required: true,
+      totp_setup_required: true,
+      user: pub(row)
+    });
+  }
+  
   /* Если включён 2FA — требуем код TOTP вместо немедленного выпуска токена */
   if (Number(row.totp_enabled || 0) === 1 && row.totp_secret) {
     return res.json({ totp_required: true, user: pub(row) });
@@ -1920,15 +2236,19 @@ app.post("/api/auth/login", async (req, res) => {
   res.json({ user: pub(row), token: issueToken(row.id, req) });
 });
 
-/* Подтвердить TOTP код и получить токен сессии (для 2FA). */
+/* Подтвердить TOTP код и получить токен сессии (для 2FA).
+   Защита от перебора: блокировка после 5 неверных кодов на 1 час. */
 app.post("/api/auth/totp/verify", (req, res) => {
   const { userId = "", code = "" } = req.body || {};
+  const lock = totpLockStatus(userId);
+  if (lock.locked) return res.status(429).json({ error: "Слишком много неверных кодов. Повторите через " + lock.retryAfter + " с", retryAfter: lock.retryAfter });
   const row = db.prepare("SELECT * FROM users WHERE id=?").get(userId);
   if (!row) return res.status(404).json({ error: "Пользователь не найден" });
   if (Number(row.totp_enabled || 0) !== 1 || !row.totp_secret) {
     return res.status(400).json({ error: "2FA не включён" });
   }
-  if (!verifyTOTP(row.totp_secret, code)) return res.status(401).json({ error: "Неверный код" });
+  if (!verifyTOTP(row.totp_secret, code)) { totpFail(userId); return res.status(401).json({ error: "Неверный код" }); }
+  totpOk(userId);
   const fakeReq = { headers: {}, body: { deviceId: "" } };
   res.json({ user: pub(row), token: issueToken(row.id, fakeReq) });
 });
@@ -2045,7 +2365,7 @@ app.post("/api/call-notify", async (req, res) => {
   if (userId === me) return res.status(400).json({ error: "cannot call yourself" });
   const target = db.prepare("SELECT id FROM users WHERE id=?").get(userId);
   if (!target) return res.status(404).json({ error: "user not found" });
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(String(callId))) return res.status(400).json({ error: "bad callId" });
+  if (!/^[A-Za-z0-9_.-]{1,128}$/.test(String(callId))) return res.status(400).json({ error: "bad callId" });
 
   const ts = now();
   const hits = (callNotifyHits.get(me) || []).filter((x) => ts - x < 60000);
@@ -2203,6 +2523,9 @@ app.post("/api/upload/init", (req, res) => {
   if (sz > MAX_UPLOAD_BYTES) {
     return res.status(413).json({ error: "Файл слишком большой (максимум 10 ГБ)" });
   }
+  if (dangerousExtension(name)) {
+    return res.status(400).json({ error: "Загрузка файлов с таким расширением запрещена" });
+  }
   const id = crypto.randomUUID();
   fs.writeFileSync(path.join(UPLOADS_TMP, id + ".meta"), JSON.stringify({
     name: String(name).slice(0, 255), mime: String(mime).slice(0, 127), size: sz, owner: me,
@@ -2257,10 +2580,31 @@ app.post("/api/upload/finish", (req, res) => {
   }
 });
 
-/* --- скачивание / просмотр вложения --- */
-app.get("/api/file/:id", (req, res) => {
+/* --- очистка частичной загрузки (при ошибке/отмене) --- */
+app.post("/api/upload/cleanup", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
+  const id = String((req.body || {}).id || "");
+  if (!id || !/^[0-9a-f-]{36}$/.test(id)) return res.status(400).json({ error: "bad upload id" });
+  const metaPath = path.join(UPLOADS_TMP, id + ".meta");
+  const part = path.join(UPLOADS_TMP, id + ".part");
+  try {
+    if (fs.existsSync(metaPath)) {
+      const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+      if (meta.owner !== me) return res.status(403).json({ error: "forbidden" });
+      fs.rm(metaPath, { force: true }, () => {});
+    }
+    if (fs.existsSync(part)) {
+      fs.rm(part, { force: true }, () => {});
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* --- скачивание / просмотр вложения --- */
+app.get("/api/file/:id", (req, res) => {
   const id = String(req.params.id || "");
   if (!id || !/^[0-9a-f-]{36}$/.test(id)) return res.status(400).json({ error: "bad file id" });
   const file = path.join(UPLOADS_DIR, id);
@@ -2268,6 +2612,22 @@ app.get("/api/file/:id", (req, res) => {
   if (!fs.existsSync(file)) return res.status(404).json({ error: "not found" });
   let meta = { name: "file", mime: "application/octet-stream" };
   try { meta = { ...meta, ...JSON.parse(fs.readFileSync(metaPath, "utf8")) }; } catch { /* без метаданных */ }
+
+  /* Проверяем доступ: сначала пробуем file access token из query,
+     затем — обычный JWT (для обратной совместимости). */
+  let me = null;
+  const fileToken = String(req.query.file_token || "");
+  if (fileToken) {
+    const verified = verifyFileToken(fileToken);
+    if (verified && verified.fileRef === id) {
+      me = verified.userId;
+    }
+  }
+  if (!me) {
+    me = auth(req);
+  }
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+
   /* Доступ к вложению: загрузивший его пользователь ИЛИ участник чата,
      в котором есть сообщение с этой ссылкой на файл. Иначе любой
      авторизованный пользователь мог скачать чужое вложение по UUID. */
@@ -2282,7 +2642,11 @@ app.get("/api/file/:id", (req, res) => {
   }
   if (!allowed) return res.status(403).json({ error: "forbidden" });
   res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
-  if (!req.query.inline) {
+  /* Inline-просмотр только для безопасных медиа. Всё остальное — строго attachment,
+     чтобы браузер не выполнил HTML/JS в контексте сайта. */
+  if (req.query.inline && isSafeMedia(meta.mime)) {
+    res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(meta.name)}`);
+  } else {
     res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(meta.name)}`);
   }
   /* sendFile сам обрабатывает Range-запросы — видео перемотывается и играет плавно */
@@ -2323,14 +2687,21 @@ app.get("/api/channels/by-link", (req, res) => {
      FROM chats c WHERE c.id=?`
   ).get(me, found.id);
   if (!ch) return res.status(404).json({ error: "Не найдено" });
-  /* последние посты для превью (текст/подписи) */
-  const posts = db.prepare(
-    "SELECT id, kind, text, created_at FROM messages WHERE chat_id=? AND (kind='text' OR kind='image') ORDER BY created_at DESC LIMIT 3"
-  ).all(ch.id).reverse();
+  
+  const isMember = ch.role !== undefined;
+  const isPublic = ch.privacy === "public";
+  
+  /* последние посты для превью (текст/подписи) — только для публичных каналов или участников */
+  let posts = [];
+  if (isPublic || isMember) {
+    posts = db.prepare(
+      "SELECT id, kind, text, created_at FROM messages WHERE chat_id=? AND (kind='text' OR kind='image') ORDER BY created_at DESC LIMIT 3"
+    ).all(ch.id).reverse();
+  }
   res.json({
     channel: {
       id: ch.id, title: ch.title, description: ch.description ?? "", avatar: ch.avatar ?? null,
-      privacy: ch.privacy ?? "public", type: ch.type ?? "channel", members: ch.members, joined: ch.role ? 1 : 0, posts,
+      privacy: ch.privacy ?? "public", type: ch.type ?? "channel", members: ch.members, joined: isMember ? 1 : 0, posts,
     },
   });
 });
@@ -3886,6 +4257,11 @@ app.post("/api/sync", async (req, res) => {
 
 /* --- раздача фронтенда --- */
 if (fs.existsSync(path.join(DIST_DIR, "index.html"))) {
+  /* Защита /admin* на уровне сервера: только админы получают HTML админки */
+  app.get("/admin*", requireAdmin, (req, res) => {
+    return res.sendFile(path.join(DIST_DIR, "index.html"));
+  });
+
   app.use(express.static(DIST_DIR));
   app.use((req, res, next) => {
     if (req.method === "GET" && !req.path.startsWith("/api")) {

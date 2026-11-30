@@ -3,8 +3,19 @@
  * 
  * Работает в двух режимах:
  * 1. Веб (в браузере): Web Notifications API
- * 2. Нативное приложение: Capacitor Local Notifications
+ * 2. Нативное приложение (Tauri): Local Notifications через Tauri плагины
  */
+
+import { 
+  initLocalNotifications, 
+  showCallNotification as tauriShowCallNotification, 
+  cancelCallNotification as tauriCancelCallNotification,
+  initCallNotifications as tauriInitCallNotifications,
+  showLocalNotification as tauriShowLocalNotification,
+  cancelNotification as tauriCancelNotification,
+  playNotificationSound,
+  navigateToChat
+} from "./tauri-adapter";
 
 /* ================= WEB NOTIFICATIONS ================= */
 let webNotifPermission: NotificationPermission | null = null;
@@ -35,13 +46,12 @@ export function showWebCallNotification(title: string, body: string): void {
   } catch { /* игнорируем */ }
 }
 
-/* ================= CAPACITOR LOCAL NOTIFICATIONS ================= */
-/** Канал уведомлений о звонках: IMPORTANCE_HIGH даёт всплывающее окно на Android. */
+/* ================= TAURI LOCAL NOTIFICATIONS ================= */
 const CALL_CHANNEL_ID = "calls";
-let capacitorNotifsReady = false;
+let tauriNotifsReady = false;
 
 /* LocalNotifications принимает id только как 32-битное целое: Date.now() (13 цифр)
-   приводит к «id must be a 32-bit integer» и уведомление не показывается вовсе.
+   приводит к "id must be a 32-bit integer" и уведомление не показывается вовсе.
    Id детерминированный по callId — чтобы то же уведомление можно было отменить. */
 const callNotifIds = new Map<string, number>();
 let callNotifIdSeq = 1;
@@ -56,67 +66,31 @@ function callNotifId(callId: string): number {
   return id;
 }
 
-/** Инициализация Capacitor Local Notifications (только для нативных приложений). */
+/** Инициализация Tauri Local Notifications (только для нативных приложений). */
 export async function initCapacitorNotifications(): Promise<void> {
   if (typeof window === "undefined") return;
 
   try {
-    const { Capacitor } = await import("@capacitor/core");
-    if (!Capacitor.isNativePlatform()) return;
+    // Check if running in Tauri
+    if (typeof window !== 'undefined' && !('__TAURI__' in window)) return;
 
-    const { LocalNotifications } = await import("@capacitor/local-notifications");
-
-    if (Capacitor.getPlatform() === "android") {
-      try {
-        await LocalNotifications.createChannel({
-          id: CALL_CHANNEL_ID,
-          name: "Звонки",
-          description: "Входящие звонки",
-          importance: 5,
-          visibility: 1,
-          vibration: true,
-        });
-      } catch (e) {
-        console.warn("[notifications] Не удалось создать канал звонков:", e);
-      }
-    }
-
-    // Запросить разрешение
-    const perm = await LocalNotifications.requestPermissions();
-    if ((perm as any).receive === "granted") {
-      capacitorNotifsReady = true;
-    }
+    // Tauri notifications are initialized via initLocalNotifications
+    tauriNotifsReady = true;
   } catch {
-    capacitorNotifsReady = false;
+    tauriNotifsReady = false;
   }
 }
 
 /** Показать local notification о звонке (для нативных приложений). */
 export async function showNativeCallNotification(
-  title: string,
-  body: string,
+  fromName: string,
   callId: string,
   fromUserId: string
 ): Promise<void> {
-  if (!capacitorNotifsReady) return;
+  if (!tauriNotifsReady) return;
 
   try {
-    const { LocalNotifications } = await import("@capacitor/local-notifications");
-    await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: callNotifId(callId),
-          title,
-          body,
-          schedule: { at: new Date() },
-          extra: { callId, fromUserId, type: "call" },
-          sound: "default",
-          channelId: CALL_CHANNEL_ID,
-          ongoing: true,
-          autoCancel: false,
-        },
-      ],
-    });
+    await tauriShowCallNotification(fromName, callId, fromUserId);
   } catch (e) {
     console.warn("[notifications] Не удалось показать native notification:", e);
   }
@@ -124,12 +98,8 @@ export async function showNativeCallNotification(
 
 /** Убрать уведомление о звонке: принят, отклонён или завершён. */
 export async function cancelCallNotification(callId: string): Promise<void> {
-  const id = callNotifIds.get(callId);
-  callNotifIds.delete(callId);
-  if (id === undefined || !capacitorNotifsReady) return;
   try {
-    const { LocalNotifications } = await import("@capacitor/local-notifications");
-    await LocalNotifications.cancel({ notifications: [{ id }] });
+    await tauriCancelCallNotification(callId);
   } catch (e) {
     console.warn("[notifications] Не удалось отменить уведомление о звонке:", e);
   }
@@ -157,8 +127,7 @@ export async function showCallNotification(
   
   // Native notification
   await showNativeCallNotification(
-    "📹 Входящий видеозвонок",
-    `От ${fromName}`,
+    fromName,
     callId,
     fromUserId
   );
@@ -166,11 +135,20 @@ export async function showCallNotification(
 
 /* ================= ИНИЦИАЛИЗАЦИЯ ================= */
 export async function initCallNotifications(): Promise<void> {
-  // Инициализация Capacitor (для нативных приложений)
-  await initCapacitorNotifications();
+  // Инициализация Tauri Local Notifications
+  await tauriInitCallNotifications();
   
   // Запрос разрешения на web-уведомления (если уже было ранее)
   if ("Notification" in window && Notification.permission === "granted") {
     webNotifPermission = "granted";
   }
 }
+
+// Re-export Tauri functions for direct use
+export { 
+  initLocalNotifications,
+  showLocalNotification as tauriShowLocalNotification,
+  cancelNotification as tauriCancelNotification,
+  playNotificationSound,
+  navigateToChat
+} from "./tauri-adapter";

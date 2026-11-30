@@ -1,4 +1,5 @@
 import type { ReactNode, SVGProps, ButtonHTMLAttributes } from "react";
+import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { gradientFor, initialsOf } from "../lib/utils";
 
@@ -156,9 +157,10 @@ export const IconWarning = (p: IconProps) => (
   <svg {...base(p)}><path d="M12 3.8 21 20H3l9-16.2Z" /><path d="M12 9v4.5M12 16.6h.01" strokeWidth={2.2} /></svg>
 );
 
-export function LogoMark({ size = 40, className = "" }: { size?: number; className?: string }) {
+export function LogoMark({ size = 40, className = "", festive = true }: { size?: number; className?: string; festive?: boolean }) {
+  const s = size / 64;
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden>
+    <svg width={size} height={size + size * 0.5} viewBox="0 0 64 96" className={className} aria-hidden>
       <defs>
         <linearGradient id="lgbg" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="rgba(255,255,255,0.16)" /><stop offset="1" stopColor="rgba(255,255,255,0.04)" />
@@ -166,10 +168,40 @@ export function LogoMark({ size = 40, className = "" }: { size?: number; classNa
         <linearGradient id="lgmk" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="var(--acc)" /><stop offset="1" stopColor="var(--acc-2)" />
         </linearGradient>
+        <linearGradient id="hat-string" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#d9bf7a" /><stop offset="1" stopColor="#b8965a" />
+        </linearGradient>
+        <linearGradient id="hat-cap" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#8a6a26" /><stop offset=".45" stopColor="#f6dc95" /><stop offset="1" stopColor="#9c7a2e" />
+        </linearGradient>
+        <radialGradient id="hat-ball" cx="35%" cy="32%" r="75%">
+          <stop offset="0" stopColor="#ff8a8f" /><stop offset=".35" stopColor="#e3283c" /><stop offset=".85" stopColor="#8e0f1e" /><stop offset="1" stopColor="#5e0814" />
+        </radialGradient>
+        <linearGradient id="hat-cap-shine" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="rgba(255,255,255,0.4)" /><stop offset="1" stopColor="rgba(255,255,255,0)" />
+        </linearGradient>
+        <radialGradient id="hat-highlight" cx="30%" cy="30%" r="60%">
+          <stop offset="0" stopColor="rgba(255,255,255,0.3)" /><stop offset="1" stopColor="rgba(255,255,255,0)" />
+        </radialGradient>
       </defs>
+      
       <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#lgbg)" />
       <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="16.25" fill="none" stroke="var(--g-border-hi)" strokeWidth="1.5" />
       <path d="M15 44 V24 l9 10 8-12 8 12 9-10 v20" fill="none" stroke="url(#lgmk)" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+      
+      {festive && (
+        <g transform="translate(32, -24)">
+          <path d="M0 -22 L0 -12" stroke="url(#hat-string)" strokeWidth="1.2" strokeLinecap="round" />
+          <circle cx="0" cy="-10.5" r="2" fill="none" stroke="url(#hat-string)" strokeWidth="1.2" />
+          <rect x="-5.5" y="-10" width="11" height="7" rx="1.5" fill="url(#hat-cap)" />
+          <rect x="-5.5" y="-10" width="11" height="2.5" rx="1.5" fill="url(#hat-cap-shine)" />
+          <circle cx="0" cy="9" r="18" fill="url(#hat-ball)" />
+          <circle cx="0" cy="9" r="18" fill="url(#hat-highlight)" />
+          <path d="M-8 4.5c9.5 4 21.5 4 31 0" stroke="#f6dc95" strokeOpacity="0.55" strokeWidth="1.3" fill="none" />
+          <path d="M-7 14.5c9-3.5 20-3.5 29.5 0" stroke="#f6dc95" strokeOpacity="0.4" strokeWidth="1" fill="none" />
+          <ellipse cx="-8" cy="2" rx="4" ry="6" transform="rotate(-30 -8 2)" fill="#fff" fillOpacity="0.5" />
+        </g>
+      )}
     </svg>
   );
 }
@@ -297,3 +329,77 @@ export function MenuRow({ icon, label, onClick, danger = false }: { icon: ReactN
 export const IconAtSign = (p: IconProps) => (
   <svg {...base(p)}><circle cx="12" cy="12" r="8.2" /><path d="M9.5 9.5c0-1.6 1.3-2.9 2.9-2.9s2.9 1.3 2.9 2.9-1.3 2.9-2.9 2.9-2.9-1.3-2.9-2.9Z" /><path d="M12 16.5c-2.5 0-4.5-2-4.5-4.5S9.5 7.5 12 7.5s4.5 2 4.5 4.5" /></svg>
 );
+
+/* ================= Error Boundary ================= */
+import type { ComponentType, ErrorInfo } from "react";
+
+export interface ErrorBoundaryProps {
+  children: ReactNode;
+  fallback?: ReactNode;
+  onError?: (error: Error, info: ErrorInfo) => void;
+  name?: string;
+}
+
+export function ErrorBoundary({ children, fallback, onError, name = "Section" }: ErrorBoundaryProps) {
+  const [error, setError] = useState<Error | null>(null);
+  
+  useEffect(() => {
+    if (error) {
+      console.error(`[ErrorBoundary:${name}]`, error);
+      onError?.(error, { componentStack: "" });
+      // Report to server in production
+      if (typeof window !== "undefined" && window.location.hostname !== "localhost") {
+        try {
+          const token = localStorage.getItem("maxandra.token");
+          if (token) {
+            fetch("/api/error-report", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+              body: JSON.stringify({
+                message: error.message,
+                stack: error.stack,
+                boundary: name,
+                timestamp: Date.now(),
+                userAgent: navigator.userAgent,
+              }),
+            }).catch(() => { /* ignore */ });
+          }
+        } catch { /* ignore */ }
+      }
+    }
+  }, [error, name, onError]);
+
+  if (error) {
+    if (fallback) return fallback;
+    return (
+      <div className="relative z-20 h-full flex items-center justify-center p-6">
+        <div className="glass-deep rounded-[26px] p-8 max-w-[400px] text-center">
+          <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в {name}</div>
+          <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
+            Не удалось загрузить этот раздел. Ваши данные в безопасности.
+          </p>
+          <button onClick={() => { setError(null); window.location.reload(); }}
+            className="mt-5 px-6 py-2.5 rounded-2xl font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]"
+            style={{ background: "var(--acc-grad)", boxShadow: "0 6px 20px rgba(0,0,0,0.35)" }}>
+            Перезапустить
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
+
+/* Helper: wrap a component with ErrorBoundary */
+export function withErrorBoundary<P extends object>(
+  WrappedComponent: ComponentType<P>,
+  errorBoundaryProps?: Omit<ErrorBoundaryProps, "children">
+): ComponentType<P> {
+  return function WithErrorBoundary(props: P) {
+    return (
+      <ErrorBoundary {...errorBoundaryProps}>
+        <WrappedComponent {...props} />
+      </ErrorBoundary>
+    );
+  };
+}

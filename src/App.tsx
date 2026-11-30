@@ -16,6 +16,7 @@ import SettingsScreen from "./components/SettingsScreen";
 import { AdminApp } from "./components/admin/AdminApp";
 import { navigate } from "./lib/router";
 import { CookieConsentBanner } from "./components/LegalDocuments";
+import { NewYearDecorations } from "./components/NewYearDecorations";
 import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
 
 export default function App() {
@@ -29,52 +30,38 @@ export default function App() {
 function Root() {
   const { booted, user, settings, effectiveTheme, profileUserId, closeUserProfile, invitePreview } = useApp();
   
-  // Инициализация Capacitor для нативных приложений
+  // Инициализация Tauri для нативных приложений
   useEffect(() => {
     if (booted) {
-      const initCapacitor = async () => {
+      const initTauri = async () => {
         try {
-          const { Capacitor, registerPlugin } = await import('@capacitor/core');
-          console.log('[App] Capacitor available:', Capacitor.isNativePlatform());
-          if (Capacitor.isNativePlatform()) {
-            (window as any).capacitorIsNative = true;
-            console.log('[App] Running in native Capacitor environment');
+          // Check if running in Tauri environment
+          if (typeof window !== 'undefined' && '__TAURI__' in window) {
+            console.log('[App] Running in Tauri environment');
+            (window as any).tauriIsNative = true;
             
-            // На Android 13+ (API 33+) разрешения на камеру/микрофон нужно
-            // запрашивать при каждом запуске, а не только в манифесте.
-            const platform = Capacitor.getPlatform();
-            if (platform === 'android') {
-              try {
-                // Создаём плагин App для работы с разрешениями
-                const App = registerPlugin<{
-                  checkPermissions: (options: { permission: string }) => Promise<{ [key: string]: string }>;
-                  requestPermissions: (options: { permissions: string[] }) => Promise<{ [key: string]: string }>;
-                }>('App');
-                
-                const hasCamera = await App.checkPermissions({ permission: 'camera' });
-                const hasMicrophone = await App.checkPermissions({ permission: 'microphone' });
-                console.log('[App] Android permissions - camera:', hasCamera, 'microphone:', hasMicrophone);
-                
-                // Запрашиваем разрешения, если ещё не даны
-                if (hasCamera.camera !== 'granted') {
-                  const cameraResult = await App.requestPermissions({ permissions: ['camera'] });
-                  console.log('[App] Camera permission result:', cameraResult);
-                }
-                if (hasMicrophone.microphone !== 'granted') {
-                  const micResult = await App.requestPermissions({ permissions: ['microphone'] });
-                  console.log('[App] Microphone permission result:', micResult);
-                }
-              } catch (permError) {
-                // App.checkPermissions может не поддерживать camera/microphone в некоторых версиях
-                console.log('[App] Permission check via App API not available:', permError);
+            // Request permissions for camera/microphone on Android
+            try {
+              const { invoke } = await import('@tauri-apps/api/core');
+              const platform = await invoke('get_platform') as string;
+              console.log('[App] Tauri platform:', platform);
+              
+              if (platform === 'android') {
+                // Request camera and microphone permissions via Tauri
+                await invoke('request_permissions', { 
+                  permissions: ['camera', 'microphone'] 
+                });
+                console.log('[App] Android permissions requested via Tauri');
               }
+            } catch (permError) {
+              console.log('[App] Permission request via Tauri not available:', permError);
             }
           }
         } catch (e) {
-          console.log('[App] Capacitor not available, running in web mode');
+          console.log('[App] Tauri not available, running in web mode');
         }
       };
-      initCapacitor().catch(console.error);
+      initTauri().catch(console.error);
     }
   }, [booted]);
   
@@ -102,6 +89,8 @@ function Root() {
       }`}
       style={{ fontFamily: "var(--font-body)" }}>
       <LiquidBackground />
+      {!booted && <NewYearDecorations splashOnly />}
+      {booted && <NewYearDecorations />}
       {/* ВАЖНО: reducedMotion всегда "never" — режим "always" ломал exit-анимации
           AnimatePresence, из-за чего закрытые модалки оставались «висеть» поверх
           интерфейса и блокировали все клики. Волны фона гасятся отдельно, через CSS

@@ -20,13 +20,17 @@ FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 
+# Добавляем dumb-init для корректной обработки сигналов
+RUN apk add --no-cache dumb-init
+
 # готовые node_modules из этапа компиляции (python3/make/g++ сюда НЕ попадают)
 COPY --from=serverdeps /build/node_modules ./server/node_modules
 COPY server/package.json ./server/package.json
 COPY server/index.js ./server/index.js
 COPY server/admin-core.cjs ./server/admin-core.cjs
 COPY server/realtime-audience.cjs ./server/realtime-audience.cjs
-COPY server/service-account-key.json ./server/service-account-key.json
+# service-account-key.json НЕ копируется в образ — используйте Docker secrets или переменные окружения
+# COPY server/service-account-key.json ./server/service-account-key.json
 COPY --from=web /web/dist ./dist
 
 # Копируем public файлы (Service Worker для push-уведомлений)
@@ -38,4 +42,10 @@ ENV PORT=8080 DIST_DIR=/app/dist
 VOLUME ["/data"]
 EXPOSE 8080
 
+# Healthcheck — проверяет /api/health каждые 30 секунд
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget --no-verbose --tries=1 --spider http://localhost:8080/api/health || exit 1
+
+# Используем dumb-init для корректной обработки SIGTERM
+ENTRYPOINT ["dumb-init", "--"]
 CMD ["node", "server/index.js"]

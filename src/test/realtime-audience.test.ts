@@ -1,7 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { createRequire } from "node:module";
+import { describe, it, expect, beforeAll } from "vitest";
 
-const require = createRequire(import.meta.url);
 type Op = { kind: string } & Record<string, unknown>;
 type Lookup = {
   chatMembers: (chatId: string) => string[];
@@ -10,12 +8,17 @@ type Lookup = {
   friendsOf?: (userId: string) => string[];
   chatPartnersOf?: (userId: string) => string[];
 };
-const audience = require("../../server/realtime-audience.cjs") as {
+let audience: {
   ALL: null;
   opAudience: (op: Op, lookup: Lookup) => string[] | null;
   visibleOnlineFor: (online: string[], contacts: Set<string>, hiddenSeen?: Set<string>) => string[];
   visibleLastSeenFor: (lastSeen: Record<string, number>, contacts: Set<string>, hiddenSeen?: Set<string>, extraLastSeen?: Record<string, number> | null) => Record<string, number>;
 };
+
+beforeAll(async () => {
+  const mod = await import("../../server/realtime-audience.cjs");
+  audience = mod as typeof audience;
+});
 
 const lookup: Lookup = {
   chatMembers: (chatId) => ({ c1: ["u1", "u2"], c2: ["u2", "u3"] }[chatId] ?? []),

@@ -2,7 +2,7 @@ import { useApp } from "../../state/store";
 import { useRoute, navigate } from "../../lib/router";
 import { ADMIN_NAV, adminSectionForRoute } from "../../lib/adminNav";
 import type { AdminSectionId } from "../../lib/adminNav";
-import { IconShield, IconBack } from "../ui";
+import { IconShield, IconBack, ErrorBoundary } from "../ui";
 import { AdminDashboard } from "./Dashboard";
 import { AdminUsers } from "./UsersManagement";
 import { AdminChats } from "./ChatsManagement";
@@ -13,7 +13,7 @@ import { AdminSupport } from "./SupportPage";
 import { AdminAudit } from "./AuditLog";
 import { AdminSettings } from "./SettingsPage";
 
-export function AdminApp() {
+function AdminAppInner() {
   const { user, isAdmin } = useApp();
   const route = useRoute();
   const section = adminSectionForRoute(route);
@@ -140,4 +140,26 @@ function SectionView({ section }: { section: AdminSectionId }) {
     default:
       return <AdminDashboard />;
   }
+}
+
+export function AdminApp() {
+  return (
+    <ErrorBoundary name="AdminPanel" fallback={
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="glass-deep rounded-[26px] p-8 max-w-[400px] text-center">
+          <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в админ-панели</div>
+          <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
+            Не удалось загрузить админ-панель. Попробуйте перезагрузить.
+          </p>
+          <button onClick={() => window.location.reload()}
+            className="mt-5 px-6 py-2.5 rounded-2xl font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]"
+            style={{ background: "var(--acc-grad)", boxShadow: "0 6px 20px rgba(0,0,0,0.35)" }}>
+            Перезагрузить
+          </button>
+        </div>
+      </div>
+    }>
+      <AdminAppInner />
+    </ErrorBoundary>
+  );
 }

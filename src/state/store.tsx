@@ -257,7 +257,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const chatIdMsg = String(raw.chatId ?? "");
       const sender = String(raw.userId ?? "");
       if (!chatIdMsg || sender === me.id) return;
-      const until = Date.now() + 3200;
+      const until = Date.now() + net.getTypingTtlMs();
       const info: TypingInfo = { userId: sender, name: String(raw.name ?? "…"), until };
       setTyping((prev) => ({ ...prev, [chatIdMsg]: { ...(prev[chatIdMsg] ?? {}), [sender]: info } }));
       return;
@@ -383,7 +383,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 setSettings(db.getSettings(userRow.id) as any);
                 void db.resyncNow();
               }
-            } catch { /* authMe не удалось — пользователь увидит экран входа */ }
+            } catch (e) {
+              // Если токен невалиден/истек — чистим и показываем экран входа
+              if (e instanceof Error && (e.message.includes("401") || e.message.includes("403") || e.message.includes("Token expired"))) {
+                net.setToken(null);
+                try { localStorage.removeItem("maxandra.token"); sessionStorage.removeItem("maxandra.token"); } catch {}
+              }
+              // authMe не удалось — пользователь увидит экран входа
+            }
           }
         }
       }
