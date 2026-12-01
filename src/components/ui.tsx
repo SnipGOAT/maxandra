@@ -160,7 +160,7 @@ export const IconWarning = (p: IconProps) => (
 export function LogoMark({ size = 40, className = "", festive = true }: { size?: number; className?: string; festive?: boolean }) {
   const s = size / 64;
   return (
-    <svg width={size} height={size + size * 0.5} viewBox="0 0 64 96" className={className} aria-hidden>
+    <svg width={size} height={size * 1.3} viewBox="0 -25 64 90" className={className} aria-hidden>
       <defs>
         <linearGradient id="lgbg" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="rgba(255,255,255,0.16)" /><stop offset="1" stopColor="rgba(255,255,255,0.04)" />
@@ -168,40 +168,180 @@ export function LogoMark({ size = 40, className = "", festive = true }: { size?:
         <linearGradient id="lgmk" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="var(--acc)" /><stop offset="1" stopColor="var(--acc-2)" />
         </linearGradient>
+        
+        {/* Hat gradients */}
         <linearGradient id="hat-string" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#d9bf7a" /><stop offset="1" stopColor="#b8965a" />
         </linearGradient>
-        <linearGradient id="hat-cap" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor="#8a6a26" /><stop offset=".45" stopColor="#f6dc95" /><stop offset="1" stopColor="#9c7a2e" />
+        <linearGradient id="hat-main" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#d42a2a" /><stop offset="0.3" stopColor="#c82020" /><stop offset="0.7" stopColor="#b01818" /><stop offset="1" stopColor="#8a1010" />
         </linearGradient>
-        <radialGradient id="hat-ball" cx="35%" cy="32%" r="75%">
-          <stop offset="0" stopColor="#ff8a8f" /><stop offset=".35" stopColor="#e3283c" /><stop offset=".85" stopColor="#8e0f1e" /><stop offset="1" stopColor="#5e0814" />
+        <linearGradient id="hat-side" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#e83a3a" /><stop offset="0.5" stopColor="#c82020" /><stop offset="1" stopColor="#901414" />
+        </linearGradient>
+        <linearGradient id="hat-top" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#f04040" /><stop offset="0.4" stopColor="#d42a2a" /><stop offset="1" stopColor="#901414" />
+        </linearGradient>
+        <linearGradient id="hat-highlight" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="rgba(255,255,255,0.45)" /><stop offset="0.3" stopColor="rgba(255,255,255,0.2)" /><stop offset="1" stopColor="rgba(255,255,255,0)" />
+        </linearGradient>
+        <linearGradient id="hat-shadow" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="rgba(0,0,0,0)" /><stop offset="0.6" stopColor="rgba(0,0,0,0.15)" /><stop offset="1" stopColor="rgba(0,0,0,0.35)" />
+        </linearGradient>
+        
+        {/* Fur trim gradients */}
+        <radialGradient id="fur-base" cx="50%" cy="50%" r="50%">
+          <stop offset="0" stopColor="#fffdf5" /><stop offset="0.5" stopColor="#f5f0e8" /><stop offset="1" stopColor="#e8e0d0" />
         </radialGradient>
-        <linearGradient id="hat-cap-shine" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="rgba(255,255,255,0.4)" /><stop offset="1" stopColor="rgba(255,255,255,0)" />
-        </linearGradient>
-        <radialGradient id="hat-highlight" cx="30%" cy="30%" r="60%">
+        <radialGradient id="fur-highlight" cx="30%" cy="30%" r="70%">
+          <stop offset="0" stopColor="rgba(255,255,255,0.6)" /><stop offset="1" stopColor="rgba(255,255,255,0)" />
+        </radialGradient>
+        <radialGradient id="fur-shadow" cx="70%" cy="70%" r="70%">
+          <stop offset="0" stopColor="rgba(0,0,0,0)" /><stop offset="1" stopColor="rgba(0,0,0,0.25)" />
+        </radialGradient>
+        
+        {/* Pom-pom gradients */}
+        <radialGradient id="pompom-core" cx="40%" cy="35%" r="60%">
+          <stop offset="0" stopColor="#fffdf5" /><stop offset="0.4" stopColor="#f0ebe0" /><stop offset="0.8" stopColor="#e0d8c8" /><stop offset="1" stopColor="#d0c8b8" />
+        </radialGradient>
+        <radialGradient id="pompom-glow" cx="50%" cy="50%" r="50%">
           <stop offset="0" stopColor="rgba(255,255,255,0.3)" /><stop offset="1" stopColor="rgba(255,255,255,0)" />
         </radialGradient>
+        
+        {/* Logo mark gradients */}
+        <linearGradient id="mark-gradient" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="var(--acc)" /><stop offset="0.5" stopColor="var(--acc-2)" /><stop offset="1" stopColor="var(--acc)" />
+        </linearGradient>
+        <linearGradient id="mark-glow" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="rgba(69,224,192,0.4)" /><stop offset="1" stopColor="rgba(56,182,232,0.1)" />
+        </linearGradient>
+        
+        {/* Fur texture pattern */}
+        <pattern id="fur-pattern" x="0" y="0" width="8" height="8" patternUnits="userSpaceOnUse">
+          <circle cx="2" cy="2" r="1.2" fill="#fffdf5" fillOpacity="0.6"/>
+          <circle cx="6" cy="6" r="1" fill="#fffdf5" fillOpacity="0.4"/>
+          <circle cx="4" cy="7" r="0.8" fill="#f5f0e8" fillOpacity="0.5"/>
+          <circle cx="7" cy="3" r="0.7" fill="#fffdf5" fillOpacity="0.3"/>
+        </pattern>
       </defs>
       
+      {/* Logo background square */}
       <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#lgbg)" />
       <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="16.25" fill="none" stroke="var(--g-border-hi)" strokeWidth="1.5" />
-      <path d="M15 44 V24 l9 10 8-12 8 12 9-10 v20" fill="none" stroke="url(#lgmk)" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+      
+      {/* Logo mark - stylized M */}
+      <g filter="drop-shadow(0 2px 4px rgba(0,0,0,0.3))">
+        <path d="M15 44 V24 l9 10 8-12 8 12 9-10 v20" fill="none" stroke="url(#mark-gradient)" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M15 44 V24 l9 10 8-12 8 12 9-10 v20" fill="none" stroke="url(#mark-glow)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" opacity="0.6" />
+      </g>
       
       {festive && (
-        <g transform="translate(32, -24)">
-          <path d="M0 -22 L0 -12" stroke="url(#hat-string)" strokeWidth="1.2" strokeLinecap="round" />
-          <circle cx="0" cy="-10.5" r="2" fill="none" stroke="url(#hat-string)" strokeWidth="1.2" />
-          <rect x="-5.5" y="-10" width="11" height="7" rx="1.5" fill="url(#hat-cap)" />
-          <rect x="-5.5" y="-10" width="11" height="2.5" rx="1.5" fill="url(#hat-cap-shine)" />
-          <circle cx="0" cy="9" r="18" fill="url(#hat-ball)" />
-          <circle cx="0" cy="9" r="18" fill="url(#hat-highlight)" />
-          <path d="M-8 4.5c9.5 4 21.5 4 31 0" stroke="#f6dc95" strokeOpacity="0.55" strokeWidth="1.3" fill="none" />
-          <path d="M-7 14.5c9-3.5 20-3.5 29.5 0" stroke="#f6dc95" strokeOpacity="0.4" strokeWidth="1" fill="none" />
-          <ellipse cx="-8" cy="2" rx="4" ry="6" transform="rotate(-30 -8 2)" fill="#fff" fillOpacity="0.5" />
+        <g transform="translate(0, 0)">
+          {/* Hat bob animation group */}
+          <g className="hat-bob" style={{ 
+            transformOrigin: 'center 2px',
+            animation: 'hat-bob 3s ease-in-out infinite'
+          }}>
+            
+            {/* String */}
+            <path 
+              d="M32 -6 L32 2" 
+              stroke="url(#hat-string)" 
+              strokeWidth="1.2" 
+              strokeLinecap="round" 
+              filter="drop-shadow(0 1px 2px rgba(0,0,0,0.3))"
+            />
+            
+            {/* Hat main body - stretched over logo square top */}
+            <path 
+              d="M8 2 
+                 Q8 -8 16 -14 
+                 Q24 -18 32 -14 
+                 Q40 -14 48 -8 
+                 Q48 2 48 2 
+                 L32 10 
+                 Z" 
+              fill="url(#hat-main)" 
+              filter="drop-shadow(0 3px 6px rgba(0,0,0,0.4))"
+            />
+            
+            {/* Hat side highlight */}
+            <path 
+              d="M16 -14 
+                 Q20 -16 24 -15 
+                 Q28 -14 32 -12 
+                 Q36 -14 40 -15 
+                 Q44 -16 48 -10 
+                 Q44 -6 36 -4 
+                 Q32 -2 24 -4 
+                 Q16 -6 16 -14" 
+              fill="url(#hat-side)" 
+              opacity="0.5"
+            />
+            
+            {/* Hat top highlight */}
+            <path 
+              d="M18 -12 
+                 Q22 -14 26 -13 
+                 Q30 -12 34 -13 
+                 Q38 -14 42 -12 
+                 Q38 -8 30 -6 
+                 Q24 -4 18 -8 
+                 Q16 -10 18 -12" 
+              fill="url(#hat-highlight)" 
+            />
+            
+            {/* Hat shadow */}
+            <path 
+              d="M32 -14 
+                 Q40 -12 46 -8 
+                 Q46 2 42 10 
+                 Q32 10 22 10 
+                 Q18 2 18 -8 
+                 Q24 -12 32 -14" 
+              fill="url(#hat-shadow)" 
+            />
+            
+            {/* Fur trim - base layer over top of square */}
+            <path 
+              d="M6 6 
+                 Q6 2 12 0 
+                 Q20 -4 32 0 
+                 Q44 -4 52 0 
+                 Q58 2 58 6 
+                 Q58 14 50 14 
+                 Q32 14 14 14 
+                 Q6 14 6 6" 
+              fill="url(#fur-base)" 
+              filter="drop-shadow(0 2px 4px rgba(0,0,0,0.2))"
+            />
+            
+            {/* Fur trim texture */}
+            <g fill="url(#fur-pattern)" opacity="0.8">
+              <path d="M8 4 Q12 0 20 0 Q28 -2 32 0 Q40 -2 48 0 Q52 4 56 4 Q56 8 50 8 Q42 8 34 8 Q26 8 18 8 Q10 8 8 4 Z" />
+            </g>
+            
+            {/* Fur trim highlight edge */}
+            <path 
+              d="M8 4 Q14 0 22 0 Q30 -2 32 0 Q38 -2 46 0 Q52 4 56 4 Q56 10 50 10 Q42 10 34 10 Q26 10 18 10 Q12 10 8 4" 
+              fill="none" 
+              stroke="url(#fur-highlight)" 
+              strokeWidth="1.2" 
+              strokeLinecap="round"
+              opacity="0.6"
+            />
+          </g>
         </g>
       )}
+      
+      <style>{`
+        @keyframes hat-bob {
+          0%, 100% { transform: rotate(-1deg) translateY(0); }
+          25% { transform: rotate(0.5deg) translateY(-1px); }
+          50% { transform: rotate(1deg) translateY(0); }
+          75% { transform: rotate(0.5deg) translateY(-1px); }
+        }
+      `}</style>
     </svg>
   );
 }

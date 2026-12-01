@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo } from "react";
+import { Component, useEffect, useMemo, useState } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import * as db from "./lib/db";
@@ -137,16 +137,109 @@ function FadeScreen({ children, className = "" }: { children: ReactNode; classNa
 }
 
 function Splash() {
+  const [reveal, setReveal] = useState(false);
+  const [particles, setParticles] = useState<Array<{x:number; y:number; s:number; d:number}>>([]);
+
+  // Задержка показа splash минимум 4 секунды
+  useEffect(() => {
+    const t = setTimeout(() => setReveal(true), 4000);
+    return () => clearTimeout(t);
+  }, []);
+
+  // Генерируем декоративные частицы вокруг логотипа
+  useEffect(() => {
+    const ps: Array<{x:number; y:number; s:number; d:number}> = [];
+    for (let i = 0; i < 12; i++) {
+      ps.push({
+        x: Math.random() * 100 - 50,
+        y: Math.random() * 100 - 50,
+        s: 0.5 + Math.random() * 1.5,
+        d: 0.5 + Math.random() * 2
+      });
+    }
+    setParticles(ps);
+  }, []);
+
   return (
-    <div className="relative z-10 h-full flex flex-col items-center justify-center gap-5">
-      <motion.div initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 260, damping: 20 }}>
-        <LogoMark size={72} />
+    <div className="relative z-10 h-full flex flex-col items-center justify-center gap-6 bg-gradient-to-br from-[#0a0f1a] via-[#121b30] to-[#0a0f1a] overflow-hidden">
+      {/* Декоративные свечения */}
+      <div className="absolute top-1/4 left-1/4 w-64 h-64 bg-blue-500/20 blur-[60px] rounded-full animate-pulse" />
+      <div className="absolute bottom-1/4 right-1/4 w-80 h-80 bg-purple-500/15 blur-[80px] rounded-full animate-[pulse_4s_infinite]" />
+      
+      {/* Логотип с эффектом появления */}
+      <motion.div
+        initial={{ scale: 0.5, opacity: 0, rotate: -10 }}
+        animate={{ scale: 1, opacity: 1, rotate: 0 }}
+        transition={{ type: "spring", stiffness: 400, damping: 25, delay: 0.2 }}
+        style={{ opacity: reveal ? 1 : 0, transition: "opacity 0.8s ease" }}
+      >
+        <div className="relative">
+          <div className="absolute inset-0 bg-black/30 blur-[24px] rounded-full animate-pulse" />
+          <div className="relative z-10">
+            <LogoMark size={88} />
+          </div>
+          {/* Частицы вокруг логотипа */}
+          <div className="absolute inset-0 pointer-events-none">
+            {particles.map((p, i) => (
+              <div
+                key={i}
+                className="absolute rounded-full bg-white"
+                style={{
+                  left: `calc(50% + ${p.x}px)`,
+                  top: `calc(50% + ${p.y}px)`,
+                  width: `${p.s * 4}px`,
+                  height: `${p.s * 4}px`,
+                  opacity: p.d > 1 ? 0.6 : 0.3,
+                  boxShadow: `0 0 ${p.s * 8}px rgba(255,255,255,0.6)`,
+                  animation: `float ${p.d}s ease-in-out infinite alternate`
+                }}
+              />
+            ))}
+          </div>
+          <style>{`
+            @keyframes float { to { transform: translateY(-8px); } }
+          `}</style>
+        </div>
       </motion.div>
-      <div className="font-display font-extrabold text-[26px] logo-shimmer">MAXandra</div>
-      <div className="flex items-center gap-2.5 text-[13.5px] text-[var(--tx-dim)] font-medium">
-        <Spinner size={16} className="text-[var(--acc)]" />
-        Подключаемся…
-      </div>
+
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, delay: 0.4 }}
+        style={{ opacity: reveal ? 1 : 0 }}
+      >
+        <div className="font-display font-extrabold text-[30px] text-white tracking-tight">
+          MAXandra
+        </div>
+      </motion.div>
+
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, delay: 0.8 }}
+        style={{ opacity: reveal ? 1 : 0 }}
+      >
+        <div className="flex items-center gap-3 text-[14px] text-[var(--tx-dim)] font-medium mt-8">
+          <div className="relative">
+            <div className="w-4 h-4 rounded-full border-2 border-[var(--acc)] border-t-transparent animate-spin" />
+            <div className="absolute inset-0 bg-[var(--acc)] rounded-full blur-md opacity-50 animate-pulse" />
+          </div>
+          <span>Подключаемся к серверу…</span>
+        </div>
+      </motion.div>
+
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, delay: 1.2 }}
+        style={{ opacity: reveal ? 1 : 0 }}
+      >
+        <div className="w-full max-w-xs mt-8">
+          <div className="h-1 bg-[rgba(255,255,255,0.15)] rounded-full overflow-hidden">
+            <div className="h-full bg-[var(--acc)] rounded-full animate-shimmer" style={{ width: "70%" }} />
+          </div>
+        </div>
+      </motion.div>
     </div>
   );
 }

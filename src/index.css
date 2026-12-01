@@ -72,8 +72,8 @@
 /* ============ СТЕКЛО ============ */
 .glass {
   background: var(--g-bg);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  backdrop-filter: blur(28px) saturate(160%);
   border: 1px solid var(--g-border);
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
   position: relative;
@@ -81,21 +81,21 @@
 .glass::after {
   content: "";
   position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(115deg, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0) 28%, rgba(255,255,255,0) 70%, rgba(255,255,255,0.07) 100%);
+  background: linear-gradient(135deg, rgba(255,255,255,0.25) 0%, rgba(255,255,255,0) 35%, rgba(255,255,255,0) 65%, rgba(255,255,255,0.15) 100%);
   mix-blend-mode: screen;
 }
 .theme-light .glass::after { mix-blend-mode: overlay; }
 .glass-soft {
   background: var(--g-bg-soft);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
-  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(22px) saturate(150%);
   border: 1px solid var(--g-border);
   box-shadow: inset 0 1px 0 var(--g-hi);
 }
 .glass-deep {
   background: var(--g-bg-deep);
-  -webkit-backdrop-filter: blur(30px) saturate(170%);
-  backdrop-filter: blur(30px) saturate(170%);
+  -webkit-backdrop-filter: blur(35px) saturate(180%);
+  backdrop-filter: blur(35px) saturate(180%);
   border: 1px solid var(--g-border);
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
 }
@@ -170,6 +170,10 @@ html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="
 }
 @keyframes shimmer { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
 
+.animate-shimmer {
+  animation: shimmer 2s linear infinite;
+}
+
 /* ============ ПУЗЫРИ ============ */
 .bubble-me {
   background: linear-gradient(135deg, color-mix(in srgb, var(--acc) 26%, transparent), color-mix(in srgb, var(--acc-2) 20%, transparent));
@@ -222,7 +226,7 @@ input, textarea, button { font-family: var(--font-body); }
 .app-h { height: 100vh; height: 100dvh; }
 body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: antialiased; }
 
-/* ============ НОВОГОДНЯЯ АТРИБУТИКА ============ */
+/* ============ НОВОГОДНЯЯ АТРИБУТИКА (Canvas-based) ============ */
 .new-year-decorations {
   position: fixed;
   inset: 0;
@@ -232,31 +236,17 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
   touch-action: none;
 }
 
-.snowflakes-layer {
+.ny-canvas {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  z-index: 0;
   pointer-events: none;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
-.snowflake {
-  position: absolute;
-  user-select: none;
-  pointer-events: none;
-  text-shadow: 0 0 4px currentColor, 0 0 8px currentColor;
-  color: var(--acc);
-  animation: snowflake-fall linear infinite;
-  will-change: transform, opacity;
-}
-
-@keyframes snowflake-fall {
-  0% { transform: translateY(0) rotate(0deg); opacity: 0.3; }
-  10% { opacity: 1; }
-  90% { opacity: 1; }
-  100% { transform: translateY(100vh) rotate(360deg); opacity: 0; }
-}
-
-.garland-svg {
+.garland-interaction-layer {
   position: absolute;
   top: 20px;
   left: 0;
@@ -264,90 +254,54 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
   height: 140px;
   pointer-events: auto;
   z-index: 1;
-  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-  cursor: pointer;
   touch-action: none;
+  cursor: pointer;
 }
 
-.garland-svg:hover {
-  transform: translateY(-8px);
+.garland-interaction-layer:hover {
+  /* Visual feedback handled by canvas */
 }
 
-.snow-pile {
+.snow-pile-interaction {
   position: fixed;
   bottom: 0;
   left: 0;
   right: 0;
+  height: 30%;
+  min-height: 100px;
+  max-height: 300px;
   pointer-events: auto;
-  cursor: grab;
-  background:
-    radial-gradient(ellipse 60% 40% at 20% 100%, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.7) 40%, transparent 70%),
-    radial-gradient(ellipse 50% 35% at 50% 100%, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.6) 45%, transparent 75%),
-    radial-gradient(ellipse 60% 40% at 80% 100%, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.7) 40%, transparent 70%);
-  background-repeat: repeat-x;
-  background-size: 200% 100%;
-  animation: snow-pile-drift 20s linear infinite;
-  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
-  filter: blur(2px);
-  will-change: transform;
-  z-index: 2;
-  box-shadow:
-    inset 0 -10px 30px rgba(255, 255, 255, 0.1),
-    0 10px 30px rgba(0, 0, 0, 0.2);
   touch-action: none;
+  z-index: 2;
+  cursor: grab;
 }
 
-.snow-pile:active {
+.snow-pile-interaction:active {
   cursor: grabbing;
 }
 
-@keyframes snow-pile-drift {
-  0% { background-position-x: 0%; }
-  100% { background-position-x: 200%; }
-}
-
-@keyframes garland-pulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.4); }
-}
-
-@keyframes garland-bulb-pulse {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.3); }
-}
-
-@keyframes garland-bulb-sway {
-  0%, 100% { transform: rotate(0deg); }
-  25% { transform: rotate(12deg); }
-  75% { transform: rotate(-12deg); }
-}
-
-@keyframes garland-bulb-highlight {
-  0%, 100% { opacity: 0.3; }
-  50% { opacity: 0.5; }
-}
-
+/* Responsive adjustments */
 @media (max-width: 768px) {
   .new-year-decorations {
     z-index: 4;
   }
-
-  .snowflake {
-    text-shadow: 0 0 2px currentColor;
-  }
-
-  .garland-svg {
+  
+  .garland-interaction-layer {
     display: none;
   }
-
-  .snow-pile {
-    filter: blur(1px);
+  
+  .snow-pile-interaction {
+    height: 25%;
+    min-height: 80px;
+    max-height: 200px;
   }
 }
 
 @media (max-width: 480px) {
-  .snowflake {
-    animation-duration: 12s !important;
+  .snow-pile-interaction {
+    height: 20%;
+    min-height: 60px;
+    max-height: 150px;
   }
 }
 

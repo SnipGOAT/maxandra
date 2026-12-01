@@ -257,12 +257,11 @@ export default function AuthScreen() {
                       Почувствуйте современность мессенджера. Если у вас слабое устройство — отключите данную функцию.
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 w-[140px]">
-                    <span className="text-[12px] font-bold text-[var(--tx-faint)] w-8 text-right">{settings.glass}%</span>
-                    <input type="range" min="0" max="100" step="5" value={settings.glass}
-                      onChange={(e) => updateSettings({ glass: Number(e.target.value) })}
-                      className="flex-1 h-2 -webkit-appearance-none appearance-none rounded-full bg-[var(--g-border)] cursor-pointer accent-[var(--acc)]"
-                      onInput={(e) => updateSettings({ glass: Number((e.currentTarget as HTMLInputElement).value) })} />
+                  <div className="flex items-center gap-4 w-[140px]">
+                    <Toggle
+                      checked={settings.glass > 0}
+                      onChange={(v) => updateSettings({ glass: v ? 100 : 0 })}
+                    />
                   </div>
                 </div>
 
