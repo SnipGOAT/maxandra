@@ -133,7 +133,7 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
   if (token) headers.Authorization = "Bearer " + token;
   const res = await fetch(apiBase + path, { ...opts, headers });
   const text = await res.text();
-  let body: unknown = null;
+  let body: Record<string, unknown> | null = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
   if (res.status === 401) {
     /* Сессия истекла или недействительна — сбрасываем токен */
@@ -155,7 +155,7 @@ export async function adminGet<T>(path: string): Promise<T> {
   return apiJson<T>(`/api/admin${path}`, { method: "GET" }, "Доступ запрещён: требуются права администратора");
 }
 
-export async function adminPost<T>(path: string, body: unknown): Promise<T> {
+export async function adminPost<T>(path: string, body: Record<string, unknown>): Promise<T> {
   return apiJson<T>(`/api/admin${path}`, { method: "POST", body: JSON.stringify(body) }, "Доступ запрещён: требуются права администратора");
 }
 
@@ -167,12 +167,12 @@ export async function adminDelete<T>(path: string): Promise<T> {
 let wsConnecting = false;
 let wsReconnectTimeout: number | null = null;
 
-function connectWs() {
+async function connectWs() {
   if (mode !== "server" || !token) return;
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   if (wsConnecting) return; // уже пытаемся подключиться
-  
-  // Валидация токена перед подключением
+
+  // Валидация основного токена перед подключением
   try {
     const payload = JSON.parse(atob(token.split(".")[1]));
     if (payload.exp && Date.now() > payload.exp * 1000) {
@@ -188,9 +188,22 @@ function connectWs() {
   wsConnecting = true;
   try {
     const u = new URL(apiBase);
-    const wsUrl = (u.protocol === "https:" ? "wss://" : "ws://") + u.host + "/ws?token=" + encodeURIComponent(token);
+
+    /* Получаем короткоживущий WS-токен (5 мин), чтобы основной JWT не светился
+       в query string WebSocket. WS-токен отдельный от основного сессионного. */
+    let wsTokenValue = token;
+    try {
+      const wsResp = await apiJson<{ wsToken: string; expiresAt: number }>("/api/auth/ws-token", {
+        method: "POST",
+      });
+      if (wsResp?.wsToken) wsTokenValue = wsResp.wsToken;
+    } catch {
+      /* Если не удалось получить ws-токен, используем основной JWT (fallback) */
+    }
+
+    const wsUrl = (u.protocol === "https:" ? "wss://" : "ws://") + u.host + "/ws?token=" + encodeURIComponent(wsTokenValue);
     ws = new WebSocket(wsUrl);
-    wsToken = token;
+    wsToken = wsTokenValue;
     ws.onopen = () => {
       wsConnecting = false;
       wsRetry = 0;
@@ -261,7 +274,7 @@ export function init(h: NetHandlers): Promise<boolean> {
         apiBase = base;
         mode = "server";
         handlers.onModeChange(true);
-        if (token) { void loadSnapshot(); connectWs(); }
+        if (token) { void loadSnapshot(); void connectWs(); }
         // Fetch server config (typing TTL, etc.)
         void fetchServerConfig();
         return true;
@@ -301,7 +314,7 @@ export function setToken(t: string | null) {
     wsToken = null;
     wsWasOpen = false;
   }
-  if (t && mode === "server") { void loadSnapshot(); connectWs(); }
+  if (t && mode === "server") { void loadSnapshot(); void connectWs(); }
 }
 
 export async function loadSnapshot(): Promise<Snapshot | null> {
@@ -585,6 +598,8 @@ async function getFileToken(fileRef: string): Promise<string | null> {
           if (val.expires <= now) fileTokenCache.delete(key);
         }
       }
+
+
       return res.token;
     }
   } catch (e) {
@@ -788,6 +803,18 @@ export function authVerifyEmail(token: string): Promise<void> {
   return apiJson("/api/auth/verify-email", { method: "GET" }).then(() => undefined);
 }
 
+/* ---------- SMS-аутентификация (по номеру телефона, как в Telegram) ---------- */
+/* Запросить SMS-код на номер телефона. В режиме разработки сервер возвращает devCode. */
+export function sendSmsCode(phone: string, name?: string): Promise<{ ok: boolean; phone: string; devCode?: string; note?: string }> {
+  return apiJson("/api/auth/send-sms", { method: "POST", body: JSON.stringify({ phone, name }) });
+}
+
+/* Проверить SMS-код: вход существующего пользователя или регистрация нового.
+   Возвращает { user, token, isNew }. */
+export function verifySmsCode(phone: string, code: string, name?: string): Promise<{ user: Record<string, unknown>; token: string; isNew: boolean }> {
+  return apiJson("/api/auth/verify-sms", { method: "POST", body: JSON.stringify({ phone, code, name }) });
+}
+
 /* ---------- уведомления (Notification Center) ---------- */
 export interface Notification {
   id: string;
@@ -913,3 +940,101 @@ export function rtCall(to: string, data: unknown) {
   console.log(`[call] Sending signal to ${to}:`, msg);
   wsSend(msg);
 }
+
+/* ================= СТИКЕРЫ ================= */
+export function apiStickerPacks(): Promise<Record<string, unknown>> {
+  return apiJson("/api/stickers/packs");
+}
+export function apiStickerPackStickers(packId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/stickers/packs/${encodeURIComponent(packId)}/stickers`);
+}
+export function apiInstalledStickerPacks(): Promise<Record<string, unknown>> {
+  return apiJson("/api/stickers/installed");
+}
+export function apiInstallStickerPack(packId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/stickers/packs/${encodeURIComponent(packId)}/install`, { method: "POST" });
+}
+export function apiUninstallStickerPack(packId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/stickers/packs/${encodeURIComponent(packId)}/uninstall`, { method: "DELETE" });
+}
+export function apiFavoriteStickers(): Promise<Record<string, unknown>> {
+  return apiJson("/api/stickers/favorite");
+}
+export function apiAddFavoriteSticker(stickerId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/stickers/favorite/${encodeURIComponent(stickerId)}`, { method: "POST" });
+}
+export function apiRemoveFavoriteSticker(stickerId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/stickers/favorite/${encodeURIComponent(stickerId)}`, { method: "DELETE" });
+}
+export function apiRecentStickers(): Promise<Record<string, unknown>> {
+  return apiJson("/api/stickers/recent");
+}
+export function apiAddRecentSticker(stickerId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/stickers/recent/${encodeURIComponent(stickerId)}`, { method: "POST" });
+}
+
+/* ================= ЗАПЛАНИРОВАННЫЕ СООБЩЕНИЯ ================= */
+export function apiScheduledMessages(chatId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/scheduled-messages/${encodeURIComponent(chatId)}`);
+}
+export function apiCreateScheduledMessage(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return apiJson("/api/scheduled-messages", { method: "POST", body: JSON.stringify(body) });
+}
+export function apiDeleteScheduledMessage(id: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/scheduled-messages/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/* ================= СЕКРЕТНЫЕ ЧАТЫ ================= */
+export function apiSecretChats(): Promise<Record<string, unknown>> {
+  return apiJson("/api/secret-chats");
+}
+export function apiCreateSecretChat(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return apiJson("/api/secret-chats", { method: "POST", body: JSON.stringify(body) });
+}
+export function apiUpdateSecretChat(id: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return apiJson(`/api/secret-chats/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
+}
+export function apiDeleteSecretChat(id: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/secret-chats/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/* ================= ПАПКИ ЧАТОВ ================= */
+export function apiChatFolders(): Promise<Record<string, unknown>> {
+  return apiJson("/api/chat-folders");
+}
+export function apiCreateChatFolder(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return apiJson("/api/chat-folders", { method: "POST", body: JSON.stringify(body) });
+}
+export function apiUpdateChatFolder(id: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return apiJson(`/api/chat-folders/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
+}
+export function apiDeleteChatFolder(id: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/chat-folders/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+export function apiAddChatToFolder(folderId: string, chatId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/chat-folders/${encodeURIComponent(folderId)}/chats/${encodeURIComponent(chatId)}`, { method: "POST" });
+}
+export function apiRemoveChatFromFolder(folderId: string, chatId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/chat-folders/${encodeURIComponent(folderId)}/chats/${encodeURIComponent(chatId)}`, { method: "DELETE" });
+}
+
+/* ================= ЗАБЛОКИРОВАННЫЕ ПОЛЬЗОВАТЕЛИ ================= */
+export function apiBlockedUsers(): Promise<Record<string, unknown>> {
+  return apiJson("/api/blocked-users");
+}
+export function apiBlockUser(userId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/blocked-users/${encodeURIComponent(userId)}`, { method: "POST" });
+}
+export function apiUnblockUser(userId: string): Promise<Record<string, unknown>> {
+  return apiJson(`/api/blocked-users/${encodeURIComponent(userId)}`, { method: "DELETE" });
+}
+
+/* ================= ПРЕВЬЮ ССЫЛОК ================= */
+export function apiLinkPreview(url: string): Promise<Record<string, unknown>> {
+  return apiJson("/api/link-preview", { method: "POST", body: JSON.stringify({ url }) });
+}
+
+export function _netStickersMarker(): void { /* marker */ }
+
+
+

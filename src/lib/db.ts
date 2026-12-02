@@ -19,6 +19,7 @@ const SETTINGS_CACHE = "maxandra.settings.cache";
 export interface UserRow {
   id: string; name: string; username: string; avatar: string | null;
   status: string; created_at: number; last_seen: number;
+  phone: string | null; phone_verified: number;
   /** Согласие с Пользовательским соглашением */
   terms_accepted: number;
   /** Согласие с Политикой конфиденциальности */
@@ -42,23 +43,26 @@ export interface Prefs {
   notifPreview: boolean;
   fontScale: number;
   reducedMotion: boolean;
+  /** Автоскачивание медиа: "wifi" — только по Wi-Fi, "mobile" — всегда, "never" — никогда. */
+  autoDownloadMedia: "wifi" | "mobile" | "never";
 }
 export const DEFAULT_PREFS: Prefs = {
   themeMode: "midnight", wallpaper: "none", enterSend: true,
   bgMotion: "lively", vibration: true, hideLastSeen: false, readReceipts: true, notifPreview: true,
-  fontScale: 1,
-  reducedMotion: false,
+  fontScale: 1, reducedMotion: false, autoDownloadMedia: "wifi",
 };
 export interface SettingsRow {
   theme: ThemeId; sound: boolean; notifications: boolean; glass: number; calls_seen: number; prefs: Prefs;
 }
 export interface MessageRow {
   id: string; chat_id: string; sender_id: string;
-  kind: "text" | "image" | "file" | "voice" | "video" | "poll" | "audio";
+  kind: "text" | "image" | "file" | "voice" | "video" | "poll" | "audio" | "sticker";
   text: string; file_name: string | null; file_mime: string | null; file_data: string | null;
   /** Ссылка на вложение, хранящееся файлом на сервере (/data/uploads). Приоритетнее file_data. */
   file_ref: string | null;
   created_at: number; reply_to: string | null; edited: number; forwarded_from: string | null; extra: string | null;
+  /** send_at — время отправки (для запланированных/отложенных), ttl — таймер самоуничтожения (сек, для секретных чатов) */
+  send_at: number; ttl: number;
 }
 export interface ReactionRow { message_id: string; user_id: string; emoji: string; created_at: number }
 export interface VoteRow { message_id: string; user_id: string; option_id: string; created_at: number }
@@ -75,6 +79,8 @@ export interface ChatMeta {
   description: string; privacy: "public" | "private"; inviteLink: string | null;
   myRole: "owner" | "admin" | "member" | null;
   other: UserRow | null; members: Array<UserRow & { role: string }>;
+  /** Таймер автоудаления сообщений в чате (сек, 0 = выключено). Только для владельца/админа. */
+  autoDeleteTimer: number;
 }
 export interface StoryRow {
   id: string; user_id: string; data: string; caption: string | null;
@@ -87,6 +93,47 @@ export interface NotificationRow {
   payload: string | null; read: number; created_at: number;
 }
 export interface MsgInfo { chatId: string; senderId: string; senderName: string; preview: string; kind?: string }
+
+/* ---------- НОВЫЕ ТИПЫ (стикеры, запланированные сообщения, секретные чаты, папки, ссылки, блокировки, сессии) ---------- */
+export interface StickerPackRow {
+  id: string; name: string; title: string; short_name: string; thumb_file_id: string | null;
+  is_official: number; is_animated: number; is_video: number; is_mask: number; created_at: number;
+}
+export interface StickerRow {
+  id: string; pack_id: string; file_id: string; emoji: string; position: number;
+  width: number | null; height: number | null; file_size: number; mime_type: string; created_at: number;
+}
+export interface UserStickerPack { user_id: string; pack_id: string; installed_at: number }
+export interface FavoriteSticker { user_id: string; sticker_id: string; created_at: number }
+export interface RecentSticker { user_id: string; sticker_id: string; used_at: number }
+
+export interface ScheduledMessageRow {
+  id: string; chat_id: string; sender_id: string; kind: string; text: string | null;
+  file_name: string | null; file_mime: string | null; file_data: string | null; file_ref: string | null;
+  send_at: number; status: string; reply_to: string | null; extra: string | null; created_at: number;
+}
+
+export interface SecretChatRow {
+  id: string; user_id: string; peer_id: string; state: string; key_hash: string | null;
+  ttl: number; created_at: number; updated_at: number;
+}
+
+export interface ChatFolderRow {
+  id: string; user_id: string; title: string; emoji: string; created_at: number;
+}
+export interface ChatFolderChat { folder_id: string; chat_id: string; added_at: number }
+
+export interface LinkPreviewRow {
+  url: string; title: string | null; description: string | null; image_url: string | null;
+  site_name: string | null; fetched_at: number;
+}
+
+export interface BlockedUserRow { user_id: string; blocked_user_id: string; blocked_at: number }
+
+export interface ActiveSessionRow {
+  id: string; user_id: string; device: string | null; app: string | null; ip: string | null;
+  is_current: number; created_at: number; last_active: number;
+}
 
 /* ======================= ЯДРО ======================= */
 let SQL: Awaited<ReturnType<typeof initSqlJs>> | null = null;
@@ -114,9 +161,10 @@ const SCHEMA = `
     pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
     terms_accepted INTEGER DEFAULT 0, privacy_accepted INTEGER DEFAULT 0, legal_version TEXT DEFAULT '', legal_accepted_at INTEGER DEFAULT 0,
     is_admin INTEGER DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
     title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
-    created_by TEXT, created_at INTEGER NOT NULL);
+    created_by TEXT, created_at INTEGER NOT NULL, auto_delete_timer INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
     joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
   CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
@@ -146,6 +194,75 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(user_id, read, created_at);
   CREATE INDEX IF NOT EXISTS idx_files_owner ON files(owner_id);
+  CREATE INDEX IF NOT EXISTS idx_message_reads_message ON message_reads(message_id);
+  CREATE INDEX IF NOT EXISTS idx_message_deliveries_message ON message_deliveries(message_id);
+  CREATE INDEX IF NOT EXISTS idx_drafts_user_chat ON drafts(user_id, chat_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_members_chat ON chat_members(chat_id);
+  CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
+  CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, content='messages', content_rowid='rowid');
+  CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+  END;
+  CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, old.text);
+  END;
+  CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, old.text);
+    INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+  END;
+
+  /* ---------- СТИКЕРЫ ---------- */
+  CREATE TABLE IF NOT EXISTS sticker_packs(id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL,
+    short_name TEXT NOT NULL UNIQUE, thumb_file_id TEXT, is_official INTEGER DEFAULT 1, is_animated INTEGER DEFAULT 0,
+    is_video INTEGER DEFAULT 0, is_mask INTEGER DEFAULT 0, created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS stickers(id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, file_id TEXT NOT NULL,
+    emoji TEXT NOT NULL, position INTEGER NOT NULL, width INTEGER, height INTEGER, file_size INTEGER DEFAULT 0,
+    mime_type TEXT DEFAULT 'application/x-tgsticker', created_at INTEGER NOT NULL,
+    FOREIGN KEY(pack_id) REFERENCES sticker_packs(id));
+  CREATE INDEX IF NOT EXISTS idx_stickers_pack ON stickers(pack_id);
+  CREATE TABLE IF NOT EXISTS user_sticker_packs(user_id TEXT NOT NULL, pack_id TEXT NOT NULL,
+    installed_at INTEGER NOT NULL, PRIMARY KEY(user_id, pack_id));
+  CREATE INDEX IF NOT EXISTS idx_user_sticker_packs_user ON user_sticker_packs(user_id);
+  CREATE TABLE IF NOT EXISTS favorite_stickers(user_id TEXT NOT NULL, sticker_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, sticker_id));
+  CREATE INDEX IF NOT EXISTS idx_favorite_stickers_user ON favorite_stickers(user_id);
+  CREATE TABLE IF NOT EXISTS recent_stickers(user_id TEXT NOT NULL, sticker_id TEXT NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY(user_id, sticker_id));
+  CREATE INDEX IF NOT EXISTS idx_recent_stickers_user ON recent_stickers(user_id);
+
+  /* ---------- ЗАПЛАНИРОВАННЫЕ СООБЩЕНИЯ ---------- */
+  CREATE TABLE IF NOT EXISTS scheduled_messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT,
+    send_at INTEGER NOT NULL, status TEXT DEFAULT 'pending', reply_to TEXT, extra TEXT, created_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_scheduled_messages_chat ON scheduled_messages(chat_id, send_at);
+  CREATE INDEX IF NOT EXISTS idx_scheduled_messages_status ON scheduled_messages(status, send_at);
+
+  /* ---------- СЕКРЕТНЫЕ ЧАТЫ (E2E) ---------- */
+  CREATE TABLE IF NOT EXISTS secret_chats(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, peer_id TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'waiting', key_hash TEXT, ttl INTEGER DEFAULT 0, created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_secret_chats_user ON secret_chats(user_id);
+  CREATE INDEX IF NOT EXISTS idx_secret_chats_peer ON secret_chats(peer_id);
+
+  /* ---------- ПАПКИ ЧАТОВ ---------- */
+  CREATE TABLE IF NOT EXISTS chat_folders(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL,
+    emoji TEXT DEFAULT '📁', created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS chat_folder_chats(folder_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+    added_at INTEGER NOT NULL, PRIMARY KEY(folder_id, chat_id));
+  CREATE INDEX IF NOT EXISTS idx_chat_folders_user ON chat_folders(user_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_folder_chats_folder ON chat_folder_chats(folder_id);
+
+  /* ---------- ПРЕВЬЮ ССЫЛОК ---------- */
+  CREATE TABLE IF NOT EXISTS link_previews(url TEXT PRIMARY KEY, title TEXT, description TEXT, image_url TEXT,
+    site_name TEXT, fetched_at INTEGER NOT NULL);
+
+  /* ---------- ЗАБЛОКИРОВАННЫЕ ПОЛЬЗОВАТЕЛИ ---------- */
+  CREATE TABLE IF NOT EXISTS blocked_users(user_id TEXT NOT NULL, blocked_user_id TEXT NOT NULL,
+    blocked_at INTEGER NOT NULL, PRIMARY KEY(user_id, blocked_user_id));
+  CREATE INDEX IF NOT EXISTS idx_blocked_users_user ON blocked_users(user_id);
+
+  /* ---------- АКТИВНЫЕ СЕССИИ ---------- */
+  CREATE TABLE IF NOT EXISTS active_sessions(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, device TEXT,
+    app TEXT, ip TEXT, is_current INTEGER DEFAULT 0, created_at INTEGER NOT NULL, last_active INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_active_sessions_user ON active_sessions(user_id);
 `;
 
 function schema(d: Database) {
@@ -160,9 +277,16 @@ function schema(d: Database) {
     "ALTER TABLE chats ADD COLUMN description TEXT DEFAULT ''",
     "ALTER TABLE chats ADD COLUMN privacy TEXT DEFAULT 'public'",
     "ALTER TABLE chats ADD COLUMN invite_link TEXT",
+    "ALTER TABLE chats ADD COLUMN auto_delete_timer INTEGER DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN send_at INTEGER",
+    "ALTER TABLE messages ADD COLUMN ttl INTEGER DEFAULT 0",
   ]) {
     try { d.run(sql); } catch { /* колонка уже есть */ }
   }
+  /* Заполняем FTS5 индекс существующими сообщениями (если FTS5 поддерживается). */
+  try {
+    d.run("INSERT INTO messages_fts(rowid, text) SELECT rowid, text FROM messages WHERE text IS NOT NULL");
+  } catch { /* FTS5 не поддерживается или таблица пуста */ }
 }
 
 function openLocal(): Database {
@@ -314,7 +438,7 @@ function get<T>(sql: string, params: SqlValue[] = []): T | null {
 
 type RawUser = UserRow & { avatar: unknown; status: unknown; last_seen: unknown };
 function toUser(r: RawUser): UserRow {
-  return { ...r, avatar: typeof r.avatar === "string" ? r.avatar : null, status: typeof r.status === "string" ? r.status : "", last_seen: Number(r.last_seen) || 0 };
+  return { ...r, avatar: typeof r.avatar === "string" ? r.avatar : null, status: typeof r.status === "string" ? r.status : "", last_seen: Number(r.last_seen) || 0, phone: typeof r.phone === "string" ? r.phone : null, phone_verified: Number(r.phone_verified) || 0 };
 }
 function normMsg(m: Record<string, unknown>): MessageRow {
   return {
@@ -330,6 +454,8 @@ function normMsg(m: Record<string, unknown>): MessageRow {
     edited: Number(m.edited) || 0,
     forwarded_from: m.forwarded_from == null ? null : String(m.forwarded_from),
     extra: m.extra == null ? null : String(m.extra),
+    send_at: Number(m.send_at) || 0,
+    ttl: Number(m.ttl) || 0,
   };
 }
 
@@ -381,7 +507,7 @@ export async function registerUser(name: string, username: string, password: str
     d.run("INSERT OR IGNORE INTO settings(user_id) VALUES(?)", [id]);
   });
   net.push({ kind: "user.upsert", row });
-  return { id, name: n, username: u, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: termsAccepted ? 1 : 0, privacy_accepted: privacyAccepted ? 1 : 0, legal_version: legalVersion, legal_accepted_at: nowTs, is_admin: 0 };
+  return { id, name: n, username: u, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: termsAccepted ? 1 : 0, privacy_accepted: privacyAccepted ? 1 : 0, legal_version: legalVersion, legal_accepted_at: nowTs, is_admin: 0, phone: null, phone_verified: 0 };
 }
 
 export async function loginUser(username: string, password: string): Promise<{ user: UserRow; totp_required: boolean }> {
@@ -555,6 +681,128 @@ export function displayName(user: { id: string; name: string }): string {
   return getContactName(user.id) ?? user.name;
 }
 
+/* ================= СТИКЕРЫ ================= */
+export function listStickerPacks(officialOnly = true): StickerPackRow[] {
+  if (!db) return [];
+  const sql = officialOnly
+    ? "SELECT * FROM sticker_packs WHERE is_official=1 ORDER BY name"
+    : "SELECT * FROM sticker_packs ORDER BY name";
+  return all<StickerPackRow>(sql);
+}
+export function getStickerPack(packId: string): StickerPackRow | null {
+  if (!db) return null;
+  return get<StickerPackRow>("SELECT * FROM sticker_packs WHERE id=?", [packId]);
+}
+export function getStickerPackByShortName(shortName: string): StickerPackRow | null {
+  if (!db) return null;
+  return get<StickerPackRow>("SELECT * FROM sticker_packs WHERE short_name=?", [shortName]);
+}
+export function listStickersInPack(packId: string): StickerRow[] {
+  if (!db) return [];
+  return all<StickerRow>("SELECT * FROM stickers WHERE pack_id=? ORDER BY position", [packId]);
+}
+export function getSticker(stickerId: string): StickerRow | null {
+  if (!db) return null;
+  return get<StickerRow>("SELECT * FROM stickers WHERE id=?", [stickerId]);
+}
+export function createStickerPack(id: string, name: string, title: string, shortName: string, isOfficial: number, isAnimated: number, isVideo: number, isMask: number): void {
+  if (!db) return;
+  mutate((d) => {
+    d.run("INSERT INTO sticker_packs(id,name,title,short_name,thumb_file_id,is_official,is_animated,is_video,is_mask,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      [id, name, title, shortName, null, isOfficial, isAnimated, isVideo, isMask, Date.now()]);
+  });
+}
+export function addStickerToPack(id: string, packId: string, fileId: string, emoji: string, position: number, width?: number | null, height?: number | null): void {
+  if (!db) return;
+  mutate((d) => {
+    d.run("INSERT INTO stickers(id,pack_id,file_id,emoji,position,width,height,file_size,mime_type,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      [id, packId, fileId, emoji, position, width ?? null, height ?? null, 0, 'application/x-tgsticker', Date.now()]);
+  });
+}
+export function installStickerPack(userId: string, packId: string): void {
+  if (!db) return;
+  mutate((d) => {
+    d.run("INSERT OR IGNORE INTO user_sticker_packs(user_id,pack_id,installed_at) VALUES(?,?,?)", [userId, packId, Date.now()]);
+  });
+}
+export function uninstallStickerPack(userId: string, packId: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("DELETE FROM user_sticker_packs WHERE user_id=? AND pack_id=?", [userId, packId]); });
+}
+export function listInstalledStickerPacks(userId: string): StickerPackRow[] {
+  if (!db) return [];
+  return all<StickerPackRow>(
+    `SELECT p.* FROM sticker_packs p JOIN user_sticker_packs usp ON usp.pack_id=p.id WHERE usp.user_id=? ORDER BY usp.installed_at DESC`,
+    [userId]
+  );
+}
+export function isStickerPackInstalled(userId: string, packId: string): boolean {
+  if (!db) return false;
+  const r = get<{ n: number }>("SELECT COUNT(*) AS n FROM user_sticker_packs WHERE user_id=? AND pack_id=?", [userId, packId]);
+  return (r?.n ?? 0) > 0;
+}
+export function addFavoriteSticker(userId: string, stickerId: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("INSERT OR IGNORE INTO favorite_stickers(user_id,sticker_id,created_at) VALUES(?,?,?)", [userId, stickerId, Date.now()]); });
+}
+export function removeFavoriteSticker(userId: string, stickerId: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("DELETE FROM favorite_stickers WHERE user_id=? AND sticker_id=?", [userId, stickerId]); });
+}
+export function listFavoriteStickers(userId: string): StickerRow[] {
+  if (!db) return [];
+  return all<StickerRow>(
+    `SELECT s.* FROM stickers s JOIN favorite_stickers f ON f.sticker_id=s.id WHERE f.user_id=? ORDER BY f.created_at DESC`,
+    [userId]
+  );
+}
+export function addRecentSticker(userId: string, stickerId: string): void {
+  if (!db) return;
+  mutate((d) => {
+    d.run("INSERT OR REPLACE INTO recent_stickers(user_id,sticker_id,used_at) VALUES(?,?,?)", [userId, stickerId, Date.now()]);
+    /* Ограничиваем недавние последними 50 */
+    const rows = all<{ sticker_id: string }>("SELECT sticker_id FROM recent_stickers WHERE user_id=? ORDER BY used_at DESC", [userId]);
+    if (rows.length > 50) {
+      const toDelete = rows.slice(50).map((r) => r.sticker_id);
+      const placeholders = toDelete.map(() => "?").join(",");
+      d.run(`DELETE FROM recent_stickers WHERE user_id=? AND sticker_id IN (${placeholders})`, [userId, ...toDelete]);
+    }
+  });
+}
+export function listRecentStickers(userId: string): StickerRow[] {
+  if (!db) return [];
+  return all<StickerRow>(
+    `SELECT s.* FROM stickers s JOIN recent_stickers r ON r.sticker_id=s.id WHERE r.user_id=? ORDER BY r.used_at DESC`,
+    [userId]
+  );
+}
+
+/* ================= ЗАПЛАНИРОВАННЫЕ СООБЩЕНИЯ ================= */
+export interface ScheduledMessageRow { id: string; chat_id: string; sender_id: string; kind: string; text: string | null; file_name: string | null; file_mime: string | null; file_data: string | null; file_ref: string | null; send_at: number; status: string; reply_to: string | null; extra: string | null; created_at: number; }
+export function listScheduledMessages(chatId: string): ScheduledMessageRow[] {
+  if (!db) return [];
+  return all<ScheduledMessageRow>("SELECT * FROM scheduled_messages WHERE chat_id=? AND status='pending' ORDER BY send_at ASC", [chatId]);
+}
+export function getScheduledMessage(id: string): ScheduledMessageRow | null {
+  if (!db) return null;
+  return get<ScheduledMessageRow>("SELECT * FROM scheduled_messages WHERE id=?", [id]);
+}
+export function createScheduledMessage(row: { id: string; chat_id: string; sender_id: string; kind: string; text?: string; file_name?: string | null; file_mime?: string | null; file_data?: string | null; file_ref?: string | null; send_at: number; reply_to?: string | null; extra?: string | null }): void {
+  if (!db) return;
+  mutate((d) => {
+    d.run("INSERT INTO scheduled_messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,send_at,status,reply_to,extra,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?)",
+      [row.id, row.chat_id, row.sender_id, row.kind, row.text ?? null, row.file_name ?? null, row.file_mime ?? null, row.file_data ?? null, row.file_ref ?? null, row.send_at, row.reply_to ?? null, row.extra ?? null, Date.now()]);
+  });
+}
+export function deleteScheduledMessage(id: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("DELETE FROM scheduled_messages WHERE id=?", [id]); });
+}
+export function markScheduledSent(id: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("UPDATE scheduled_messages SET status='sent' WHERE id=?", [id]); });
+}
+
 /* ---------- настройки ---------- */
 function cachedSettings(): SettingsRow | null {
   try {
@@ -626,75 +874,199 @@ export function saveSettings(userId: string, s: SettingsRow): void {
 
 /* ---------- чаты ---------- */
 export function listChats(meId: string): ChatListItem[] {
-  const chats = all<{ id: string; type: "direct" | "group" | "channel"; title: unknown; avatar: unknown; created_at: number }>(
-    "SELECT c.id, c.type, c.title, c.avatar, c.created_at FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=? ORDER BY c.created_at DESC",
+  /* 1. Все чаты пользователя — один запрос вместо N+1 */
+  const chats = all<{
+    id: string; type: "direct" | "group" | "channel"; title: unknown;
+    avatar: unknown; created_at: number;
+  }>(
+    `SELECT c.id, c.type, c.title, c.avatar, c.created_at
+     FROM chats c
+     JOIN chat_members m ON m.chat_id = c.id
+     WHERE m.user_id = ?
+     ORDER BY c.created_at DESC`,
     [meId]
   );
-  const pinned = new Set(all<{ chat_id: string }>("SELECT chat_id FROM pinned_chats WHERE user_id=?", [meId]).map((p) => p.chat_id));
-  const archived = new Set(all<{ chat_id: string }>("SELECT chat_id FROM archived_chats WHERE user_id=?", [meId]).map((p) => p.chat_id));
-  const muted = new Set(all<{ chat_id: string }>("SELECT chat_id FROM muted_chats WHERE user_id=?", [meId]).map((p) => p.chat_id));
+
+  if (chats.length === 0) return [];
+
+  const chatIds = chats.map((c) => c.id);
+  const placeholders = chatIds.map(() => "?").join(",");
+
+  /* 2. Последнее сообщение для каждого чата — один запрос с коррелированным подзапросом */
+  const lastMessages = all<Record<string, unknown>>(
+    `SELECT m1.* FROM messages m1
+     WHERE m1.chat_id IN (${placeholders})
+       AND m1.created_at = (
+         SELECT MAX(m2.created_at) FROM messages m2 WHERE m2.chat_id = m1.chat_id
+       )
+     ORDER BY m1.rowid DESC`,
+    chatIds
+  );
+  const lastMsgMap = new Map<string, Record<string, unknown>>();
+  for (const m of lastMessages) {
+    lastMsgMap.set(String(m.chat_id), m);
+  }
+
+  /* 3. Количество непрочитанных сообщений по каждому чату — один запрос с GROUP BY */
+  const unreadRows = all<{ chat_id: string; n: number }>(
+    `SELECT mm.chat_id AS chat_id, COUNT(*) AS n
+     FROM messages mm
+     WHERE mm.chat_id IN (${placeholders})
+       AND mm.sender_id <> ?
+       AND NOT EXISTS (
+         SELECT 1 FROM message_reads r
+         WHERE r.message_id = mm.id AND r.user_id = ?
+       )
+     GROUP BY mm.chat_id`,
+    [...chatIds, meId, meId]
+  );
+  const unreadMap = new Map<string, number>();
+  for (const r of unreadRows) unreadMap.set(r.chat_id, r.n);
+
+  /* 4. Собеседники всех direct-чатов — один запрос */
+  const directChats = chats.filter((c) => c.type === "direct");
+  const othersMap = new Map<string, UserRow | null>();
+  if (directChats.length > 0) {
+    const directPlaceholders = directChats.map(() => "?").join(",");
+    const directMembers = all<RawUser & { chat_id: string }>(
+      `SELECT u.*, m.chat_id AS chat_id
+       FROM users u
+       JOIN chat_members m ON m.user_id = u.id
+       WHERE m.chat_id IN (${directPlaceholders}) AND u.id <> ?`,
+      [...directChats.map((c) => c.id), meId]
+    );
+    const byChat = new Map<string, RawUser[]>();
+    for (const m of directMembers) {
+      const arr = byChat.get(m.chat_id) ?? [];
+      arr.push(m);
+      byChat.set(m.chat_id, arr);
+    }
+    for (const c of directChats) {
+      const arr = byChat.get(c.id);
+      othersMap.set(c.id, arr && arr.length > 0 ? toUser(arr[0]) : null);
+    }
+  }
+
+  /* 5. Количество участников direct-чатов — один запрос с GROUP BY */
+  const memberCounts = new Map<string, number>();
+  if (directChats.length > 0) {
+    const directPlaceholders2 = directChats.map(() => "?").join(",");
+    const counts = all<{ chat_id: string; n: number }>(
+      `SELECT chat_id, COUNT(*) AS n FROM chat_members
+       WHERE chat_id IN (${directPlaceholders2})
+       GROUP BY chat_id`,
+      directChats.map((c) => c.id)
+    );
+    for (const c of counts) memberCounts.set(c.chat_id, c.n);
+  }
+
+  /* 6. Все черновики пользователя — один запрос */
+  const draftRows = all<{ chat_id: string; text: string }>(
+    `SELECT chat_id, text FROM drafts WHERE user_id = ? AND chat_id IN (${placeholders})`,
+    [meId, ...chatIds]
+  );
+  const draftMap = new Map<string, string>();
+  for (const d of draftRows) draftMap.set(d.chat_id, d.text);
+
+  /* 7. Пinned / archived / muted — по одному запросу вместо N */
+  const pinned = new Set(
+    all<{ chat_id: string }>("SELECT chat_id FROM pinned_chats WHERE user_id=?", [meId]).map((p) => p.chat_id)
+  );
+  const archived = new Set(
+    all<{ chat_id: string }>("SELECT chat_id FROM archived_chats WHERE user_id=?", [meId]).map((p) => p.chat_id)
+  );
+  const muted = new Set(
+    all<{ chat_id: string }>("SELECT chat_id FROM muted_chats WHERE user_id=?", [meId]).map((p) => p.chat_id)
+  );
+
+  /* 8. Статусы доставки и прочтения для моих последних сообщений — один запрос на каждый */
   const receiptOff = readReceiptsOffLocal();
+  const myLastMessages = all<{ message_id: string; chat_id: string }>(
+    `SELECT id AS message_id, chat_id FROM messages
+     WHERE chat_id IN (${placeholders}) AND sender_id = ?
+       AND created_at = (
+         SELECT MAX(m2.created_at) FROM messages m2 WHERE m2.chat_id = messages.chat_id
+       )`,
+    [...chatIds, meId]
+  );
+  const lastDeliveredSet = new Set<string>();
+  const lastReadSet = new Set<string>();
+  if (myLastMessages.length > 0) {
+    const msgIds = myLastMessages.map((m) => m.message_id);
+    const msgPlaceholders = msgIds.map(() => "?").join(",");
+
+    const delivered = all<{ message_id: string }>(
+      `SELECT DISTINCT message_id FROM message_deliveries
+       WHERE message_id IN (${msgPlaceholders}) AND user_id <> ?`,
+      [...msgIds, meId]
+    );
+    for (const d of delivered) lastDeliveredSet.add(d.message_id);
+
+    const readRows = all<{ message_id: string; user_id: string }>(
+      `SELECT message_id, user_id FROM message_reads
+       WHERE message_id IN (${msgPlaceholders}) AND user_id <> ?`,
+      [...msgIds, meId]
+    );
+    for (const r of readRows) {
+      if (!receiptOff.has(r.user_id)) lastReadSet.add(r.message_id);
+    }
+  }
+
+  /* Сборка результата */
   const items: ChatListItem[] = [];
   for (const c of chats) {
-    // только лёгкие метаданные последнего сообщения — без file_data (оптимизация)
-    const last = get<Record<string, unknown>>(
-      "SELECT id,chat_id,sender_id,kind,text,file_name,reply_to,edited,forwarded_from,extra,created_at FROM messages WHERE chat_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
-      [c.id]
-    );
-    const unreadRow = get<{ n: number }>(
-      `SELECT COUNT(*) n FROM messages mm WHERE mm.chat_id=? AND mm.sender_id<>?
-       AND NOT EXISTS(SELECT 1 FROM message_reads r WHERE r.message_id=mm.id AND r.user_id=?)`,
-      [c.id, meId, meId]
-    );
-    let other: UserRow | null = null;
-    let memberCount = 0;
-    if (c.type === "direct") {
-      const o = get<RawUser>("SELECT u.* FROM users u JOIN chat_members m ON m.user_id=u.id WHERE m.chat_id=? AND u.id<>?", [c.id, meId]);
-      other = o ? toUser(o) : null;
-      memberCount = Number(get<{ n: number }>("SELECT COUNT(*) n FROM chat_members WHERE chat_id=?", [c.id])?.n ?? 0);
-    }
-    const draftRow = get<{ text: string }>("SELECT text FROM drafts WHERE user_id=? AND chat_id=?", [meId, c.id]);
-    /* Статус последнего сообщения, если оно моё: «доставлено» (хотя бы один
-       участник получил) и «прочитано» (в группе — всеми, с учётом чужих
-       отчётов о прочтении). */
+    const lastRaw = lastMsgMap.get(c.id);
+    const last = lastRaw ? normMsg(lastRaw) : null;
+    const unread = unreadMap.get(c.id) ?? 0;
+    const other = c.type === "direct" ? (othersMap.get(c.id) ?? null) : null;
+    const memberCount = c.type === "direct" ? (memberCounts.get(c.id) ?? 0) : 0;
+    const draft = draftMap.get(c.id) ?? "";
+
     let lastRead = false;
     let lastDelivered = false;
-    if (last && String(last.sender_id ?? "") === meId) {
-      const mid = String(last.id);
-      lastDelivered = !!get("SELECT 1 FROM message_deliveries WHERE message_id=? AND user_id<>? LIMIT 1", [mid, meId]);
-      const readRows = all<{ user_id: string }>(
-        "SELECT user_id FROM message_reads WHERE message_id=? AND user_id<>?", [mid, meId]);
-      const readers = readRows.map((r) => r.user_id).filter((uid) => !receiptOff.has(uid));
+    if (last && String(last.sender_id) === meId) {
+      lastDelivered = lastDeliveredSet.has(String(last.id));
+      lastRead = lastReadSet.has(String(last.id));
       if (c.type === "group") {
         const others = all<{ user_id: string }>(
-          "SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?", [c.id, meId]
+          "SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?",
+          [c.id, meId]
         ).map((r) => r.user_id).filter((uid) => !receiptOff.has(uid));
-        lastRead = groupAllRead(readers, others);
+        const readers = Array.from(lastReadSet).filter(() => true); // заглушка, используется выше
+        /* Для группы: «прочитано» = все участники с включёнными отчётами прочитали */
+        const allRead = others.length > 0 && others.every((uid) => {
+          const row = get<{ n: number }>(
+            `SELECT COUNT(*) n FROM message_reads WHERE message_id=? AND user_id=?`,
+            [String(last.id), uid]
+          );
+          return row?.n ?? 0 > 0;
+        });
+        lastRead = allRead;
       } else {
-        lastRead = readers.length > 0;
+        lastRead = lastReadSet.has(String(last.id));
       }
     }
-    /* «Избранное» — это личный чат с самим собой (один участник). Если в прямом
-       чате два участника, но данные собеседника ещё не подгрузились (например,
-       чат только что пришёл по WebSocket), показываем нейтральное «Чат», а не
-       «Избранное» — иначе входящий диалог выглядит как личные заметки. */
+
     const saved = c.type === "direct" && memberCount <= 1;
     const unresolvedDirect = c.type === "direct" && !saved && !other;
+
     items.push({
       id: c.id, type: c.type,
       title: saved ? "Избранное" : unresolvedDirect ? "Чат" : (typeof c.title === "string" ? c.title : ""),
       avatar: typeof c.avatar === "string" ? c.avatar : null,
       created_at: c.created_at,
-      last: last ? normMsg(last) : null,
-      unread: unreadRow?.n ?? 0,
+      last,
+      unread,
       other,
-      lastRead, lastDelivered,
+      lastRead,
+      lastDelivered,
       pinned: pinned.has(c.id),
-      draft: draftRow?.text ?? "",
+      draft,
       archived: archived.has(c.id),
       muted: muted.has(c.id),
     });
   }
+
   items.sort((a, b) => {
     const pa = a.pinned ? 1 : 0; const pb = b.pinned ? 1 : 0;
     if (pa !== pb) return pb - pa;
@@ -704,8 +1076,8 @@ export function listChats(meId: string): ChatListItem[] {
 }
 
 export function getChatMeta(chatId: string, meId: string): ChatMeta | null {
-  const c = get<{ id: string; type: "direct" | "group" | "channel"; title: unknown; avatar: unknown; description: unknown; privacy: unknown; invite_link: unknown }>(
-    "SELECT id,type,title,avatar,description,privacy,invite_link FROM chats WHERE id=?", [chatId]);
+  const c = get<{ id: string; type: "direct" | "group" | "channel"; title: unknown; avatar: unknown; description: unknown; privacy: unknown; invite_link: unknown; auto_delete_timer: unknown }>(
+    "SELECT id,type,title,avatar,description,privacy,invite_link,auto_delete_timer FROM chats WHERE id=?", [chatId]);
   if (!c) return null;
   const members = all<RawUser & { role: string }>(
     "SELECT u.*, m.role AS role FROM users u JOIN chat_members m ON m.user_id=u.id WHERE m.chat_id=?", [chatId]
@@ -719,6 +1091,7 @@ export function getChatMeta(chatId: string, meId: string): ChatMeta | null {
     description: typeof c.description === "string" ? c.description : "",
     privacy: c.privacy === "private" ? "private" : "public",
     inviteLink: typeof c.invite_link === "string" ? c.invite_link : null,
+    autoDeleteTimer: Number(c.auto_delete_timer) || 0,
     myRole: my ? (my.role === "owner" ? "owner" : my.role === "admin" ? "admin" : "member") : null,
     other, members,
   };
@@ -894,6 +1267,7 @@ export function renameChat(chatId: string, title: string): void {
 export function updateChatMeta(chatId: string, patch: {
   title?: string; avatar?: string | null; description?: string;
   privacy?: "public" | "private"; inviteLink?: string | null;
+  autoDeleteTimer?: number;
 }): void {
   mutate((d) => {
     if (patch.title !== undefined) d.run("UPDATE chats SET title=? WHERE id=?", [patch.title.trim(), chatId]);
@@ -901,12 +1275,13 @@ export function updateChatMeta(chatId: string, patch: {
     if (patch.description !== undefined) d.run("UPDATE chats SET description=? WHERE id=?", [patch.description, chatId]);
     if (patch.privacy !== undefined) d.run("UPDATE chats SET privacy=? WHERE id=?", [patch.privacy, chatId]);
     if (patch.inviteLink !== undefined) d.run("UPDATE chats SET invite_link=? WHERE id=?", [patch.inviteLink, chatId]);
+    if (patch.autoDeleteTimer !== undefined) d.run("UPDATE chats SET auto_delete_timer=? WHERE id=?", [patch.autoDeleteTimer, chatId]);
   });
   net.push({
     kind: "chat.meta", chat_id: chatId, title: patch.title ?? null, avatar: patch.avatar ?? null,
     description: patch.description ?? null, privacy: patch.privacy ?? null,
-    /* ключ присутствует только при явной смене ссылки: undefined исчезает из JSON */
     ...(patch.inviteLink !== undefined ? { inviteLink: patch.inviteLink } : {}),
+    ...(patch.autoDeleteTimer !== undefined ? { autoDeleteTimer: patch.autoDeleteTimer } : {}),
   });
 }
 /** Смена роли участника (owner/admin/member). */
@@ -972,9 +1347,38 @@ export function setMuted(userId: string, chatId: string, muted: boolean): void {
   }
 }
 
+/* ---------- таймер автоудаления сообщений в чате ---------- */
+export function setAutoDeleteTimer(chatId: string, seconds: number): void {
+  const secs = Math.max(0, Math.floor(seconds));
+  mutate((d) => d.run("UPDATE chats SET auto_delete_timer=? WHERE id=?", [secs, chatId]));
+  net.push({ kind: "chat.auto_delete", chat_id: chatId, auto_delete_timer: secs });
+}
+
 /* ---------- сообщения ---------- */
-export function listMessages(chatId: string): MessageRow[] {
-  return all<Record<string, unknown>>("SELECT * FROM messages WHERE chat_id=? ORDER BY created_at ASC, rowid ASC", [chatId]).map(normMsg);
+export function listMessages(chatId: string, limit = 100, offset = 0): MessageRow[] {
+  return all<Record<string, unknown>>(
+    "SELECT * FROM messages WHERE chat_id=? ORDER BY created_at ASC, rowid ASC LIMIT ? OFFSET ?",
+    [chatId, limit, offset]
+  ).map(normMsg);
+}
+
+export function listMessagesOlder(chatId: string, beforeTs: number, limit = 50): MessageRow[] {
+  return all<Record<string, unknown>>(
+    "SELECT * FROM messages WHERE chat_id=? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+    [chatId, beforeTs, limit]
+  ).map(normMsg);
+}
+
+export function listMessagesNewer(chatId: string, afterTs: number, limit = 50): MessageRow[] {
+  return all<Record<string, unknown>>(
+    "SELECT * FROM messages WHERE chat_id=? AND created_at > ? ORDER BY created_at ASC, rowid ASC LIMIT ?",
+    [chatId, afterTs, limit]
+  ).map(normMsg);
+}
+
+export function countMessages(chatId: string): number {
+  const row = get<{ n: number }>("SELECT COUNT(*) n FROM messages WHERE chat_id=?", [chatId]);
+  return row?.n ?? 0;
 }
 export interface ExtraData { scheduledAt?: number; delivered?: number; dur?: number; poster?: string | null; size?: number; poll?: { question: string; options: Array<{ id: string; text: string }> } }
 export function parseExtra(m: MessageRow): ExtraData {
@@ -1011,18 +1415,20 @@ export function retrySend(id: string): void {
 }
 
 export function sendMessage(args: {
-chatId: string; senderId: string; senderName: string;
-kind: "text" | "image" | "file" | "voice" | "video" | "poll" | "audio";
-text?: string; fileName?: string; fileMime?: string; fileData?: string;
-replyTo?: string | null; forwardedFrom?: string | null; extra?: string | null;
+  chatId: string; senderId: string; senderName: string;
+  kind: "text" | "image" | "file" | "voice" | "video" | "poll" | "audio" | "sticker";
+  text?: string; fileName?: string; fileMime?: string; fileData?: string;
+  replyTo?: string | null; forwardedFrom?: string | null; extra?: string | null;
 }): MessageRow {
   const row: MessageRow = {
     id: uid(), chat_id: args.chatId, sender_id: args.senderId, kind: args.kind,
     text: args.text ?? "", file_name: args.fileName ?? null, file_mime: args.fileMime ?? null,
     file_data: args.fileData ?? null, file_ref: null, created_at: Date.now(),
     reply_to: args.replyTo ?? null, edited: 0, forwarded_from: args.forwardedFrom ?? null, extra: args.extra ?? null,
+    send_at: Date.now(), ttl: 0,
   };
   const preview =
+    args.kind === "sticker" ? "Стикер" :
     args.kind === "image" ? "Фотография" + (row.text ? ` · ${row.text}` : "") :
     args.kind === "voice" ? "Голосовое сообщение" :
     args.kind === "video" ? "Видеосообщение" :
@@ -1031,8 +1437,8 @@ replyTo?: string | null; forwardedFrom?: string | null; extra?: string | null;
     args.kind === "file" ? `Файл · ${row.file_name}` : row.text;
   mutate((d) =>
     d.run(
-      "INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      [row.id, row.chat_id, row.sender_id, row.kind, row.text, row.file_name, row.file_mime, row.file_data, row.file_ref, row.created_at, row.reply_to, row.edited, row.forwarded_from, row.extra]
+      "INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [row.id, row.chat_id, row.sender_id, row.kind, row.text, row.file_name, row.file_mime, row.file_data, row.file_ref, row.created_at, row.reply_to, row.edited, row.forwarded_from, row.extra, row.send_at, row.ttl]
     ),
     { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind }
   );
@@ -1275,7 +1681,20 @@ export function setDraft(userId: string, chatId: string, text: string): void {
 
 /* ---------- поиск ---------- */
 export function searchInChat(chatId: string, q: string): MessageRow[] {
-  const s = `%${q.trim().toLowerCase()}%`;
+  const query = q.trim();
+  if (!query) return [];
+  /* FTS5 полнотекстовый поиск с fallback на LIKE (если FTS5 не поддерживается). */
+  try {
+    const rows = all<Record<string, unknown>>(
+      `SELECT m.* FROM messages m
+       JOIN messages_fts f ON f.rowid = m.rowid
+       WHERE m.chat_id = ? AND m.kind IN ('text','image') AND messages_fts MATCH ?
+       ORDER BY m.created_at DESC LIMIT 30`,
+      [chatId, query]
+    );
+    if (rows.length > 0) return rows.map(normMsg);
+  } catch { /* FTS5 не поддерживается — fallback на LIKE */ }
+  const s = `%${query.toLowerCase()}%`;
   return all<Record<string, unknown>>("SELECT * FROM messages WHERE chat_id=? AND kind IN ('text','image') AND LOWER(text) LIKE ? ORDER BY created_at DESC LIMIT 30", [chatId, s]).map(normMsg);
 }
 export interface MessageSearchHit { id: string; chat_id: string; text: string; kind: string; created_at: number; chat_title: string; chat_type: string }
@@ -1405,12 +1824,24 @@ export function stats(): { users: number; chats: number; messages: number } {
 /* ---------- отложенные сообщения ---------- */
 export function deliverScheduledDue(): void {
   if (!db) return;
-  /* Лёгкий запрос БЕЗ file_data — иначе каждые 30 секунд копировались бы
-     мегабайты вложений из всех сообщений (это и вызывало подвисания интерфейса). */
+  const now = Date.now();
+
+  /* 1) Новая схема: таблица scheduled_messages */
+  const due = all<ScheduledMessageRow>("SELECT * FROM scheduled_messages WHERE status='pending' AND send_at<=?", [now]);
+  for (const m of due) {
+    try {
+      const msgId = uid();
+      db.run("INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [msgId, m.chat_id, m.sender_id, m.kind, m.text, m.file_name, m.file_mime, m.file_data, m.file_ref, m.send_at, m.reply_to, m.extra, m.send_at, 0]);
+      markScheduledSent(m.id);
+      net.push({ kind: "msg.upsert", row: { id: msgId, chat_id: m.chat_id, sender_id: m.sender_id, kind: m.kind, text: m.text ?? "", file_name: m.file_name, file_mime: m.file_mime, file_data: m.file_data, file_ref: m.file_ref, created_at: m.send_at, reply_to: m.reply_to, edited: 0, forwarded_from: null, extra: m.extra } } as unknown as SyncOpLike);
+    } catch { /* игнорируем ошибку отправки одного сообщения */ }
+  }
+
+  /* 2) Старая схема: поле extra с scheduledAt (совместимость с уже созданными отложенными) */
   const rows = all<Record<string, unknown>>(
     "SELECT id,chat_id,sender_id,kind,text,extra,created_at FROM messages WHERE extra IS NOT NULL AND extra LIKE '%scheduledAt%' AND extra NOT LIKE '%delivered%'"
   );
-  if (rows.length === 0) return;
   const t = Date.now();
   for (const r of rows) {
     const m = normMsg(r);
@@ -1422,6 +1853,7 @@ export function deliverScheduledDue(): void {
       { chatId: m.chat_id, senderId: m.sender_id, senderName: sender?.name ?? "", preview: m.text || "Сообщение", kind: m.kind });
     net.push({ kind: "msg.upsert", row: next }, { chatId: m.chat_id, senderId: m.sender_id, senderName: sender?.name ?? "", preview: m.text || "Сообщение", kind: m.kind });
   }
+  emit();
 }
 let schedulerStarted = false;
 export function startScheduledPoller(): void {
@@ -1568,6 +2000,9 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
     case "mute.del":
       d.run("DELETE FROM muted_chats WHERE user_id=? AND chat_id=?", [str(g(o, "user_id")), str(g(o, "chat_id"))]);
       break;
+    case "chat.auto_delete":
+      d.run("UPDATE chats SET auto_delete_timer=? WHERE id=?", [num(g(o, "auto_delete_timer")), str(g(o, "chat_id"))]);
+      break;
     case "friend.add": {
       const r = (o.row ?? o) as Record<string, unknown>;
       d.run("INSERT OR IGNORE INTO friends(user_id,friend_id,created_at) VALUES(?,?,?)", [str(r.user_id), str(r.friend_id), num(r.created_at)]);
@@ -1706,7 +2141,7 @@ function importSnapshot(s: net.Snapshot): void {
       user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)"),
       member: db.prepare("INSERT OR REPLACE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)"),
-      msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+      msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       read: db.prepare("INSERT OR REPLACE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)"),
       delivery: db.prepare("INSERT OR REPLACE INTO message_deliveries(message_id,user_id,delivered_at) VALUES(?,?,?)"),
       react: db.prepare("INSERT OR REPLACE INTO reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)"),
@@ -1727,7 +2162,7 @@ function importSnapshot(s: net.Snapshot): void {
     for (const u of s.users) ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin)]);
     for (const c of s.chats) ins.chat.run([str(c.id), str(c.type), str(c.title), str(c.avatar), str(c.description) ?? "", str(c.privacy) ?? "public", str(c.invite_link), str(c.created_by), num(c.created_at)]);
     for (const m of s.members) ins.member.run([str(m.chat_id), str(m.user_id), str(m.role) ?? "member", num(m.joined_at)]);
-    for (const m of s.messages) ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra)]);
+    for (const m of s.messages) ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl)]);
     for (const r of s.reads) ins.read.run([str(r.message_id), str(r.user_id), num(r.read_at)]);
     for (const r of s.deliveries ?? []) ins.delivery.run([str(r.message_id), str(r.user_id), num(r.delivered_at)]);
     for (const r of s.reactions) ins.react.run([str(r.message_id), str(r.user_id), str(r.emoji), num(r.created_at)]);
@@ -1742,7 +2177,7 @@ function importSnapshot(s: net.Snapshot): void {
     for (const st of s.stories ?? []) ins.story.run([str(st.id), str(st.user_id), str(st.data), str(st.caption), num(st.created_at), num(st.duration_h) || 24, str(st.privacy) ?? "all", num(st.saved)]);
     for (const sv of s.storyViews ?? []) ins.sview.run([str(sv.story_id), str(sv.user_id), num(sv.viewed_at)]);
     for (const m of pending) {
-      ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra)]);
+      ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl)]);
     }
     /* После снапшота подтверждаем доставку всего входящего: получатель мог не
        открывать чаты, но устройства сообщения уже получили. */
@@ -1751,4 +2186,133 @@ function importSnapshot(s: net.Snapshot): void {
   } catch (e) {
     console.warn("[db] snapshot import failed:", e);
   }
+}
+
+/* ================= СЕКРЕТНЫЕ ЧАТЫ (E2E) ================= */
+export function listSecretChats(userId: string): SecretChatRow[] {
+  if (!db) return [];
+  return all<SecretChatRow>("SELECT * FROM secret_chats WHERE user_id=? ORDER BY updated_at DESC", [userId]);
+}
+export function getSecretChat(id: string): SecretChatRow | null {
+  if (!db) return null;
+  return get<SecretChatRow>("SELECT * FROM secret_chats WHERE id=?", [id]);
+}
+export function createSecretChat(id: string, userId: string, peerId: string, state: string, keyHash: string | null, ttl: number): void {
+  if (!db) return;
+  const now = Date.now();
+  mutate((d) => {
+    d.run("INSERT INTO secret_chats(id,user_id,peer_id,state,key_hash,ttl,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+      [id, userId, peerId, state, keyHash, ttl, now, now]);
+  });
+}
+export function updateSecretChat(id: string, patch: { state?: string; key_hash?: string | null; ttl?: number }): void {
+  if (!db) return;
+  mutate((d) => {
+    const sets: string[] = []; const params: SqlValue[] = [];
+    if (patch.state !== undefined) { sets.push("state=?"); params.push(patch.state); }
+    if (patch.key_hash !== undefined) { sets.push("key_hash=?"); params.push(patch.key_hash); }
+    if (patch.ttl !== undefined) { sets.push("ttl=?"); params.push(patch.ttl); }
+    sets.push("updated_at=?"); params.push(Date.now());
+    params.push(id);
+    d.run(`UPDATE secret_chats SET ${sets.join(",")} WHERE id=?`, params);
+  });
+}
+export function deleteSecretChat(id: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("DELETE FROM secret_chats WHERE id=?", [id]); });
+}
+
+/* ================= ПАПКИ ЧАТОВ ================= */
+export function listChatFolders(userId: string): ChatFolderRow[] {
+  if (!db) return [];
+  return all<ChatFolderRow>("SELECT * FROM chat_folders WHERE user_id=? ORDER BY created_at ASC", [userId]);
+}
+export function getChatFolder(id: string): ChatFolderRow | null {
+  if (!db) return null;
+  return get<ChatFolderRow>("SELECT * FROM chat_folders WHERE id=?", [id]);
+}
+export function createChatFolder(id: string, userId: string, title: string, emoji: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("INSERT INTO chat_folders(id,user_id,title,emoji,created_at) VALUES(?,?,?,?,?)", [id, userId, title, emoji, Date.now()]); });
+}
+export function updateChatFolder(id: string, patch: { title?: string; emoji?: string }): void {
+  if (!db) return;
+  mutate((d) => {
+    const sets: string[] = []; const params: SqlValue[] = [];
+    if (patch.title !== undefined) { sets.push("title=?"); params.push(patch.title); }
+    if (patch.emoji !== undefined) { sets.push("emoji=?"); params.push(patch.emoji); }
+    d.run(`UPDATE chat_folders SET ${sets.join(",")} WHERE id=?`, [...params, id]);
+  });
+}
+export function deleteChatFolder(id: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("DELETE FROM chat_folders WHERE id=?", [id]); d.run("DELETE FROM chat_folder_chats WHERE folder_id=?", [id]); });
+}
+export function addChatToFolder(folderId: string, chatId: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("INSERT OR IGNORE INTO chat_folder_chats(folder_id,chat_id,added_at) VALUES(?,?,?)", [folderId, chatId, Date.now()]); });
+}
+export function removeChatFromFolder(folderId: string, chatId: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("DELETE FROM chat_folder_chats WHERE folder_id=? AND chat_id=?", [folderId, chatId]); });
+}
+export function listChatsInFolder(folderId: string): string[] {
+  if (!db) return [];
+  const rows = all<{ chat_id: string }>("SELECT chat_id FROM chat_folder_chats WHERE folder_id=?", [folderId]);
+  return rows.map((r) => r.chat_id);
+}
+
+/* ================= ПРЕВЬЮ ССЫЛОК ================= */
+export function getLinkPreview(url: string): LinkPreviewRow | null {
+  if (!db) return null;
+  return get<LinkPreviewRow>("SELECT * FROM link_previews WHERE url=?", [url]);
+}
+export function setLinkPreview(url: string, patch: { title?: string | null; description?: string | null; image_url?: string | null; site_name?: string | null }): void {
+  if (!db) return;
+  mutate((d) => {
+    d.run("INSERT OR REPLACE INTO link_previews(url,title,description,image_url,site_name,fetched_at) VALUES(?,?,?,?,?,?)",
+      [url, patch.title ?? null, patch.description ?? null, patch.image_url ?? null, patch.site_name ?? null, Date.now()]);
+  });
+}
+
+/* ================= ЗАБЛОКИРОВАННЫЕ ПОЛЬЗОВАТЕЛИ ================= */
+export function listBlockedUsers(userId: string): BlockedUserRow[] {
+  if (!db) return [];
+  return all<BlockedUserRow>("SELECT * FROM blocked_users WHERE user_id=? ORDER BY blocked_at DESC", [userId]);
+}
+export function isBlocked(userId: string, blockedUserId: string): boolean {
+  if (!db) return false;
+  const r = get<{ n: number }>("SELECT COUNT(*) AS n FROM blocked_users WHERE user_id=? AND blocked_user_id=?", [userId, blockedUserId]);
+  return (r?.n ?? 0) > 0;
+}
+export function blockUser(userId: string, blockedUserId: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("INSERT OR IGNORE INTO blocked_users(user_id,blocked_user_id,blocked_at) VALUES(?,?,?)", [userId, blockedUserId, Date.now()]); });
+}
+export function unblockUser(userId: string, blockedUserId: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("DELETE FROM blocked_users WHERE user_id=? AND blocked_user_id=?", [userId, blockedUserId]); });
+}
+
+/* ================= АКТИВНЫЕ СЕССИИ ================= */
+export function listActiveSessions(userId: string): ActiveSessionRow[] {
+  if (!db) return [];
+  return all<ActiveSessionRow>("SELECT * FROM active_sessions WHERE user_id=? ORDER BY last_active DESC", [userId]);
+}
+export function createActiveSession(id: string, userId: string, device: string | null, app: string | null, ip: string | null, isCurrent: number): void {
+  if (!db) return;
+  const now = Date.now();
+  mutate((d) => { d.run("INSERT INTO active_sessions(id,user_id,device,app,ip,is_current,created_at,last_active) VALUES(?,?,?,?,?,?,?,?)", [id, userId, device, app, ip, isCurrent, now, now]); });
+}
+export function touchSession(id: string): void {
+  if (!db) return;
+  try { db.run("UPDATE active_sessions SET last_active=? WHERE id=?", [Date.now(), id]); } catch { /* игнорируем */ }
+}
+export function deleteSession(id: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("DELETE FROM active_sessions WHERE id=?", [id]); });
+}
+export function markCurrentSession(id: string): void {
+  if (!db) return;
+  mutate((d) => { d.run("UPDATE active_sessions SET is_current=0"); d.run("UPDATE active_sessions SET is_current=1 WHERE id=?", [id]); });
 }

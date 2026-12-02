@@ -1,0 +1,85 @@
+import { useEffect, useState } from "react";
+import * as db from "../lib/db";
+import * as net from "../lib/net";
+import { IconBack, IconClock, IconTrash } from "./ui";
+
+/* Экран запланированных сообщений для конкретного чата. */
+export default function ScheduledScreen({
+  chatId,
+  onClose,
+  userId,
+}: { chatId: string; onClose: () => void; userId: string }) {
+  const [scheduled, setScheduled] = useState<db.ScheduledMessageRow[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const res = await net.apiScheduledMessages(chatId);
+        if (!mounted) return;
+        setScheduled((Array.isArray(res?.scheduled) ? res.scheduled : []) as db.ScheduledMessageRow[]);
+      } catch { /* ignored */ } finally {
+        if (mounted) setLoading(false);
+      }
+    })();
+    return () => { mounted = false; };
+  }, [chatId]);
+
+  const deleteScheduled = async (id: string) => {
+    await net.apiDeleteScheduledMessage(id);
+    setScheduled(scheduled.filter((s) => s.id !== id));
+  };
+
+  const formatTime = (ts: number) => new Date(ts).toLocaleString("ru-RU", {
+    day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  });
+
+  return (
+    <div className="flex-1 flex flex-col bg-[var(--g-bg)]">
+      <header className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] glass-soft">
+        <button onClick={onClose} className="glass p-2 rounded-lg hover:bg-[var(--g-hover)]">
+          <IconBack size={20} />
+        </button>
+        <div className="flex-1"><div className="font-medium text-[var(--tx)]">Отложенные сообщения</div></div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
+            <IconClock size={32} className="animate-spin mb-2" />
+            <div>Загрузка…</div>
+          </div>
+        ) : scheduled.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
+            <div className="text-[13px] mb-2">Нет запланированных сообщений</div>
+            <div className="text-[11px] text-[var(--tx-dim)]">Сообщения, запланированные на будущее, появятся здесь</div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {scheduled.map((msg) => (
+              <div
+                key={msg.id}
+                className="glass p-3 rounded-xl flex items-center gap-3 border border-[var(--g-border)]"
+              >
+                <div className="w-10 h-10 rounded-lg bg-[var(--g-panel)] flex items-center justify-center">
+                  <IconClock size={16} className="text-[var(--tx-dim)]" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] text-[var(--tx)] truncate">{msg.text || `[${msg.kind}]`}</div>
+                  <div className="text-[11px] text-[var(--tx-dim)]">{formatTime(msg.send_at)}</div>
+                </div>
+                <button
+                  onClick={() => deleteScheduled(msg.id)}
+                  className="glass p-1.5 rounded hover:bg-red/10 text-[var(--tx-dim)]"
+                >
+                  <IconTrash size={16} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

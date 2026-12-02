@@ -1,0 +1,97 @@
+import { useEffect, useState } from "react";
+import * as db from "../lib/db";
+import * as net from "../lib/net";
+import { IconBack, IconShield, IconTrash } from "./ui";
+
+/* Экран секретных чатов (E2E с таймером самоуничтожения). */
+export default function SecretChatsScreen({ onClose, userId }: { onClose: () => void; userId: string }) {
+  const [chats, setChats] = useState<db.SecretChatRow[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const res = await net.apiSecretChats();
+        if (!mounted) return;
+        setChats((Array.isArray(res?.secretChats) ? res.secretChats : []) as db.SecretChatRow[]);
+      } catch { /* ignored */ } finally {
+        if (mounted) setLoading(false);
+      }
+    })();
+    return () => { mounted = false; };
+  }, [userId]);
+
+  const deleteSecret = async (id: string) => {
+    await net.apiDeleteSecretChat(id);
+    setChats(chats.filter((c) => c.id !== id));
+  };
+
+  const ttlText = (ttl: number) => {
+    if (!ttl || ttl <= 0) return "Без таймера";
+    if (ttl < 60) return `${ttl} сек`;
+    if (ttl < 3600) return `${Math.round(ttl / 60)} мин`;
+    return `${Math.round(ttl / 3600)} ч`;
+  };
+
+  return (
+    <div className="flex-1 flex flex-col bg-[var(--g-bg)]">
+      <header className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] glass-soft">
+        <button onClick={onClose} className="glass p-2 rounded-lg hover:bg-[var(--g-hover)]">
+          <IconBack size={20} />
+        </button>
+        <div className="flex-1"><div className="font-medium text-[var(--tx)]">Секретные чаты</div></div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <div className="px-2">
+          <div className="flex items-center gap-2">
+            <IconShield size={18} className="text-red/60" />
+            <span className="text-[13px] font-medium text-[var(--tx-dim)]">E2E-шифрование, ключи только на устройствах</span>
+          </div>
+          <div className="text-[11px] text-[var(--tx-dim)] mt-1">
+            Сообщения в секретных чатах не хранятся на сервере и могут самоуничтожаться.
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
+            <div className="text-[13px]">Загрузка…</div>
+          </div>
+        ) : chats.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
+            <div className="text-[13px] mb-2">Нет секретных чатов</div>
+            <div className="text-[11px] text-[var(--tx-dim)]">Создайте секретный чат в профиле пользователя</div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {chats.map((chat) => (
+              <div
+                key={chat.id}
+                className="glass p-3 rounded-xl flex items-center gap-3 border border-[var(--g-border)]"
+              >
+                <div className="w-10 h-10 rounded-lg bg-red/10 flex items-center justify-center">
+                  <IconShield size={16} className="text-red/70" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] font-medium text-[var(--tx)]">Секретный чат</div>
+                  <div className="text-[11px] text-[var(--tx-dim)] flex items-center gap-1">
+                    <span>{chat.state}</span>
+                    <span>·</span>
+                    <span>{ttlText(chat.ttl)}</span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => deleteSecret(chat.id)}
+                  className="glass p-1.5 rounded hover:bg-red/10 text-[var(--tx-dim)]"
+                >
+                  <IconTrash size={16} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -543,3 +543,70 @@ export function withErrorBoundary<P extends object>(
     );
   };
 }
+
+/* ================= СКЕЛЕТОН-ЗАГРУЗЧИКИ ================= */
+/* Показываются вместо пустого экрана во время загрузки списка чатов и сообщений. */
+
+export function SkeletonChatItem(): JSX.Element {
+  return (
+    <div className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] cursor-default">
+      <div className="w-10 h-10 rounded-full bg-[var(--bg-2)] animate-pulse shrink-0" />
+      <div className="flex-1 min-w-0 space-y-2">
+        <div className="h-4 w-3/4 rounded bg-[var(--bg-2)] animate-pulse" />
+        <div className="h-3 w-1/2 rounded bg-[var(--bg-2)] animate-pulse" />
+        <div className="flex items-center gap-2">
+          <div className="h-3 w-1/3 rounded bg-[var(--bg-2)] animate-pulse opacity-50" />
+          <div className="h-3 w-1/4 rounded bg-[var(--bg-2)] animate-pulse opacity-50" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SkeletonMessageItem(): JSX.Element {
+  return (
+    <div className="flex gap-3 px-3 py-2 max-w-[860px] mx-auto">
+      <div className="w-10 h-10 rounded-full bg-[var(--bg-2)] animate-pulse shrink-0" />
+      <div className="flex-1 min-w-0">
+        <div className="h-3 w-full rounded bg-[var(--bg-2)] animate-pulse" />
+        <div className="h-3 w-3/4 rounded bg-[var(--bg-2)] animate-pulse mt-1" />
+        <div className="flex items-end gap-1 mt-2">
+          <div className="h-2 w-1/4 rounded bg-[var(--bg-2)] animate-pulse opacity-40" />
+          <div className="h-2 w-1/8 rounded bg-[var(--bg-2)] animate-pulse opacity-40" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SkeletonChatList({ count = 8 }: { count?: number }): JSX.Element {
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4">
+      {Array.from({ length: count }).map((_, i) => (
+        <SkeletonChatItem key={i} />
+      ))}
+    </div>
+  );
+}
+
+export function SkeletonMessageList({ count = 12 }: { count?: number }): JSX.Element {
+  return (
+    <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4">
+      <div className="max-w-[860px] mx-auto flex flex-col gap-1.5">
+        {Array.from({ length: count }).map((_, i) => (
+          <SkeletonMessageItem key={i} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export const IconSticker = (p: IconProps) => (
+  <svg {...base(p)}><path d="M2 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" /><path d="M7 10l2 2 4-4" /></svg>
+);
+export const IconFolder = (p: IconProps) => (
+  <svg {...base(p)}><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 2h11a2 2 0 0 1 2 2Z" /><path d="M2 6h20" /></svg>
+);
+export const IconLink = (p: IconProps) => (
+  <svg {...base(p)}><path d="M13.5 8.5c-2-3-7-3-10 0l-1.1 1.5c2 3 7 3 10 0l1.1-1.5ZM13.5 15.5c-2 3-7 3-10 0l-1.1-1.5c2-3 7-3 10 0l1.1 1.5Z" /></svg>
+);

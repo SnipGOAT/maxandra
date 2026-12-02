@@ -250,7 +250,15 @@ function SettingsScreenInner() {
             <GlassButton variant="ghost" size="sm" onClick={() => setShowPrivacy(true)}>Открыть</GlassButton>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2z" /><path d="M12 16v-4" /><path d="M12 8h.01" /></svg>}
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M19 4v5l-4-4-4 4V4l6-6 6 6z" /></svg>}
+            title="Таймер автоудаления сообщений"
+            sub="Сообщения в чатах удаляются автоматически по истечении срока (0 = выключено)"
+            last={false}
+          >
+            <GlassButton variant="ghost" size="sm" onClick={() => {}}>Настроить (скоро)</GlassButton>
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 12h12" /></svg>}
             title="Настройки Cookies"
             sub="Управление согласием на cookies"
             last={true}
@@ -272,6 +280,31 @@ function SettingsScreenInner() {
           </SettingRow>
         </Section>
 
+        <Section title="Данные и трафик">
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 3v18h18V3H3z" /><path d="M3 13h18v-8H3v8z" /></svg>}
+            title="Автоскачивание медиа"
+            sub="Когда автоматически скачивать фото, видео и файлы"
+            last={true}
+          >
+            <div className="flex items-center gap-2">
+              {(["wifi", "mobile", "never"] as const).map((v) => (
+                <button
+                  key={v}
+                  onClick={() => updateSettings({ ...settings, prefs: { ...prefs, autoDownloadMedia: v } })}
+                  className={`px-2.5 py-1 rounded-md text-[12px] font-bold transition-all ${
+                    prefs.autoDownloadMedia === v
+                      ? "text-[var(--acc-ink)]"
+                      : "text-[var(--tx-dim)] hover:text-[var(--tx)]"
+                  } ${prefs.autoDownloadMedia === v ? "bg-[var(--acc)]" : "glass-soft"}`}
+                >
+                  {v === "wifi" ? "Wi-Fi" : v === "mobile" ? "Всегда" : "Никогда"}
+                </button>
+              ))}
+            </div>
+          </SettingRow>
+        </Section>
+
         <Section title="Помощь и поддержка">
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" /></svg>}
@@ -284,7 +317,6 @@ function SettingsScreenInner() {
             </GlassButton>
           </SettingRow>
         </Section>
-
         <LegalDocumentModal title="Условия использования" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
         <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
         <LegalDocumentModal title="Настройки Cookies" content={PRIVACY_POLICY} onClose={() => setShowCookieSettings(false)} open={showCookieSettings} />

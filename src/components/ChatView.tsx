@@ -70,6 +70,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [videoProgress, setVideoProgress] = useState(0);
   const [calling, setCalling] = useState(false); // состояние вызова
 
+  /* ---------- ленивая загрузка старых сообщений (виртуализация по страницам) ---------- */
+  const [messagesOffset, setMessagesOffset] = useState(0);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [hasOlderMessages, setHasOlderMessages] = useState(true);
+  const olderLoadedRef = useRef(false);
+  const initialLimit = 50;
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileImgRef = useRef<HTMLInputElement>(null);
   const fileDocRef = useRef<HTMLInputElement>(null);
@@ -95,7 +102,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   vidSecRef.current = vidSec;
 
   const meta = useMemo(() => (user ? db.getChatMeta(chatId, user.id) : null), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const messages = useMemo(() => db.listMessages(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const messages = useMemo(() => db.listMessages(chatId, initialLimit, messagesOffset), [chatId, messagesOffset, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const reactions = useMemo(() => db.reactionsForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const readSet = useMemo(() => (user ? db.readsByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const deliveredSet = useMemo(() => (user ? db.deliveriesByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -180,7 +187,20 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (!dividerId) return;
     const el = scrollRef.current;
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 150) setDividerId(null);
-  }, [dividerId]);
+
+    /* Ленивая загрузка старых сообщений при скролле вверх (виртуализация по страницам). */
+    if (!loadingOlder && hasOlderMessages && el && el.scrollTop < 100) {
+      const beforeTs = messages.length > 0 ? messages[0].created_at : Date.now();
+      setLoadingOlder(true);
+      const older = db.listMessagesOlder(chatId, beforeTs, initialLimit);
+      if (older.length === 0) {
+        setHasOlderMessages(false);
+      } else {
+        setMessagesOffset((prev) => prev + initialLimit);
+      }
+      setLoadingOlder(false);
+    }
+  }, [dividerId, loadingOlder, hasOlderMessages, messages, chatId, initialLimit]);
   useEffect(() => {
     setText(""); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); setPendingImage(null);
     setCaption(""); setPendingVoice(null); setPendingFile(null); setEditReplace(null);

@@ -135,14 +135,31 @@ export function playNotificationSound(): void {
 
 /* ---------- санитизация отображаемого имени ---------- */
 /* Защита от XSS через имя/фамилию: имя используется в UI, уведомлениях и
-   письмах, поэтому при сохранении удаляем HTML-теги, обработчики событий
-   on* и javascript: схемы, а также кавычки (вырыв из HTML-атрибута). */
+   письмах, поэтому мы полностью экранируем HTML-спецсимволы, удаляем
+   обработчики событий on*, javascript:/data:/vbscript: протоколы,
+   остатки тегов и кавычек (вырыв из HTML-атрибута). */
+const HTML_ESCAPE: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#x27;",
+  "/": "&#x2F;",
+};
+export function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"'/]/g, (ch) => HTML_ESCAPE[ch] || ch);
+}
 export function sanitizeDisplayName(value: unknown): string {
   let s = String(value ?? "");
-  s = s.replace(/<[^>]*>/g, "");
+  /* 1. Удаляем любые остаточные теги (включая сломанные без закрывающего >) */
+  s = s.replace(/<[^>]*>?/g, "");
+  /* 2. Удаляем обработчики событий on* в любом регистре */
   s = s.replace(/\bon[a-zA-Z]+\s*=/gi, "");
-  s = s.replace(/javascript\s*:/gi, "");
-  s = s.replace(/["'`]/g, "");
+  /* 3. Удаляем опасные протоколы */
+  s = s.replace(/\b(javascript|data|vbscript|file)\s*:/gi, "");
+  /* 4. Полное экранирование HTML-спецсимволов */
+  s = escapeHtml(s);
+  /* 5. Убираем лишние пробелы по краям */
   return s.trim();
 }
 

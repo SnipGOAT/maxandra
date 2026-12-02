@@ -1,0 +1,98 @@
+import { useEffect, useState } from "react";
+import * as db from "../lib/db";
+import * as net from "../lib/net";
+import { IconBack, IconBan, IconSearch } from "./ui";
+
+/* Экран заблокированных пользователей. */
+export default function BlockedUsersScreen({ onClose, userId }: { onClose: () => void; userId: string }) {
+  const [blocked, setBlocked] = useState<db.BlockedUserRow[]>([]);
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const res = await net.apiBlockedUsers();
+        if (!mounted) return;
+        setBlocked((Array.isArray(res?.blocked) ? res.blocked : []) as db.BlockedUserRow[]);
+      } catch { /* ignored */ } finally {
+        if (mounted) setLoading(false);
+      }
+    })();
+    return () => { mounted = false; };
+  }, [userId]);
+
+  const unblock = async (userId: string) => {
+    await net.apiUnblockUser(userId);
+    setBlocked(blocked.filter((b) => b.blocked_user_id !== userId));
+  };
+
+  const filtered = blocked.filter((b) => {
+    if (!query) return true;
+    return b.blocked_user_id.toLowerCase().includes(query.toLowerCase());
+  });
+
+  return (
+    <div className="flex-1 flex flex-col bg-[var(--g-bg)]">
+      <header className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] glass-soft">
+        <button onClick={onClose} className="glass p-2 rounded-lg hover:bg-[var(--g-hover)]">
+          <IconBack size={20} />
+        </button>
+        <div className="flex-1"><div className="font-medium text-[var(--tx)]">Заблокированные</div></div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {/* Поиск */}
+        <div className="glass p-2 rounded-lg border border-[var(--g-border)]">
+          <div className="flex items-center gap-2">
+            <IconSearch size={18} className="text-[var(--tx-dim)]" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Поиск по блокировкам…"
+              className="flex-1 bg-transparent border-none text-[13px] text-[var(--tx)] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Список */}
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
+            <div className="text-[13px]">Загрузка…</div>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
+            <div className="text-[13px] mb-2">Нет заблокированных пользователей</div>
+            <div className="text-[11px] text-[var(--tx-dim)]">Заблокированные пользователи не смогут вам писать</div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {filtered.map((b) => (
+              <div
+                key={b.blocked_user_id}
+                className="glass p-3 rounded-xl flex items-center justify-between border border-[var(--g-border)]"
+              >
+                <div className="flex items-center gap-3 flex-1">
+                  <div className="w-9 h-9 rounded-full bg-[var(--g-panel)] flex items-center justify-center">
+                    <IconBan size={16} className="text-[var(--tx-dim)]" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[13px] font-medium text-[var(--tx)] truncate">{b.blocked_user_id}</div>
+                    <div className="text-[11px] text-[var(--tx-dim)]">Заблокирован</div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => unblock(b.blocked_user_id)}
+                  className="glass px-3 py-1.5 rounded text-[12px] font-medium text-green hover:bg-green/5"
+                >
+                  Разблокировать
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

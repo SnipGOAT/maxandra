@@ -26,6 +26,12 @@ export type Route =
   | { name: "settings" }
   | { name: "profile" }
   | { name: "user"; userId: string }
+  | { name: "stickers" }
+  | { name: "scheduled"; chatId: string }
+  | { name: "secretChats" }
+  | { name: "chatFolders" }
+  | { name: "blockedUsers" }
+  | { name: "activeSessions" }
   // Admin routes
   | { name: "adminDashboard" }
   | { name: "adminUsers" }
@@ -101,6 +107,11 @@ export function parseRoute(path: string): Route {
   if (head === "settings") return { name: "settings" };
   if (head === "profile") return { name: "profile" };
   if (head === "user" && seg[1]) return { name: "user", userId: decodeURIComponent(seg[1]) };
+  if (head === "stickers") return { name: "stickers" };
+  if (head === "secret-chats") return { name: "secretChats" };
+  if (head === "chat-folders") return { name: "chatFolders" };
+  if (head === "blocked-users") return { name: "blockedUsers" };
+  if (head === "active-sessions") return { name: "activeSessions" };
   if (head === "c" && seg[1]) return { name: "channelLink", code: decodeURIComponent(seg[1]) };
   /* поддержка «короткой» формы ссылки: /+slug */
   if (/^\+[a-z0-9_]+$/i.test(head)) return { name: "channelLink", code: decodeURIComponent(head) };

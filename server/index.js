@@ -14,6 +14,7 @@ import http from "http";
 import crypto from "crypto";
 import path from "path";
 import fs from "fs";
+import { execFile } from "child_process";
 import { fileURLToPath } from "url";
 import Database from "better-sqlite3";
 import { WebSocketServer } from "ws";
@@ -24,6 +25,195 @@ import { createRequire } from 'module';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { createTransport } from 'nodemailer';
+
+/* ================= REDIS КЭШ ================= */
+/* В продакшене Redis кэширует сессии, профили, список чатов и presence,
+   снимая нагрузку с SQLite. Если Redis недоступен — работа продолжается
+   через SQLite (fallback). */
+let redis = null;
+let REDIS_ENABLED = false;
+let redisSub = null; /* отдельный клиент для подписки на presence_updates */
+try {
+  const { createClient } = require("redis");
+  const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
+  redis = createClient({ url: REDIS_URL, socket: { connectTimeout: 2000 } });
+  redis.on("error", (e) => { REDIS_ENABLED = false; console.warn("⚠️ Redis ошибка:", e.message); });
+  redis.on("connect", () => { REDIS_ENABLED = true; console.log("✅ Redis подключён:", REDIS_URL); });
+  redis.connect().catch(() => { /* асинхронное подключение, fallback на SQLite */ });
+
+  /* Подписчик для Pub/Sub presence (мультиинстансный онлайн) */
+  redisSub = createClient({ url: REDIS_URL, socket: { connectTimeout: 2000 } });
+  redisSub.on("error", (e) => { console.warn("⚠️ Redis Sub ошибка:", e.message); });
+  redisSub.connect().then(async () => {
+    await redisSub.subscribe("presence_updates", (message) => {
+      try {
+        const { action, userId } = JSON.parse(message);
+        if (action === "online" && redis) {
+          redis.sadd("online_users", userId);
+          redis.expire("online_users", PRESENCE_TTL);
+        } else if (action === "offline" && redis) {
+          redis.srem("online_users", userId);
+        }
+      } catch { /* игнорируем некорректные сообщения */ }
+    });
+    console.log("✅ Redis Pub/Sub подписка на presence_updates активна");
+  }).catch(() => { /* подписка не критична */ });
+} catch (e) {
+  console.warn("⚠️ ioredis/redis не установлен. Установите: npm install redis. Работа через SQLite (fallback).");
+}
+
+/* Ключи Redis */
+const REDIS_KEYS = {
+  session: (token) => `sess:${token}`,
+  userProfile: (id) => `profile:${id}`,
+  userChats: (id) => `chats:${id}`,
+  userPresence: (id) => `presence:${id}`,
+  rateLimit: (id) => `ratelimit:${id}`,
+};
+
+/* ================= S3 / MINIO ХРАНИЛЕЦ МЕДИА ================= */
+/* Поддержка любого S3-совместимого хранилища (MinIO, AWS S3, Cloudflare R2, Yandex Object Storage).
+   Если S3_BUCKET не задан — файлы хранятся на локальном диске (fallback). */
+let S3_ENABLED = false;
+let s3Client = null;
+let S3_BUCKET = "";
+let S3_REGION = "";
+let S3_ENDPOINT = "";
+let S3_CDN_URL = "";
+
+try {
+  const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, GetSignedUrl } = require("@aws-sdk/client-s3");
+  const { getSignedUrl: getSignedUrlV4 } = require("@aws-sdk/s3-request-presigner");
+
+  S3_BUCKET = process.env.S3_BUCKET || "";
+  S3_REGION = process.env.S3_REGION || "us-east-1";
+  S3_ENDPOINT = process.env.S3_ENDPOINT || ""; // для MinIO/Custom S3
+  S3_CDN_URL = process.env.S3_CDN_URL || ""; // CDN для раздачи
+
+  if (S3_BUCKET && process.env.S3_ACCESS_KEY && process.env.S3_SECRET_KEY) {
+    s3Client = new S3Client({
+      region: S3_REGION,
+      endpoint: S3_ENDPOINT || undefined,
+      credentials: {
+        accessKeyId: process.env.S3_ACCESS_KEY,
+        secretAccessKey: process.env.S3_SECRET_KEY,
+      },
+      forcePathStyle: !!S3_ENDPOINT, // для MinIO
+    });
+    S3_ENABLED = true;
+    console.log("✅ S3 хранилище подключено:", S3_ENDPOINT || "AWS S3", "бакет:", S3_BUCKET);
+  } else {
+    console.warn("⚠️ S3 не настроен (S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY). Файлы хранятся локально.");
+  }
+} catch (e) {
+  console.warn("⚠️ @aws-sdk/client-s3 не установлен. Установите: npm install @aws-sdk/client-s3 @aws-sdk/s3-request-presigner. Файлы хранятся локально.");
+}
+
+/* Загружает файл в S3 (или локально в fallback). Возвращает объект с ключом и опциональным presigned URL. */
+async function uploadToS3(key, buffer, mimeType) {
+  if (!S3_ENABLED || !s3Client) {
+    /* Локальный fallback */
+    const localPath = path.join(UPLOADS_DIR, key);
+    fs.writeFileSync(localPath, buffer);
+    return { key, local: true };
+  }
+  const cmd = new PutObjectCommand({
+    Bucket: S3_BUCKET,
+    Key: key,
+    Body: buffer,
+    ContentType: mimeType,
+  });
+  await s3Client.send(cmd);
+  return { key, local: false };
+}
+
+/* Скачивает файл из S3 (или локально в fallback). Возвращает Buffer. */
+async function downloadFromS3(key) {
+  if (!S3_ENABLED || !s3Client) {
+    const localPath = path.join(UPLOADS_DIR, key);
+    return fs.readFileSync(localPath);
+  }
+  const cmd = new GetObjectCommand({
+    Bucket: S3_BUCKET,
+    Key: key,
+  });
+  const response = await s3Client.send(cmd);
+  const chunks = [];
+  for await (const chunk of response.Body) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+/* Удаляет файл из S3 (или локально в fallback). */
+async function deleteFromS3(key) {
+  if (!S3_ENABLED || !s3Client) {
+    try { fs.unlinkSync(path.join(UPLOADS_DIR, key)); } catch { /* уже удалён */ }
+    try { fs.unlinkSync(path.join(UPLOADS_DIR, key + ".meta")); } catch { /* уже удалён */ }
+    return;
+  }
+  const cmd = new DeleteObjectCommand({
+    Bucket: S3_BUCKET,
+    Key: key,
+  });
+  await s3Client.send(cmd);
+  try { fs.unlinkSync(path.join(UPLOADS_DIR, key + ".meta")); } catch { /* мета может отсутствовать */ }
+}
+
+/* Генерирует presigned URL для скачивания из S3 (TTL 15 мин). */
+async function getS3PresignedUrl(key) {
+  if (!S3_ENABLED || !s3Client) return null;
+  const { GetObjectCommand } = require("@aws-sdk/client-s3");
+  const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
+  const cmd = new GetObjectCommand({
+    Bucket: S3_BUCKET,
+    Key: key,
+  });
+  return getSignedUrl(s3Client, cmd, { expiresIn: 900 });
+}
+
+/* Публичный URL для CDN (если настроен) или presigned URL. */
+async function getFilePublicUrl(key) {
+  if (S3_CDN_URL) return `${S3_CDN_URL}/${key}`;
+  return getS3PresignedUrl(key);
+}
+
+/* Получить из кэша или из БД с сохранением в кэш. */
+async function cacheGetOrSet(key, ttlSeconds, fetcher) {
+  if (!REDIS_ENABLED || !redis) return await fetcher();
+  try {
+    const cached = await redis.get(key);
+    if (cached) return JSON.parse(cached);
+    const value = await fetcher();
+    await redis.setex(key, ttlSeconds, JSON.stringify(value));
+    return value;
+  } catch {
+    return await fetcher();
+  }
+}
+async function cacheDel(key) {
+  if (!REDIS_ENABLED || !redis) return;
+  try { await redis.del(key); } catch { /* игнорируем */ }
+}
+async function cacheSet(key, value, ttlSeconds) {
+  if (!REDIS_ENABLED || !redis) return;
+  try { await redis.setex(key, ttlSeconds, JSON.stringify(value)); } catch { /* игнорируем */ }
+}
+
+/* Кэширование профиля пользователя (TTL 5 мин). */
+async function getCachedUserProfile(userId) {
+  return cacheGetOrSet(REDIS_KEYS.userProfile(userId), 300, () => {
+    return db.prepare("SELECT * FROM users WHERE id=?").get(userId);
+  });
+}
+/* Кэширование списка чатов пользователя (TTL 1 мин). */
+async function getCachedUserChats(userId) {
+  return cacheGetOrSet(REDIS_KEYS.userChats(userId), 60, () => {
+    return db.prepare("SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=? ORDER BY c.created_at DESC").all(userId);
+  });
+}
+/* Инвалидация кэша чатов при изменении. */
+function invalidateUserChats(userId) {
+  cacheDel(REDIS_KEYS.userChats(userId));
+}
 
 const require = createRequire(import.meta.url);
 const adminCore = require("./admin-core.cjs");
@@ -89,6 +279,42 @@ const DB_FILE = path.join(DATA_DIR, "maxandra.db");
  *  отдельными файлами на постоянном томе — это снимает любые ограничения на размер. */
 const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+const UPLOADS_QUARANTINE_DIR = path.join(DATA_DIR, "uploads-quarantine");
+fs.mkdirSync(UPLOADS_QUARANTINE_DIR, { recursive: true });
+
+/* Антивирусное сканирование вложений.
+   Включается переменной AV_SCAN_ENABLED=1.
+   Используется clamscan (если установлен в системе). */
+const AV_SCAN_ENABLED = process.env.AV_SCAN_ENABLED === "1";
+const CLAMSCAN_PATH = process.env.CLAMSCAN_PATH || "clamscan";
+const AV_MAX_FILE_MB = Number(process.env.AV_MAX_FILE_MB) || 100; // не сканируем файлы больше 100 МБ
+
+function scanFileForViruses(filePath: string): Promise<{ clean: boolean; threat?: string }> {
+  return new Promise((resolve) => {
+    if (!AV_SCAN_ENABLED) {
+      resolve({ clean: true });
+      return;
+    }
+    const fileSizeMB = (fs.statSync(filePath).size || 0) / (1024 * 1024);
+    if (fileSizeMB > AV_MAX_FILE_MB) {
+      resolve({ clean: true }); // слишком большой файл для сканирования
+      return;
+    }
+    execFile(CLAMSCAN_PATH, ["--no-summary", filePath], { timeout: 60000 }, (error, stdout, stderr) => {
+      if (error && error.code === 1) {
+        /* clamscan код возврата 1 = вирус найден */
+        const threat = String(stdout || "").split("\n").find((l) => l.includes("FOUND")) || "угроза обнаружена";
+        resolve({ clean: false, threat });
+      } else if (error && error.code === 127) {
+        /* clamscan не установлен — пропускаем сканирование с предупреждением */
+        console.warn("⚠️ clamscan не установлен. Установите ClamAV или настройте внешний антивирус.");
+        resolve({ clean: true });
+      } else {
+        resolve({ clean: true });
+      }
+    });
+  });
+}
 /** Протокол загрузки вложений. «chunked-v1» — файл принимается кусками по ~440 КБ
  *  (эндпоинты /api/upload/init|chunk|finish), что обходит лимит прокси на размер
  *  одного запроса и позволяет принимать файлы ЛЮБОГО размера. */
@@ -223,11 +449,17 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
     pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
     terms_accepted INTEGER DEFAULT 0, privacy_accepted INTEGER DEFAULT 0, legal_version TEXT DEFAULT '', legal_accepted_at INTEGER DEFAULT 0,
-    is_admin INTEGER DEFAULT 0);
+    is_admin INTEGER DEFAULT 0, is_bot INTEGER DEFAULT 0,
+    phone TEXT, phone_verified INTEGER DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS sms_codes(phone TEXT NOT NULL, code TEXT NOT NULL, expires_at INTEGER NOT NULL,
+    PRIMARY KEY(phone, code));
+  CREATE INDEX IF NOT EXISTS idx_sms_codes_phone ON sms_codes(phone);
+  CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
   CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
     title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
-    created_by TEXT, created_at INTEGER NOT NULL);
+    created_by TEXT, created_at INTEGER NOT NULL, auto_delete_timer INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
     joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
   CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
@@ -261,6 +493,93 @@ db.exec(`
     retention_d1 REAL DEFAULT 0, -- Day 1 retention
     retention_d7 REAL DEFAULT 0  -- Day 7 retention
   );
+  CREATE TABLE IF NOT EXISTS user_activity_daily(
+    user_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    messages_count INTEGER DEFAULT 0,
+    last_activity INTEGER NOT NULL,
+    PRIMARY KEY(user_id, date)
+  );
+  CREATE INDEX IF NOT EXISTS idx_user_activity_date ON user_activity_daily(date);
+  CREATE INDEX IF NOT EXISTS idx_user_activity_user_date ON user_activity_daily(user_id, date);
+  /* E2E-шифрование: хранение открытых ключей пользователей и устройств.
+     Сервер НЕ хранит приватные ключи — они остаются на устройстве клиента.
+     Используется для Signal-подобного протокола (Double Ratchet). */
+  CREATE TABLE IF NOT EXISTS user_e2e_keys(
+    user_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    key_type TEXT NOT NULL, -- 'identity', 'signed_prekey', 'one_time_prekey'
+    key_id TEXT NOT NULL,
+    public_key TEXT NOT NULL, -- base64-encoded public key
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER DEFAULT 0, -- 0 = не истекает (для identity)
+    PRIMARY KEY(user_id, device_id, key_type, key_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_user_e2e_keys_user ON user_e2e_keys(user_id);
+  CREATE INDEX IF NOT EXISTS idx_user_e2e_keys_device ON user_e2e_keys(user_id, device_id);
+  CREATE TABLE IF NOT EXISTS e2e_sessions(
+    user_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    peer_user_id TEXT NOT NULL,
+    peer_device_id TEXT NOT NULL,
+    session_state TEXT NOT NULL, -- serialized Signal session state (base64)
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(user_id, device_id, peer_user_id, peer_device_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_e2e_sessions_peer ON e2e_sessions(peer_user_id, peer_device_id);
+  /* ---------- СТИКЕРЫ ---------- */
+  CREATE TABLE IF NOT EXISTS sticker_packs(id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL,
+    short_name TEXT NOT NULL UNIQUE, thumb_file_id TEXT, is_official INTEGER DEFAULT 1, is_animated INTEGER DEFAULT 0,
+    is_video INTEGER DEFAULT 0, is_mask INTEGER DEFAULT 0, created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS stickers(id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, file_id TEXT NOT NULL,
+    emoji TEXT NOT NULL, position INTEGER NOT NULL, width INTEGER, height INTEGER, file_size INTEGER DEFAULT 0,
+    mime_type TEXT DEFAULT 'application/x-tgsticker', created_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_stickers_pack ON stickers(pack_id);
+  CREATE TABLE IF NOT EXISTS user_sticker_packs(user_id TEXT NOT NULL, pack_id TEXT NOT NULL,
+    installed_at INTEGER NOT NULL, PRIMARY KEY(user_id, pack_id));
+  CREATE INDEX IF NOT EXISTS idx_user_sticker_packs_user ON user_sticker_packs(user_id);
+  CREATE TABLE IF NOT EXISTS favorite_stickers(user_id TEXT NOT NULL, sticker_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, sticker_id));
+  CREATE INDEX IF NOT EXISTS idx_favorite_stickers_user ON favorite_stickers(user_id);
+  CREATE TABLE IF NOT EXISTS recent_stickers(user_id TEXT NOT NULL, sticker_id TEXT NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY(user_id, sticker_id));
+  CREATE INDEX IF NOT EXISTS idx_recent_stickers_user ON recent_stickers(user_id);
+  /* ---------- ЗАПЛАНИРОВАННЫЕ СООБЩЕНИЯ ---------- */
+  CREATE TABLE IF NOT EXISTS scheduled_messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT,
+    send_at INTEGER NOT NULL, status TEXT DEFAULT 'pending', reply_to TEXT, extra TEXT, created_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_scheduled_messages_chat ON scheduled_messages(chat_id, send_at);
+  CREATE INDEX IF NOT EXISTS idx_scheduled_messages_status ON scheduled_messages(status, send_at);
+  /* ---------- СЕКРЕТНЫЕ ЧАТЫ ---------- */
+  CREATE TABLE IF NOT EXISTS secret_chats(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, peer_id TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'waiting', key_hash TEXT, ttl INTEGER DEFAULT 0, created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_secret_chats_user ON secret_chats(user_id);
+  CREATE INDEX IF NOT EXISTS idx_secret_chats_peer ON secret_chats(peer_id);
+  /* ---------- ПАПКИ ЧАТОВ ---------- */
+  CREATE TABLE IF NOT EXISTS chat_folders(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL,
+    emoji TEXT DEFAULT '📁', created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS chat_folder_chats(folder_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+    added_at INTEGER NOT NULL, PRIMARY KEY(folder_id, chat_id));
+  CREATE INDEX IF NOT EXISTS idx_chat_folders_user ON chat_folders(user_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_folder_chats_folder ON chat_folder_chats(folder_id);
+  /* ---------- ПРЕВЬЮ ССЫЛОК ---------- */
+  CREATE TABLE IF NOT EXISTS link_previews(url TEXT PRIMARY KEY, title TEXT, description TEXT, image_url TEXT,
+    site_name TEXT, fetched_at INTEGER NOT NULL);
+  /* ---------- ЗАБЛОКИРОВАННЫЕ ПОЛЬЗОВАТЕЛИ ---------- */
+  CREATE TABLE IF NOT EXISTS blocked_users(user_id TEXT NOT NULL, blocked_user_id TEXT NOT NULL,
+    blocked_at INTEGER NOT NULL, PRIMARY KEY(user_id, blocked_user_id));
+  CREATE INDEX IF NOT EXISTS idx_blocked_users_user ON blocked_users(user_id);
+  /* Боты: регистрация, токен, вебхук, команды */
+  CREATE TABLE IF NOT EXISTS bots(
+    user_id TEXT PRIMARY KEY,
+    bot_token TEXT NOT NULL UNIQUE,
+    webhook_url TEXT,
+    commands TEXT DEFAULT '[]', -- JSON массив команд [{command, description}]
+    is_active INTEGER DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS idx_bots_token ON bots(bot_token);
   CREATE TABLE IF NOT EXISTS admin_audit(
     id TEXT PRIMARY KEY,
     admin_id TEXT NOT NULL,
@@ -277,7 +596,23 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_admin_audit_action ON admin_audit(action);
   CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_members_user ON chat_members(user_id);
+  CREATE INDEX IF NOT EXISTS idx_message_reads_message ON message_reads(message_id);
+  CREATE INDEX IF NOT EXISTS idx_message_deliveries_message ON message_deliveries(message_id);
+  CREATE INDEX IF NOT EXISTS idx_drafts_user_chat ON drafts(user_id, chat_id);
+  CREATE INDEX IF NOT EXISTS idx_chat_members_chat ON chat_members(chat_id);
+  CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
 `);
+
+/* Заполняем user_activity_daily существующими данными (однократно при первом запуске).
+   Позволяет computeDailyStats работать корректно даже для уже существующих сообщений. */
+try {
+  db.exec(`
+    INSERT OR IGNORE INTO user_activity_daily(user_id, date, messages_count, last_activity)
+    SELECT sender_id, date(created_at/1000, 'unixepoch'), COUNT(*), MAX(created_at)
+    FROM messages GROUP BY sender_id, date(created_at/1000, 'unixepoch');
+  `);
+} catch { /* игнорируем, если таблица уже заполнена или пуста */ }
+
 for (const sql of [
   "ALTER TABLE messages ADD COLUMN reply_to TEXT",
   "ALTER TABLE messages ADD COLUMN edited INTEGER DEFAULT 0",
@@ -290,6 +625,7 @@ for (const sql of [
   "ALTER TABLE chats ADD COLUMN description TEXT DEFAULT ''",
   "ALTER TABLE chats ADD COLUMN privacy TEXT DEFAULT 'public'",
   "ALTER TABLE chats ADD COLUMN invite_link TEXT",
+  "ALTER TABLE chats ADD COLUMN auto_delete_timer INTEGER DEFAULT 0",
   "ALTER TABLE sessions ADD COLUMN id TEXT",
   "ALTER TABLE sessions ADD COLUMN ua TEXT DEFAULT ''",
   "ALTER TABLE sessions ADD COLUMN device_id TEXT",
@@ -310,10 +646,37 @@ for (const sql of [
   "ALTER TABLE users ADD COLUMN legal_version TEXT DEFAULT ''",
   "ALTER TABLE users ADD COLUMN legal_accepted_at INTEGER DEFAULT 0",
   "ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0",
+  "ALTER TABLE users ADD COLUMN is_bot INTEGER DEFAULT 0",
   "ALTER TABLE users ADD COLUMN banned_until INTEGER DEFAULT 0",
+  "ALTER TABLE users ADD COLUMN updated_at INTEGER DEFAULT 0",
+  "ALTER TABLE chats ADD COLUMN updated_at INTEGER DEFAULT 0",
+  "ALTER TABLE settings ADD COLUMN updated_at INTEGER DEFAULT 0",
+  "ALTER TABLE muted_chats ADD COLUMN updated_at INTEGER DEFAULT 0",
+  "ALTER TABLE friends ADD COLUMN updated_at INTEGER DEFAULT 0",
+  "ALTER TABLE messages ADD COLUMN send_at INTEGER",
+  "ALTER TABLE messages ADD COLUMN ttl INTEGER DEFAULT 0",
 ]) {
   try { db.exec(sql); } catch { /* колонка уже есть */ }
 }
+
+/* Триггеры для отслеживания времени последнего изменения (нужны для инкрементальной синхронизации). */
+db.exec(`
+  CREATE TRIGGER IF NOT EXISTS trg_users_updated_at AFTER UPDATE ON users BEGIN
+    UPDATE users SET updated_at = COALESCE(NEW.updated_at, strftime('%s','now')*1000) WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_chats_updated_at AFTER UPDATE ON chats BEGIN
+    UPDATE chats SET updated_at = COALESCE(NEW.updated_at, strftime('%s','now')*1000) WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_settings_updated_at AFTER UPDATE ON settings BEGIN
+    UPDATE settings SET updated_at = COALESCE(NEW.updated_at, strftime('%s','now')*1000) WHERE user_id = NEW.user_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_messages_updated_at AFTER UPDATE ON messages BEGIN
+    UPDATE messages SET updated_at = COALESCE(NEW.updated_at, strftime('%s','now')*1000) WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_chat_members_updated_at AFTER INSERT ON chat_members BEGIN
+    UPDATE chat_members SET joined_at = COALESCE(NEW.joined_at, strftime('%s','now')*1000) WHERE chat_id = NEW.chat_id AND user_id = NEW.user_id;
+  END;
+`);
 
 /* ================= ADMIN SECURITY / SUPPORT SCHEMA ================= */
 db.exec(`
@@ -499,39 +862,36 @@ function computeDailyStats() {
   const monthAgo = nowTs - oneMonth;
 
   try {
-    // DAU: уникальные пользователи с активностью за вчера (last_seen или messages)
-    const dauResult = db.prepare(`
-      SELECT COUNT(DISTINCT user_id) as cnt FROM (
-        SELECT user_id FROM users WHERE last_seen >= ? AND last_seen < ?
-        UNION
-        SELECT sender_id as user_id FROM messages WHERE created_at >= ? AND created_at < ?
-      )
-    `).get(yesterdayStart, yesterdayEnd, yesterdayStart, yesterdayEnd);
+    /* Инкрементальный подсчёт через user_activity_daily вместо полного
+       сканирования таблиц users и messages. Таблица обновляется при каждом
+       действии пользователя (отправка сообщения, вход, активность). */
+    
+    // DAU: уникальные активные пользователи за вчера
+    const dauResult = db.prepare(
+      `SELECT COUNT(DISTINCT user_id) as cnt FROM user_activity_daily WHERE date = ?`
+    ).get(dateStr);
     const dau = dauResult?.cnt || 0;
 
-    // MAU: уникальные пользователи с активностью за последние 30 дней
-    const mauResult = db.prepare(`
-      SELECT COUNT(DISTINCT user_id) as cnt FROM (
-        SELECT user_id FROM users WHERE last_seen >= ?
-        UNION
-        SELECT sender_id as user_id FROM messages WHERE created_at >= ?
-      )
-    `).get(monthAgo, monthAgo);
+    // MAU: уникальные активные пользователи за последние 30 дней
+    const mauResult = db.prepare(
+      `SELECT COUNT(DISTINCT user_id) as cnt FROM user_activity_daily
+       WHERE date >= date(?, '-29 days') AND date <= ?`
+    ).get(dateStr, dateStr);
     const mau = mauResult?.cnt || 0;
 
-    // New users: зарегистрировавшиеся вчера
+    // New users: зарегистрировавшиеся вчера (без изменений — используем индекс на created_at)
     const newUsersResult = db.prepare(`
       SELECT COUNT(*) as cnt FROM users WHERE created_at >= ? AND created_at < ?
     `).get(yesterdayStart, yesterdayEnd);
     const new_users = newUsersResult?.cnt || 0;
 
-    // Messages sent: сообщений отправлено вчера
-    const messagesResult = db.prepare(`
-      SELECT COUNT(*) as cnt FROM messages WHERE created_at >= ? AND created_at < ?
-    `).get(yesterdayStart, yesterdayEnd);
+    // Messages sent: сумма сообщений за вчера из инкрементальной таблицы
+    const messagesResult = db.prepare(
+      `SELECT COALESCE(SUM(messages_count), 0) as cnt FROM user_activity_daily WHERE date = ?`
+    ).get(dateStr);
     const messages_sent = messagesResult?.cnt || 0;
 
-    // Active chats: чатов с сообщениями вчера
+    // Active chats: чатов с сообщениями вчера (используем индекс на created_at)
     const activeChatsResult = db.prepare(`
       SELECT COUNT(DISTINCT chat_id) as cnt FROM messages WHERE created_at >= ? AND created_at < ?
     `).get(yesterdayStart, yesterdayEnd);
@@ -551,12 +911,12 @@ function computeDailyStats() {
         (SELECT COUNT(DISTINCT u.id) FROM users u
          WHERE u.created_at >= ? AND u.created_at < ?
            AND EXISTS (
-             SELECT 1 FROM messages m WHERE m.sender_id = u.id AND m.created_at >= ? AND m.created_at < ?
+             SELECT 1 FROM user_activity_daily ua WHERE ua.user_id = u.id AND ua.date = ?
              UNION
              SELECT 1 FROM users u2 WHERE u2.id = u.id AND u2.last_seen >= ? AND u2.last_seen < ?
            )
         ) as retained
-    `).get(dayBeforeYesterdayStart, yesterdayStart, dayBeforeYesterdayStart, yesterdayStart, yesterdayStart, yesterdayEnd, yesterdayStart, yesterdayEnd);
+    `).get(dayBeforeYesterdayStart, yesterdayStart, dayBeforeYesterdayStart, yesterdayStart, dateStr, yesterdayStart, yesterdayEnd);
     const retention_d1 = retentionD1Result?.total_new > 0 
       ? (retentionD1Result.retained / retentionD1Result.total_new) * 100 
       : 0;
@@ -570,12 +930,12 @@ function computeDailyStats() {
         (SELECT COUNT(DISTINCT u.id) FROM users u
          WHERE u.created_at >= ? AND u.created_at < ?
            AND EXISTS (
-             SELECT 1 FROM messages m WHERE m.sender_id = u.id AND m.created_at >= ? AND m.created_at < ?
+             SELECT 1 FROM user_activity_daily ua WHERE ua.user_id = u.id AND ua.date = ?
              UNION
              SELECT 1 FROM users u2 WHERE u2.id = u.id AND u2.last_seen >= ? AND u2.last_seen < ?
            )
         ) as retained
-    `).get(weekAgoStart, weekAgoEnd, weekAgoStart, weekAgoEnd, yesterdayStart, yesterdayEnd, yesterdayStart, yesterdayEnd);
+    `).get(weekAgoStart, weekAgoEnd, weekAgoStart, weekAgoEnd, dateStr, yesterdayStart, yesterdayEnd);
     const retention_d7 = retentionD7Result?.total_new > 0 
       ? (retentionD7Result.retained / retentionD7Result.total_new) * 100 
       : 0;
@@ -628,7 +988,7 @@ const pub = (u) => ({
   status: u.status ?? "", created_at: u.created_at, last_seen: u.last_seen ?? 0,
   terms_accepted: u.terms_accepted ?? 0, privacy_accepted: u.privacy_accepted ?? 0,
   legal_version: u.legal_version ?? "", legal_accepted_at: u.legal_accepted_at ?? 0,
-  is_admin: u.is_admin ?? 0,
+  is_admin: u.is_admin ?? 0, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0,
 });
 function hashPassword(password, saltHex) {
   return "pbkdf2$" + crypto.pbkdf2Sync(password, Buffer.from(saltHex, "hex"), 120000, 64, "sha256").toString("hex");
@@ -911,13 +1271,28 @@ function applyOp(op) {
     }
     case "msg.upsert": {
       const r = op.row ?? op;
-      db.prepare(`INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra)
+      /* Шардирование сообщений по chat_id: все сообщения чата на одном шарде для
+         эффективного чтения истории. Активность пользователя — на шарде пользователя. */
+      const shardDb = getShardDbForChat(r.chat_id);
+      const userShardDb = getShardDb(r.sender_id);
+      shardDb.prepare(`INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET text=excluded.text, file_name=excluded.file_name, file_mime=excluded.file_mime,
         file_data=COALESCE(excluded.file_data,messages.file_data), file_ref=COALESCE(excluded.file_ref,messages.file_ref),
         reply_to=excluded.reply_to, edited=excluded.edited, forwarded_from=excluded.forwarded_from, extra=excluded.extra`)
         .run(r.id, r.chat_id, r.sender_id, r.kind ?? "text", r.text ?? "", r.file_name ?? null, r.file_mime ?? null,
           r.file_data ?? null, r.file_ref ?? null, r.created_at ?? now(), r.reply_to ?? null, r.edited ?? 0, r.forwarded_from ?? null, r.extra ?? null);
+      /* Инкрементальный подсчёт активности пользователя для daily stats (в шард пользователя) */
+      try {
+        const msgDate = new Date((r.created_at ?? now())).toISOString().split('T')[0];
+        userShardDb.prepare(`
+          INSERT INTO user_activity_daily(user_id, date, messages_count, last_activity)
+          VALUES(?, ?, 1, ?)
+          ON CONFLICT(user_id, date) DO UPDATE SET
+            messages_count = messages_count + 1,
+            last_activity = excluded.last_activity
+        `).run(r.sender_id, msgDate, r.created_at ?? now());
+      } catch { /* игнорируем ошибки подсчёта статистики */ }
       break;
     }
     case "msg.delete": {
@@ -1213,7 +1588,102 @@ function forceRecoverDatabase() {
     db.pragma("foreign_keys = ON");
     db.pragma("busy_timeout = 5000"); // ждёт до 5 секунд если БД занята
     db.pragma("cache_size = -64000"); // 64MB кэш
-    db.pragma("temp_store = MEMORY"); // временные таблицы в памяти
+db.pragma("temp_store = MEMORY"); // временные таблицы в памяти
+
+/* ================= SHARDING БД ================= */
+/* Для масштабирования за пределы одного файла SQLite реализовано шардирование
+   по пользователям. Пользователи распределяются по N файлам БД на основе хеша
+   их user_id. Основная БД (users, chats, chat_members и т.д.) остаётся на
+   центральном файле, а пользовательские данные (сообщения, прочтения, реакции,
+   настройки, черновики) могут храниться на шардах.
+   
+   Количество шардов задаётся переменной SHARD_COUNT (по умолчанию 1 = без шардирования). */
+const SHARD_COUNT = Math.max(1, Number(process.env.SHARD_COUNT) || 1);
+const SHARD_DIR = path.join(DATA_DIR, "shards");
+let shardDbs = new Map(); /* shardIndex -> Database */
+
+if (SHARD_COUNT > 1) {
+  fs.mkdirSync(SHARD_DIR, { recursive: true });
+  for (let i = 0; i < SHARD_COUNT; i++) {
+    const shardFile = path.join(SHARD_DIR, `shard_${i}.db`);
+    const shardDb = new Database(shardFile);
+    shardDb.pragma("journal_mode = WAL");
+    shardDb.pragma("synchronous = NORMAL");
+    shardDb.pragma("foreign_keys = ON");
+    shardDb.pragma("busy_timeout = 5000");
+    shardDb.pragma("cache_size = -32000");
+    shardDb.pragma("temp_store = MEMORY");
+    shardDbs.set(i, shardDb);
+    console.log(`📦 Шард ${i}: ${shardFile}`);
+  }
+  console.log(`✅ Sharding активировано: ${SHARD_COUNT} шардов`);
+}
+
+/* Вычисляет индекс шарда для пользователя на основе хеша user_id. */
+function getShardIndex(userId) {
+  if (SHARD_COUNT <= 1) return 0;
+  let hash = 0;
+  for (let i = 0; i < String(userId).length; i++) {
+    hash = ((hash << 5) - hash) + String(userId).charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(hash) % SHARD_COUNT;
+}
+
+/* Возвращает соединение с БД шарда для указанного пользователя. */
+function getShardDb(userId) {
+  const idx = getShardIndex(userId);
+  return SHARD_COUNT > 1 ? shardDbs.get(idx) : db;
+}
+
+/* Возвращает соединение с БД шарда для указанного чата (сообщения шардируются по chat_id
+   для эффективного чтения всей истории чата с одного шарда). */
+function getShardDbForChat(chatId) {
+  if (SHARD_COUNT <= 1) return db;
+  let hash = 0;
+  for (let i = 0; i < String(chatId).length; i++) {
+    hash = ((hash << 5) - hash) + String(chatId).charCodeAt(i);
+    hash |= 0;
+  }
+  const idx = Math.abs(hash) % SHARD_COUNT;
+  return shardDbs.get(idx);
+}
+
+/* Возвращает все соединения с шардами (для крошардовых операций). */
+function getAllShardDbs() {
+  if (SHARD_COUNT <= 1) return [db];
+  return [...shardDbs.values()];
+}
+
+/* Инициализирует схему на всех шардах (выполняется при старте). */
+function initShardSchemas() {
+  if (SHARD_COUNT <= 1) return;
+  const shardSchema = `
+    CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, created_at INTEGER NOT NULL,
+      reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
+    CREATE INDEX IF NOT EXISTS idx_shard_messages_chat ON messages(chat_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_shard_messages_sender ON messages(sender_id);
+    CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+    CREATE INDEX IF NOT EXISTS idx_shard_reads_message ON message_reads(message_id);
+    CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+    CREATE INDEX IF NOT EXISTS idx_shard_deliveries_message ON message_deliveries(message_id);
+    CREATE TABLE IF NOT EXISTS reactions(message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+    CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
+      notifications INTEGER DEFAULT 1, glass INTEGER DEFAULT 1, calls_seen INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
+    CREATE TABLE IF NOT EXISTS pinned_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
+    CREATE TABLE IF NOT EXISTS drafts(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, text TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
+    CREATE TABLE IF NOT EXISTS user_activity_daily(user_id TEXT NOT NULL, date TEXT NOT NULL,
+      messages_count INTEGER DEFAULT 0, last_activity INTEGER NOT NULL, PRIMARY KEY(user_id, date));
+    CREATE INDEX IF NOT EXISTS idx_shard_user_activity_date ON user_activity_daily(date);
+    CREATE INDEX IF NOT EXISTS idx_shard_user_activity_user_date ON user_activity_daily(user_id, date);
+  `;
+  for (const shardDb of getAllShardDbs()) {
+    try { shardDb.exec(shardSchema); } catch { /* схема уже есть */ }
+  }
+}
+
+initShardSchemas();
     
     // Создаём все таблицы
     db.exec(`
@@ -1247,6 +1717,11 @@ function forceRecoverDatabase() {
         created_at INTEGER NOT NULL, owner_id TEXT);
       CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_members_user ON chat_members(user_id);
+      CREATE INDEX IF NOT EXISTS idx_message_reads_message ON message_reads(message_id);
+      CREATE INDEX IF NOT EXISTS idx_message_deliveries_message ON message_deliveries(message_id);
+      CREATE INDEX IF NOT EXISTS idx_drafts_user_chat ON drafts(user_id, chat_id);
+      CREATE INDEX IF NOT EXISTS idx_chat_members_chat ON chat_members(chat_id);
+      CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
     `);
     
     // Создаём таблицы push-уведомлений
@@ -1320,6 +1795,49 @@ const generalLimiter = rateLimit({
 });
 app.use("/api/", generalLimiter);
 app.use(express.json({ limit: "100mb" }));
+
+/* ================= CSRF ЗАЩИТА ================= */
+/* Double-submit cookie: сервер устанавливает cookie csrf_token,
+   клиент отправляет его в заголовке X-CSRF-Token на все state-changing запросы.
+   GET/HEAD/OPTIONS не требуют токена. */
+function generateCsrfToken() {
+  return crypto.randomBytes(16).toString("hex");
+}
+function parseCookies(req) {
+  const cookieHeader = req.headers.cookie || "";
+  const cookies = {};
+  for (const pair of cookieHeader.split(";")) {
+    const eq = pair.indexOf("=");
+    if (eq > 0) {
+      const name = pair.slice(0, eq).trim();
+      const value = pair.slice(eq + 1).trim();
+      cookies[name] = value;
+    }
+  }
+  return cookies;
+}
+function setCsrfCookie(res, token) {
+  const secure = process.env.NODE_ENV === "production";
+  res.setHeader("Set-Cookie", `csrf_token=${token}; Path=/; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}; Max-Age=${7 * 24 * 3600}`);
+}
+function csrfProtection(req, res, next) {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  const cookies = parseCookies(req);
+  const cookieToken = cookies.csrf_token || "";
+  const headerToken = String(req.headers["x-csrf-token"] || "");
+  if (!cookieToken || !headerToken || cookieToken !== headerToken) {
+    return res.status(403).json({ error: "CSRF token mismatch" });
+  }
+  next();
+}
+app.use("/api/", csrfProtection);
+
+/* Эндпоинт получения CSRF-токена (для SPA после загрузки). */
+app.get("/api/csrf-token", (req, res) => {
+  const token = generateCsrfToken();
+  setCsrfCookie(res, token);
+  res.json({ csrfToken: token });
+});
 
 /* Эндпоинт для ручного восстановления БД */
 app.get("/api/recover-db", requireSupport, (req, res) => {
@@ -2103,10 +2621,11 @@ app.get("/api/debug", requireSupport, (_req, res) => res.json({
 /* --- авторизация --- */
 function sanitizeDisplayName(value) {
   let s = String(value ?? "");
-  s = s.replace(/<[^>]*>/g, "");
+  s = s.replace(/<[^>]*>?/g, "");
   s = s.replace(/\bon[a-zA-Z]+\s*=/gi, "");
-  s = s.replace(/javascript\s*:/gi, "");
-  s = s.replace(/["'`]/g, "");
+  s = s.replace(/\b(javascript|data|vbscript|file)\s*:/gi, "");
+  const HTML_ESCAPE = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;", "/": "&#x2F;" };
+  s = s.replace(/[&<>"'/]/g, (ch) => HTML_ESCAPE[ch] || ch);
   return s.trim();
 }
 
@@ -2132,6 +2651,38 @@ const SAFE_MEDIA_MIME = new Set([
 ]);
 function isSafeMedia(mime) {
   return SAFE_MEDIA_MIME.has(String(mime || "").toLowerCase());
+}
+
+/* ================= ШИФРОВАНИЕ ФАЙЛОВ НА ДИСКЕ (AES-256-GCM) ================= */
+const FILE_ENCRYPTION_KEY_HEX = process.env.FILE_ENCRYPTION_KEY || "";
+const FILE_ENCRYPTION_KEY = FILE_ENCRYPTION_KEY_HEX ? Buffer.from(FILE_ENCRYPTION_KEY_HEX, "hex") : null;
+const FILE_ENCRYPTION_ENABLED = !!FILE_ENCRYPTION_KEY && FILE_ENCRYPTION_KEY.length === 32;
+
+if (FILE_ENCRYPTION_ENABLED) {
+  console.log("🔐 Шифрование файлов на диске: ВКЛЮЧЕНО (AES-256-GCM)");
+} else {
+  console.warn("⚠️ FILE_ENCRYPTION_KEY не задан или некорректен — файлы хранятся в открытом виде. Сгенерируйте: node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"");
+}
+
+/* Шифрует файл: возвращает зашифрованные данные (IV prefix + ciphertext) и IV base64. */
+function encryptFileData(inputBuffer: Buffer): { encrypted: Buffer; iv: string } {
+  if (!FILE_ENCRYPTION_ENABLED) throw new Error("Шифрование файлов не включено");
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, iv);
+  const ciphertext = Buffer.concat([cipher.update(inputBuffer), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return { encrypted: Buffer.concat([iv, tag, ciphertext]), iv: iv.toString("base64") };
+}
+
+/* Расшифровывает файл: вход — зашифрованные данные (IV prefix + tag + ciphertext). */
+function decryptFileData(encryptedBuffer: Buffer): Buffer {
+  if (!FILE_ENCRYPTION_ENABLED) throw new Error("Шифрование файлов не включено");
+  const iv = encryptedBuffer.subarray(0, 12);
+  const tag = encryptedBuffer.subarray(12, 28);
+  const ciphertext = encryptedBuffer.subarray(28);
+  const decipher = crypto.createDecipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
 
 /* Защита от подбора TOTP-кодов: без этого злоумышленник мог бы перебирать
@@ -2187,6 +2738,8 @@ app.post("/api/auth/register", async (req, res) => {
     const verifyUrl = `${baseUrl(req)}/api/auth/verify-email?token=${vt}`;
     sendMail({ to: mail, subject: `${APP_NAME}: подтверждение email`, html: emailVerificationHtml(n, verifyUrl), text: verifyUrl });
   }
+  const csrfToken = generateCsrfToken();
+  setCsrfCookie(res, csrfToken);
   res.json({ user: pub(row), token });
 });
 app.post("/api/auth/login", async (req, res) => {
@@ -2217,6 +2770,16 @@ app.post("/api/auth/login", async (req, res) => {
   }
   /* Успешный вход — сбрасываем счётчик неудачных попыток и блокировку */
   db.prepare("UPDATE users SET last_seen=?, failed_logins=0, locked_until=0 WHERE id=?").run(now(), row.id);
+  /* Инкрементальный подсчёт активности при входе */
+  try {
+    const today = new Date(now()).toISOString().split('T')[0];
+    db.prepare(`
+      INSERT INTO user_activity_daily(user_id, date, messages_count, last_activity)
+      VALUES(?, ?, 0, ?)
+      ON CONFLICT(user_id, date) DO UPDATE SET
+        last_activity = excluded.last_activity
+    `).run(row.id, today, now());
+  } catch { /* игнорируем ошибки подсчёта статистики */ }
   if (row.email && Number(row.email_verified) !== 1) return res.status(403).json({ error: "Email не подтверждён" });
   
   /* ПРИНУДИТЕЛЬНЫЙ 2FA ДЛЯ АДМИНОВ: админ не может войти без включённого 2FA */
@@ -2233,6 +2796,8 @@ app.post("/api/auth/login", async (req, res) => {
   if (Number(row.totp_enabled || 0) === 1 && row.totp_secret) {
     return res.json({ totp_required: true, user: pub(row) });
   }
+  const csrfToken = generateCsrfToken();
+  setCsrfCookie(res, csrfToken);
   res.json({ user: pub(row), token: issueToken(row.id, req) });
 });
 
@@ -2249,8 +2814,31 @@ app.post("/api/auth/totp/verify", (req, res) => {
   }
   if (!verifyTOTP(row.totp_secret, code)) { totpFail(userId); return res.status(401).json({ error: "Неверный код" }); }
   totpOk(userId);
+  /* Инкрементальный подсчёт активности при входе через 2FA */
+  try {
+    const today = new Date(now()).toISOString().split('T')[0];
+    db.prepare(`
+      INSERT INTO user_activity_daily(user_id, date, messages_count, last_activity)
+      VALUES(?, ?, 0, ?)
+      ON CONFLICT(user_id, date) DO UPDATE SET
+        last_activity = excluded.last_activity
+    `).run(userId, today, now());
+  } catch { /* игнорируем ошибки подсчёта статистики */ }
   const fakeReq = { headers: {}, body: { deviceId: "" } };
+  const csrfToken = generateCsrfToken();
+  setCsrfCookie(res, csrfToken);
   res.json({ user: pub(row), token: issueToken(row.id, fakeReq) });
+});
+
+/* Выдаёт короткоживущий токен для WebSocket-подключения (5 минут).
+   Отдельный от основного JWT, чтобы основной токен не светился в query string WS. */
+app.post("/api/auth/ws-token", (req, res) => {
+  const userId = auth(req);
+  if (!userId) return res.status(401).json({ error: "unauthorized" });
+  const token = crypto.randomBytes(24).toString("hex");
+  const expiresAt = now() + 5 * 60000; // 5 минут
+  db.prepare("INSERT OR REPLACE INTO ws_tokens(token, user_id, expires_at) VALUES(?,?,?)").run(token, userId, expiresAt);
+  res.json({ wsToken: token, expiresAt });
 });
 
 /* Запрос ссылки на подтверждение email (для повторной отправки). */
@@ -2350,6 +2938,99 @@ app.post("/api/auth/reset-password", async (req, res) => {
   res.json({ ok: true });
 });
 
+/* ================= SMS-АВТОРИЗАЦИЯ (по номеру телефона, как в Telegram) ================= */
+/* Хранилище SMS-кодов в памяти (в продакшене — через внешний SMS-шлюз, например Twilio/SMS.ru).
+   В режиме разработки код возвращается в теле ответа, чтобы можно было протестировать поток. */
+const smsStore = new Map(); // phone -> { code, expiresAt, attempts }
+const SMS_TTL_MS = 5 * 60 * 1000; // 5 минут
+const SMS_MAX_ATTEMPTS = 5;
+
+/* Нормализуем телефон: убрать всё кроме цифр и leading +, привести к E.164-like виду. */
+function normalizePhone(phone: string): string {
+  let p = String(phone || "").replace(/[^0-9+]/g, "");
+  if (!p.startsWith("+")) p = "+" + p;
+  return p;
+}
+
+/* Запрос SMS-кода на номер телефона. */
+app.post("/api/auth/send-sms", authLimiter, async (req, res) => {
+  const { phone = "", name = "" } = req.body || {};
+  const p = normalizePhone(phone);
+  if (!/^\+\d{7,15}$/.test(p)) return res.status(400).json({ error: "Некорректный номер телефона" });
+
+  const code = Math.floor(100000 + Math.random() * 900000).toString();
+  const nowTs = now();
+  const entry = { code, expiresAt: nowTs + SMS_TTL_MS, attempts: 0, name: String(name || "").trim() };
+  smsStore.set(p, entry);
+
+  /* Очистка старых записей (простой GC). */
+  if (smsStore.size > 10000) {
+    for (const [k, v] of smsStore) if (v.expiresAt < nowTs) smsStore.delete(k);
+  }
+
+  /* В разработке возвращаем код, чтобы поток был полностью проверяем без реального SMS-шлюза. */
+  const isDev = process.env.NODE_ENV !== "production";
+  const smsInfo = isDev ? { devCode: code, note: "Код показан только в режиме разработки" } : null;
+
+  /* Здесь в будущем можно интегрировать реальный SMS-шлюз (Twilio, SMS.ru и т.д.). */
+  res.json({ ok: true, phone: p, ...(smsInfo ?? {}) });
+});
+
+/* Проверка SMS-кода: вход существующего пользователя или регистрация нового. */
+app.post("/api/auth/verify-sms", authLimiter, async (req, res) => {
+  const { phone = "", code = "", name = "" } = req.body || {};
+  const p = normalizePhone(phone);
+  if (!/^\+\d{7,15}$/.test(p)) return res.status(400).json({ error: "Некорректный номер телефона" });
+  if (!/^\d{6}$/.test(String(code))) return res.status(400).json({ error: "Код должен состоять из 6 цифр" });
+
+  const entry = smsStore.get(p);
+  if (!entry || entry.expiresAt < now()) {
+    return res.status(400).json({ error: "Код истёк или не найден. Запросите новый." });
+  }
+  if (entry.attempts >= SMS_MAX_ATTEMPTS) {
+    return res.status(429).json({ error: "Слишком много попыток. Запросите новый код." });
+  }
+  if (entry.code !== String(code)) {
+    entry.attempts++;
+    smsStore.set(p, entry);
+    return res.status(401).json({ error: "Неверный код" });
+  }
+
+  /* Код верный — ищем или создаём пользователя. */
+  let row = db.prepare("SELECT * FROM users WHERE phone=?").get(p);
+  const isNew = !row;
+  const nowTs = now();
+  if (isNew) {
+    const n = String(name || "").trim() || `Пользователь ${p}`;
+    const uname = `user_${crypto.randomBytes(4).toString("hex")}`;
+    const salt = crypto.randomBytes(16).toString("hex");
+    const passHash = hashPassword(crypto.randomBytes(32).toString("hex"), salt); // случайный пароль, вход только по SMS
+    row = { id: crypto.randomUUID(), name: n, username: uname, pass_hash, salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: 1, privacy_accepted: 1, legal_version: "1.0.0", legal_accepted_at: nowTs, is_admin: 0, is_bot: 0, phone: p, phone_verified: 1 };
+    db.prepare(`INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,is_bot,phone,phone_verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(row.id, row.name, row.username, row.pass_hash, row.salt, row.avatar, row.status, row.created_at, row.last_seen, row.terms_accepted, row.privacy_accepted, row.legal_version, row.legal_accepted_at, row.is_admin, row.is_bot, row.phone, row.phone_verified);
+    db.prepare("INSERT OR IGNORE INTO settings(user_id) VALUES(?)").run(row.id);
+  } else {
+    /* Обновим телефон/верификацию, если ещё не подтверждён. */
+    db.prepare("UPDATE users SET phone=?, phone_verified=1 WHERE id=?").run(p, row.id);
+    row = { ...row, phone: p, phone_verified: 1 };
+  }
+
+  /* Удаля использованный код. */
+  smsStore.delete(p);
+
+  /* Инкрементальная активность. */
+  try {
+    const today = new Date(nowTs).toISOString().split("T")[0];
+    db.prepare(`INSERT INTO user_activity_daily(user_id, date, messages_count, last_activity) VALUES(?,?,0,?)
+      ON CONFLICT(user_id, date) DO UPDATE SET last_activity=excluded.last_activity`).run(row.id, today, nowTs);
+  } catch { /* игнорируем */ }
+
+  const token = issueToken(row.id, req);
+  const csrfToken = generateCsrfToken();
+  setCsrfCookie(res, csrfToken);
+  res.json({ user: pub(row), token, isNew });
+});
+
 /* ================= PUSH-УВЕДОМЛЕНИЯ О ЗВОНКАХ ================= */
 /* Пуш о входящем звонке нужен тем, у кого приложение в фоне: WebSocket там может быть
    недоступен. Раньше эндпоинт был без аутентификации — любой мог заспамить пушами
@@ -2413,6 +3094,10 @@ function issueToken(userId, req) {
     } else {
       db.prepare("INSERT INTO sessions(token,user_id,created_at,id,ua,device_id) VALUES(?,?,?,?,?,?)")
         .run(sessionToken, userId, now(), crypto.randomUUID(), ua, deviceId);
+    }
+    /* Кэшируем сессию в Redis для быстрого доступа (TTL 5 мин) */
+    if (REDIS_ENABLED && redis) {
+      try { redis.setex(REDIS_KEYS.session(sessionToken), 300, userId); } catch { /* игнорируем */ }
     }
     /* Возвращаем JWT — клиент использует его в Authorization: Bearer */
     return generateJWT(userId);
@@ -2506,6 +3191,228 @@ app.post("/api/sessions/revoke-others", (req, res) => {
   res.json({ ok: true });
 });
 
+/* ================= СТИКЕРЫ ================= */
+app.get("/api/stickers/packs", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const packs = db.prepare("SELECT * FROM sticker_packs WHERE is_official=1 ORDER BY name").all();
+  res.json({ packs });
+});
+app.get("/api/stickers/packs/:packId/stickers", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const stickers = db.prepare("SELECT * FROM stickers WHERE pack_id=? ORDER BY position").all(req.params.packId);
+  res.json({ stickers });
+});
+app.get("/api/stickers/installed", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const packs = db.prepare(
+    `SELECT p.* FROM sticker_packs p JOIN user_sticker_packs usp ON usp.pack_id=p.id WHERE usp.user_id=? ORDER BY usp.installed_at DESC`
+  ).all(me);
+  res.json({ packs });
+});
+app.post("/api/stickers/packs/:packId/install", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const exists = db.prepare("SELECT 1 FROM user_sticker_packs WHERE user_id=? AND pack_id=?").get(me, req.params.packId);
+  if (exists) return res.json({ ok: true, already: true });
+  db.prepare("INSERT INTO user_sticker_packs(user_id,pack_id,installed_at) VALUES(?,?,?)").run(me, req.params.packId, Date.now());
+  res.json({ ok: true });
+});
+app.delete("/api/stickers/packs/:packId/uninstall", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  db.prepare("DELETE FROM user_sticker_packs WHERE user_id=? AND pack_id=?").run(me, req.params.packId);
+  res.json({ ok: true });
+});
+app.get("/api/stickers/favorite", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const stickers = db.prepare(
+    `SELECT s.* FROM stickers s JOIN favorite_stickers f ON f.sticker_id=s.id WHERE f.user_id=? ORDER BY f.created_at DESC`
+  ).all(me);
+  res.json({ stickers });
+});
+app.post("/api/stickers/favorite/:stickerId", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  db.prepare("INSERT OR IGNORE INTO favorite_stickers(user_id,sticker_id,created_at) VALUES(?,?,?)").run(me, req.params.stickerId, Date.now());
+  res.json({ ok: true });
+});
+app.delete("/api/stickers/favorite/:stickerId", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  db.prepare("DELETE FROM favorite_stickers WHERE user_id=? AND sticker_id=?").run(me, req.params.stickerId);
+  res.json({ ok: true });
+});
+app.get("/api/stickers/recent", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const stickers = db.prepare(
+    `SELECT s.* FROM stickers s JOIN recent_stickers r ON r.sticker_id=s.id WHERE r.user_id=? ORDER BY r.used_at DESC LIMIT 50`
+  ).all(me);
+  res.json({ stickers });
+});
+app.post("/api/stickers/recent/:stickerId", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  db.prepare("INSERT OR REPLACE INTO recent_stickers(user_id,sticker_id,used_at) VALUES(?,?,?)").run(me, req.params.stickerId, Date.now());
+  res.json({ ok: true });
+});
+
+/* ================= ЗАПЛАНИРОВАННЫЕ СООБЩЕНИЯ ================= */
+app.get("/api/scheduled-messages/:chatId", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const rows = db.prepare("SELECT * FROM scheduled_messages WHERE chat_id=? AND status='pending' ORDER BY send_at ASC").all(req.params.chatId);
+  res.json({ scheduled: rows });
+});
+app.post("/api/scheduled-messages", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const { id, chat_id, kind = "text", text = "", file_name = null, file_mime = null, file_data = null, file_ref = null, send_at, reply_to = null, extra = null } = req.body || {};
+  if (!id || !chat_id || !send_at) return res.status(400).json({ error: "id, chat_id, send_at обязательны" });
+  db.prepare("INSERT INTO scheduled_messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,send_at,status,reply_to,extra,created_at) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?,?)").run(id, chat_id, me, kind, text, file_name, file_mime, file_data, file_ref, send_at, reply_to, extra, Date.now());
+  res.json({ ok: true });
+});
+app.delete("/api/scheduled-messages/:id", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  db.prepare("DELETE FROM scheduled_messages WHERE id=? AND sender_id=?").run(req.params.id, me);
+  res.json({ ok: true });
+});
+
+/* ================= СЕКРЕТНЫЕ ЧАТЫ ================= */
+app.get("/api/secret-chats", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const rows = db.prepare("SELECT * FROM secret_chats WHERE user_id=? ORDER BY updated_at DESC").all(me);
+  res.json({ secretChats: rows });
+});
+app.post("/api/secret-chats", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const { id, peer_id, state = "waiting", key_hash = null, ttl = 0 } = req.body || {};
+  if (!id || !peer_id) return res.status(400).json({ error: "id, peer_id обязательны" });
+  const now = Date.now();
+  db.prepare("INSERT INTO secret_chats(id,user_id,peer_id,state,key_hash,ttl,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(id, me, peer_id, state, key_hash, ttl, now, now);
+  res.json({ ok: true });
+});
+app.patch("/api/secret-chats/:id", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const { state, key_hash, ttl } = req.body || {};
+  const sets = []; const params = [];
+  if (state !== undefined) { sets.push("state=?"); params.push(state); }
+  if (key_hash !== undefined) { sets.push("key_hash=?"); params.push(key_hash); }
+  if (ttl !== undefined) { sets.push("ttl=?"); params.push(ttl); }
+  sets.push("updated_at=?"); params.push(Date.now(), req.params.id, me);
+  db.prepare(`UPDATE secret_chats SET ${sets.join(",")} WHERE id=? AND user_id=?`).run(...params);
+  res.json({ ok: true });
+});
+app.delete("/api/secret-chats/:id", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  db.prepare("DELETE FROM secret_chats WHERE id=? AND user_id=?").run(req.params.id, me);
+  res.json({ ok: true });
+});
+
+/* ================= ПАПКИ ЧАТОВ ================= */
+app.get("/api/chat-folders", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const folders = db.prepare("SELECT * FROM chat_folders WHERE user_id=? ORDER BY created_at ASC").all(me);
+  res.json({ folders });
+});
+app.post("/api/chat-folders", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const { id, title, emoji = "📁" } = req.body || {};
+  if (!id || !title) return res.status(400).json({ error: "id, title обязательны" });
+  db.prepare("INSERT INTO chat_folders(id,user_id,title,emoji,created_at) VALUES(?,?,?,?,?)").run(id, me, title, emoji, Date.now());
+  res.json({ ok: true });
+});
+app.patch("/api/chat-folders/:id", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const { title, emoji } = req.body || {};
+  const sets = []; const params = [];
+  if (title !== undefined) { sets.push("title=?"); params.push(title); }
+  if (emoji !== undefined) { sets.push("emoji=?"); params.push(emoji); }
+  if (sets.length === 0) return res.status(400).json({ error: "ничего не меняется" });
+  params.push(req.params.id, me);
+  db.prepare(`UPDATE chat_folders SET ${sets.join(",")} WHERE id=? AND user_id=?`).run(...params);
+  res.json({ ok: true });
+});
+app.delete("/api/chat-folders/:id", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  db.prepare("DELETE FROM chat_folders WHERE id=? AND user_id=?").run(req.params.id, me);
+  db.prepare("DELETE FROM chat_folder_chats WHERE folder_id=?").run(req.params.id);
+  res.json({ ok: true });
+});
+app.post("/api/chat-folders/:folderId/chats/:chatId", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  db.prepare("INSERT OR IGNORE INTO chat_folder_chats(folder_id,chat_id,added_at) VALUES(?,?,?)").run(req.params.folderId, req.params.chatId, Date.now());
+  res.json({ ok: true });
+});
+app.delete("/api/chat-folders/:folderId/chats/:chatId", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  db.prepare("DELETE FROM chat_folder_chats WHERE folder_id=? AND chat_id=?").run(req.params.folderId, req.params.chatId);
+  res.json({ ok: true });
+});
+
+/* ================= ЗАБЛОКИРОВАННЫЕ ПОЛЬЗОВАТЕЛИ ================= */
+app.get("/api/blocked-users", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const rows = db.prepare("SELECT * FROM blocked_users WHERE user_id=? ORDER BY blocked_at DESC").all(me);
+  res.json({ blocked: rows });
+});
+app.post("/api/blocked-users/:userId", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  if (req.params.userId === me) return res.status(400).json({ error: "нельзя заблокировать себя" });
+  db.prepare("INSERT OR IGNORE INTO blocked_users(user_id,blocked_user_id,blocked_at) VALUES(?,?,?)").run(me, req.params.userId, Date.now());
+  res.json({ ok: true });
+});
+app.delete("/api/blocked-users/:userId", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  db.prepare("DELETE FROM blocked_users WHERE user_id=? AND blocked_user_id=?").run(me, req.params.userId);
+  res.json({ ok: true });
+});
+
+/* ================= ПРЕВЬЮ ССЫЛОК ================= */
+app.post("/api/link-preview", async (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const { url } = req.body || {};
+  if (!url) return res.status(400).json({ error: "url обязателен" });
+  try {
+    const existing = db.prepare("SELECT * FROM link_previews WHERE url=?").get(url);
+    if (existing) return res.json({ preview: existing });
+    /* Простой парсинг Open Graph из HTML */
+    const fetchRes = await fetch(url, { headers: { "User-Agent": "MAXandra/1.0 link-preview" } });
+    const html = await fetchRes.text();
+    const og = (key) => {
+      const m = html.match(new RegExp(`property="og:${key}"[^>]*content="([^"]*)"`, "i"));
+      return m ? m[1] : null;
+    };
+    const title = og("title") || html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] || null;
+    const description = og("description") || null;
+    const image = og("image") || null;
+    const siteName = og("site_name") || null;
+    db.prepare("INSERT OR REPLACE INTO link_previews(url,title,description,image_url,site_name,fetched_at) VALUES(?,?,?,?,?,?)").run(url, title, description, image, siteName, Date.now());
+    res.json({ preview: { url, title, description, image_url: image, site_name: siteName, fetched_at: Date.now() } });
+  } catch (e) {
+    res.json({ preview: null, error: e.message });
+  }
+});
+
 /* --- загрузка вложений: любое расширение, максимум 10 ГБ ---
  * Прокси Amvera не пропускает большие одиночные запросы («payload too large»),
  * поэтому клиент нарезает файл на куски по ~440 КБ. Каждый кусок — маленький
@@ -2552,7 +3459,7 @@ app.post("/api/upload/chunk", express.raw({ type: "application/octet-stream", li
   }
 });
 
-app.post("/api/upload/finish", (req, res) => {
+app.post("/api/upload/finish", async (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const id = String((req.body || {}).id || "");
@@ -2570,9 +3477,32 @@ app.post("/api/upload/finish", (req, res) => {
       fs.rm(metaPath, { force: true }, () => {});
       return res.status(400).json({ error: `Файл получен не полностью (${got} из ${meta.size} байт)` });
     }
+    /* --- антивирусное сканирование перед сохранением --- */
+    const scanResult = await scanFileForViruses(part);
+    if (!scanResult.clean) {
+      const quarantinePath = path.join(UPLOADS_QUARANTINE_DIR, id);
+      try { fs.renameSync(part, quarantinePath); } catch { fs.rm(part, { force: true }, () => {}); }
+      fs.rm(metaPath, { force: true }, () => {});
+      logSecurityEvent({
+        type: "malicious_file",
+        userId: me,
+        details: { fileName: meta.name, mime: meta.mime, threat: scanResult.threat, fileSize: got },
+        dedupeMs: 3600000,
+      });
+      return res.status(400).json({ error: `Файл заблокирован антивирусом: ${scanResult.threat || "угроза"}` });
+    }
     const target = path.join(UPLOADS_DIR, id);
-    fs.renameSync(part, target);
-    fs.writeFileSync(target + ".meta", JSON.stringify({ name: meta.name, mime: meta.mime, owner: me }));
+    let fileData = fs.readFileSync(part);
+    let ivStored = null;
+    if (FILE_ENCRYPTION_ENABLED) {
+      const enc = encryptFileData(fileData);
+      fileData = enc.encrypted;
+      ivStored = enc.iv;
+    }
+    /* Загружаем в S3 (или локально в fallback) */
+    const s3Result = await uploadToS3(id, fileData, meta.mime);
+    fs.writeFileSync(target + ".meta", JSON.stringify({ name: meta.name, mime: meta.mime, owner: me, encrypted: !!ivStored, iv: ivStored, s3: !!s3Result.local === false }));
+    fs.unlinkSync(part);
     fs.unlinkSync(metaPath);
     res.json({ id, name: meta.name, mime: meta.mime, size: got });
   } catch (e) {
@@ -2607,9 +3537,8 @@ app.post("/api/upload/cleanup", (req, res) => {
 app.get("/api/file/:id", (req, res) => {
   const id = String(req.params.id || "");
   if (!id || !/^[0-9a-f-]{36}$/.test(id)) return res.status(400).json({ error: "bad file id" });
-  const file = path.join(UPLOADS_DIR, id);
   const metaPath = path.join(UPLOADS_DIR, id + ".meta");
-  if (!fs.existsSync(file)) return res.status(404).json({ error: "not found" });
+  if (!fs.existsSync(metaPath)) return res.status(404).json({ error: "not found" });
   let meta = { name: "file", mime: "application/octet-stream" };
   try { meta = { ...meta, ...JSON.parse(fs.readFileSync(metaPath, "utf8")) }; } catch { /* без метаданных */ }
 
@@ -2644,13 +3573,30 @@ app.get("/api/file/:id", (req, res) => {
   res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
   /* Inline-просмотр только для безопасных медиа. Всё остальное — строго attachment,
      чтобы браузер не выполнил HTML/JS в контексте сайта. */
+  let fileBuffer;
+  if (meta.s3 && S3_ENABLED) {
+    /* Скачиваем из S3 */
+    fileBuffer = await downloadFromS3(id);
+  } else {
+    const file = path.join(UPLOADS_DIR, id);
+    if (!fs.existsSync(file)) return res.status(404).json({ error: "not found" });
+    fileBuffer = fs.readFileSync(file);
+  }
+  if (meta.encrypted && FILE_ENCRYPTION_ENABLED && meta.iv) {
+    try {
+      fileBuffer = decryptFileData(fileBuffer);
+    } catch (e) {
+      return res.status(500).json({ error: "Не удалось расшифровать файл" });
+    }
+  }
   if (req.query.inline && isSafeMedia(meta.mime)) {
     res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(meta.name)}`);
   } else {
     res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(meta.name)}`);
   }
-  /* sendFile сам обрабатывает Range-запросы — видео перемотывается и играет плавно */
-  res.sendFile(file, { headers: { "Content-Type": meta.mime || "application/octet-stream" } });
+  res.setHeader("Content-Type", meta.mime || "application/octet-stream");
+  res.setHeader("Content-Length", String(fileBuffer.length));
+  res.send(fileBuffer);
 });
 
 /* --- каналы и группы: ссылки, каталог, вступление --- */
@@ -2748,6 +3694,151 @@ app.get("/api/users/search", (req, res) => {
       .map((u) => publicUser(u, hiddenSeen))
   );
 });
+
+/* ================= E2E-ШИФРОВАНИЕ: КЛЮЧИ ================= */
+/* Публикация открытых ключей устройства (identity, signed_prekey, one_time_prekey).
+   Сервер хранит только открытые ключи — приватные остаются на клиенте. */
+app.post("/api/e2e/keys/publish", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const { device_id, keys } = req.body || {};
+  if (!device_id || !Array.isArray(keys)) return res.status(400).json({ error: "device_id и keys требуются" });
+  const nowTs = now();
+  try {
+    const stmt = db.prepare(`
+      INSERT OR REPLACE INTO user_e2e_keys(user_id, device_id, key_type, key_id, public_key, created_at, expires_at)
+      VALUES(?,?,?,?,?,?,?)
+    `);
+    for (const k of keys) {
+      if (!k.key_type || !k.key_id || !k.public_key) continue;
+      stmt.run(me, device_id, k.key_type, k.key_id, k.public_key, nowTs, Number(k.expires_at || 0));
+    }
+    res.json({ ok: true, published: keys.length });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* Получение открытых ключей пользователя для инициации E2E-сессии.
+   Возвращает все ключи всех устройств пользователя. */
+app.get("/api/e2e/keys/:userId", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const targetUserId = String(req.params.userId || "");
+  if (!targetUserId) return res.status(400).json({ error: "userId требуется" });
+  try {
+    const keys = db.prepare(`
+      SELECT device_id, key_type, key_id, public_key, created_at, expires_at
+      FROM user_e2e_keys WHERE user_id=?
+    `).all(targetUserId);
+    res.json({ userId: targetUserId, keys });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* Удаление истёкших one-time_prekey (клиент может вызывать после использования) */
+app.delete("/api/e2e/keys/:keyId", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const keyId = String(req.params.keyId || "");
+  if (!keyId) return res.status(400).json({ error: "keyId требуется" });
+  try {
+    db.prepare("DELETE FROM user_e2e_keys WHERE user_id=? AND key_id=?").run(me, keyId);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* ================= BOT API ================= */
+/* Регистрация бота (только для авторизованных пользователей).
+   Создаёт бота с уникальным токеном, который используется для аутентификации
+   вебхуков и вызовов Bot API. */
+app.post("/api/bots/register", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const { name, username, commands, webhook_url } = req.body || {};
+  if (!name || !username) return res.status(400).json({ error: "name и username требуются" });
+  const botToken = crypto.randomBytes(24).toString("hex");
+  const nowTs = now();
+  try {
+    /* Помечаем пользователя как бота */
+    db.prepare("UPDATE users SET is_bot=1 WHERE id=?").run(me);
+    /* Создаём запись бота */
+    db.prepare(`
+      INSERT OR REPLACE INTO bots(user_id, bot_token, webhook_url, commands, is_active, created_at)
+      VALUES(?,?,?,?,?,?)
+    `).run(me, botToken, webhook_url || null, JSON.stringify(commands || []), 1, nowTs);
+    res.json({ ok: true, bot_token: botToken, user_id: me, username });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* Информация о боте (для авторизованного бота по токену) */
+app.get("/api/bots/me", (req, res) => {
+  const botToken = String(req.headers["x-bot-token"] || req.query.bot_token || "");
+  if (!botToken) return res.status(401).json({ error: "bot token требуется" });
+  try {
+    const bot = db.prepare("SELECT * FROM bots WHERE bot_token=? AND is_active=1").get(botToken);
+    if (!bot) return res.status(404).json({ error: "бот не найден" });
+    const user = db.prepare("SELECT id, name, username FROM users WHERE id=?").get(bot.user_id);
+    res.json({ bot_id: bot.user_id, name: user?.name, username: user?.username, webhook_url: bot.webhook_url, commands: JSON.parse(bot.commands || "[]") });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* Вебхук бота — принимает обновления от клиента (сообщения, команды и т.д.)
+   Аутентификация по bot_token в заголовке X-Bot-Token или query-параметре. */
+app.post("/api/bots/webhook/:botToken", (req, res) => {
+  const botToken = String(req.params.botToken || "");
+  if (!botToken) return res.status(400).json({ error: "bot token требуется" });
+  try {
+    const bot = db.prepare("SELECT * FROM bots WHERE bot_token=? AND is_active=1").get(botToken);
+    if (!bot) return res.status(404).json({ error: "бот не найден" });
+    const update = req.body || {};
+    /* Базовая обработка: если это сообщение с командой, эхо-ответ */
+    if (update.message && update.message.text) {
+      const text = update.message.text.trim();
+      if (text.startsWith("/")) {
+        /* Команда бота — эхо с префиксом */
+        const replyText = `Бот получил команду: ${text}`;
+        /* Отправляем ответ как обычное сообщение от бота */
+        const replyId = crypto.randomUUID();
+        const replyTs = now();
+        db.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)`)
+          .run(replyId, update.message.chat_id, bot.user_id, "text", replyText, replyTs);
+        broadcast({ t: "db", src: null, op: { kind: "msg.upsert", row: { id: replyId, chat_id: update.message.chat_id, sender_id: bot.user_id, kind: "text", text: replyText, created_at: replyTs } }, info: null });
+      }
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* Отправка сообщения от имени бота (серверный вызов Bot API) */
+app.post("/api/bots/sendMessage", (req, res) => {
+  const botToken = String(req.headers["x-bot-token"] || req.body.bot_token || "");
+  if (!botToken) return res.status(401).json({ error: "bot token требуется" });
+  try {
+    const bot = db.prepare("SELECT * FROM bots WHERE bot_token=? AND is_active=1").get(botToken);
+    if (!bot) return res.status(404).json({ error: "бот не найден" });
+    const { chat_id, text } = req.body || {};
+    if (!chat_id || !text) return res.status(400).json({ error: "chat_id и text требуются" });
+    const id = crypto.randomUUID();
+    const createdAt = now();
+    db.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)`)
+      .run(id, chat_id, bot.user_id, "text", text.trim(), createdAt);
+    broadcast({ t: "db", src: null, op: { kind: "msg.upsert", row: { id, chat_id, sender_id: bot.user_id, kind: "text", text: text.trim(), created_at: createdAt } }, info: null });
+    res.json({ ok: true, message_id: id });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
 app.get("/api/stats", (req, res) => {
   if (!auth(req)) return res.status(401).json({ error: "unauthorized" });
   const n = (t) => db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
@@ -2917,6 +4008,9 @@ app.post("/api/admin/broadcast", requireAdmin, (req, res) => {
       }
       
       const msgId = crypto.randomUUID();
+      const shardDb = getShardDb(adminId);
+      shardDb.prepare("INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)").run(msgId, chat.id, adminId, "text", text.trim(), nowTs);
+      /* Также пишем в основную БД для кросс-шардного чтения админских broadcast */
       db.prepare("INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)").run(msgId, chat.id, adminId, "text", text.trim(), nowTs);
       sent++;
     }
@@ -3121,12 +4215,27 @@ function isSupportChat(chatId) {
   `).get(chatId);
 }
 
-/** Удаляет вложение с диска и из таблицы files, если на него больше нет ссылок. */
+/** Удаляет вложение с диска/S3 и из таблицы files, если на него больше нет ссылок. */
 function deleteFileRef(fileRef) {
   const id = String(fileRef || "");
   if (!/^[0-9a-f-]{36}$/.test(id)) return;
-  for (const p of [path.join(UPLOADS_DIR, id), path.join(UPLOADS_DIR, id + ".meta")]) {
+  const metaPath = path.join(UPLOADS_DIR, id + ".meta");
+  let isS3 = false;
+  try {
+    const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    isS3 = !!meta.s3;
+  } catch { /* мета отсутствует — считаем локальным */ }
+  /* Локальное удаление */
+  for (const p of [path.join(UPLOADS_DIR, id), metaPath]) {
     try { fs.unlinkSync(p); } catch { /* файла уже нет */ }
+  }
+  /* Удаление из S3 (асинхронно, fire-and-forget для очистки) */
+  if (isS3 && S3_ENABLED && s3Client) {
+    const cmd = new DeleteObjectCommand({
+      Bucket: S3_BUCKET,
+      Key: id,
+    });
+    s3Client.send(cmd).catch(() => { /* игнорируем ошибки удаления из S3 */ });
   }
   db.prepare("DELETE FROM files WHERE id=?").run(id);
 }
@@ -3390,6 +4499,32 @@ app.post("/api/admin/chats/:id/delete", requireAdmin, (req, res) => {
     res.json({ success: true });
   } catch (e) {
     console.error("Admin delete chat error:", e);
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
+/* Публикация сообщения в канал от имени администратора.
+   Администратор может publicar в любой канал, даже не являясь участником. */
+app.post("/api/admin/chats/:id/publish", requireAdmin, (req, res) => {
+  try {
+    const chat = db.prepare("SELECT id, title, type FROM chats WHERE id=?").get(req.params.id);
+    if (!chat) return res.status(404).json({ error: "чат не найден" });
+    if (chat.type !== "channel") return res.status(400).json({ error: "публикация доступна только для каналов" });
+    const { text, file_ref, file_name, file_mime } = req.body || {};
+    if (!text && !file_ref) return res.status(400).json({ error: "text или file_ref требуются" });
+    const id = crypto.randomUUID();
+    const createdAt = now();
+    const shardDb = getShardDbForChat(chat.id);
+    shardDb.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, file_name, file_mime, file_ref, created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+      .run(id, chat.id, req.adminId, "text", text || null, file_name || null, file_mime || null, file_ref || null, createdAt);
+    /* Также в основную БД для кросс-шардного доступа */
+    db.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, file_name, file_mime, file_ref, created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+      .run(id, chat.id, req.adminId, "text", text || null, file_name || null, file_mime || null, file_ref || null, createdAt);
+    broadcast({ t: "db", src: null, op: { kind: "msg.upsert", row: { id, chat_id: chat.id, sender_id: req.adminId, kind: "text", text: text || "", file_name, file_mime, file_ref, created_at: createdAt } }, info: null });
+    logAdminAction(req.adminId, "channel_publish", "channel", chat.id, { text_length: (text || "").length }, req);
+    res.json({ success: true, message_id: id });
+  } catch (e) {
+    console.error("Admin channel publish error:", e);
     res.status(500).json({ error: "internal error" });
   }
 });
@@ -3714,6 +4849,10 @@ app.post("/api/admin/support/:chatId/reply", requireAdmin, (req, res) => {
 
     const id = crypto.randomUUID();
     const createdAt = now();
+    const shardDb = getShardDb(req.adminId);
+    shardDb.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)`)
+      .run(id, req.params.chatId, req.adminId, "text", text, createdAt);
+    /* Дублируем в основную БД для кросс-шардного доступа */
     db.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)`)
       .run(id, req.params.chatId, req.adminId, "text", text, createdAt);
     ensureSupportTicket(req.params.chatId);
@@ -3795,10 +4934,11 @@ app.post("/api/admin/settings", requireAdmin, (req, res) => {
 app.get("/api/snapshot", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
+  const sinceTs = Number(req.query.since_ts || 0);
+  const isIncremental = sinceTs > 0;
+
   /* Разовая чистка: если у пользователя несколько «Избранных» (гонка при входе) —
-     оставляем самый ранний, остальные удаляем вместе с данными.
-     Чистим только свои чаты: снапшот одного пользователя не должен менять
-     данные другого. */
+     оставляем самый ранний, остальные удаляем вместе с данными. */
   try {
     const savedChats = db.prepare(
       `SELECT c.id, c.created_at, m.user_id FROM chats c JOIN chat_members m ON m.chat_id=c.id
@@ -3812,16 +4952,6 @@ app.get("/api/snapshot", (req, res) => {
     }
   } catch { /* игнорируем */ }
 
-  /* Снапшот строго по моим данным:
-     - чаты/участники/сообщения/прочтения/реакции/голоса — только где я состою;
-     - закреплённые/черновики/архив/без звука — только мои;
-     - друзья — где я с любой стороны;
-     - истории — мои, публичные и «для друзей» (если автор добавил меня);
-     - просмотры историй — только моих историй (кто смотрел);
-     - настройки других — урезанные (hideLastSeen/readReceipts);
-     - профили — только те, кто реально нужен: я, участники моих чатов,
-       друзья (в любую сторону) и авторы видимых историй. Остальных находит
-       серверный поиск /api/users/search. */
   const myChats = "SELECT chat_id FROM chat_members WHERE user_id=?";
   const myMessages = `SELECT m.id FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id WHERE cm.user_id=?`;
   const myMemberRows = db.prepare(`SELECT * FROM chat_members WHERE chat_id IN (${myChats})`).all(me);
@@ -3851,41 +4981,89 @@ app.get("/api/snapshot", (req, res) => {
     ? db.prepare(`SELECT * FROM settings WHERE user_id IN (${peerIds.map(() => "?").join(",")})`).all(...peerIds)
     : [];
 
+  /* Инкрементальный фильтр: только строки, изменённые после sinceTs.
+     Для таблиц без updated_at используем created_at. */
+  const incUsers = isIncremental ? ` AND u.updated_at > ?` : "";
+  const incChats = isIncremental ? ` AND c.updated_at > ?` : "";
+  const incMembers = isIncremental ? ` AND m.joined_at > ?` : "";
+  const incMessages = isIncremental ? ` AND m.created_at > ?` : "";
+  const incReads = isIncremental ? ` AND r.read_at > ?` : "";
+  const incReactions = isIncremental ? ` AND r.created_at > ?` : "";
+  const incSettings = isIncremental ? ` AND s.updated_at > ?` : "";
+  const incPinned = isIncremental ? ` AND p.pinned_at > ?` : "";
+  const incDrafts = isIncremental ? ` AND d.updated_at > ?` : "";
+  const incVotes = isIncremental ? ` AND v.created_at > ?` : "";
+  const incPinnedMsgs = isIncremental ? ` AND pm.pinned_at > ?` : "";
+  const incArchived = isIncremental ? ` AND ac.archived_at > ?` : "";
+  const incMuted = isIncremental ? ` AND mc.updated_at > ?` : "";
+  const incFriends = isIncremental ? ` AND f.updated_at > ?` : "";
+  const incStories = isIncremental ? ` AND s.created_at > ?` : "";
+  const incStoryViews = isIncremental ? ` AND sv.viewed_at > ?` : "";
+  const incDeliveries = isIncremental ? ` AND md.delivered_at > ?` : "";
+
+  const userArgs = visibleIds.length ? [...visibleIds, ...(isIncremental ? [sinceTs] : [])] : [];
+  const chatArgs = isIncremental ? [me, sinceTs] : [me];
+  const memberArgs = isIncremental ? [me, sinceTs] : [me];
+  const messageArgs = isIncremental ? [me, sinceTs] : [me];
+  const readsArgs = isIncremental ? [me, sinceTs] : [me];
+  const reactionsArgs = isIncremental ? [me, sinceTs] : [me];
+  const pinnedArgs = isIncremental ? [me, sinceTs] : [me];
+  const draftArgs = isIncremental ? [me, sinceTs] : [me];
+  const votesArgs = isIncremental ? [me, sinceTs] : [me];
+  const pinnedMsgArgs = isIncremental ? [me, sinceTs] : [me];
+  const archivedArgs = isIncremental ? [me, sinceTs] : [me];
+  const mutedArgs = isIncremental ? [me, sinceTs] : [me];
+  const friendsArgs = isIncremental ? [me, me, sinceTs] : [me, me];
+  const storiesArgs = isIncremental ? [me, me, sinceTs, now()] : [me, me, now()];
+  const storyViewsArgs = isIncremental ? [me, sinceTs] : [me];
+  const deliveriesArgs = isIncremental ? [me, sinceTs] : [me];
+
   res.json({
-    users: db.prepare(`SELECT * FROM users WHERE id IN (${visibleIds.map(() => "?").join(",")})`)
-      .all(...visibleIds).map((u) => publicUser(u, hiddenSeen)),
-    chats: db.prepare(`SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=?`).all(me),
-    members: myMemberRows,
-    messages: db.prepare(`SELECT m.* FROM messages m WHERE m.chat_id IN (${myChats})`).all(me),
-    /* Чужие прочтения при отключённых отчётах не отдаём даже в снапшоте. */
+    users: db.prepare(`SELECT u.* FROM users u WHERE u.id IN (${visibleIds.map(() => "?").join(",")})${incUsers}`)
+      .all(...userArgs).map((u) => publicUser(u, hiddenSeen)),
+    chats: db.prepare(`SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=?${incChats}`)
+      .all(...chatArgs),
+    members: db.prepare(`SELECT * FROM chat_members WHERE chat_id IN (${myChats})${incMembers}`)
+      .all(...memberArgs),
+    messages: db.prepare(`SELECT m.* FROM messages m WHERE m.chat_id IN (${myChats})${incMessages}`)
+      .all(...messageArgs),
     reads: db.prepare(
-      `SELECT r.* FROM message_reads r WHERE r.message_id IN (${myMessages})`
-    ).all(me).filter((r) => r.user_id === me || !receiptOff.has(r.user_id)),
+      `SELECT r.* FROM message_reads r WHERE r.message_id IN (${myMessages})${incReads}`
+    ).all(...readsArgs).filter((r) => r.user_id === me || !receiptOff.has(r.user_id)),
     reactions: db.prepare(
-      `SELECT r.* FROM reactions r WHERE r.message_id IN (${myMessages})`
-    ).all(me),
+      `SELECT r.* FROM reactions r WHERE r.message_id IN (${myMessages})${incReactions}`
+    ).all(...reactionsArgs),
     settings: [
-      ...(ownSettings ? [ownSettings] : []),
-      ...peerSettings.map(reducedSettingsRow),
+      ...(ownSettings ? (isIncremental && ownSettings.updated_at <= sinceTs ? [] : [ownSettings]) : []),
+      ...peerSettings.filter((r) => !isIncremental || r.updated_at > sinceTs).map(reducedSettingsRow),
     ],
-    pinned: db.prepare("SELECT * FROM pinned_chats WHERE user_id=?").all(me),
-    drafts: db.prepare("SELECT * FROM drafts WHERE user_id=?").all(me),
+    pinned: db.prepare("SELECT * FROM pinned_chats WHERE user_id=?").all(me).filter(p => !isIncremental || p.pinned_at > sinceTs),
+    drafts: db.prepare("SELECT * FROM drafts WHERE user_id=?").all(me).filter(d => !isIncremental || d.updated_at > sinceTs),
     votes: db.prepare(
-      `SELECT v.* FROM poll_votes v WHERE v.message_id IN (${myMessages})`
-    ).all(me),
+      `SELECT v.* FROM poll_votes v WHERE v.message_id IN (${myMessages})${incVotes}`
+    ).all(...votesArgs),
     pinnedMessages: db.prepare(
-      `SELECT * FROM pinned_messages WHERE chat_id IN (${myChats})`
-    ).all(me),
-    archived: db.prepare("SELECT * FROM archived_chats WHERE user_id=?").all(me),
-    muted: db.prepare("SELECT * FROM muted_chats WHERE user_id=?").all(me),
-    friends: friendRows,
-    stories: storyRows,
+      `SELECT * FROM pinned_messages WHERE chat_id IN (${myChats})${incPinnedMsgs}`
+    ).all(...pinnedMsgArgs),
+    archived: db.prepare("SELECT * FROM archived_chats WHERE user_id=?").all(me).filter(a => !isIncremental || a.archived_at > sinceTs),
+    muted: db.prepare("SELECT * FROM muted_chats WHERE user_id=?").all(me).filter(m => !isIncremental || m.updated_at > sinceTs),
+    friends: db.prepare(`SELECT * FROM friends WHERE user_id=? OR friend_id=?${incFriends}`).all(...friendsArgs),
+    stories: db.prepare(
+      `SELECT * FROM stories s
+       WHERE s.user_id=?
+          OR (
+            (s.privacy='all' OR (s.privacy='friends' AND EXISTS(
+               SELECT 1 FROM friends f WHERE f.user_id=s.user_id AND f.friend_id=?
+            )))
+            AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)
+          )${incStories}`
+    ).all(...storiesArgs),
     storyViews: db.prepare(
-      `SELECT sv.* FROM story_views sv JOIN stories s ON s.id=sv.story_id WHERE s.user_id=?`
-    ).all(me),
+      `SELECT sv.* FROM story_views sv JOIN stories s ON s.id=sv.story_id WHERE s.user_id=?${incStoryViews}`
+    ).all(...storyViewsArgs),
     deliveries: db.prepare(
-      `SELECT d.* FROM message_deliveries d JOIN messages m ON m.id=d.message_id WHERE m.sender_id=?`
-    ).all(me),
+      `SELECT d.* FROM message_deliveries d JOIN messages m ON m.id=d.message_id WHERE m.sender_id=?${incDeliveries}`
+    ).all(...deliveriesArgs),
     ts: now(),
   });
 });
@@ -3900,6 +5078,79 @@ app.get("/api/message/:id", (req, res) => {
   ).get(req.params.id, me);
   if (!m) return res.status(404).json({ error: "not found" });
   res.json({ message: m });
+});
+
+/* Ветвистые ответы: получение всех ответов на сообщение (thread). */
+app.get("/api/message/:id/replies", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const limit = Math.min(Number(req.query.limit || 50), 200);
+  const offset = Number(req.query.offset || 0);
+  try {
+    const replies = db.prepare(
+      `SELECT m.* FROM messages m
+       JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
+       WHERE m.reply_to=?
+       ORDER BY m.created_at ASC, m.rowid ASC
+       LIMIT ? OFFSET ?`
+    ).all(me, req.params.id, limit, offset);
+    res.json({ replies, limit, offset });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/* Перевод сообщения. Требует TRANSLATE_API_KEY в окружении.
+   Поддерживает Yandex Translate API. Результат кэшируется в extra.translated. */
+app.post("/api/message/:id/translate", async (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const { target_lang } = req.body || {};
+  if (!target_lang) return res.status(400).json({ error: "target_lang требуется" });
+  try {
+    const m = db.prepare(
+      `SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
+       WHERE m.id=? AND cm.user_id=?`
+    ).get(req.params.id, me);
+    if (!m) return res.status(404).json({ error: "сообщение не найдено" });
+    if (!m.text) return res.status(400).json({ error: "сообщение не содержит текста" });
+
+    const ex = parseExtraSafe(m.extra);
+    const cacheKey = `translated_${target_lang}`;
+    if (ex.translated && ex.translated[target_lang]) {
+      return res.json({ translated: ex.translated[target_lang], from_cache: true });
+    }
+
+    const TRANSLATE_API_KEY = process.env.TRANSLATE_API_KEY || "";
+    const TRANSLATE_API_URL = process.env.TRANSLATE_API_URL || "";
+    const TRANSLATE_API_PROVIDER = process.env.TRANSLATE_API_PROVIDER || "yandex";
+
+    let translatedText = "";
+    if (TRANSLATE_API_KEY && TRANSLATE_API_URL) {
+      if (TRANSLATE_API_PROVIDER === "yandex") {
+        const response = await fetch(TRANSLATE_API_URL, {
+          method: "POST",
+          headers: { "Authorization": `Api-Key ${TRANSLATE_API_KEY}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ texts: [m.text], targetLanguageCode: target_lang })
+        });
+        const data = await response.json();
+        if (data.translations && data.translations[0]) {
+          translatedText = data.translations[0].text;
+        }
+      }
+    } else {
+      /* Fallback: если переводчик не настроен, возвращаем исходный текст с пометкой */
+      translatedText = `[перевод недоступен] ${m.text}`;
+    }
+
+    /* Сохраняем перевод в extra */
+    const newExtra = JSON.stringify({ ...ex, translated: { ...ex.translated, [target_lang]: translatedText } });
+    db.prepare("UPDATE messages SET extra=? WHERE id=?").run(newExtra, m.id);
+
+    res.json({ translated: translatedText, from_cache: false });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
 });
 
 /* забытые недописанные загрузки (*.part / *.meta во временной папке) чистим через 30 минут */
@@ -4276,7 +5527,60 @@ if (fs.existsSync(path.join(DIST_DIR, "index.html"))) {
 /* ================= WEBSOCKET ================= */
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 256 * 1024 * 1024 });
-const presence = new Map();
+/* Presence: локальный Map для текущего инстанса + Redis SET для мультиинстансного онлайн.
+   Локальный Map нужен для быстрого доступа к сокетам пользователя (disconnectUser).
+   Redis SET хранит множество онлайн-пользователей глобально. */
+const localPresence = new Map(); /* userId -> Set<ws> */
+const PRESENCE_TTL = 60; /* sekundy */
+
+async function setUserOnline(userId, ws) {
+  if (!localPresence.has(userId)) localPresence.set(userId, new Set());
+  localPresence.get(userId).add(ws);
+  if (REDIS_ENABLED && redis) {
+    try {
+      await redis.sadd("online_users", userId);
+      await redis.expire("online_users", PRESENCE_TTL);
+      /* Публикуем событие для других инстансов (мультиинстансный presence) */
+      if (redisSub) {
+        try { redisSub.publish("presence_updates", JSON.stringify({ action: "online", userId })); } catch { /* игнорируем */ }
+      }
+    } catch { /* игнорируем */ }
+  }
+}
+
+async function setUserOffline(userId, ws) {
+  const sockets = localPresence.get(userId);
+  if (sockets) {
+    sockets.delete(ws);
+    if (sockets.size === 0) localPresence.delete(userId);
+  }
+  if (REDIS_ENABLED && redis) {
+    try {
+      /* Проверяем, есть ли ещё сокеты у пользователя локально */
+      if (!localPresence.has(userId) || localPresence.get(userId).size === 0) {
+        await redis.srem("online_users", userId);
+        /* Публикуем событие для других инстансов */
+        if (redisSub) {
+          try { redisSub.publish("presence_updates", JSON.stringify({ action: "offline", userId })); } catch { /* игнорируем */ }
+        }
+      }
+    } catch { /* игнорируем */ }
+  }
+}
+
+async function getOnlineUsers() {
+  if (REDIS_ENABLED && redis) {
+    try {
+      const online = await redis.smembers("online_users");
+      return online;
+    } catch { /* fallback на локальный */ }
+  }
+  return [...localPresence.keys()];
+}
+
+function getLocalSockets(userId) {
+  return localPresence.get(userId) || new Set();
+}
 
 function broadcast(msg, except) {
   const s = JSON.stringify(msg);
@@ -4305,8 +5609,8 @@ function presenceContactsOf(userId) {
   for (const id of friendsTo(userId)) set.add(id);
   return set;
 }
-function sendPresenceAll(extraLastSeen = null) {
-  const online = [...presence.keys()];
+async function sendPresenceAll(extraLastSeen = null) {
+  const online = await getOnlineUsers();
   const t = now();
   const lastSeen = {};
   for (const uid of online) lastSeen[uid] = t;
@@ -4336,8 +5640,8 @@ function sendPresenceAll(extraLastSeen = null) {
 
 /** Принудительно закрывает все сокеты пользователя (бан/отзыв сессий). */
 function disconnectUser(userId, reason = "session_revoked") {
-  const sockets = presence.get(userId);
-  if (!sockets) return 0;
+  const sockets = getLocalSockets(userId);
+  if (sockets.size === 0) return 0;
   let closed = 0;
   for (const ws of [...sockets]) {
     try { ws.close(4003, reason); closed++; } catch { /* сокет уже закрыт */ }
@@ -4354,7 +5658,7 @@ wss.on("connection", (ws, req) => {
   ws.isAlive = true;
   ws.on("pong", () => { ws.isAlive = true; });
   
-  // Безопасная аутентификация: JWT из query/заголовка или токен сессии
+  // Безопасная аутентификация: JWT, токен сессии или короткоживущий WS-токен
   let userId = null;
   try {
     const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "") || url.searchParams.get("token");
@@ -4363,7 +5667,11 @@ wss.on("connection", (ws, req) => {
       const jwtUserId = verifyJWT(token);
       if (jwtUserId) return jwtUserId;
       const s = db.prepare("SELECT user_id FROM sessions WHERE token=?").get(token);
-      return s ? s.user_id : null;
+      if (s) return s.user_id;
+      /* Проверка короткоживущего WS-токена */
+      const ws = db.prepare("SELECT user_id FROM ws_tokens WHERE token=? AND expires_at > ?").get(token, now());
+      if (ws) return ws.user_id;
+      return null;
     }, "auth");
   } catch (e) {
     console.error(`❌ Ошибка аутентификации:`, e.message);
@@ -4375,8 +5683,8 @@ wss.on("connection", (ws, req) => {
      presence по каждому сообщению. */
   ws.userId = userId;
   
-  if (!presence.has(userId)) presence.set(userId, new Set());
-  presence.get(userId).add(ws);
+  /* Добавляем сокет в локальное presence и Redis SET */
+  void setUserOnline(userId, ws);
   
   // Безопасное обновление last_seen
   try {
@@ -4430,8 +5738,7 @@ wss.on("connection", (ws, req) => {
       }, "typing_name") || "";
       const payload = JSON.stringify({ t: "typing", chatId, userId, name: typingName });
       for (const uid of recipients) {
-        const sockets = presence.get(uid);
-        if (!sockets) continue;
+        const sockets = getLocalSockets(uid);
         for (const c of sockets) {
           if (c !== ws && c.readyState === 1) c.send(payload);
         }
@@ -4502,15 +5809,13 @@ wss.on("connection", (ws, req) => {
   });
 
   const drop = () => {
-    const s = presence.get(userId);
-    if (s) {
-      s.delete(ws);
-      if (s.size === 0) {
-        presence.delete(userId);
-        const leftAt = now();
-        db.prepare("UPDATE users SET last_seen=? WHERE id=?").run(leftAt, userId);
-        sendPresenceAll({ [userId]: leftAt });
-      }
+    /* Удаляем сокет из локального presence и Redis SET */
+    void setUserOffline(userId, ws);
+    const sockets = getLocalSockets(userId);
+    if (sockets.size === 0) {
+      const leftAt = now();
+      db.prepare("UPDATE users SET last_seen=? WHERE id=?").run(leftAt, userId);
+      void sendPresenceAll({ [userId]: leftAt });
     }
   };
   ws.on("close", drop);
@@ -4522,7 +5827,10 @@ wss.on("connection", (ws, req) => {
 const wsPingTimer = setInterval(() => {
   for (const ws of wss.clients) {
     if (ws.isAlive === false) {
-      try { ws.terminate(); } catch { /* уже закрыт */ }
+      try { 
+        if (ws.userId) void setUserOffline(ws.userId, ws);
+        ws.terminate(); 
+      } catch { /* уже закрыт */ }
       continue;
     }
     ws.isAlive = false;
@@ -4530,12 +5838,89 @@ const wsPingTimer = setInterval(() => {
   }
 }, 30000);
 
-const presenceTimer = setInterval(() => { if (presence.size) sendPresenceAll(); }, 15000);
+const presenceTimer = setInterval(() => { void sendPresenceAll(); }, 15000);
 const cleanupTimer = setInterval(() => {
   db.prepare("DELETE FROM sessions WHERE created_at < ?").run(now() - 90 * 86400000);
+  db.prepare("DELETE FROM ws_tokens WHERE expires_at < ?").run(now());
   db.prepare(`DELETE FROM story_views WHERE story_id IN (SELECT id FROM stories WHERE saved=0 AND created_at + duration_h*3600000 <= ?)`).run(now());
   db.prepare("DELETE FROM stories WHERE saved=0 AND created_at + duration_h*3600000 <= ?").run(now());
+  /* очистка карантина: файлы старше 30 дней */
+  try {
+    const cutoff = now() - 30 * 86400000;
+    for (const f of fs.readdirSync(UPLOADS_QUARANTINE_DIR)) {
+      const p = path.join(UPLOADS_QUARANTINE_DIR, f);
+      if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p);
+    }
+  } catch { /* игнорируем ошибки чтения карантина */ }
+
+  /* ---------- Автоудаление сообщений по таймеру чата (как в Telegram) ---------- */
+  /* Для чатов с auto_delete_timer > 0 удаляем сообщения старше таймера (в сек).
+     Удаляем также связанные реакции, прочтения, доставку и голоса опросов. */
+  try {
+    const timedChats = db.prepare("SELECT id, auto_delete_timer FROM chats WHERE auto_delete_timer > 0").all() as Array<{ id: string; auto_delete_timer: number }>;
+    const nowTs = now();
+    for (const ch of timedChats) {
+      const cutoff = nowTs - ch.auto_delete_timer * 1000;
+      const oldMessages = db.prepare("SELECT id FROM messages WHERE chat_id=? AND created_at < ?").all(ch.id, cutoff) as Array<{ id: string }>;
+      for (const m of oldMessages) {
+        db.prepare("DELETE FROM message_reads WHERE message_id=?").run(m.id);
+        db.prepare("DELETE FROM message_deliveries WHERE message_id=?").run(m.id);
+        db.prepare("DELETE FROM reactions WHERE message_id=?").run(m.id);
+        db.prepare("DELETE FROM poll_votes WHERE message_id=?").run(m.id);
+      }
+      db.prepare("DELETE FROM messages WHERE chat_id=? AND created_at < ?").run(ch.id, cutoff);
+    }
+  } catch { /* игнорируем ошибки автоудаления */ }
 }, 60000);
+
+/* ================= СЕРВЕРНЫЙ ПЛАНИРОВЩИК ОТЛОЖЕННЫХ СООБЩЕНИЙ ================= */
+/* Каждые 30 секунд проверяет все шарды на наличие сообщений, время отправки
+   которых наступило (scheduledAt <= now, delivered не установлен),
+   рассылает их через WebSocket и помечает как доставленные. */
+function parseExtraSafe(extraStr) {
+  try { return JSON.parse(extraStr || "{}"); } catch { return {}; }
+}
+
+const scheduledPollerTimer = setInterval(() => {
+  try {
+    const t = now();
+    const dueMessages = [];
+    /* Собираем сообщения со всех шардов (включая основную БД) */
+    const allDbs = getAllShardDbs();
+    for (const sdb of allDbs) {
+      const rows = sdb.all(
+        "SELECT id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra FROM messages WHERE extra IS NOT NULL AND extra LIKE '%scheduledAt%' AND extra NOT LIKE '%delivered%'"
+      );
+      for (const r of rows) {
+        const ex = parseExtraSafe(r.extra);
+        if (!ex.scheduledAt || ex.delivered || ex.scheduledAt > t) continue;
+        dueMessages.push({ ...r, _shardDb: sdb });
+      }
+    }
+    for (const m of dueMessages) {
+      const nextExtra = JSON.stringify({ ...parseExtraSafe(m.extra), delivered: t });
+      /* Помечаем как доставленные в шарде */
+      m._shardDb.prepare("UPDATE messages SET extra=? WHERE id=?").run(nextExtra, m.id);
+      /* Также помечаем в основной БД если это не основная */
+      if (m._shardDb !== db) {
+        try { db.prepare("UPDATE messages SET extra=? WHERE id=?").run(nextExtra, m.id); } catch { /* игнорируем */ }
+      }
+      /* Рассылаем через WebSocket всем участникам чата */
+      const row = {
+        id: m.id, chat_id: m.chat_id, sender_id: m.sender_id, kind: m.kind ?? "text",
+        text: m.text ?? "", file_name: m.file_name ?? null, file_mime: m.file_mime ?? null,
+        file_data: m.file_data ?? null, file_ref: m.file_ref ?? null,
+        created_at: m.created_at ?? t, reply_to: m.reply_to ?? null,
+        edited: m.edited ?? 0, forwarded_from: m.forwarded_from ?? null,
+        extra: nextExtra
+      };
+      broadcast({ t: "db", src: null, op: { kind: "msg.upsert", row }, info: null });
+    }
+  } catch (e) {
+    console.error("⚠️ Ошибка серверного планировщика отложенных сообщений:", e.message);
+  }
+}, 30000);
+console.log("⏰ Серверный планировщик отложенных сообщений запущен (интервал 30с)");
 
 server.listen(PORT, () => {
   console.log(`✅ MAXandra Server: http://0.0.0.0:${PORT}`);

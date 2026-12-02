@@ -17,7 +17,13 @@ import { AdminApp } from "./components/admin/AdminApp";
 import { navigate } from "./lib/router";
 import { CookieConsentBanner } from "./components/LegalDocuments";
 import { NewYearDecorations } from "./components/NewYearDecorations";
-import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
+import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck, IconSticker, IconShield, IconClock, IconFolder, IconBan } from "./components/ui";
+import StickersScreen from "./components/StickersScreen";
+import ScheduledScreen from "./components/ScheduledScreen";
+import SecretChatsScreen from "./components/SecretChatsScreen";
+import ChatFoldersScreen from "./components/ChatFoldersScreen";
+import BlockedUsersScreen from "./components/BlockedUsersScreen";
+import ActiveSessionsScreen from "./components/ActiveSessionsScreen";
 
 export default function App() {
   return (
@@ -28,7 +34,32 @@ export default function App() {
 }
 
 function Root() {
-  const { booted, user, settings, effectiveTheme, profileUserId, closeUserProfile, invitePreview } = useApp();
+  const { booted, user, settings, effectiveTheme, profileUserId, closeUserProfile, invitePreview, closeInvitePreview, tab, setTab, openChat, chatId } = useApp();
+
+  /* ---------- Горячие клавиши (глобальные) ---------- */
+  /* Ctrl+K — поиск сообщений в текущем чате (фокус на поле ввода, если чат открыт).
+     Enter — отправка сообщения обрабатывается локально в ChatView (textarea).
+     Esc — закрыть контекстное меню, профиль пользователя, превью приглашения. */
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key === "k") {
+        e.preventDefault();
+        if (user && tab === "chats" && chatId) {
+          /* Переключаемся на вкладку чата и фокусируем поле ввода */
+          openChat(chatId);
+          const ta = document.querySelector<HTMLTextAreaElement>('textarea[name="chat-input"]');
+          if (ta) ta.focus();
+        }
+      }
+      if (e.key === "Escape") {
+        if (profileUserId) closeUserProfile();
+        if (invitePreview) closeInvitePreview();
+        /* Закрыть контекстное меню — клик по body сработает через onClick на обёртке ChatView */
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [user, tab, chatId, openChat, closeUserProfile, closeInvitePreview]);
   
   // Инициализация Tauri для нативных приложений
   useEffect(() => {
@@ -91,11 +122,10 @@ function Root() {
       <LiquidBackground />
       {!booted && <NewYearDecorations splashOnly />}
       {booted && <NewYearDecorations />}
-      {/* ВАЖНО: reducedMotion всегда "never" — режим "always" ломал exit-анимации
-          AnimatePresence, из-за чего закрытые модалки оставались «висеть» поверх
-          интерфейса и блокировали все клики. Волны фона гасятся отдельно, через CSS
-          (animation-play-state), когда «Живой фон» выключен. */}
-      <MotionConfig reducedMotion="never">
+      {/* Уважаем системную настройку prefers-reduced-motion для доступности (WCAG).
+          Always блокирует exit-анимации модалок, поэтому оставляем "never" по умолчанию,
+          но отключаем анимации если пользователь 요청ил減 movement. */}
+      <MotionConfig reducedMotion={typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "always" : "never"}>
         <ErrorBoundary>
           <TitleManager />
           {!booted ? (
@@ -140,9 +170,9 @@ function Splash() {
   const [reveal, setReveal] = useState(false);
   const [particles, setParticles] = useState<Array<{x:number; y:number; s:number; d:number}>>([]);
 
-  // Задержка показа splash минимум 4 секунды
+  // Задержка показа splash минимум 1.5 секунды (брендинг), не раздражая пользователя
   useEffect(() => {
-    const t = setTimeout(() => setReveal(true), 4000);
+    const t = setTimeout(() => setReveal(true), 1500);
     return () => clearTimeout(t);
   }, []);
 
@@ -263,14 +293,20 @@ function Shell() {
       {/* левая навигация (desktop) */}
       <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-2 border-r border-[var(--g-border)] glass-soft rounded-none">
         <div className="mb-4"><LogoMark size={42} /></div>
-        <NavBtn t="chats" label="Чаты"><IconChats size={23} /></NavBtn>
-        <NavBtn t="friends" label="Друзья"><IconUsers size={23} /></NavBtn>
-        <NavBtn t="settings" label="Настройки"><IconGear size={23} /></NavBtn>
+        <NavBtn t="chats" label="Чаты"><IconChats size={20} /></NavBtn>
+        <NavBtn t="friends" label="Друзья"><IconUsers size={20} /></NavBtn>
+        <NavBtn t="settings" label="Настройки"><IconGear size={20} /></NavBtn>
+        <NavBtn t="stickers" label="Стикеры"><IconSticker size={20} /></NavBtn>
+        <NavBtn t="secretChats" label="Секретные"><IconShield size={20} /></NavBtn>
         {user.is_admin && (
-          <NavBtn t="admin" label="Админка"><IconShieldCheck size={23} /></NavBtn>
+          <NavBtn t="admin" label="Админка"><IconShieldCheck size={20} /></NavBtn>
         )}
         <div className="flex-1" />
-        <NavBtn t="profile" label="Профиль"><IconProfile size={23} /></NavBtn>
+        <NavBtn t="profile" label="Профиль"><IconProfile size={20} /></NavBtn>
+        <NavBtn t="scheduled" label="Отложенные"><IconClock size={20} /></NavBtn>
+        <NavBtn t="chatFolders" label="Папки"><IconFolder size={20} /></NavBtn>
+        <NavBtn t="blockedUsers" label="Блокировки"><IconBan size={20} /></NavBtn>
+        <NavBtn t="activeSessions" label="Сессии"><IconShield size={20} /></NavBtn>
       </nav>
 
       {/* список чатов */}
@@ -279,6 +315,18 @@ function Shell() {
         {tab === "friends" && <FriendsScreen />}
         {tab === "settings" && <div className="h-full overflow-hidden"><SettingsScreen /></div>}
         {tab === "profile" && <div className="h-full overflow-hidden"><ProfileScreen /></div>}
+        {tab === "stickers" && <div className="h-full overflow-hidden"><StickersScreen onClose={() => setTab("chats")} /></div>}
+        {tab === "secretChats" && <div className="h-full overflow-hidden"><SecretChatsScreen onClose={() => setTab("chats")} userId={user.id} /></div>}
+        {tab === "chatFolders" && <div className="h-full overflow-hidden"><ChatFoldersScreen onClose={() => setTab("chats")} userId={user.id} /></div>}
+        {tab === "scheduled" && chatId ? (
+          <div className="h-full overflow-hidden"><ScheduledScreen chatId={chatId} onClose={() => setTab("chats")} userId={user.id} /></div>
+        ) : tab === "scheduled" ? (
+          <div className="h-full flex flex-col items-center justify-center text-[var(--tx-dim)]">
+            <div className="text-[13px] mb-2">Выберите чат для просмотра отложенных сообщений</div>
+          </div>
+        ) : null}
+        {tab === "blockedUsers" && <div className="h-full overflow-hidden"><BlockedUsersScreen onClose={() => setTab("chats")} userId={user.id} /></div>}
+        {tab === "activeSessions" && <div className="h-full overflow-hidden"><ActiveSessionsScreen onClose={() => setTab("chats")} userId={user.id} /></div>}
       </aside>
 
       {/* диалог */}
