@@ -2939,17 +2939,54 @@ app.post("/api/auth/reset-password", async (req, res) => {
 });
 
 /* ================= SMS-АВТОРИЗАЦИЯ (по номеру телефона, как в Telegram) ================= */
-/* Хранилище SMS-кодов в памяти (в продакшене — через внешний SMS-шлюз, например Twilio/SMS.ru).
-   В режиме разработки код возвращается в теле ответа, чтобы можно было протестировать поток. */
+/*
+ * Реальная отправка SMS через GoSMS (gosms.ru) — бесплатный SMS-шлюз на основе
+ * собственного Android-телефона и SIM-карты. Работает в России, без подписок,
+ * пробных периодов и комиссий посредников. Платите только стандартный тариф
+ * вашего оператора за SMS.
+ *
+ * Настройка:
+ *   1. Установите приложение GoSMS на Android, зарегистрируйте устройство.
+ *   2. Получите API KEY и DEVICE_ID в личном кабинете.
+ *   3. Задайте переменные окружения:
+ *        GOSMS_API_KEY=ваш_api_ключ
+ *        GOSMS_DEVICE_ID=идентификатор_устройства
+ *   Если переменные не заданы — работает в dev-режиме (код возвращается в ответе API).
+ */
 const smsStore = new Map(); // phone -> { code, expiresAt, attempts }
 const SMS_TTL_MS = 5 * 60 * 1000; // 5 минут
 const SMS_MAX_ATTEMPTS = 5;
 
 /* Нормализуем телефон: убрать всё кроме цифр и leading +, привести к E.164-like виду. */
-function normalizePhone(phone: string): string {
+function normalizePhone(phone) {
   let p = String(phone || "").replace(/[^0-9+]/g, "");
   if (!p.startsWith("+")) p = "+" + p;
   return p;
+}
+
+/* Отправка SMS через GoSMS API. Возвращает null если шлюз не настроен. */
+async function sendSmsViaGoSMS(phone, message) {
+  const apiKey = process.env.GOSMS_API_KEY;
+  const deviceId = process.env.GOSMS_DEVICE_ID;
+  if (!apiKey || !deviceId) return null;
+  try {
+    const res = await fetch("https://api.gosms.ru/api/ext/v1/sms", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        phone: phone.replace("+", ""),
+        message,
+        device_id: deviceId,
+      }),
+    });
+    const data = await res.json();
+    return { ok: res.ok, data };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
 }
 
 /* Запрос SMS-кода на номер телефона. */
@@ -2968,12 +3005,19 @@ app.post("/api/auth/send-sms", authLimiter, async (req, res) => {
     for (const [k, v] of smsStore) if (v.expiresAt < nowTs) smsStore.delete(k);
   }
 
-  /* В разработке возвращаем код, чтобы поток был полностью проверяем без реального SMS-шлюза. */
+  /* Пытаемся отправить реальное SMS через GoSMS. */
+  const message = `Ваш код подтверждения MAXandra: ${code}. Действует 5 минут.`;
+  const gosms = await sendSmsViaGoSMS(p, message);
+
   const isDev = process.env.NODE_ENV !== "production";
   const smsInfo = isDev ? { devCode: code, note: "Код показан только в режиме разработки" } : null;
 
-  /* Здесь в будущем можно интегрировать реальный SMS-шлюз (Twilio, SMS.ru и т.д.). */
-  res.json({ ok: true, phone: p, ...(smsInfo ?? {}) });
+  if (gosms && !gosms.ok) {
+    /* Шлюз настроен, но отправка не удалась — не раскрываем код в ответе. */
+    return res.status(502).json({ error: "Не удалось отправить SMS. Попробуйте позже." });
+  }
+
+  res.json({ ok: true, phone: p, ...(smsInfo ?? {}), gosmsSent: Boolean(gosms && gosms.ok) });
 });
 
 /* Проверка SMS-кода: вход существующего пользователя или регистрация нового. */
