@@ -26,7 +26,7 @@ RUN apk add --no-cache dumb-init
 # готовые node_modules из этапа компиляции (python3/make/g++ сюда НЕ попадают)
 COPY --from=serverdeps /build/node_modules ./server/node_modules
 COPY server/package.json ./server/package.json
-COPY server/index.js ./server/index.js
+COPY server/index.js ./server/index.ts
 COPY server/admin-core.cjs ./server/admin-core.cjs
 COPY server/realtime-audience.cjs ./server/realtime-audience.cjs
 # service-account-key.json НЕ копируется в образ — используйте Docker secrets или переменные окружения
@@ -48,4 +48,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 # Используем dumb-init для корректной обработки SIGTERM
 ENTRYPOINT ["dumb-init", "--"]
-CMD ["node", "server/index.js"]
+CMD ["./server/node_modules/.bin/tsx", "server/index.ts"]

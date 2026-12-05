@@ -33,6 +33,8 @@ interface Bulb {
   capColor: string;
   glowColor: string;
   phase: number;
+  pulseSpeed: number;
+  pulseOffset: number;
   scale: number;
   rotation: number;
 }
@@ -133,7 +135,7 @@ function generateSnowflakeVertices(type: number, size: number): number[][] {
   return vertices;
 }
 
-export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolean }) {
+export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?: boolean; style?: React.CSSProperties }) {
   const { settings } = useApp();
   const [snowflakes, setSnowflakes] = useState<Snowflake[]>([]);
   const [garlandPoints, setGarlandPoints] = useState<GarlandPoint[]>([]);
@@ -144,6 +146,7 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
   const [isMobile, setIsMobile] = useState(false);
   const [isLowPerformance, setIsLowPerformance] = useState(false);
   const [showGarland, setShowGarland] = useState(false);
+  const [decorationsEnabled, setDecorationsEnabled] = useState(true);
   const [garlandInteraction, setGarlandInteraction] = useState<{ x: number; y: number; active: boolean } | null>(null);
   const [snowDrag, setSnowDrag] = useState<{ x: number; y: number; active: boolean } | null>(null);
   const [mousePos, setMousePos] = useState({ x: -9999, y: -9999 });
@@ -151,10 +154,10 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animationFrameRef = useRef<number>(0);
   const lastTimeRef = useRef<number>(0);
+  const timestampRef = useRef<number>(0);
   const garlandBaseYRef = useRef(0);
   const interactionForceRef = useRef<{ x: number; y: number; force: number; radius: number; decay: number } | null>(null);
   const snowflakeVerticesRef = useRef<number[][][]>([]);
-  const initializedRef = useRef(false);
   
   // Refs for render loop (avoid React batching delays)
   const snowflakesRef = useRef<Snowflake[]>([]);
@@ -165,9 +168,10 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
   const showGarlandRef = useRef(false);
 
   const maxSnowflakes = useMemo(() => {
+    if (!decorationsEnabled) return 0;
     if (isLowPerformance) return LOW_PERF_SNOWFLAKE_COUNT;
     return isMobile ? MOBILE_SNOWFLAKE_COUNT : DESKTOP_SNOWFLAKE_COUNT;
-  }, [isMobile, isLowPerformance]);
+  }, [isMobile, isLowPerformance, decorationsEnabled]);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -185,11 +189,10 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
       const wasMobile = isMobile;
       setIsMobile(w < 768);
       setIsLowPerformance(w < 768 || navigator.hardwareConcurrency <= 4 || w < 480);
-      // Hide garland on mobile, show on desktop
-      setShowGarland(!isMobile && w >= 768);
+      setShowGarland(decorationsEnabled);
       // Reset decorations when switching between mobile/desktop
       if (wasMobile !== (w < 768)) {
-        setShowGarland(w >= 768);
+        setShowGarland(decorationsEnabled);
       }
       if (canvasRef.current) {
         canvasRef.current.width = w * window.devicePixelRatio;
@@ -232,7 +235,7 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
       x: Math.random() * width,
       y: Math.random() * -height,
       size,
-      speedY: Math.random() * 0.15 + 0.08,
+      speedY: Math.random() * 0.07 + 0.03,
       speedX: (Math.random() - 0.5) * 0.3,
       angle: Math.random() * Math.PI * 2,
       angleSpeed: (Math.random() - 0.5) * 0.015,
@@ -245,24 +248,25 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
 
   const createGarland = useCallback((width: number): GarlandPoint[] => {
     const points: GarlandPoint[] = [];
-    const segmentLength = width / (GARLAND_SEGMENTS - 1);
+    const segmentCount = isMobile ? 16 : GARLAND_SEGMENTS;
+    const segmentLength = width / (segmentCount - 1);
     const baseY = 40;
     garlandBaseYRef.current = baseY;
 
-    for (let i = 0; i < GARLAND_SEGMENTS; i++) {
-      const progress = i / (GARLAND_SEGMENTS - 1);
+    for (let i = 0; i < segmentCount; i++) {
+      const progress = i / (segmentCount - 1);
       const sag = Math.sin(progress * Math.PI) * 28;
       points.push({
         x: i * segmentLength,
         y: baseY + sag,
         vx: 0,
         vy: 0,
-        fixed: i === 0 || i === GARLAND_SEGMENTS - 1,
+        fixed: i === 0 || i === segmentCount - 1,
         targetY: baseY + sag,
       });
     }
     return points;
-  }, []);
+  }, [isMobile]);
 
   const createGarlandNeedles = useCallback((width: number, garlandPoints: GarlandPoint[]): GarlandNeedle[] => {
     const needles: GarlandNeedle[] = [];
@@ -301,9 +305,10 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
 
   const createBulbs = useCallback((width: number, garlandPoints: GarlandPoint[]): Bulb[] => {
     const newBulbs: Bulb[] = [];
-    const bulbSpacing = width / (GARLAND_BULBS + 1);
+    const bulbCount = isMobile ? 6 : GARLAND_BULBS;
+    const bulbSpacing = width / (bulbCount + 1);
     
-    for (let i = 0; i < GARLAND_BULBS; i++) {
+    for (let i = 0; i < bulbCount; i++) {
       const bulbX = (i + 1) * bulbSpacing;
       const progress = (i + 1) / (GARLAND_BULBS + 1);
       const sag = Math.sin(progress * Math.PI) * 28;
@@ -321,6 +326,8 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
         capColor,
         glowColor: colorInfo.glow,
         phase: Math.random() * Math.PI * 2,
+        pulseSpeed: Math.random() * 0.015 + 0.008,
+        pulseOffset: Math.random() * Math.PI * 2,
         scale: 1,
         rotation: 0,
       });
@@ -334,7 +341,6 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
   }, []);
 
   const initializeDecorations = useCallback(() => {
-    if (initializedRef.current) return;
     const { width, height } = windowSize;
     if (width === 0 || height === 0) return;
 
@@ -357,8 +363,7 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
     garlandPointsRef.current = newGarland;
     bulbsRef.current = newBulbs;
     garlandNeedlesRef.current = newGarlandNeedles;
-    showGarlandRef.current = !isMobile;
-    initializedRef.current = true;
+    showGarlandRef.current = decorationsEnabled;
   }, [windowSize, maxSnowflakes, createSnowflake, createGarland, createBulbs, createGroundSnow, createGarlandNeedles]);
 
 
@@ -446,6 +451,7 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
       // ===== PHYSICS UPDATE =====
       const deltaTime = Math.min((timestamp - lastTimeRef.current) / 16.67, 3);
       lastTimeRef.current = timestamp;
+      timestampRef.current = timestamp;
       
       // Update snowflakes with physics
       const newSnowflakes = snowflakesRef.current.map((flake, index) => {
@@ -612,9 +618,11 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
         ctx.rotate(flake.angle);
         ctx.globalAlpha = Math.min(flake.opacity * 1.2, 0.95);
         
-        // Glow effect
-        ctx.shadowColor = "rgba(255, 255, 255, 0.9)";
-        ctx.shadowBlur = flake.size * 0.8;
+        // Glow effect - disabled on low-performance devices
+        if (!isLowPerformance) {
+          ctx.shadowColor = "rgba(255, 255, 255, 0.9)";
+          ctx.shadowBlur = flake.size * 0.8;
+        }
         
         ctx.beginPath();
         ctx.moveTo(vertices[0][0], vertices[0][1]);
@@ -707,9 +715,12 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
         ctx.strokeStyle = wireGradient;
         ctx.lineWidth = 4;
         ctx.lineCap = "round";
-        ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
-        ctx.shadowBlur = 6;
-        ctx.shadowOffsetY = 3;
+        // Shadow disabled on low-performance devices
+        if (!isLowPerformance) {
+          ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+          ctx.shadowBlur = 6;
+          ctx.shadowOffsetY = 3;
+        }
         
         ctx.beginPath();
         ctx.moveTo(garlandPointsRef.current[0].x, garlandPointsRef.current[0].y);
@@ -764,19 +775,30 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
 
   function drawBulb(ctx: CanvasRenderingContext2D, bulb: Bulb) {
     const size = 11 * bulb.scale;
-    const { x, y, rotation, color, capColor, glowColor, type } = bulb;
+    const { x, y, rotation, color, capColor, glowColor, type, phase, pulseSpeed, pulseOffset } = bulb;
+    
+    // Pulsing glow intensity (sin wave from 0.6 to 1.0)
+    const pulse = Math.sin(timestampRef.current * pulseSpeed + pulseOffset) * 0.2 + 0.8;
+    const pulseBlur = size * (0.8 + pulse * 0.6);
+    const pulseAlpha = 0.4 + pulse * 0.6;
     
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(rotation);
     
-    // Glow effect
-    ctx.shadowColor = glowColor;
-    ctx.shadowBlur = size * 1.5;
+    // Pulsing outer glow - reduced on low-performance devices
+    if (!isLowPerformance) {
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = pulseBlur;
+    } else {
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = pulseBlur * 0.5;
+    }
+    ctx.globalAlpha = pulseAlpha;
     
-    // Cap
-    const capHeight = 7;
-    const capWidth = 12;
+    // Cap (lantern top)
+    const capHeight = 9;
+    const capWidth = 14;
     ctx.beginPath();
     ctx.roundRect(-capWidth / 2, -size - capHeight, capWidth, capHeight, 2);
     const capGrad = ctx.createLinearGradient(-capWidth / 2, -size - capHeight, capWidth / 2, -size);
@@ -789,97 +811,107 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
     // Cap highlight
     ctx.beginPath();
     ctx.roundRect(-capWidth / 2, -size - capHeight, capWidth, 3, 2);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
     ctx.fill();
     
     // Cap ring
     ctx.beginPath();
-    ctx.arc(0, -size - capHeight + 2, 2.5, 0, Math.PI * 2);
-    ctx.fillStyle = "#b8965a";
+    ctx.arc(0, -size - capHeight + 2, 3, 0, Math.PI * 2);
+    ctx.fillStyle = "#c9a66b";
     ctx.fill();
     
-    // String
+    // String holding lantern
     ctx.beginPath();
     ctx.moveTo(0, -size - capHeight);
-    ctx.lineTo(0, -size - capHeight - 8);
+    ctx.lineTo(0, -size - capHeight - 10);
     ctx.strokeStyle = "#d9bf7a";
     ctx.lineWidth = 1.5;
     ctx.lineCap = "round";
     ctx.stroke();
     
-    // Bulb body based on type
-    const bulbPath = new Path2D();
+    // Lantern glass panel frame
+    const frameThickness = 2;
+    const panelSize = size * 1.1;
+    ctx.lineWidth = frameThickness;
+    ctx.strokeStyle = "#5d4037";
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    
+    // Draw lantern frame based on type
+    const framePath = new Path2D();
     switch (type) {
       case "teardrop":
-        bulbPath.moveTo(0, -size);
-        bulbPath.bezierCurveTo(size * 0.85, -size * 0.3, size, size * 0.4, 0, size * 1.2);
-        bulbPath.bezierCurveTo(-size, size * 0.4, -size * 0.85, -size * 0.3, 0, -size);
+        framePath.moveTo(0, -panelSize * 0.9);
+        framePath.bezierCurveTo(panelSize * 0.85, -panelSize * 0.2, panelSize, panelSize * 0.3, 0, panelSize * 1.1);
+        framePath.bezierCurveTo(-panelSize, panelSize * 0.3, -panelSize * 0.85, -panelSize * 0.2, 0, -panelSize * 0.9);
         break;
       case "round":
-        bulbPath.arc(0, 0, size, 0, Math.PI * 2);
+        framePath.arc(0, 0, panelSize, 0, Math.PI * 2);
         break;
       case "star":
         for (let i = 0; i < 5; i++) {
           const angle = (i / 5) * Math.PI * 2 - Math.PI / 2;
-          const outerX = Math.cos(angle) * size * 1.15;
-          const outerY = Math.sin(angle) * size * 1.15;
+          const outerX = Math.cos(angle) * panelSize * 1.15;
+          const outerY = Math.sin(angle) * panelSize * 1.15;
           const innerAngle = angle + Math.PI / 5;
-          const innerX = Math.cos(innerAngle) * size * 0.45;
-          const innerY = Math.sin(innerAngle) * size * 0.45;
-          if (i === 0) bulbPath.moveTo(outerX, outerY);
-          else bulbPath.lineTo(outerX, outerY);
-          bulbPath.lineTo(innerX, innerY);
+          const innerX = Math.cos(innerAngle) * panelSize * 0.45;
+          const innerY = Math.sin(innerAngle) * panelSize * 0.45;
+          if (i === 0) framePath.moveTo(outerX, outerY);
+          else framePath.lineTo(outerX, outerY);
+          framePath.lineTo(innerX, innerY);
         }
-        bulbPath.closePath();
+        framePath.closePath();
         break;
       case "diamond":
-        bulbPath.moveTo(0, -size * 1.15);
-        bulbPath.lineTo(size, 0);
-        bulbPath.lineTo(0, size * 1.15);
-        bulbPath.lineTo(-size, 0);
-        bulbPath.closePath();
+        framePath.moveTo(0, -panelSize * 1.15);
+        framePath.lineTo(panelSize, 0);
+        framePath.lineTo(0, panelSize * 1.15);
+        framePath.lineTo(-panelSize, 0);
+        framePath.closePath();
         break;
       case "icicle":
-        bulbPath.moveTo(0, -size);
-        bulbPath.bezierCurveTo(size * 0.5, -size * 0.2, size * 0.3, size * 0.7, 0, size * 1.4);
-        bulbPath.lineTo(0, size * 1.4);
-        bulbPath.bezierCurveTo(-size * 0.3, size * 0.7, -size * 0.5, -size * 0.2, 0, -size);
+        framePath.moveTo(0, -panelSize * 0.9);
+        framePath.bezierCurveTo(panelSize * 0.5, -panelSize * 0.1, panelSize * 0.3, panelSize * 0.6, 0, panelSize * 1.3);
+        framePath.bezierCurveTo(-panelSize * 0.3, panelSize * 0.6, -panelSize * 0.5, -panelSize * 0.1, 0, -panelSize * 0.9);
         break;
       default:
-        bulbPath.arc(0, 0, size, 0, Math.PI * 2);
+        framePath.arc(0, 0, panelSize, 0, Math.PI * 2);
     }
+    ctx.stroke(framePath);
     
-    // Bulb gradient fill
-    const bulbGrad = ctx.createRadialGradient(-size * 0.3, -size * 0.3, 0, 0, 0, size * 1.2);
-    bulbGrad.addColorStop(0, "rgba(255, 255, 255, 0.5)");
-    bulbGrad.addColorStop(0.2, color);
-    bulbGrad.addColorStop(0.7, color);
-    bulbGrad.addColorStop(1, shadeColor(color, -40));
-    ctx.fillStyle = bulbGrad;
-    ctx.fill(bulbPath);
+    // Lantern glass fill (inner colored panel)
+    ctx.save();
+    ctx.clip(framePath);
+    const glassGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, panelSize);
+    glassGrad.addColorStop(0, "rgba(255, 255, 255, 0.9)");
+    glassGrad.addColorStop(0.3, color);
+    glassGrad.addColorStop(0.8, color);
+    glassGrad.addColorStop(1, shadeColor(color, -50));
+    ctx.fillStyle = glassGrad;
+    ctx.fill();
+    ctx.restore();
     
-    // Inner highlight
+    // Pulsing inner light (core glow)
+    ctx.save();
+    ctx.globalAlpha = pulse * 0.8;
+    const lightGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, panelSize * 0.5);
+    lightGrad.addColorStop(0, "rgba(255, 255, 255, 0.9)");
+    lightGrad.addColorStop(0.4, color);
+    lightGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = lightGrad;
+    ctx.fill(framePath);
+    ctx.restore();
+    
+    // Inner highlight (glass reflection)
     ctx.beginPath();
-    ctx.ellipse(-size * 0.25, -size * 0.25, size * 0.35, size * 0.5, -Math.PI / 4, 0, Math.PI * 2);
-    const highlightGrad = ctx.createRadialGradient(-size * 0.25, -size * 0.25, 0, -size * 0.25, -size * 0.25, size * 0.5);
-    highlightGrad.addColorStop(0, "rgba(255, 255, 255, 0.5)");
-    highlightGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-    ctx.fillStyle = highlightGrad;
+    ctx.ellipse(-panelSize * 0.25, -panelSize * 0.25, panelSize * 0.35, panelSize * 0.5, -Math.PI / 4, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.3)";
     ctx.fill();
     
-    // Reflection line
-    ctx.beginPath();
-    ctx.moveTo(-size * 0.4, -size * 0.1);
-    ctx.bezierCurveTo(-size * 0.2, size * 0.1, size * 0.2, size * 0.2, size * 0.4, -size * 0.1);
+    // Rim highlight on frame
     ctx.strokeStyle = "rgba(255, 255, 255, 0.3)";
-    ctx.lineWidth = 1.5;
-    ctx.lineCap = "round";
-    ctx.stroke();
-    
-    // Rim highlight
-    ctx.stroke(bulbPath);
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
     ctx.lineWidth = 1;
+    ctx.stroke(framePath);
     
     ctx.restore();
   }
@@ -897,10 +929,10 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
     return null;
   }
 
-  return (
+    return (
     <div className="new-year-decorations" aria-hidden="true" style={{ 
       touchAction: 'none', 
-      zIndex: 0, 
+      zIndex: style?.zIndex ?? 99999,
       pointerEvents: 'none',
       position: 'fixed',
       inset: 0,
@@ -912,7 +944,7 @@ export function NewYearDecorations({ splashOnly = false }: { splashOnly?: boolea
         style={{ 
           position: 'absolute', 
           inset: 0, 
-          zIndex: 0,
+          zIndex: style?.zIndex ?? 0,
           pointerEvents: 'none',
           display: 'block'
         }}

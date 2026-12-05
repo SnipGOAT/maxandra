@@ -113,46 +113,49 @@ function Root() {
   }, [booted, user]);
   
   return (
-    <div
-      data-theme={effectiveTheme}
-      className={`app-root app-h relative overflow-hidden text-[var(--tx)] font-body ${effectiveTheme === "light" ? "theme-light" : ""} ${
-        booted && !settings.glass ? "no-glass" : ""
-      }`}
-      style={{ fontFamily: "var(--font-body)" }}>
-      <LiquidBackground />
-      {!booted && <NewYearDecorations splashOnly />}
-      {booted && <NewYearDecorations />}
-      {/* Уважаем системную настройку prefers-reduced-motion для доступности (WCAG).
-          Always блокирует exit-анимации модалок, поэтому оставляем "never" по умолчанию,
-          но отключаем анимации если пользователь 요청ил減 movement. */}
-      <MotionConfig reducedMotion={typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "always" : "never"}>
-        <ErrorBoundary>
-          <TitleManager />
-          {!booted ? (
-            <Splash key="splash" />
-          ) : !user ? (
-            <FadeScreen key="auth" className="overflow-y-auto scroll-slim">
-              <AuthScreen />
-            </FadeScreen>
-          ) : (
-            <FadeScreen key="shell">
-              <Shell />
-            </FadeScreen>
-          )}
-          <AnimatePresence>
-            {user && profileUserId && (
-              <UserProfileScreen key="user-profile" userId={profileUserId} onClose={closeUserProfile} />
+    <>
+      {/* Новогодние декорации вне app-root, чтобы не обрезались overflow */}
+      {!booted && <NewYearDecorations splashOnly style={{ zIndex: 99999 }} />}
+      {booted && <NewYearDecorations style={{ zIndex: 99999 }} />}
+      <div
+        data-theme={effectiveTheme}
+        className={`app-root app-h relative overflow-hidden text-[var(--tx)] font-body ${effectiveTheme === "light" ? "theme-light" : ""} ${
+          booted && !settings.glass ? "no-glass" : ""
+        }`}
+        style={{ fontFamily: "var(--font-body)" }}>
+        <LiquidBackground />
+        {/* Уважаем системную настройку prefers-reduced-motion для доступности (WCAG).
+            Always блокирует exit-анимации модалок, поэтому оставляем "never" по умолчанию,
+            но отключаем анимации если пользователь 요청ил減 movement. */}
+        <MotionConfig reducedMotion={typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "always" : "never"}>
+          <ErrorBoundary>
+            <TitleManager />
+            {!booted ? (
+              <Splash key="splash" />
+            ) : !user ? (
+              <FadeScreen key="auth" className="overflow-y-auto scroll-slim">
+                <AuthScreen />
+              </FadeScreen>
+            ) : (
+              <FadeScreen key="shell">
+                <Shell />
+              </FadeScreen>
             )}
-          </AnimatePresence>
-          <AnimatePresence>
-            {user && invitePreview && <InvitePreviewModal key="invite-preview" />}
-          </AnimatePresence>
-          <Toasts />
-          {/* Cookie Consent Banner — показывается только если пользователь не дал согласия */}
-          <CookieConsentBanner />
-        </ErrorBoundary>
-      </MotionConfig>
-    </div>
+            <AnimatePresence>
+              {user && profileUserId && (
+                <UserProfileScreen key="user-profile" userId={profileUserId} onClose={closeUserProfile} />
+              )}
+            </AnimatePresence>
+            <AnimatePresence>
+              {user && invitePreview && <InvitePreviewModal key="invite-preview" />}
+            </AnimatePresence>
+            <Toasts />
+            {/* Cookie Consent Banner — показывается только если пользователь не дал согласия */}
+            <CookieConsentBanner />
+          </ErrorBoundary>
+        </MotionConfig>
+      </div>
+    </>
   );
 }
 

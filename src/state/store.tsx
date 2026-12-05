@@ -105,6 +105,8 @@ interface AppCtx {
   register: (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean) => Promise<void>;
   loginByPhone: ({ user, token }: { user: Record<string, unknown>; token: string }) => Promise<void>;
   verifyTotp: (code: string) => Promise<void>;
+  addPhoneStart: (phone: string) => Promise<{ devCode?: string }>;
+  addPhoneConfirm: (phone: string, code: string) => Promise<void>;
   logout: () => void;
   saveProfile: (patch: { name?: string; username?: string; status?: string; avatar?: string | null }) => Promise<void>;
   updateSettings: (patch: Partial<Omit<Settings, "prefs">> & { prefs?: db.Prefs }) => void;
@@ -659,6 +661,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
     pushToast("success", `Добро пожаловать, ${user.name || user.username}!`);
   }, [pushToast, loadNotifications]);
 
+  const addPhoneStart = useCallback(async (phone: string) => {
+    const r = await net.apiAddPhoneSend(phone);
+    return { devCode: r.devCode };
+  }, []);
+
+  const addPhoneConfirm = useCallback(async (phone: string, code: string) => {
+    const r = await net.apiAddPhoneConfirm(phone, code);
+    const userId = String(r.user.id);
+    db.setCurrentUser(userId);
+    db.ackIncomingDeliveries(userId);
+    setUser({
+      id: userId,
+      name: String(r.user.name || ""),
+      username: String(r.user.username || ""),
+      avatar: r.user.avatar ?? null,
+      status: String(r.user.status || ""),
+      is_admin: Number(r.user.is_admin || 0),
+      phone: r.user.phone ?? null,
+      phone_verified: Number(r.user.phone_verified || 0),
+    } as SessionUser);
+    setSettings(db.getSettings(userId) as Settings);
+    pushToast("success", `Номер ${phone} привязан и подтверждён`);
+  }, [pushToast]);
+
   const register = useCallback(async (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean) => {
     const u = await db.registerUser(name, username, password, email || undefined, termsAccepted, privacyAccepted);
     try {
@@ -979,7 +1005,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
       invitePreview, joiningInvite, acceptInvite, closeInvitePreview,
       setTab: setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, loginByPhone, verifyTotp, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      login, register, loginByPhone, verifyTotp, addPhoneStart, addPhoneConfirm, logout, saveProfile, updateSettings, sendTyping, clearTyping,
       currentTrack, isPlaying, playTrack, togglePlay, nextTrack, prevTrack, playlist,
       isAdmin: user?.is_admin === 1,
       // Notifications
@@ -989,7 +1015,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
       invitePreview, joiningInvite, acceptInvite, closeInvitePreview,
       openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, loginByPhone, verifyTotp, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      login, register, loginByPhone, verifyTotp, addPhoneStart, addPhoneConfirm, logout, saveProfile, updateSettings, sendTyping, clearTyping,
       currentTrack, isPlaying, playTrack, togglePlay, nextTrack, prevTrack, playlist,
       notifications, unreadNotificationsCount, notificationsLoaded,
       loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications]

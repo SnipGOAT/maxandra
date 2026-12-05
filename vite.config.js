@@ -23,7 +23,6 @@ export default defineConfig({
         chunkFileNames: 'assets/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash].[ext]',
         manualChunks: {
-          'vendor-react': ['react', 'react-dom', 'react-dom/client'],
           'vendor-router': ['react-router-dom'],
           'vendor-motion': ['framer-motion'],
           'vendor-dnd': ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],

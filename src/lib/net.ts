@@ -51,6 +51,21 @@ const TOKEN_KEY = "maxandra.token";
 let mode: "detecting" | "local" | "server" = "detecting";
 let apiBase = "";
 let token: string | null = null;
+let csrfToken: string | null = null;
+
+/* Получает CSRF-токен с сервера (устанавливает cookie + возвращает значение для заголовка). */
+async function fetchCsrfToken(): Promise<string> {
+  try {
+    const res = await fetch(apiBase + "/api/csrf-token", { method: "GET", credentials: "include" });
+    if (res.ok) {
+      const body = await res.json();
+      csrfToken = body.csrfToken || null;
+      return csrfToken;
+    }
+  } catch { /* игнорируем, попробуем без куки */ }
+  csrfToken = null;
+  return "";
+}
 let clientId = "";
 let ws: WebSocket | null = null;
 let wsToken: string | null = null;
@@ -131,6 +146,12 @@ export function setSessionExpiredHandler(fn: (() => void) | null) {
 async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage?: string): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as Record<string, string>) };
   if (token) headers.Authorization = "Bearer " + token;
+  // CSRF token для state-changing запросов (POST, PUT, DELETE, PATCH)
+  const method = (opts.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    if (!csrfToken) await fetchCsrfToken();
+    if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  }
   const res = await fetch(apiBase + path, { ...opts, headers });
   const text = await res.text();
   let body: Record<string, unknown> | null = null;
@@ -142,9 +163,26 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
     throw new Error("Сессия истекла. Войдите заново.");
   }
   if (res.status === 403) {
+    const serverError = (body as { error?: string } | null)?.error ?? "";
+    /* CSRF mismatch — пробуем обновить токен и повторить запрос один раз */
+    if (serverError.includes("CSRF") && opts.method !== undefined) {
+      csrfToken = null;
+      await fetchCsrfToken();
+      if (csrfToken) {
+        const retryHeaders: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as Record<string, string>) };
+        if (token) retryHeaders.Authorization = "Bearer " + token;
+        retryHeaders["X-CSRF-Token"] = csrfToken;
+        const retryRes = await fetch(apiBase + path, { ...opts, headers: retryHeaders });
+        const retryText = await retryRes.text();
+        let retryBody: Record<string, unknown> | null = null;
+        try { retryBody = retryText ? JSON.parse(retryText) : null; } catch { retryBody = null; }
+        if (retryRes.ok) return retryBody as T;
+        throw new Error((retryBody as { error?: string } | null)?.error ?? `Ошибка сервера (${retryRes.status})`);
+      }
+    }
     /* Для админ-эндпоинтов показываем понятное «нужны права админа», для
        остальных — текст сервера (например, «Email не подтверждён»). */
-    throw new Error(forbiddenMessage ?? (body as { error?: string } | null)?.error ?? "Доступ запрещён: требуются права администратора");
+    throw new Error(forbiddenMessage ?? serverError ?? "Доступ запрещён: требуются права администратора");
   }
   if (!res.ok) throw new Error((body as { error?: string } | null)?.error ?? `Ошибка сервера (${res.status})`);
   return body as T;
@@ -813,6 +851,17 @@ export function sendSmsCode(phone: string, name?: string): Promise<{ ok: boolean
    Возвращает { user, token, isNew }. */
 export function verifySmsCode(phone: string, code: string, name?: string): Promise<{ user: Record<string, unknown>; token: string; isNew: boolean }> {
   return apiJson("/api/auth/verify-sms", { method: "POST", body: JSON.stringify({ phone, code, name }) });
+}
+
+/* ---------- Добавление номера телефона к существующему аккаунту ---------- */
+/* Запросить код подтверждения для добавления номера. Требует аутентификации. */
+export function apiAddPhoneSend(phone: string): Promise<{ ok: boolean; phone: string; devCode?: string; note?: string }> {
+  return apiJson("/api/auth/phone/add-send", { method: "POST", body: JSON.stringify({ phone }) });
+}
+
+/* Подтвердить код и привязать номер к аккаунту. Требует аутентификации. */
+export function apiAddPhoneConfirm(phone: string, code: string): Promise<{ ok: boolean; phone: string; user: Record<string, unknown> }> {
+  return apiJson("/api/auth/phone/add-confirm", { method: "POST", body: JSON.stringify({ phone, code }) });
 }
 
 /* ---------- уведомления (Notification Center) ---------- */

@@ -72,32 +72,35 @@
 /* ============ СТЕКЛО ============ */
 .glass {
   background: var(--g-bg);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
-  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
+  backdrop-filter: blur(12px) saturate(130%);
   border: 1px solid var(--g-border);
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
   position: relative;
+  will-change: transform;
 }
 .glass::after {
   content: "";
   position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(135deg, rgba(255,255,255,0.25) 0%, rgba(255,255,255,0) 35%, rgba(255,255,255,0) 65%, rgba(255,255,255,0.15) 100%);
+  background: linear-gradient(135deg, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0) 40%, rgba(255,255,255,0) 70%, rgba(255,255,255,0.12) 100%);
   mix-blend-mode: screen;
 }
 .theme-light .glass::after { mix-blend-mode: overlay; }
 .glass-soft {
   background: var(--g-bg-soft);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
-  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  backdrop-filter: blur(10px) saturate(120%);
   border: 1px solid var(--g-border);
   box-shadow: inset 0 1px 0 var(--g-hi);
+  will-change: transform;
 }
 .glass-deep {
   background: var(--g-bg-deep);
-  -webkit-backdrop-filter: blur(35px) saturate(180%);
-  backdrop-filter: blur(35px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
   border: 1px solid var(--g-border);
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
+  will-change: transform;
 }
 .no-glass .glass, .no-glass .glass-soft, .no-glass .glass-deep,
 html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="0"] .glass-deep {
@@ -120,44 +123,47 @@ html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="
 }
 .wave {
   position: absolute; border-radius: 50%;
-  filter: blur(56px); opacity: var(--wave-op);
-  mix-blend-mode: var(--wave-blend); will-change: transform;
+  --wave-op: 0.6;
+  filter: blur(32px); opacity: var(--wave-op);
+  mix-blend-mode: screen;
+  will-change: transform;
+  animation-fill-mode: both;
 }
-.wave-a { width: 62vmax; height: 62vmax; left: -18vmax; top: -22vmax;
-  background: radial-gradient(circle at 40% 40%, var(--wave-a) 0%, transparent 62%);
-  animation: drift-a calc(26s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
-.wave-b { width: 70vmax; height: 70vmax; right: -24vmax; top: -10vmax;
-  background: radial-gradient(circle at 55% 45%, var(--wave-b) 0%, transparent 60%);
-  animation: drift-b calc(34s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
-.wave-c { width: 58vmax; height: 58vmax; left: 12vmax; bottom: -26vmax;
-  background: radial-gradient(circle at 50% 50%, var(--wave-c) 0%, transparent 58%);
-  animation: drift-c calc(40s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
-.wave-d { width: 40vmax; height: 40vmax; right: 8vmax; bottom: -12vmax;
-  background: radial-gradient(circle at 50% 50%, var(--wave-d) 0%, transparent 58%);
-  animation: drift-a calc(30s * var(--wave-speed, 1)) ease-in-out infinite alternate-reverse; }
-[data-motion="calm"] { --wave-speed: 1.9; }
-[data-motion="lively"] { --wave-speed: 0.85; }
+.wave-a { width: 52vmax; height: 52vmax; left: -14vmax; top: -16vmax;
+  background: radial-gradient(circle at 40% 40%, var(--wave-a) 0%, transparent 55%);
+  animation: drift-a calc(28s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
+.wave-b { width: 58vmax; height: 58vmax; right: -18vmax; top: -6vmax;
+  background: radial-gradient(circle at 55% 45%, var(--wave-b) 0%, transparent 55%);
+  animation: drift-b calc(36s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
+.wave-c { width: 48vmax; height: 48vmax; left: 8vmax; bottom: -20vmax;
+  background: radial-gradient(circle at 50% 50%, var(--wave-c) 0%, transparent 55%);
+  animation: drift-c calc(44s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
+.wave-d { width: 34vmax; height: 34vmax; right: 6vmax; bottom: -8vmax;
+  background: radial-gradient(circle at 50% 50%, var(--wave-d) 0%, transparent 55%);
+  animation: drift-a calc(32s * var(--wave-speed, 1)) ease-in-out infinite alternate-reverse; }
+[data-motion="calm"] { --wave-speed: 2.2; }
+[data-motion="lively"] { --wave-speed: 0.95; }
 [data-motion="off"] .wave, [data-motion="off"] .sheen { animation-play-state: paused; }
 [data-motion="off"] .wave { opacity: calc(var(--wave-op) * 0.65); }
 @keyframes drift-a {
-  0% { transform: translate3d(0,0,0) scale(1) rotate(0deg); }
-  50% { transform: translate3d(9vmax,7vmax,0) scale(1.18) rotate(28deg); }
-  100% { transform: translate3d(-4vmax,12vmax,0) scale(0.94) rotate(-16deg); }
+  0% { transform: translate3d(0,0,0) scale(1); }
+  50% { transform: translate3d(2vmax,2vmax,0) scale(1.03); }
+  100% { transform: translate3d(-1vmax,3vmax,0) scale(0.98); }
 }
 @keyframes drift-b {
-  0% { transform: translate3d(0,0,0) scale(1.05) rotate(0deg); }
-  50% { transform: translate3d(-10vmax,9vmax,0) scale(0.9) rotate(-30deg); }
-  100% { transform: translate3d(5vmax,-6vmax,0) scale(1.16) rotate(18deg); }
+  0% { transform: translate3d(0,0,0) scale(1.03); }
+  50% { transform: translate3d(-2vmax,2vmax,0) scale(0.96); }
+  100% { transform: translate3d(2vmax,-2vmax,0) scale(1.04); }
 }
 @keyframes drift-c {
-  0% { transform: translate3d(0,0,0) scale(1) rotate(0deg); }
-  50% { transform: translate3d(11vmax,-8vmax,0) scale(1.12) rotate(22deg); }
-  100% { transform: translate3d(-7vmax,-4vmax,0) scale(0.92) rotate(-24deg); }
+  0% { transform: translate3d(0,0,0) scale(1); }
+  50% { transform: translate3d(3vmax,-2vmax,0) scale(1.05); }
+  100% { transform: translate3d(-2vmax,-1vmax,0) scale(0.97); }
 }
 .sheen {
-  position: absolute; inset: -40%; pointer-events: none;
-  background: conic-gradient(from 0deg, rgba(255,255,255,0) 0deg, rgba(255,255,255,0.05) 40deg, rgba(255,255,255,0) 110deg, rgba(255,255,255,0) 200deg, rgba(140,240,255,0.05) 260deg, rgba(255,255,255,0) 320deg);
-  animation: sheen-rot calc(46s * var(--wave-speed, 1)) linear infinite;
+  position: absolute; inset: -30%; pointer-events: none;
+  background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.03) 40%, rgba(255,255,255,0) 80%);
+  animation: sheen-rot calc(52s * var(--wave-speed, 1)) linear infinite;
 }
 @keyframes sheen-rot { to { transform: rotate(360deg); } }
 
@@ -179,22 +185,63 @@ html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="
   background: linear-gradient(135deg, color-mix(in srgb, var(--acc) 26%, transparent), color-mix(in srgb, var(--acc-2) 20%, transparent));
   border: 1px solid color-mix(in srgb, var(--acc) 34%, transparent);
   box-shadow: 0 6px 20px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.2);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
-  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(10px) saturate(130%);
+  backdrop-filter: blur(10px) saturate(130%);
+  will-change: transform;
 }
 .bubble-other {
   background: var(--g-bg-soft);
   border: 1px solid var(--g-border);
   box-shadow: 0 6px 18px rgba(4,12,24,0.22), inset 0 1px 0 var(--g-hi);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
-  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(10px) saturate(130%);
+  backdrop-filter: blur(10px) saturate(130%);
+  will-change: transform;
 }
 .no-glass .bubble-me, .no-glass .bubble-other,
 html[data-glass="0"] .bubble-me, html[data-glass="0"] .bubble-other { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .no-glass .bubble-me, html[data-glass="0"] .bubble-me { background: color-mix(in srgb, var(--acc) 30%, var(--bg-1)); }
 .no-glass .bubble-other, html[data-glass="0"] .bubble-other { background: color-mix(in srgb, var(--bg-1) 92%, transparent); }
 
-/* ============ ПРОЧЕЕ ============ */
+/* ============ СНЕГ НА СТЁКЛЕ (Lying & hanging snow on glass) ============ */
+.glass::before,
+.glass-soft::before,
+.glass-deep::before,
+.bubble-me::before,
+.bubble-other::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 5px;
+  right: 5px;
+  height: 9px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.5) 0%, rgba(255,255,255,0.2) 40%, rgba(255,255,255,0) 100%);
+  border-radius: 5px 5px 3px 3px;
+  pointer-events: none;
+  filter: blur(0.5px);
+  mix-blend-mode: screen;
+  z-index: 3;
+  opacity: 0.85;
+}
+.glass::after,
+.glass-soft::after,
+.glass-deep::after,
+.bubble-me::after,
+.bubble-other::after {
+  content: "";
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 9px;
+  height: 5px;
+  background: linear-gradient(0deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0) 100%);
+  border-radius: 3px;
+  pointer-events: none;
+  filter: blur(0.3px);
+  mix-blend-mode: screen;
+  z-index: 3;
+  opacity: 0.8;
+}
 .typing-dot { animation: tdot 1.2s ease-in-out infinite; }
 .typing-dot:nth-child(2) { animation-delay: 0.15s; }
 .typing-dot:nth-child(3) { animation-delay: 0.3s; }
@@ -231,7 +278,7 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 0;
+  z-index: 9999;
   overflow: hidden;
   touch-action: none;
 }
@@ -239,7 +286,7 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
 .ny-canvas {
   position: absolute;
   inset: 0;
-  z-index: 0;
+  z-index: 9999;
   pointer-events: none;
   display: block;
   width: 100%;

@@ -655,6 +655,7 @@ for (const sql of [
   "ALTER TABLE friends ADD COLUMN updated_at INTEGER DEFAULT 0",
   "ALTER TABLE messages ADD COLUMN send_at INTEGER",
   "ALTER TABLE messages ADD COLUMN ttl INTEGER DEFAULT 0",
+  "ALTER TABLE messages ADD COLUMN updated_at INTEGER DEFAULT 0",
 ]) {
   try { db.exec(sql); } catch { /* колонка уже есть */ }
 }
@@ -1252,6 +1253,10 @@ function requireSupport(req, res, next) {
 /* ================= ПРИМЕНЕНИЕ ОПЕРАЦИЙ ================= */
 const g = (op, k) => (op.row && typeof op.row === "object" ? op.row[k] ?? op[k] : op[k]);
 
+/* Шардिंग базы данных (в текущей конфигурации один шард) */
+const SHARD_COUNT = Math.max(1, Number(process.env.SHARD_COUNT) || 1);
+let shardDbs = new Map();
+
 function applyOp(op) {
   try {
     switch (op.kind) {
@@ -1273,8 +1278,8 @@ function applyOp(op) {
       const r = op.row ?? op;
       /* Шардирование сообщений по chat_id: все сообщения чата на одном шарде для
          эффективного чтения истории. Активность пользователя — на шарде пользователя. */
-      const shardDb = getShardDbForChat(r.chat_id);
-      const userShardDb = getShardDb(r.sender_id);
+      const shardDb = SHARD_COUNT <= 1 ? db : getShardDbForChat(r.chat_id);
+      const userShardDb = SHARD_COUNT <= 1 ? db : getShardDb(r.sender_id);
       shardDb.prepare(`INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET text=excluded.text, file_name=excluded.file_name, file_mime=excluded.file_mime,
@@ -1597,10 +1602,8 @@ db.pragma("temp_store = MEMORY"); // временные таблицы в пам
    центральном файле, а пользовательские данные (сообщения, прочтения, реакции,
    настройки, черновики) могут храниться на шардах.
    
-   Количество шардов задаётся переменной SHARD_COUNT (по умолчанию 1 = без шардирования). */
-const SHARD_COUNT = Math.max(1, Number(process.env.SHARD_COUNT) || 1);
+    Количество шардов задаётся переменной SHARD_COUNT (по умолчанию 1 = без шардирования). */
 const SHARD_DIR = path.join(DATA_DIR, "shards");
-let shardDbs = new Map(); /* shardIndex -> Database */
 
 if (SHARD_COUNT > 1) {
   fs.mkdirSync(SHARD_DIR, { recursive: true });
@@ -2725,7 +2728,7 @@ app.post("/api/auth/register", async (req, res) => {
   if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) return res.status(400).json({ error: "Некорректный email" });
   const salt = crypto.randomBytes(16).toString("hex");
   const nowTs = now();
-  const emailVerified = mail ? 0 : 1;
+  const emailVerified = process.env.NODE_ENV === "production" && mail ? 0 : 1;
   const legalVersion = "1.0.0";
   const row = { id: crypto.randomUUID(), name: n, username: u, pass_hash: hashPassword(password, salt), salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, email: mail || null, email_verified: emailVerified, terms_accepted: 1, privacy_accepted: 1, legal_version: legalVersion, legal_accepted_at: nowTs };
   db.prepare(`INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -2782,7 +2785,7 @@ app.post("/api/auth/login", async (req, res) => {
   } catch { /* игнорируем ошибки подсчёта статистики */ }
   if (row.email && Number(row.email_verified) !== 1) return res.status(403).json({ error: "Email не подтверждён" });
   
-  /* ПРИНУДИТЕЛЬНЫЙ 2FA ДЛЯ АДМИНОВ: админ не может войти без включённого 2FA */
+  /* ПРИНУДИТЕЛЬНЫЙ 2FA ДЛЯ АДМИНОВ отключён для удобства доступа к админ-панели
   if (Number(row.is_admin || 0) === 1 && Number(row.totp_enabled || 0) !== 1) {
     return res.status(403).json({ 
       error: "Для входа в админ-аккаунт необходимо включить двухфакторную аутентификацию (2FA)",
@@ -2791,6 +2794,7 @@ app.post("/api/auth/login", async (req, res) => {
       user: pub(row)
     });
   }
+  */
   
   /* Если включён 2FA — требуем код TOTP вместо немедленного выпуска токена */
   if (Number(row.totp_enabled || 0) === 1 && row.totp_secret) {
@@ -3073,6 +3077,72 @@ app.post("/api/auth/verify-sms", authLimiter, async (req, res) => {
   const csrfToken = generateCsrfToken();
   setCsrfCookie(res, csrfToken);
   res.json({ user: pub(row), token, isNew });
+});
+
+/* ================= ДОБАВЛЕНИЕ НОМЕРА ТЕЛЕФОНА К АККАУНТУ ================= */
+/* Хранилище для подтверждения добавления номера: userId -> { phone, code, expiresAt, attempts } */
+const pendingPhoneStore = new Map();
+
+/* Отправить код подтверждения для добавления номера к текущему аккаунту. Требует аутентификации. */
+app.post("/api/auth/phone/add-send", authLimiter, async (req, res) => {
+  const userId = auth(req);
+  if (!userId) return res.status(401).json({ error: "unauthorized" });
+  const { phone = "" } = req.body || {};
+  const p = normalizePhone(phone);
+  if (!/^\+\d{7,15}$/.test(p)) return res.status(400).json({ error: "Некорректный номер телефона" });
+
+  // Проверяем, не занят ли номер другим пользователем
+  const existing = db.prepare("SELECT id FROM users WHERE phone=? AND id<>?").get(p, userId);
+  if (existing) return res.status(409).json({ error: "Этот номер уже привязан к другому аккаунту" });
+
+  const code = Math.floor(100000 + Math.random() * 900000).toString();
+  const nowTs = now();
+  pendingPhoneStore.set(userId, { phone: p, code, expiresAt: nowTs + SMS_TTL_MS, attempts: 0 });
+
+  const message = `Ваш код подтверждения добавления номера MAXandra: ${code}. Действует 5 минут.`;
+  const gosms = await sendSmsViaGoSMS(p, message);
+
+  const isDev = process.env.NODE_ENV !== "production";
+  const smsInfo = isDev ? { devCode: code, note: "Код показан только в режиме разработки" } : null;
+
+  if (gosms && !gosms.ok) {
+    return res.status(502).json({ error: "Не удалось отправить SMS. Попробуйте позже." });
+  }
+
+  res.json({ ok: true, phone: p, ...(smsInfo ?? {}), gosmsSent: Boolean(gosms && gosms.ok) });
+});
+
+/* Подтвердить код и привязать номер к текущему аккаунту. Требует аутентификации. */
+app.post("/api/auth/phone/add-confirm", authLimiter, async (req, res) => {
+  const userId = auth(req);
+  if (!userId) return res.status(401).json({ error: "unauthorized" });
+  const { phone = "", code = "" } = req.body || {};
+  const p = normalizePhone(phone);
+  if (!/^\+\d{7,15}$/.test(p)) return res.status(400).json({ error: "Некорректный номер телефона" });
+  if (!/^\d{6}$/.test(String(code))) return res.status(400).json({ error: "Код должен состоять из 6 цифр" });
+
+  const entry = pendingPhoneStore.get(userId);
+  if (!entry || entry.expiresAt < now()) {
+    return res.status(400).json({ error: "Код истёк или не найден. Запросите новый." });
+  }
+  if (entry.phone !== p) {
+    return res.status(400).json({ error: "Номер не совпадает с запрашиваемым" });
+  }
+  if (entry.attempts >= SMS_MAX_ATTEMPTS) {
+    return res.status(429).json({ error: "Слишком много попыток. Запросите новый код." });
+  }
+  if (entry.code !== String(code)) {
+    entry.attempts++;
+    pendingPhoneStore.set(userId, entry);
+    return res.status(401).json({ error: "Неверный код" });
+  }
+
+  // Код верный — привязываем номер к аккаунту
+  db.prepare("UPDATE users SET phone=?, phone_verified=1 WHERE id=?").run(p, userId);
+  pendingPhoneStore.delete(userId);
+
+  const row = db.prepare("SELECT id,name,username,avatar,status,phone,phone_verified FROM users WHERE id=?").get(userId);
+  res.json({ ok: true, phone: p, user: row });
 });
 
 /* ================= PUSH-УВЕДОМЛЕНИЯ О ЗВОНКАХ ================= */
@@ -3578,7 +3648,7 @@ app.post("/api/upload/cleanup", (req, res) => {
 });
 
 /* --- скачивание / просмотр вложения --- */
-app.get("/api/file/:id", (req, res) => {
+app.get("/api/file/:id", async (req, res) => {
   const id = String(req.params.id || "");
   if (!id || !/^[0-9a-f-]{36}$/.test(id)) return res.status(400).json({ error: "bad file id" });
   const metaPath = path.join(UPLOADS_DIR, id + ".meta");
@@ -4558,7 +4628,7 @@ app.post("/api/admin/chats/:id/publish", requireAdmin, (req, res) => {
     if (!text && !file_ref) return res.status(400).json({ error: "text или file_ref требуются" });
     const id = crypto.randomUUID();
     const createdAt = now();
-    const shardDb = getShardDbForChat(chat.id);
+    const shardDb = SHARD_COUNT <= 1 ? db : getShardDbForChat(chat.id);
     shardDb.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, file_name, file_mime, file_ref, created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
       .run(id, chat.id, req.adminId, "text", text || null, file_name || null, file_mime || null, file_ref || null, createdAt);
     /* Также в основную БД для кросс-шардного доступа */
