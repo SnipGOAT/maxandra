@@ -1,0 +1,11 @@
+{
+  "name": "MAXandra — мессенджер",
+  "short_name": "MAXandra",
+  "description": "Мессенджер с интерфейсом Liquid Glass: чаты, каналы, истории, видеосообщения.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#060d18",
+  "theme_color": "#060d18",
+  "lang": "ru",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
