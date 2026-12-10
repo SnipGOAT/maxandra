@@ -514,3 +514,12 @@ alias brave-mcp='nohup "/Applications/Brave Browser.app/Contents/MacOS/Brave Bro
 - Found pre-existing .github/workflows/android-build.yml + tauri-build.yml (hidden dir, missed by glob without hidden=true). Both broken historically (package.json has no version field -> artifacts named *-undefined.*; android job fails on compileSdk 36 default SDK packages). Superseded by release.yml and DELETED; their v2.0.0 runs cancelled (tauri run) / failed (android run). Only ci.yml + release.yml remain.
 - CI on main after part 9 push: SUCCESS (actions run for c8b97b5). Release v2.0.0 triggered by tag push.
 - Production Amvera domain discovered from old workflows: https://maxandra-snipgoat.mia0.amvera.tech — this is the CORS_ORIGIN value to set in Amvera panel env (docs/PRODUCTION_ENV.md updated). Native app builds in old workflows used VITE_API_URL with this domain baked in; release.yml builds web without it (origin fallback) — if native builds must point at Amvera server from other origins, set VITE_API_URL secret/var or build arg.
+
+## 2026-12-10 (part 11): release v2.0.0 CI failures diagnosed + fixed
+
+- Release v2.0.0 (run 48549763279) job failures, all diagnosed from job logs:
+  1. Web/Docker: `invalid tag ghcr.io/SnipGOAT/maxandra:2.0.0: repository name must be lowercase` — release.yml now lowercases github.repository into steps.img.outputs.image for GHCR tags. Web zip part succeeded before docker step.
+  2. Tauri all OS: tauri.conf.json invalid for @tauri-apps/cli 2.1 schema — `bundle.ios` unexpected and bundle.android targetSdkVersion/versionName/permissions/useLegacyExternalStorage unexpected. Removed those keys (mobile is Capacitor; desktop bundles unaffected).
+  3. Android: `Could not find method kotlin()` in :capacitor-local-notifications — Capacitor 9 plugins require AGP 9.4.1 + newer Gradle, project template is AGP 8.13/Gradle 8.14. Downgraded all @capacitor/* to v7 (core/android/ios 7.6.11, push/local 7.0.7, cli dev 7), re-synced android+ios (plugins registered, Package.swift swift-pm 7.x). JS push API used is stable across v7 (typecheck clean). Alternative (upgrade template to AGP9/Gradle9/compileSdk37) rejected as higher risk.
+  4. iOS job: cancelled in queue (runner), no log — retry next tag.
+- Next tag v2.0.1 carries the fixes. Watch for further Tauri compile-stage errors after config validation passes (plugins.push config, crate availability) — iterate per job logs.
