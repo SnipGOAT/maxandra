@@ -348,7 +348,11 @@ function Shell() {
   const chatOpen = tab === "chats" && !!chatId;
   const adminOpen = tab === "admin";
   return (
-    <div className="h-full flex">
+    <div className="h-full flex" style={{
+      paddingTop: "env(safe-area-inset-top)",
+      paddingLeft: "env(safe-area-inset-left)",
+      paddingRight: "env(safe-area-inset-right)",
+    }}>
       {/* левая навигация (desktop) */}
       <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-1.5 border-r border-[var(--g-border)] glass-soft rounded-none overflow-y-auto scroll-slim">
         <div className="mb-4"><LogoMark size={42} /></div>
@@ -395,6 +399,9 @@ function Shell() {
       {/* flex (не grid): кнопки MobileTabBtn уже flex-1 и делят ширину поровну;
           grid-вариант в ряде окружений переносил 4-ю кнопку на вторую строку,
           из-за чего навигация становилась ~120px и перекрывала поле ввода чата */}
+      {/* В открытом чате таб-бар скрыт: композер у нижнего края экрана,
+          а не поверх чужой навигации с мёртвой полосой 76px */}
+      {!chatOpen && (
       <div className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-soft border-t border-[var(--g-border)] rounded-none flex"
         style={{
           paddingBottom: "env(safe-area-inset-bottom)",
@@ -405,8 +412,9 @@ function Shell() {
         {user.is_admin === 1 && <MobileTabBtn t="admin" label="Админка"><IconShieldCheck size={21} /></MobileTabBtn>}
         <MobileTabBtn t="profile" label="Профиль"><IconProfile size={21} /></MobileTabBtn>
       </div>
-      {/* отступ под нижнюю панель на мобильных */}
-      <style>{`@media (max-width: 767px) { aside, main { padding-bottom: calc(76px + env(safe-area-inset-bottom)); } }`}</style>
+      )}
+      {/* отступ под нижнюю панель — только у списка/панели слева; main (чат) не паддим */}
+      <style>{`@media (max-width: 767px) { aside { padding-bottom: calc(76px + env(safe-area-inset-bottom)); } }`}</style>
     </div>
   );
 }

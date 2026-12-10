@@ -14,7 +14,8 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
   const { user, tick, presence, lastSeen, openChat, setTab, pushToast } = useApp();
   const [ptab, setPtab] = useState<PTab>("media");
   const [viewerOpen, setViewerOpen] = useState(false);
-  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; kind: string } | null>(null);
+  const [viewerStoryId, setViewerStoryId] = useState<string | null>(null);
   const [imgLoading, setImgLoading] = useState(true);
   const [calling, setCalling] = useState(false); // состояние вызова
   const [reportOpen, setReportOpen] = useState(false);
@@ -89,14 +90,14 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
               <motion.div initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 300, damping: 22 }}>
                 <Avatar name={person.name} avatar={person.avatar} size={92} online={online} />
               </motion.div>
-              <h2 className="font-display font-bold text-[21px] text-white mt-3 leading-tight">{db.displayName(person)}</h2>
+              <h2 className="font-display font-bold text-[21px] text-white mt-3 leading-tight [overflow-wrap:anywhere]">{db.displayName(person)}</h2>
               {db.getContactName(person.id) && db.getContactName(person.id) !== person.name && (
                 <div className="text-[11px] text-[rgba(255,255,255,0.45)] mt-0.5">{person.name}</div>
               )}
               <div className="text-[13px] font-semibold text-[rgba(126,240,212,0.95)]">@{person.username}</div>
               <div className={`text-[12.5px] mt-1 font-medium ${online ? "text-[#3ddc97]" : "text-[rgba(255,255,255,0.55)]"}`}>{subtitle}</div>
               {person.status && (
-                <div className="glass-soft rounded-full px-3.5 py-1.5 mt-3 text-[13px] text-[rgba(255,255,255,0.85)] max-w-[320px]">{person.status}</div>
+                <div className="glass-soft rounded-full px-3.5 py-1.5 mt-3 text-[13px] text-[rgba(255,255,255,0.85)] max-w-[320px] [overflow-wrap:anywhere]">{person.status}</div>
               )}
               <div className="flex gap-2 mt-4 w-full max-w-[320px]">
                 <GlassButton variant="primary" size="md" className="flex-1" onClick={writeMessage}>
@@ -198,7 +199,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                   <div className="grid grid-cols-3 gap-1.5">
                     {media.map((m) => (
                       <motion.button key={m.id} whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }}
-                        onClick={() => setLightbox(m.file_data)}
+                        onClick={() => { const s = db.attachmentUrl(m); if (s) setLightbox({ src: s, kind: m.kind }); }}
                         className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer">
                         {m.kind === "video" ? (
                           <>
@@ -212,7 +213,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                             </span>
                           </>
                         ) : (
-                          <img src={m.file_data ?? ""} alt={m.text || "Фото"} loading="lazy" className="w-full h-full object-cover" />
+                          <img src={db.attachmentUrl(m) ?? ""} alt={m.text || "Фото"} loading="lazy" className="w-full h-full object-cover" />
                         )}
                       </motion.button>
                     ))}
@@ -227,7 +228,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                 ) : (
                   <div className="space-y-2">
                     {files.map((f) => (
-                      <a key={f.id} href={f.file_data ?? "#"} download={f.file_name ?? "file"}
+                      <a key={f.id} href={db.attachmentUrl(f) ?? "#"} download={f.file_name ?? "file"}
                         className="glass-soft rounded-2xl px-3.5 py-3 flex items-center gap-3 hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
                         <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
                           <IconFileText size={18} />
@@ -236,7 +237,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                           <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">{f.file_name}</span>
                           <span className="block text-[11.5px] text-[var(--tx-faint)]">
                             {formatDayLabel(f.created_at)}, {formatTime(f.created_at)}
-                            {f.file_data ? ` · ${formatBytes(Math.round(((f.file_data.length - f.file_data.indexOf(",") - 1) * 3) / 4))}` : ""}
+                            {(() => { const sz = Number(db.parseExtra(f).size) || (f.file_data ? Math.round(((f.file_data.length - f.file_data.indexOf(",") - 1) * 3) / 4) : 0); return sz > 0 ? ` · ${formatBytes(sz)}` : ""; })()}
                           </span>
                         </span>
                       </a>
@@ -257,7 +258,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                         const expired = s.created_at + s.duration_h * 3600000 <= Date.now();
                         return (
                           <motion.button key={s.id} whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}
-                            onClick={() => setViewerOpen(true)}
+                            onClick={() => { setViewerStoryId(s.id); setViewerOpen(true); }}
                             className="relative aspect-[3/4] rounded-2xl overflow-hidden border border-[var(--g-border)] cursor-pointer text-left">
                             <img src={s.data} alt={s.caption ?? ""} loading="lazy" className="w-full h-full object-cover" />
                             <div className="absolute inset-x-0 bottom-0 p-2.5" style={{ background: "linear-gradient(transparent, rgba(2,6,12,0.8))" }}>
@@ -285,7 +286,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
         </div>
       </motion.div>
 
-      <AnimatePresence>{viewerOpen && <StoryViewer userId={userId} onClose={() => setViewerOpen(false)} />}</AnimatePresence>
+      <AnimatePresence>{viewerOpen && <StoryViewer userId={userId} onClose={() => setViewerOpen(false)} initialStoryId={viewerStoryId} />}</AnimatePresence>
       <ReportModal
         open={reportOpen}
         targetType="user"
@@ -300,7 +301,11 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
             style={{ background: "rgba(2,6,12,0.88)", backdropFilter: "blur(16px)" }} onClick={() => setLightbox(null)}>
             <motion.div initial={{ scale: 0.88, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.92, opacity: 0 }}
               transition={{ type: "spring", stiffness: 300, damping: 26 }} className="max-w-full max-h-full">
-              <img src={lightbox} alt="" className="max-w-full max-h-[85vh] rounded-2xl shadow-2xl" />
+              {lightbox.kind === "video" ? (
+                <video src={lightbox.src} controls autoPlay playsInline className="max-w-full max-h-[85dvh] rounded-2xl shadow-2xl" />
+              ) : (
+                <img src={lightbox.src} alt="" className="max-w-full max-h-[85dvh] rounded-2xl shadow-2xl" />
+              )}
             </motion.div>
           </motion.div>
         )}

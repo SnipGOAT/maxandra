@@ -182,7 +182,7 @@ export function AdminSupport() {
           ) : filtered.length === 0 ? (
             <AdminEmpty text="Обращений нет." />
           ) : (
-            <ul className="space-y-1.5 max-h-[60vh] overflow-y-auto scroll-slim">
+            <ul className="space-y-1.5 max-h-[] overflow-y-auto scroll-slim">
               {filtered.map((t) => (
                 <li key={t.chat_id}>
                   <button
@@ -231,7 +231,7 @@ export function AdminSupport() {
               {detailLoading ? (
                 <AdminLoading />
               ) : (
-                <div className="flex-1 overflow-y-auto scroll-slim py-3 space-y-2 max-h-[45vh]">
+                <div className="flex-1 overflow-y-auto scroll-slim py-3 space-y-2 max-h-[]">
                   {(detail?.messages || []).length === 0 ? (
                     <p className="text-[12px] text-[var(--tx-dim)] text-center py-6">Сообщений пока нет.</p>
                   ) : (

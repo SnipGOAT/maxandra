@@ -48,7 +48,7 @@ export default function ProfileScreen() {
 
   return (
     <div className="h-full overflow-y-auto scroll-slim">
-      <div className="max-w-[560px] mx-auto px-4 sm:px-6 py-6 space-y-4 pb-20 md:pb-6">
+      <div className="max-w-[560px] mx-auto px-4 sm:px-6 py-6 space-y-4">
         {/* ===== Карточка профиля ===== */}
         <motion.section initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: "easeOut" }}
           className="glass-deep rounded-[26px] p-6 text-center">
@@ -84,9 +84,9 @@ export default function ProfileScreen() {
               </motion.div>
             ) : (
               <motion.div key="view" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="mt-4">
-                <h2 className="font-display font-bold text-[22px] text-[var(--tx)]">{user.name}</h2>
-                <div className="text-[13.5px] text-[var(--acc)] font-semibold mt-0.5">@{user.username}</div>
-                <div className="text-[14px] text-[var(--tx-dim)] mt-1.5 min-h-[20px]">{user.status || "Статус не указан"}</div>
+                <h2 className="font-display font-bold text-[22px] text-[var(--tx)] [overflow-wrap:anywhere]">{user.name}</h2>
+                <div className="text-[13.5px] text-[var(--acc)] font-semibold mt-0.5 [overflow-wrap:anywhere]">@{user.username}</div>
+                <div className="text-[14px] text-[var(--tx-dim)] mt-1.5 min-h-[20px] [overflow-wrap:anywhere]">{user.status || "Статус не указан"}</div>
                 <GlassButton variant="soft" size="sm" className="mt-4" onClick={() => setEditing(true)}>
                   <IconEdit size={15} /> Редактировать профиль
                 </GlassButton>

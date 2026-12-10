@@ -225,6 +225,11 @@ input, textarea, button { font-family: var(--font-body); }
   font-size: 15px;
 }
 .field::placeholder { color: var(--tx-faint); }
+/* iOS Safari увеличивет вьюпорт при фокусе на контроле со шрифтом <16px —
+   на мобильных форсим 16px для всех полей (десктопный вид не трогаем). */
+@media (max-width: 767px) {
+  .field, input, textarea, select { font-size: 16px !important; }
+}
 .field:focus {
   border-color: color-mix(in srgb, var(--acc) 65%, transparent);
   box-shadow: inset 0 1px 0 var(--g-hi), 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent);

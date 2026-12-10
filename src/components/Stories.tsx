@@ -105,7 +105,7 @@ function StoryPublisher({ onClose }: { onClose: () => void }) {
       style={{ background: "rgba(3,9,17,0.55)", backdropFilter: "blur(10px)" }} onClick={onClose}>
       <motion.div initial={{ opacity: 0, y: 26, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.96 }}
         transition={{ type: "spring", stiffness: 380, damping: 32 }} onClick={(e) => e.stopPropagation()}
-        className="glass-deep rounded-[26px] w-full max-w-[420px] max-h-[86vh] overflow-y-auto scroll-slim p-6">
+        className="glass-deep rounded-[26px] w-full max-w-[420px] max-h-[] overflow-y-auto scroll-slim p-6">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-display font-bold text-[18px] text-[var(--tx)]">Новая история</h3>
           <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={20} /></button>
@@ -176,7 +176,7 @@ function StoryPublisher({ onClose }: { onClose: () => void }) {
 }
 
 /* ================= ПРОСМОТРЩИК ================= */
-export function StoryViewer({ userId, onClose }: { userId: string; onClose: () => void }) {
+export function StoryViewer({ userId, onClose, initialStoryId }: { userId: string; onClose: () => void; initialStoryId?: string | null }) {
   const { user, tick, pushToast } = useApp();
   const [idx, setIdx] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -198,10 +198,36 @@ export function StoryViewer({ userId, onClose }: { userId: string; onClose: () =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cur?.id]);
 
+  /* Старт с конкретной истории (клик по тайлу в профиле), а не всегда с первой */
+  const initAppliedRef = useRef(false);
+  useEffect(() => {
+    if (initAppliedRef.current || !initialStoryId || list.length === 0) return;
+    const i = list.findIndex((s) => s.id === initialStoryId);
+    initAppliedRef.current = true;
+    if (i > 0) setIdx(i);
+  }, [list, initialStoryId]);
+
+  /* Escape — закрыть, стрелки — навигация */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowRight" && idx < list.length - 1) setIdx((i) => i + 1);
+      else if (e.key === "ArrowLeft" && idx > 0) setIdx((i) => i - 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, idx, list.length]);
+
+  /* Прогресс сбрасываем ТОЛЬКО при смене истории. Раньше эффект зависел от paused
+     и на каждом unpause обнулял прогресс — история начиналась заново. */
+  const lastCurIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (!cur || paused) return;
-    progressRef.current = 0;
-    setProgress(0);
+    if (lastCurIdRef.current !== cur.id) {
+      lastCurIdRef.current = cur.id;
+      progressRef.current = 0;
+      setProgress(0);
+    }
     const iv = window.setInterval(() => {
       progressRef.current += 100 / (5000 / 60);
       setProgress(progressRef.current);
@@ -219,7 +245,7 @@ export function StoryViewer({ userId, onClose }: { userId: string; onClose: () =
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
+      transition={{ duration: 0.22, ease: "easeOut" }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
       className="fixed inset-0 z-[70] flex items-center justify-center" style={{ background: "rgba(2,6,12,0.92)", backdropFilter: "blur(14px)" }}>
       <div className="relative h-full w-full max-w-[440px] flex flex-col">
         {/* прогресс-бары */}

@@ -380,7 +380,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
       style={{ background: "rgba(3,9,17,0.55)", backdropFilter: "blur(10px)" }} onClick={onClose}>
       <motion.div initial={{ opacity: 0, y: 26, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.96, pointerEvents: "none" }}
         transition={{ type: "spring", stiffness: 380, damping: 32 }} onClick={(e) => e.stopPropagation()}
-        className="glass-deep rounded-[26px] w-full max-w-[440px] max-h-[82vh] flex flex-col overflow-hidden">
+        className="glass-deep rounded-[26px] w-full max-w-[440px] max-h-[] flex flex-col overflow-hidden">
         <div className="px-6 pt-5 pb-4 flex items-center justify-between">
           <h3 className="font-display font-bold text-[18px] text-[var(--tx)]">Новое сообщение</h3>
           <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-faint)] hover:text-[var(--tx)] transition-colors cursor-pointer"><IconClose size={20} /></button>

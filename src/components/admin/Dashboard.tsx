@@ -153,7 +153,7 @@ function Metric({
         <span className="text-[11px] font-extrabold uppercase tracking-wide">{title}</span>
         <span className="text-[var(--acc)]">{icon}</span>
       </div>
-      <div className="font-display font-bold text-[27px] text-[var(--tx)] mt-1 leading-none">{value}</div>
+      <div className="font-display font-bold text-[27px] text-[var(--tx)] mt-1 leading-none truncate" title={String(value)}>{value}</div>
       <div className="text-[10.5px] text-[var(--tx-faint)] mt-1">{hint}</div>
     </button>
   );

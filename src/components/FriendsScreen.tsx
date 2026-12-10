@@ -105,7 +105,7 @@ export default function FriendsScreen() {
                           </span>
                         </button>
                         <button onClick={() => setRenameFor({ id: f.id, name: cname ?? f.name })} title="Переименовать"
-                          className="p-2 rounded-xl text-[var(--tx-faint)] opacity-0 group-hover:opacity-100 hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-all cursor-pointer">
+                          className="p-2 rounded-xl text-[var(--tx-faint)] opacity-0 group-hover:opacity-100 max-md:opacity-100 hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-all cursor-pointer">
                           <IconEdit size={16} />
                         </button>
                         <button onClick={() => write(f.id)} title="Написать"
@@ -113,7 +113,7 @@ export default function FriendsScreen() {
                           <IconChats size={18} />
                         </button>
                         <button onClick={() => setRemoveFor({ id: f.id, name: cname ?? f.name })} title="Удалить из друзей"
-                          className="p-2 rounded-xl text-[var(--tx-faint)] opacity-0 group-hover:opacity-100 hover:text-[#ff8aa5] hover:bg-[rgba(255,255,255,0.07)] transition-all cursor-pointer">
+                          className="p-2 rounded-xl text-[var(--tx-faint)] opacity-0 group-hover:opacity-100 max-md:opacity-100 hover:text-[#ff8aa5] hover:bg-[rgba(255,255,255,0.07)] transition-all cursor-pointer">
                           <IconTrash size={17} />
                         </button>
                       </motion.div>

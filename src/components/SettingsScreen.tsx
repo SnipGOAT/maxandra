@@ -491,12 +491,12 @@ function SettingsScreenInner() {
             sub="Масштаб текста в сообщениях"
             last={false}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 min-w-0">
               <span className="text-[12px] text-[var(--tx-faint)]">Мелкий</span>
               <input type="range" min="0.8" max="1.4" step="0.05"
                 value={prefs.fontScale ?? 1}
                 onChange={(e) => updateSettings({ ...settings, prefs: { ...prefs, fontScale: parseFloat(e.target.value) } })}
-                className="flex-1 accent-[var(--acc)]" />
+                className="flex-1 min-w-[110px] accent-[var(--acc)]" />
               <span className="text-[12px] text-[var(--tx-faint)]">Крупный</span>
             </div>
           </SettingRow>
@@ -554,7 +554,7 @@ function SettingsScreenInner() {
             sub="Живой фон и новогодние декорации"
             last={false}
           >
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(["off", "calm", "lively"] as const).map((v) => (
                 <button
                   key={v}
@@ -712,7 +712,7 @@ function SettingsScreenInner() {
             sub="Когда автоматически скачивать фото, видео и файлы"
             last={false}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {(["wifi", "mobile", "never"] as const).map((v) => (
                 <button
                   key={v}

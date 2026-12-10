@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { GlassButton, IconFileText, IconCheck, IconBack } from "./ui";
+import { useApp } from "../state/store";
 
 /* ============================================================
    УСЛОВИЯ ПОЛЬЗОВАТЕЛЬСКОГО СОГЛАШЕНИЯ (Terms of Service)
@@ -205,7 +206,7 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
       <motion.div
         initial={false}
         animate={{ scale: open ? 1 : 0.92, opacity: open ? 1 : 0 }}
-        className="glass-deep rounded-[28px] w-full max-w-[720px] max-h-[85vh] flex flex-col"
+        className="glass-deep rounded-[28px] w-full max-w-[720px] max-h-[] flex flex-col"
         onClick={(e) => e.stopPropagation()}
         transition={{ type: "spring", stiffness: 360, damping: 30 }}
       >
@@ -299,6 +300,14 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
 }) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  /* Нижний отступ зависит от контекста: на экране входа таб-бара нет (16px),
+     в списке — над таб-баром (84px), в открытом чате — над композером (96px). */
+  const { user, tab, chatId } = useApp();
+  const bottomOffset = !user
+    ? "bottom-[calc(16px+env(safe-area-inset-bottom))]"
+    : tab === "chats" && chatId
+      ? "bottom-[calc(96px+env(safe-area-inset-bottom))]"
+      : "bottom-[calc(84px+env(safe-area-inset-bottom))]";
 
   // Инициализация показа баннера
   useEffect(() => {
@@ -311,7 +320,7 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
     <motion.div
       initial={false}
       animate={{ opacity: open ? 1 : 0, y: open ? 0 : 20 }}
-      className={`fixed bottom-4 left-4 right-4 md:bottom-6 md:left-auto md:right-6 md:w-[420px] z-[95] pointer-events-auto ${open ? "" : "pointer-events-none"}`}
+      className={`fixed ${bottomOffset} left-4 right-4 md:bottom-6 md:left-auto md:right-6 md:w-[420px] z-[95] pointer-events-auto ${open ? "" : "pointer-events-none"}`}
       transition={{ duration: 0.2 }}
     >
       {open && (

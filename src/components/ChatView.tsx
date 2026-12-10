@@ -579,9 +579,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           </div>
         )}
 
-        {/* кнопки звонков — только для личных чатов */}
+        {/* кнопки звонков — только для личных чатов; на узких экранах уезжают
+            в меню «…», иначе шапка не помещается (фиксированные группы > 320px) */}
         {isDirect && !saved && meta.other && (
-          <div className="flex items-center gap-1">
+          <div className="hidden lg:flex items-center gap-1 shrink-0">
             {/* аудиозвонок */}
             <button
               onClick={() => {
@@ -622,6 +623,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         )}
 
         <div className="ml-auto flex items-center gap-1 shrink-0">
+          <span className="hidden sm:block">
           <NotificationBell
             count={unreadNotificationsCount}
             notifications={notifications.slice(0, 50)}
@@ -631,6 +633,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             onClearAll={clearAllNotifications}
             onOpenChat={(cid) => { if (cid !== chatId) openChat(cid); }}
           />
+          </span>
           <button onClick={(e) => { e.stopPropagation(); setSearchOpen((v) => !v); }} aria-label="Поиск"
             className={`p-2.5 rounded-xl transition-colors cursor-pointer ${searchOpen ? "text-[var(--acc)] bg-[rgba(255,255,255,0.07)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)]"}`}>
             <IconSearch size={19} />
@@ -651,6 +654,31 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                   {isChannelReader && (
                     <MenuRow icon={<IconMegaphone size={16} />} label="Подписаться" onClick={() => { db.joinChannel(chatId, user.id); setHeadMenu(false); pushToast("success", "Вы подписались", title); }} />
                   )}
+                  {/* Звонки на узких экранах живут здесь (кнопки в шапке скрыты ниже lg) */}
+                  {isDirect && !saved && meta.other && (
+                    <>
+                      <MenuRow icon={<IconPhone size={16} />} label="Аудиозвонок" onClick={() => {
+                        setHeadMenu(false);
+                        if (!user || calling) return;
+                        setCalling(true);
+                        import("../lib/calls").then((calls) => {
+                          void calls.startAudioCall(user.id, meta.other!.id).catch((e) => {
+                            pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
+                          }).finally(() => { setTimeout(() => setCalling(false), 2000); });
+                        });
+                      }} />
+                      <MenuRow icon={<IconVideo size={16} />} label="Видеозвонок" onClick={() => {
+                        setHeadMenu(false);
+                        if (!user || calling) return;
+                        setCalling(true);
+                        import("../lib/calls").then((calls) => {
+                          void calls.startCall(user.id, meta.other!.id).catch((e) => {
+                            pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
+                          }).finally(() => { setTimeout(() => setCalling(false), 2000); });
+                        });
+                      }} />
+                    </>
+                  )}
                   <MenuRow icon={<IconFileText size={16} />} label="Экспорт истории (.txt)" onClick={exportChat} />
                 </motion.div>
               )}
@@ -662,12 +690,15 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       {/* поиск по чату */}
       <AnimatePresence>
         {searchOpen && (
-          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden shrink-0">
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="shrink-0 relative">
+            <div className="overflow-hidden">
             <div className="mx-3 sm:mx-6 mb-1.5 relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={15} /></span>
               <input autoFocus className="field pl-9 !py-2" placeholder="Поиск по сообщениям" value={searchQ} onChange={(e) => setSearchQ(e.target.value)} />
+            </div>
+            </div>
               {searchQ.trim() && (
-                <div className="absolute left-0 right-0 top-full mt-1 z-30 glass-deep rounded-2xl p-1.5 max-h-[240px] overflow-y-auto scroll-slim">
+                <div className="absolute left-3 right-3 sm:left-6 sm:right-6 top-full mt-1 z-30 glass-deep rounded-2xl p-1.5 max-h-[240px] overflow-y-auto scroll-slim">
                   {searchResults.length === 0 ? (
                     <div className="px-3 py-2 text-[12.5px] text-[var(--tx-faint)]">Ничего не найдено</div>
                   ) : (
@@ -681,7 +712,6 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                   )}
                 </div>
               )}
-            </div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -769,7 +799,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        setMenu({ msg: item.m, x: Math.min(e.clientX, window.innerWidth - 210), y: Math.min(e.clientY, window.innerHeight - 280) });
+                        setMenu({ msg: item.m, x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 360) });
                       }}
                       onDelete={() => setConfirmDel(item.m)}
                       onSenderClick={openUserProfile}
@@ -859,7 +889,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           Писать могут только администраторы
         </div>
       ) : (
-        <div className="shrink-0 px-3 sm:px-6 pb-3 pt-1 relative z-20" onClick={(e) => e.stopPropagation()}>
+        <div className="shrink-0 px-3 sm:px-6 pb-3 pt-1 relative z-20" style={{ paddingBottom: "calc(12px + env(safe-area-inset-bottom))" }} onClick={(e) => e.stopPropagation()}>
           <div className="max-w-[860px] mx-auto">
             <AnimatePresence>
               {emojiOpen && (
@@ -947,7 +977,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                   <IconSmile size={21} />
                 </button>
                 <textarea ref={taRef} rows={1} value={text} placeholder="Сообщение…"
-                  className="flex-1 bg-transparent outline-none resize-none text-[15px] text-[var(--tx)] placeholder-[var(--tx-faint)] px-1 py-2.5 max-h-[130px] scroll-slim"
+                  className="flex-1 min-w-0 bg-transparent outline-none resize-none text-[15px] text-[var(--tx)] placeholder-[var(--tx-faint)] px-1 py-2.5 max-h-[130px] scroll-slim"
                   onChange={(e) => {
                     const value = e.target.value;
                     setText(value);
@@ -1038,7 +1068,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                 initial={{ opacity: 0, y: -8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
-                className="absolute bottom-full left-0 mb-2 w-[260px] glass-deep rounded-2xl p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.4)] z-30"
+                className="absolute bottom-full left-0 mb-2 w-[260px] max-w-[calc(100vw-24px)] max-h-[45dvh] overflow-y-auto scroll-slim glass-deep rounded-2xl p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.4)] z-30"
               >
                 {mentionSuggestions.map((m) => (
                   <button
@@ -1073,7 +1103,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       <AnimatePresence>
         {menu && (
           <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.92 }} transition={{ duration: 0.13 }}
-            className="fixed z-50 glass-deep rounded-2xl p-1.5 w-52" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
+            className="fixed z-50 glass-deep rounded-2xl p-1.5 w-52 max-h-[calc(100dvh-16px)] overflow-y-auto scroll-slim" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between gap-0.5 px-1 pt-1 pb-1.5 mb-1 border-b border-[var(--g-border)]">
               {REACTION_EMOJIS.map((e) => (
                 <motion.button key={e} whileHover={{ scale: 1.3 }} whileTap={{ scale: 0.9 }}
@@ -1218,7 +1248,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: 0.22, ease: "easeOut" }}
             className="fixed inset-0 z-[66] flex items-center justify-center p-4" style={{ background: "rgba(2,6,12,0.7)", backdropFilter: "blur(8px)" }}>
-            <motion.div initial={{ scale: 0.92 }} animate={{ scale: 1 }} className="glass-deep rounded-[24px] p-6 w-[300px] text-center">
+            <motion.div initial={{ scale: 0.92 }} animate={{ scale: 1 }} className="glass-deep rounded-[24px] p-6 w-full max-w-[300px] text-center">
               <Spinner size={30} className="text-[var(--acc)] mx-auto" />
               <div className="font-display font-bold text-[15px] text-[var(--tx)] mt-3">Готовим видео…</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mt-1.5 leading-relaxed">Конвертируем в универсальный формат со звуком</p>
@@ -1244,7 +1274,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
               </button>
             </div>
             <video src={videoModal.src} poster={videoModal.poster ?? undefined} controls autoPlay playsInline
-              className="w-full max-h-[70vh] rounded-2xl bg-black" />
+              className="w-full max-h-[] rounded-2xl bg-black" />
             <div className="flex items-center justify-between gap-3 mt-3 min-w-0">
               <span className="text-[12px] text-[var(--tx-faint)] truncate">Браузер не поддерживает этот кодек? Скачайте файл:</span>
               <a href={videoModal.src} download={videoModal.name} onClick={(e) => e.stopPropagation()}
@@ -1329,7 +1359,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
   const [shareOpen, setShareOpen] = useState(false);
   const [link, setLink] = useState(meta?.inviteLink ?? "");
   const [linkState, setLinkState] = useState<"idle" | "checking" | "free" | "busy" | "invalid">("idle");
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [lightboxSrc, setLightboxSrc] = useState<{ src: string; kind: string; name: string | null } | null>(null);
   const isOwner = meta?.myRole === "owner";
   const isManager = meta?.myRole === "owner" || meta?.myRole === "admin";
   const media = useMemo(() => db.chatMedia(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1481,7 +1511,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                     <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Участник добавлен", u.name); }}
                       className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
                       <Avatar name={u.name} avatar={u.avatar} size={36} />
-                      <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1">{u.name}</span>
+                      <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{u.name}</span>
                       <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
                     </button>
                   ))}
@@ -1492,7 +1522,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
             {ctab === "media" && (
               <motion.div key="gmedia" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">МЕДИА ГРУППЫ · {media.length}</label>
-                <MediaGrid items={media} onOpen={setLightboxSrc}
+                <MediaGrid items={media} onOpen={(p) => setLightboxSrc(p)}
                   emptyText={<>В группе пока нет фото, видео и файлов.<br />Отправьте первое вложение — оно появится здесь.</>} />
               </motion.div>
             )}
@@ -1645,7 +1675,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                         <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Подписчик добавлен", u.name); }}
                           className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
                           <Avatar name={u.name} avatar={u.avatar} size={36} />
-                          <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1">{u.name}</span>
+                          <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{u.name}</span>
                           <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
                         </button>
                       ))}
@@ -1661,7 +1691,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
             {ctab === "media" && (
               <motion.div key="media" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">МЕДИА КАНАЛА · {media.length}</label>
-                <MediaGrid items={media} onOpen={setLightboxSrc}
+                <MediaGrid items={media} onOpen={(p) => setLightboxSrc(p)}
                   emptyText={<>В канале пока нет фото, видео и файлов.<br />Опубликуйте первый пост с вложением — оно появится здесь.</>} />
               </motion.div>
             )}
@@ -1676,10 +1706,16 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
             transition={{ duration: 0.22, ease: "easeOut" }}
             className="fixed inset-0 z-[80] flex items-center justify-center p-6 cursor-zoom-out"
             style={{ background: "rgba(2,6,12,0.88)", backdropFilter: "blur(16px)" }} onClick={() => setLightboxSrc(null)}>
-            {lightboxSrc.includes("video") || lightboxSrc.endsWith(".mp4") ? (
-              <video src={lightboxSrc} controls autoPlay playsInline className="max-w-full max-h-[80vh] rounded-2xl shadow-2xl" />
+            {lightboxSrc.kind === "video" ? (
+              <video src={lightboxSrc.src} controls autoPlay playsInline className="max-w-full max-h-[80dvh] rounded-2xl shadow-2xl" />
+            ) : lightboxSrc.kind === "image" ? (
+              <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightboxSrc.src} alt="" className="max-w-full max-h-[85dvh] rounded-2xl shadow-2xl" />
             ) : (
-              <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightboxSrc} alt="" className="max-w-full max-h-[85vh] rounded-2xl shadow-2xl" />
+              <div className="glass-deep rounded-[24px] p-6 max-w-[min(420px,90vw)] text-center" onClick={(e) => e.stopPropagation()}>
+                <div className="font-display font-bold text-[15px] text-[var(--tx)] truncate mb-1">{lightboxSrc.name || "Файл"}</div>
+                <div className="text-[12.5px] text-[var(--tx-dim)] mb-4">Файл можно скачать</div>
+                <a href={lightboxSrc.src} download={lightboxSrc.name ?? "file"} className="glass-soft rounded-xl px-4 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer">Скачать</a>
+              </div>
             )}
           </motion.div>
         )}
@@ -1752,7 +1788,7 @@ function ShareChatPicker({ meId, excludeChatId, onClose, onPick }: {
 
 /* ================= СЕТКА МЕДИА (группы / каналы / профили) ================= */
 function MediaGrid({ items, onOpen, emptyText }: {
-  items: db.MessageRow[]; onOpen: (src: string) => void; emptyText: React.ReactNode;
+  items: db.MessageRow[]; onOpen: (payload: { src: string; kind: string; name: string | null }) => void; emptyText: React.ReactNode;
 }) {
   if (items.length === 0) {
     return <p className="text-[12.5px] text-[var(--tx-faint)] text-center py-8 leading-relaxed">{emptyText}</p>;
@@ -1761,7 +1797,7 @@ function MediaGrid({ items, onOpen, emptyText }: {
     <div className="grid grid-cols-3 gap-1.5 max-h-[300px] overflow-y-auto scroll-slim">
       {items.map((m) => (
         <motion.button key={m.id} whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.95 }}
-          onClick={() => { const s = db.attachmentUrl(m); if (s) onOpen(s); }}
+          onClick={() => { const s = db.attachmentUrl(m); if (s) onOpen({ src: s, kind: m.kind, name: m.file_name }); }}
           className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer group">
           {m.kind === "video" ? (
             <>
@@ -1862,7 +1898,7 @@ function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: stri
   return (
     <ModalShell onClose={onClose} width={380}>
       <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2"><IconInfo size={19} /> О сообщении</div>
-      <div className="glass-soft rounded-2xl p-3.5 mb-3 text-[13.5px] text-[var(--tx)] max-h-[120px] overflow-hidden">
+      <div className="glass-soft rounded-2xl p-3.5 mb-3 text-[13.5px] text-[var(--tx)] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] max-h-[180px] overflow-y-auto scroll-slim">
         {m.text || `[${kindLabel}]`}
       </div>
       <div className="space-y-1.5 text-[13px] text-[var(--tx-dim)] mb-3">
@@ -1880,7 +1916,7 @@ function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: stri
               {reads.map((r) => (
                 <div key={r.user_id} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5">
                   <Avatar name={r.name} avatar={r.avatar} size={30} />
-                  <span className="flex-1 font-bold text-[13px] text-[var(--tx)] truncate">{r.name}</span>
+                  <span className="flex-1 min-w-0 font-bold text-[13px] text-[var(--tx)] truncate">{r.name}</span>
                   <span className="text-[11px] text-[var(--tx-faint)]">{formatTime(r.read_at)}</span>
                 </div>
               ))}
@@ -1895,7 +1931,7 @@ function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: stri
             {reactions.map((r) => (
               <div key={r.user_id + r.emoji} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5">
                 <Avatar name={members.get(r.user_id)?.name ?? "?"} avatar={members.get(r.user_id)?.avatar} size={30} />
-                <span className="flex-1 font-bold text-[13px] text-[var(--tx)] truncate">{members.get(r.user_id)?.name ?? "…"}</span>
+                <span className="flex-1 min-w-0 font-bold text-[13px] text-[var(--tx)] truncate">{members.get(r.user_id)?.name ?? "…"}</span>
                 <span className="text-[16px]">{r.emoji}</span>
               </div>
             ))}

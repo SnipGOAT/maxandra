@@ -150,6 +150,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animationFrameRef = useRef<number>(0);
   const lastTimeRef = useRef<number>(0);
+  const lastInitWidthRef = useRef(0);
   const timestampRef = useRef<number>(0);
   const garlandBaseYRef = useRef(0);
   const interactionForceRef = useRef<{ x: number; y: number; force: number; radius: number; decay: number } | null>(null);
@@ -333,6 +334,11 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   const initializeDecorations = useCallback(() => {
     const { width, height } = windowSize;
     if (width === 0 || height === 0) return;
+    /* Стартовый каскад эффектов (resize -> isMobile/isLowPerformance -> maxSnowflakes)
+       дёргал эту инициализацию 2-3 раза: гирлянда и цвета лампочек пересобирались
+       на глазах. Инициализируемся один раз на ширину; повтор — только при реальном ресайзе. */
+    if (garlandPointsRef.current.length > 0 && lastInitWidthRef.current === width) return;
+    lastInitWidthRef.current = width;
 
     const newSnowflakes = Array.from({ length: maxSnowflakes }, (_, i) => createSnowflake(i, width, height));
     const newGarland = createGarland(width);
@@ -420,7 +426,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       }
 
       // ===== PHYSICS UPDATE =====
-      const deltaTime = Math.min((timestamp - lastTimeRef.current) / 16.67, 6);
+      /* Первый кадр: lastTimeRef ещё 0, timestamp — время от загрузки страницы.
+         Без гарда deltaTime упирался в кламп 6 и физика делала большой прыжок
+         (видимое дёргание гирлянды/снега при каждом старте). */
+      const deltaTime = lastTimeRef.current === 0 ? 1 : Math.min((timestamp - lastTimeRef.current) / 16.67, 3);
       lastTimeRef.current = timestamp;
       timestampRef.current = timestamp;
       
@@ -472,7 +481,11 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         const newGarlandPoints = garlandPointsRef.current.map(p => ({ ...p }));
         const k = 0.1;
         const damping = 0.86;
-        const gravity = 0.35;
+        /* Постоянной гравитации больше нет: форма провисания уже зашита в targetY,
+           а константная сила уводила точки ниже стартовых позиций — при каждом
+           запуске гирлянда сначала проваливалась вниз и пружинила обратно
+           (видимое поддёргивание), потом устаканивалась. Пружина к targetY
+           держит форму без переходного процесса. */
         const tension = 0.06;
 
         const interaction = garlandInteraction;
@@ -485,7 +498,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
 
             let forceY = (current.targetY - current.y) * k;
             forceY += (left.y + right.y - 2 * current.y) * tension;
-            forceY += gravity;
 
             if (interaction?.active) {
               const mouseDist = Math.hypot(interaction.x - current.x, interaction.y - current.y);

@@ -77,7 +77,22 @@ function highlightMentions(text: string): ReactNode {
 }
 
 /* ---------- оболочка модалок ---------- */
+/* Стек открытых ModalShell: Escape закрывает только верхнюю модалку */
+const modalStack: symbol[] = [];
 export function ModalShell({ children, onClose, width = 380 }: { children: ReactNode; onClose: () => void; width?: number }) {
+  useEffect(() => {
+    const token = Symbol("modal");
+    modalStack.push(token);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && modalStack[modalStack.length - 1] === token) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      const i = modalStack.indexOf(token);
+      if (i >= 0) modalStack.splice(i, 1);
+    };
+  }, [onClose]);
   return (
     /* pointerEvents:"none" при выходе гарантирует, что даже если exit-анимация
        «подвиснет», подложка сразу перестанет перехватывать клики по интерфейсу. */
@@ -87,7 +102,7 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
       style={{ background: "rgba(3,9,17,0.6)", backdropFilter: "blur(10px)" }} onClick={onClose}>
       <motion.div initial={{ scale: 0.92, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 14, opacity: 0, pointerEvents: "none" }}
         transition={{ type: "spring", stiffness: 360, damping: 30 }} onClick={(e) => e.stopPropagation()}
-        className="glass-deep rounded-[26px] w-full p-5 max-h-[86vh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
+        className="glass-deep rounded-[26px] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
         {children}
       </motion.div>
     </motion.div>
@@ -178,6 +193,7 @@ export function VoicePlayer({ src, dur }: { src: string; dur: number }) {
         </div>
       </div>
       <span className="text-[11px] font-bold text-[var(--tx-faint)] w-8 text-right">{formatDuration(Math.round(dur))}</span>
+      {error && <span className="text-[11px] font-bold text-[#ff8aa5] shrink-0">Не&nbsp;воспроизводится</span>}
       {/* кнопка скачивания голосового */}
       <a href={url} download="voice.webm" onClick={(e) => e.stopPropagation()}
         className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110 opacity-90"
@@ -360,7 +376,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
         <IconDownload size={15} sw={2.2} />
       </a>
       {failed && (
-        <span className="absolute inset-0 rounded-xl flex items-center justify-center text-[11px] font-bold text-white text-center px-4" style={{ background: "rgba(2,6,12,0.7)" }}>
+        <span className="absolute inset-0 rounded-xl flex items-center justify-center text-[11px] font-bold text-white text-center px-4 pointer-events-none" style={{ background: "rgba(2,6,12,0.7)" }}>
           Не воспроизводится здесь — скачайте
         </span>
       )}
@@ -464,7 +480,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
       <div className="relative">
         <div className="rounded-xl max-h-[300px] border border-[rgba(255,255,255,0.14)] bg-black/40" style={{ width: "min(100%, 340px)" }}>
           {poster ? (
-            <img src={poster} alt="" className="w-full h-full object-cover rounded-xl" />
+            <img src={poster} alt="" className="w-full max-h-[300px] object-contain rounded-xl" />
           ) : (
             <div className="w-full h-[200px] flex items-center justify-center">
               <IconVideo size={48} className="text-[var(--tx-faint)]" />
@@ -479,8 +495,8 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
         </div>
       </div>
       <div className="flex items-center gap-2 mt-1.5 px-1">
-        <span className="text-[11.5px] text-[var(--tx-dim)] truncate flex-1">{m.file_name ?? "видео"}{size ? ` · ${formatBytes(size)}` : ""}</span>
-        <a href={src} download={m.file_name ?? "video.mp4"} className="p-1.5 rounded-lg text-[var(--acc-ink)] cursor-pointer"
+        <span className="text-[11.5px] text-[var(--tx-dim)] truncate flex-1 min-w-0">{m.file_name ?? "видео"}{size ? ` · ${formatBytes(size)}` : ""}</span>
+        <a href={src} download={m.file_name ?? "video.mp4"} onClick={(e) => e.stopPropagation()} className="p-1.5 rounded-lg text-[var(--acc-ink)] cursor-pointer shrink-0"
           style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.3)" }} aria-label="Скачать" title="Скачать">
           <IconDownload size={14} sw={2.2} />
         </a>
@@ -597,7 +613,7 @@ function BubbleInner(p: BubbleProps) {
         if (e.pointerType === "mouse") return;
         longPress.current = window.setTimeout(() => {
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.left + 40, clientY: Math.min(r.top, window.innerHeight - 280) } as unknown as React.MouseEvent);
+          onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.left + 40, clientY: Math.min(r.top, window.innerHeight - 360) } as unknown as React.MouseEvent);
           try { navigator.vibrate?.(30); } catch { /* нет вибрации */ }
         }, 460);
         // Swipe-to-reply: только для чужих сообщений
@@ -625,7 +641,7 @@ function BubbleInner(p: BubbleProps) {
       <div className={`relative flex flex-col min-w-0 max-w-[82%] sm:max-w-[68%] ${mine ? "items-end" : "items-start"}`} style={swipeStyle}>
         {/* Подсказка «Ответить» при свайпе */}
         {!mine && swipeX > 0 && (
-          <div className="absolute right-full top-1/2 -translate-y-1/2 mr-3 flex items-center gap-1.5 text-[var(--acc-ink)] text-[11px] font-bold whitespace-nowrap pointer-events-none"
+          <div className="absolute left-1 top-1/2 -translate-y-1/2 flex items-center gap-1.5 text-[var(--acc-ink)] text-[11px] font-bold whitespace-nowrap pointer-events-none glass-deep rounded-full px-2 py-1"
             style={replyHintStyle}>
             <IconReply size={14} /> Ответить
           </div>
@@ -659,7 +675,7 @@ function BubbleInner(p: BubbleProps) {
           {m.kind === "image" && (
             attUrl ? (
               <img src={attUrl} alt={m.text || "Фото"} onClick={(e) => { e.stopPropagation(); onImage(); }}
-                className="rounded-xl max-h-[280px] max-w-full object-cover cursor-zoom-in mb-1 border border-[rgba(255,255,255,0.14)]" />
+                className="rounded-xl max-h-[280px] w-auto max-w-full object-contain cursor-zoom-in mb-1 border border-[rgba(255,255,255,0.14)]" />
             ) : (
               <div className="rounded-xl w-full max-w-[180px] min-w-0 h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1.5 text-[var(--tx-faint)]"
                 style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}>
@@ -758,7 +774,7 @@ function BubbleInner(p: BubbleProps) {
           {pickerOpen && (
             <motion.div initial={{ opacity: 0, scale: 0.8, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.85, y: 4 }}
               transition={{ type: "spring", stiffness: 420, damping: 28 }}
-              className={`absolute z-20 top-[-14px] ${mine ? "right-full mr-2" : "left-full ml-2"} glass-deep rounded-full px-2 py-1.5 flex gap-0.5`}
+              className={`absolute z-20 -top-11 ${mine ? "right-0" : "left-0"} glass-deep rounded-full px-2 py-1.5 flex gap-0.5`}
               onClick={(e) => e.stopPropagation()}>
               {REACTION_EMOJIS.map((e) => (
                 <motion.button key={e} whileHover={{ scale: 1.35, y: -2 }} whileTap={{ scale: 0.9 }}
@@ -830,7 +846,7 @@ export function VoicePreviewPanel({ src, dur, onSend, onCancel, onRerecord }: {
             return <span key={i} className="w-[3px] rounded-full transition-colors" style={{ height: h, background: i / 30 <= prog ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
           })}
         </div>
-        <div className="text-[11px] font-bold text-[var(--tx-faint)] mt-0.5">{formatDuration(Math.round(dur))} · переслушайте перед отправкой</div>
+        <div className={`text-[11px] font-bold mt-0.5 ${error ? "text-[#ff8aa5]" : "text-[var(--tx-faint)]"}`}>{error ? "Не удалось воспроизвести запись — перезапишите" : `${formatDuration(Math.round(dur))} · переслушайте перед отправкой`}</div>
       </div>
       <button onClick={onRerecord} aria-label="Перезаписать" title="Перезаписать"
         className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
@@ -840,7 +856,7 @@ export function VoicePreviewPanel({ src, dur, onSend, onCancel, onRerecord }: {
         className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[#ff8aa5] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
         <IconTrash size={19} />
       </button>
-      <GlassButton variant="primary" size="sm" onClick={onSend}>Отправить</GlassButton>
+      <GlassButton variant="primary" size="sm" onClick={onSend} disabled={error}>Отправить</GlassButton>
     </motion.div>
   );
 }
@@ -866,7 +882,7 @@ export function ForwardModal({ meId, onClose, onPick }: { meId: string; onClose:
             <button key={c.id} onClick={() => onPick(c.id)}
               className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
               <ChatMiniAvatar saved={savedRow} type={c.type} name={name} avatar={c.type === "direct" ? c.other?.avatar : c.avatar} />
-              <span className="font-bold text-[14px] text-[var(--tx)] truncate flex-1">{name}</span>
+              <span className="font-bold text-[14px] text-[var(--tx)] truncate flex-1 min-w-0">{name}</span>
               {savedRow && <span className="text-[11px] font-bold text-[var(--acc)]">сохранить</span>}
             </button>
           );

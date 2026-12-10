@@ -117,7 +117,7 @@ export function CallUI() {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[90] flex flex-col items-center justify-center bg-black"
+      className="fixed inset-0 z-[85] flex flex-col items-center justify-center bg-black"
       onClick={(e) => {
         // Click outside to close when ended
         if (isEnded && e.target === e.currentTarget) {
@@ -137,8 +137,7 @@ export function CallUI() {
           ref={remoteRef}
           autoPlay
           playsInline
-          className="absolute w-[90vw] h-[70vh] sm:w-[70vw] sm:h-[60vh] object-contain rounded-2xl z-0"
-          style={{ transform: 'scaleX(-1)' }}
+          className="absolute w-[90vw] h-[70dvh] sm:w-[70vw] sm:h-[60dvh] object-contain rounded-2xl z-0"
         />
       )}
       
@@ -159,7 +158,7 @@ export function CallUI() {
       {/* центр — информация о звонке */}
       <div className="relative z-10 flex flex-col items-center mb-8">
         <Avatar name={peerName} size={80} />
-        <h2 className="font-display font-bold text-[22px] text-white mt-4">
+        <h2 className="font-display font-bold text-[22px] text-white mt-4 max-w-[92vw] truncate px-2 text-center">
           {peerName}
         </h2>
         <p className="text-[14px] text-white/60 mt-1">

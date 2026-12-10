@@ -56,7 +56,7 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
 
   return (
     <ModalShell onClose={onClose} width={420}>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 h-[min(72dvh,560px)] min-h-0">
         <div className="flex items-center gap-2">
           <IconShield size={20} />
           <h3 className="font-bold text-[var(--tx)]">Поддержка</h3>

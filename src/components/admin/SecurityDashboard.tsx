@@ -239,7 +239,7 @@ function SecurityStat({ label, value, tone }: { label: string; value: string; to
         <span className="text-[10.5px] font-extrabold uppercase tracking-wide text-[var(--tx-faint)]">{label}</span>
         <span className={color}>{icon}</span>
       </div>
-      <div className="font-display font-bold text-[25px] text-[var(--tx)] mt-1 leading-none">{value}</div>
+      <div className="font-display font-bold text-[25px] text-[var(--tx)] mt-1 leading-none truncate" title={String(value)}>{value}</div>
     </div>
   );
 }

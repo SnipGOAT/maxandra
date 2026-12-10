@@ -152,7 +152,7 @@ export function NotificationBell({
         {open && (
           <motion.div ref={dropdownRef} initial={{ opacity: 0, y: 10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.95 }}
             transition={{ type: "spring", stiffness: 380, damping: 30 }}
-            className="fixed right-4 top-[64px] z-[60] w-[360px] max-h-[80vh] glass-deep rounded-[24px] overflow-hidden flex flex-col"
+            className="fixed right-4 top-[64px] z-[60] w-[min(360px,calc(100vw-2rem))] max-h-[80dvh] glass-deep rounded-[24px] overflow-hidden flex flex-col"
             style={{ boxShadow: "0 20px 60px rgba(0,0,0,0.4)" }}>
             
             {/* Header */}

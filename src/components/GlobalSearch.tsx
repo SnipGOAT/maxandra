@@ -145,7 +145,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
           className="fixed inset-0 z-[70] bg-black/45 flex items-start justify-center px-3 pt-[7vh]" onClick={onClose}>
           <motion.div initial={{ opacity: 0, y: -12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8, scale: 0.99 }}
             transition={{ duration: 0.18, ease: "easeOut" }}
-            className="glass-deep w-full max-w-[560px] max-h-[82vh] rounded-[24px] overflow-hidden flex flex-col"
+            className="glass-deep w-full max-w-[560px] max-h-[] rounded-[24px] overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
             style={{ boxShadow: "0 24px 70px rgba(0,0,0,0.45)" }}>
             {/* Поле поиска */}
@@ -192,7 +192,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
                 <div className="px-3 py-10 text-center">
                   <div className="text-[var(--tx-faint)] flex justify-center mb-2"><IconSearch size={30} /></div>
                   <div className="text-[14px] font-bold text-[var(--tx)]">Ничего не найдено</div>
-                  <p className="text-[12.5px] text-[var(--tx-dim)] mt-1">По запросу «{debounced}» нет людей, чатов и сообщений.</p>
+                  <p className="text-[12.5px] text-[var(--tx-dim)] mt-1 [overflow-wrap:anywhere]">По запросу «{debounced}» нет людей, чатов и сообщений.</p>
                 </div>
               ) : (
                 <>
@@ -280,7 +280,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
                           </span>
                           <span className="flex-1 min-w-0">
                             <span className="flex items-center gap-2">
-                              <span className="font-bold text-[13.5px] text-[var(--tx)] truncate">{m.chat_title || "Чат"}</span>
+                              <span className="font-bold text-[13.5px] text-[var(--tx)] truncate min-w-0">{m.chat_title || "Чат"}</span>
                               <span className="text-[11px] text-[var(--tx-faint)] shrink-0">{formatListTime(m.created_at)}</span>
                             </span>
                             <span className="block text-[12.5px] text-[var(--tx-dim)] truncate mt-0.5">{highlightText(m.text || "…", debounced)}</span>
@@ -331,7 +331,7 @@ function SearchChatRow({ c, onOpen }: { c: db.ChatListItem; onOpen: () => void }
         )}
       <span className="flex-1 min-w-0">
         <span className="flex items-center gap-2">
-          <span className="font-bold text-[14px] text-[var(--tx)] truncate">{title}</span>
+          <span className="font-bold text-[14px] text-[var(--tx)] truncate min-w-0">{title}</span>
           {c.unread > 0 && (
             <span className="shrink-0 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ff5c7a] text-white text-[10px] font-extrabold flex items-center justify-center">{c.unread > 99 ? "99+" : c.unread}</span>
           )}
