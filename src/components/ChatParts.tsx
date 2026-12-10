@@ -294,7 +294,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
     <div className="relative w-[128px] h-[128px] my-0.5" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <button onClick={toggle} className="relative w-full h-full rounded-xl overflow-hidden cursor-pointer block border-2 border-[color-mix(in_srgb,var(--acc)_45%,transparent)] shadow-[0_6px_24px_rgba(0,0,0,0.4)]" aria-label="Видеосообщение">
         {poster && <img src={poster} alt="" className={`absolute inset-0 w-full h-full object-cover ${playing ? "opacity-0" : "opacity-100"} transition-opacity duration-150`} />}
-        <video ref={ref} src={url} playsInline preload="auto" muted={muted}
+        <video ref={ref} src={url} playsInline preload="metadata" muted={muted}
           className="w-full h-full object-cover"
           onTimeUpdate={(e) => { if (!dragRef.current) setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }}
           onEnded={() => { setPlaying(false); setProg(0); }}
@@ -421,6 +421,8 @@ export interface BubbleProps {
   m: db.MessageRow; mine: boolean; showSender: boolean; senderName: string; read: boolean; delivered: boolean;
   reactions: db.ReactionRow[]; meId: string; highlighted: boolean;
   replyToMsg: db.MessageRow | null; replyToSender: string | null;
+  /** Свайп по сообщению = ответить именно на него (не на его родителя). */
+  onSwipeReply?: () => void;
   votes: db.VoteRow[]; onVote: (optionId: string) => void; pinned: boolean;
   sendState: db.SendState | null; onRetry: () => void;
   pickerOpen: boolean; onTogglePicker: () => void; onReact: (emoji: string) => void;
@@ -529,7 +531,7 @@ function InlineAudio({ m, src }: { m: db.MessageRow; src: string }) {
 }
 
 function BubbleInner(p: BubbleProps) {
-  const { m, mine, showSender, senderName, read, delivered, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onContextMenu, onDelete, onSenderClick, onOpenVideoModal } = p;
+  const { m, mine, showSender, senderName, read, delivered, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onSwipeReply, onContextMenu, onDelete, onSenderClick, onOpenVideoModal } = p;
   const [c1] = gradientFor(m.sender_id);
   const grouped = new Map<string, number>();
   reactions.forEach((r) => grouped.set(r.emoji, (grouped.get(r.emoji) ?? 0) + 1));
@@ -575,10 +577,9 @@ function BubbleInner(p: BubbleProps) {
     isDragging.current = false;
     const dx = startX.current - e.clientX;
     if (dx >= threshold) {
-      // Свайп достаточно длинный — отвечаем
+      // Свайп достаточно длинный — отвечаем на ЭТО сообщение
       setSwipeX(0);
-      onReplyClick?.();
-      // Фокус на поле ввода будет в onReplyClick (ChatView)
+      (onSwipeReply ?? onReplyClick)?.();
     } else {
       // Недостаточно — анимируем обратно
       setSwipeX(0);
@@ -674,7 +675,7 @@ function BubbleInner(p: BubbleProps) {
               файл временно недоступен (показывается заглушка). */}
           {m.kind === "image" && (
             attUrl ? (
-              <img src={attUrl} alt={m.text || "Фото"} onClick={(e) => { e.stopPropagation(); onImage(); }}
+              <img src={attUrl} alt={m.text || "Фото"} loading="lazy" decoding="async" onClick={(e) => { e.stopPropagation(); onImage(); }}
                 className="rounded-xl max-h-[280px] w-auto max-w-full object-contain cursor-zoom-in mb-1 border border-[rgba(255,255,255,0.14)]" />
             ) : (
               <div className="rounded-xl w-full max-w-[180px] min-w-0 h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1.5 text-[var(--tx-faint)]"
@@ -735,7 +736,10 @@ function BubbleInner(p: BubbleProps) {
                   <IconAlert size={14} sw={2.4} />
                 </button>
               ) : sendState === "sending" ? (
-                <span className="text-[var(--tx-faint)]" title="Отправляется…"><IconClock size={13} sw={2.2} /></span>
+                <span className="text-[var(--tx-faint)] flex items-center gap-1" title="Отправляется…">
+                  {(() => { const pr = db.getUploadProgress(m.id); return pr != null && pr > 0 && pr < 1 ? <span className="text-[10px] font-bold">{Math.round(pr * 100)}%</span> : null; })()}
+                  <IconClock size={13} sw={2.2} />
+                </span>
               ) : (
                 <span
                   className={read ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}
@@ -793,13 +797,20 @@ function BubbleInner(p: BubbleProps) {
 function bubbleEqual(a: BubbleProps, b: BubbleProps): boolean {
   return (
     a.m.id === b.m.id && a.m.text === b.m.text && a.m.kind === b.m.kind && a.m.edited === b.m.edited &&
-    a.m.file_name === b.m.file_name && a.m.file_data === b.m.file_data && a.m.file_ref === b.m.file_ref && a.m.reply_to === b.m.reply_to &&
+    a.m.file_name === b.m.file_name && a.m.file_mime === b.m.file_mime && a.m.file_data === b.m.file_data && a.m.file_ref === b.m.file_ref && a.m.reply_to === b.m.reply_to &&
+    a.m.sender_id === b.m.sender_id &&
     a.m.forwarded_from === b.m.forwarded_from && a.m.extra === b.m.extra && a.m.created_at === b.m.created_at &&
     a.mine === b.mine && a.read === b.read && a.delivered === b.delivered && a.highlighted === b.highlighted && a.pinned === b.pinned &&
     a.sendState === b.sendState &&
+    a.senderName === b.senderName && a.showSender === b.showSender && a.meId === b.meId &&
+    a.replyToSender === b.replyToSender &&
+    a.replyToMsg?.id === b.replyToMsg?.id && a.replyToMsg?.text === b.replyToMsg?.text && a.replyToMsg?.kind === b.replyToMsg?.kind && a.replyToMsg?.edited === b.replyToMsg?.edited &&
     a.pickerOpen === b.pickerOpen && a.reactions.length === b.reactions.length &&
     a.reactions.every((r, i) => b.reactions[i] && r.emoji === b.reactions[i].emoji && r.user_id === b.reactions[i].user_id) &&
-    a.votes.length === b.votes.length
+    /* Голоса сравниваем по содержимому: смена варианта при том же числе
+       голосов раньше не перерисовывала проценты/галочку */
+    (a.votes === b.votes || (a.votes.length === b.votes.length &&
+      a.votes.every((v, i) => b.votes[i] && v.user_id === b.votes[i].user_id && v.option_id === b.votes[i].option_id && v.message_id === b.votes[i].message_id)))
   );
 }
 export const Bubble = memo(BubbleInner, bubbleEqual);

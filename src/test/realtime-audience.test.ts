@@ -61,9 +61,9 @@ describe("real-time: аудитория операций", () => {
     expect(audience.opAudience({ kind: "story.add", row: { id: "s3" } }, lookup)).toBeNull();
   });
 
-  it("неизвестная/глобальная операция по-прежнему уходит всем", () => {
-    expect(audience.opAudience({ kind: "user.patch", row: { id: "u1" } }, lookup)).toBeNull();
-    expect(audience.opAudience({ kind: "something.new" }, lookup)).toBeNull();
+  it("профиль уходит только собеседникам и друзьям, неизвестная операция — никому", () => {
+    expect(audience.opAudience({ kind: "user.patch", row: { id: "u1" } }, lookup)).toEqual(["u1", "u2", "u3", "u4"]);
+    expect(audience.opAudience({ kind: "something.new" }, lookup)).toEqual([]);
   });
 });
 

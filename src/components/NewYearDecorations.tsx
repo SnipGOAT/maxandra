@@ -145,7 +145,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   const [showGarland, setShowGarland] = useState(false);
   const [decorationsEnabled, setDecorationsEnabled] = useState(true);
   const [garlandInteraction, setGarlandInteraction] = useState<{ x: number; y: number; active: boolean } | null>(null);
-  const [mousePos, setMousePos] = useState({ x: -9999, y: -9999 });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animationFrameRef = useRef<number>(0);
@@ -191,8 +190,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         setShowGarland(decorationsEnabled);
       }
       if (canvasRef.current) {
-        canvasRef.current.width = w * window.devicePixelRatio;
-        canvasRef.current.height = h * window.devicePixelRatio;
+        /* Кап DPR: на Retina-телефонах DPR 3 = канва в 9 раз больше CSS-точек */
+        const dprCap = Math.min(window.devicePixelRatio || 1, 2);
+        canvasRef.current.width = w * dprCap;
+        canvasRef.current.height = h * dprCap;
         canvasRef.current.style.width = w + "px";
         canvasRef.current.style.height = h + "px";
       }
@@ -206,7 +207,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     const handleMouseMove = (e: MouseEvent | TouchEvent) => {
       const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
       const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-      setMousePos({ x: clientX, y: clientY });
+      /* Только ref: раньше ещё и setState -> ре-рендер компонента на каждое движение мыши */
       mousePosRef.current = { x: clientX, y: clientY };
     };
     window.addEventListener("mousemove", handleMouseMove);
@@ -218,9 +219,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   }, []);
 
   const mousePosRef = useRef({ x: -9999, y: -9999 });
-  useEffect(() => {
-    mousePosRef.current = mousePos;
-  }, [mousePos]);
 
   const createSnowflake = useCallback((id: number, width: number, height: number): Snowflake => {
     const type = Math.floor(Math.random() * SNOWFLAKE_TYPES);
@@ -399,7 +397,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     const ctx = canvas.getContext("2d", { alpha: true, desynchronized: true });
     if (!ctx) return;
     
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const { width, height } = windowSize;
     
     let lastFrameTime = 0;
@@ -434,7 +432,8 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       timestampRef.current = timestamp;
       
       // Update snowflakes with physics
-      const newSnowflakes = snowflakesRef.current.map((flake, index) => {
+      /* Мутируем снежинки на месте (без map+spread на каждый кадр) */
+      for (const flake of snowflakesRef.current) {
         let newY = flake.y + flake.speedY * deltaTime * 20;
         let newX = flake.x + flake.speedX * deltaTime * 20;
         let newAngle = flake.angle + flake.angleSpeed * deltaTime;
@@ -472,13 +471,12 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         if (newX < -30) newX = width + 30;
         if (newX > width + 30) newX = -30;
 
-        return { ...flake, x: newX, y: newY, angle: newAngle };
-      });
-      snowflakesRef.current = newSnowflakes;
+        flake.x = newX; flake.y = newY; flake.angle = newAngle;
+      }
 
       if (!splashOnly) {
         // Update garland physics
-        const newGarlandPoints = garlandPointsRef.current.map(p => ({ ...p }));
+        const newGarlandPoints = garlandPointsRef.current;
         const k = 0.1;
         const damping = 0.86;
         /* Постоянной гравитации больше нет: форма провисания уже зашита в targetY,
@@ -540,15 +538,11 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
           const points = garlandPointsRef.current;
           if (!points || points.length === 0) return bulb;
           
-          let closestPoint = points[0];
-          let minDist = Infinity;
-          for (const p of points) {
-            const dist = Math.hypot(p.x - bulb.x, p.y - bulb.y);
-            if (dist < minDist) {
-              minDist = dist;
-              closestPoint = p;
-            }
-          }
+          /* Точки упорядочены по X — индекс пропорционально позиции лампочки
+             вместо перебора всех точек с hypot на каждую лампочку */
+          const bulbIdx = Math.min(bulbsRef.current.length - 1, Math.max(0, i));
+          const pi = Math.round(((bulbIdx + 1) / (bulbsRef.current.length + 1)) * (points.length - 1));
+          const closestPoint = points[Math.min(points.length - 1, Math.max(0, pi))];
           
           const sway = Math.sin(timestamp * 0.002 + bulb.phase) * 0.15;
           const pulse = 1 + Math.sin(timestamp * 0.003 + bulb.phase * 1.5) * 0.08;
@@ -590,7 +584,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         ctx.lineWidth = 10;
         ctx.lineCap = "round";
         ctx.globalAlpha = 0.5;
-        ctx.filter = "blur(2px)";
+        /* ctx.filter blur на каждый кадр очень дорог — убран (альфа даёт мягкость) */
         
         ctx.beginPath();
         ctx.moveTo(garlandPointsRef.current[0].x, garlandPointsRef.current[0].y + 3);
@@ -610,15 +604,16 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         ctx.lineWidth = 2;
         ctx.globalAlpha = 0.9;
         
+        /* Один объединённый path на все иголки вместо stroke на каждую (~377/кадр) */
+        ctx.beginPath();
         for (const needle of garlandNeedlesRef.current) {
-          ctx.beginPath();
           ctx.moveTo(needle.x, needle.y);
           ctx.lineTo(
             needle.x + Math.cos(needle.angle) * needle.length,
             needle.y + Math.sin(needle.angle) * needle.length
           );
-          ctx.stroke();
         }
+        ctx.stroke();
         ctx.restore();
         
         // Draw wire

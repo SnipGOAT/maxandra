@@ -280,7 +280,12 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
                   className={`rounded-full p-2 cursor-pointer transition-colors ${cur.saved ? "text-[var(--acc)] bg-[rgba(255,255,255,0.12)]" : "text-white/80 hover:text-white"}`}>
                   <IconBookmark size={18} />
                 </button>
-                <button onClick={() => { db.deleteStory(cur.id); pushToast("info", "История удалена"); if (list.length <= 1) onClose(); }}
+                <button onClick={() => {
+                  const wasLast = idx >= list.length - 1;
+                  db.deleteStory(cur.id); pushToast("info", "История удалена");
+                  if (list.length <= 1) onClose();
+                  else if (wasLast && idx > 0) setIdx(idx - 1);
+                }}
                   title="Удалить историю" className="rounded-full p-2 text-white/80 hover:text-[#ff8aa5] cursor-pointer transition-colors">
                   <IconTrash size={18} />
                 </button>

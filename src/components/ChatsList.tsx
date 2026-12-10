@@ -359,6 +359,8 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
       } else {
         pushToast("error", "Канал не найден", "Проверьте ссылку — возможно, она устарела");
       }
+    } catch (e) {
+      pushToast("error", "Не удалось вступить", e instanceof Error ? e.message : "Ошибка сети");
     } finally {
       setJoining(false);
     }

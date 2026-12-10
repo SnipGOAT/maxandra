@@ -73,7 +73,7 @@ const BID = regB.user.id;
 
 ok("web-push подписка A", (await api("/api/push/register", fakeSub("A"), regA.token)).status === 200);
 ok("web-push подписка B", (await api("/api/push/register", fakeSub("B"), regB.token)).status === 200);
-ok("iOS-токен B (platform=ios)", (await api("/api/push/register", { token: `ios-fake-${uniq}`, platform: "ios" }, regB.token)).status === 200);
+ok("iOS-токен B (platform=ios)", (await api("/api/push/register", { token: `ios-fake-token-${uniq}-padding-padding`, platform: "ios" }, regB.token)).status === 200);
 
 const chatId = `chat-${uniq}`;
 const chatRes = await api("/api/sync", {

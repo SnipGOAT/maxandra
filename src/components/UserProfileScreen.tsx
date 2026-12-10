@@ -4,7 +4,8 @@ import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel, formatLastSeen, formatTime } from "../lib/utils";
 import { StoryViewer } from "./Stories";
-import { Avatar, GlassButton, IconBookmark, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconUsers, IconVideo, IconWarning, Spinner } from "./ui";
+import * as net from "../lib/net";
+import { Avatar, GlassButton, IconBan, IconBookmark, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconShield, IconUsers, IconVideo, IconWarning, Spinner } from "./ui";
 import { ReportModal } from "./ReportModal";
 
 type PTab = "media" | "files" | "stories";
@@ -24,6 +25,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
   const personSettings = useMemo(() => db.getSettings(userId), [userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const isFriend = useMemo(() => (user ? db.isFriend(user.id, userId) : false), [user, userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const mutual = useMemo(() => (user ? db.isFriend(userId, user.id) : false), [user, userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const isBlockedByMe = useMemo(() => (user ? db.isBlocked(user.id, userId) : false), [user, userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sharedChatId = useMemo(() => {
     if (!user) return null;
@@ -169,6 +171,41 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                   className="mt-2 text-[12px] font-bold text-[#ff9f43] hover:underline cursor-pointer">
                   <IconWarning size={13} /> Пожаловаться на пользователя
                 </button>
+              )}
+              {user && user.id !== person.id && (
+                <div className="flex gap-4 mt-1">
+                  <button
+                    onClick={async () => {
+                      try {
+                        if (isBlockedByMe) {
+                          await net.apiUnblockUser(person.id);
+                          db.unblockUser(user.id, person.id);
+                          pushToast("success", "Пользователь разблокирован");
+                        } else {
+                          await net.apiBlockUser(person.id);
+                          db.blockUser(user.id, person.id);
+                          pushToast("success", "Пользователь заблокирован");
+                        }
+                      } catch (e) {
+                        pushToast("error", "Не удалось выполнить действие", e instanceof Error ? e.message : undefined);
+                      }
+                    }}
+                    className="text-[12px] font-bold text-[#ff8aa5] hover:underline cursor-pointer">
+                    <IconBan size={13} /> {isBlockedByMe ? "Разблокировать" : "Заблокировать"}
+                  </button>
+                  <button
+                    onClick={async () => {
+                      try {
+                        await net.apiCreateSecretChat({ id: crypto.randomUUID(), peer_id: person.id, state: "waiting", ttl: 0 });
+                        pushToast("success", "Секретный чат создан", "Откройте его в Настройки → Управление → Секретные чаты");
+                      } catch (e) {
+                        pushToast("error", "Не удалось создать секретный чат", e instanceof Error ? e.message : undefined);
+                      }
+                    }}
+                    className="text-[12px] font-bold text-[var(--acc)] hover:underline cursor-pointer">
+                    <IconShield size={13} /> Секретный чат
+                  </button>
+                </div>
               )}
             </div>
           </div>

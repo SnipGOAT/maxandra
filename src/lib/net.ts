@@ -100,6 +100,9 @@ let serverConfig: { typingTtlMs: number; presenceIntervalMs: number; maxUploadSi
 export function getTypingTtlMs(): number {
   return serverConfig?.typingTtlMs ?? 3200;
 }
+export function getMaxUploadSizeBytes(): number {
+  return serverConfig?.maxUploadSizeBytes ?? 10 * 1024 * 1024 * 1024;
+}
 
 export async function fetchServerConfig(): Promise<void> {
   if (mode !== "server" || !token) return;
@@ -269,7 +272,7 @@ async function connectWs() {
       // Переподключение после обрыва: пока сокета не было, могли прийти
       // сообщения, галочки прочтения и смены статусов. Забираем свежий
       // снапшот, иначе UI остаётся со старыми данными до перезагрузки.
-      if (wsWasOpen) void loadSnapshot();
+      if (wsWasOpen) void flushOutbox().finally(() => { void loadSnapshot(); });
     };
     ws.onmessage = (ev) => {
       let d: Record<string, unknown>;
@@ -339,6 +342,22 @@ export function init(h: NetHandlers): Promise<boolean> {
     }
     mode = "local";
     handlers.onModeChange(false);
+    /* Сервер мог лечь на время старта/деплоя: периодически перепробиваем health,
+       и когда сервер вернулся — перезагружаемся в серверный режим (локальные
+       сообщения этого окна при этом не уйдут на сервер — честный компромисс
+       против «вечно локального» приложения после краткого сбоя). */
+    let reprobes = 0;
+    const iv = window.setInterval(async () => {
+      reprobes++;
+      try {
+        if (await tryHealth(candidateBases()[0])) {
+          window.clearInterval(iv);
+          window.location.reload();
+          return;
+        }
+      } catch { /* ещё недоступен */ }
+      if (reprobes > 240) window.clearInterval(iv);
+    }, 15000);
     return false;
   })();
 }
@@ -508,13 +527,14 @@ async function initUpload(name: string, mime: string, size: number): Promise<str
   return ((await initRes.json()) as { id: string }).id;
 }
 
-async function uploadFile(name: string, mime: string, fileData: string): Promise<string> {
+async function uploadFile(name: string, mime: string, fileData: string, onProgress?: (frac: number) => void): Promise<string> {
   const b64 = dataUrlB64(fileData);
   const size = b64ExactBytes(b64);
   const upId = await initUpload(name, mime, size);
   try {
     for (let off = 0; off < b64.length; off += CHUNK_B64_CHARS) {
       await postChunk(upId, b64PieceToBytes(b64.slice(off, off + CHUNK_B64_CHARS)));
+      onProgress?.(Math.min(1, (off + CHUNK_B64_CHARS) / Math.max(1, b64.length)));
     }
     const done = await apiJson<{ id: string }>("/api/upload/finish", {
       method: "POST",
@@ -529,13 +549,14 @@ async function uploadFile(name: string, mime: string, fileData: string): Promise
 }
 
 /** Загрузка File/Blob кусками без чтения всего файла в память. */
-async function uploadBlob(name: string, mime: string, blob: Blob, size: number): Promise<string> {
+async function uploadBlob(name: string, mime: string, blob: Blob, size: number, onProgress?: (frac: number) => void): Promise<string> {
   const upId = await initUpload(name, mime, size);
   try {
     for (let off = 0; off < size; off += CHUNK_BYTES) {
       const slice = blob.slice(off, Math.min(off + CHUNK_BYTES, size));
       const bytes = new Uint8Array(await slice.arrayBuffer());
       await postChunk(upId, bytes);
+      onProgress?.(Math.min(1, (off + CHUNK_BYTES) / Math.max(1, size)));
     }
     const done = await apiJson<{ id: string }>("/api/upload/finish", {
       method: "POST",
@@ -566,7 +587,7 @@ async function cleanupUpload(upId: string): Promise<void> {
 
 type HeavyData = { kind: "b64"; data: string } | { kind: "blob"; blob: Blob; size: number };
 
-async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, field: "row" | "update"): Promise<void> {
+async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, field: "row" | "update", onProgress?: (frac: number) => void): Promise<void> {
   const row = (op.row ?? null) as { file_name?: unknown; file_mime?: unknown } | null;
   const name = field === "update" ? String((op as unknown as { fileName?: unknown }).fileName ?? "file") : String(row?.file_name ?? "file");
   const mime = field === "update" ? String((op as unknown as { fileMime?: unknown }).fileMime ?? "application/octet-stream") : String(row?.file_mime ?? "application/octet-stream");
@@ -578,8 +599,8 @@ async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, fiel
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       fileId = data.kind === "blob"
-        ? await uploadBlob(name, mime, data.blob, data.size)
-        : await uploadFile(name, mime, data.data);
+        ? await uploadBlob(name, mime, data.blob, data.size, onProgress)
+        : await uploadFile(name, mime, data.data, onProgress);
       break; // success
     } catch (e) {
       if (attempt === 2) throw e; // last attempt failed
@@ -617,8 +638,57 @@ async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, fiel
   nlog("вложение отправлено", name, "→", finalFileId);
 }
 
+/* ---------- persistent outbox ----------
+ * Операции, не дошедшие до сервера за ретраи push(), раньше терялись навсегда:
+ * локальный эффект применялся, а при следующем снапшоте серверное состояние
+ * молча откатывало удаление/реакцию/голос. Теперь неудавшиеся (лёгкие,
+ * сериализуемые) операции копятся в localStorage и уходят при реконнекте. */
+const OUTBOX_KEY = "maxandra.outbox.v1";
+interface OutboxEntry { op: SyncOp; info: MsgInfo | null; ts: number }
+function outboxLoad(): OutboxEntry[] {
+  try { const raw = localStorage.getItem(OUTBOX_KEY); const arr = raw ? (JSON.parse(raw) as OutboxEntry[]) : []; return Array.isArray(arr) ? arr : []; }
+  catch { return []; }
+}
+function outboxSave(list: OutboxEntry[]): void {
+  try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(list.slice(-300))); } catch { /* переполнение — очередь не критична */ }
+}
+function outboxKey(op: SyncOp): string {
+  const row = (op.row ?? {}) as Record<string, unknown>;
+  const id = String(row.id ?? op.id ?? "");
+  const cq = String(row.chat_id ?? (op as unknown as { chat_id?: unknown }).chat_id ?? "");
+  const uid = String(row.user_id ?? (op as unknown as { user_id?: unknown }).user_id ?? "");
+  return `${op.kind}:${id}:${cq}:${uid}`;
+}
+function outboxEnqueue(op: SyncOp, info: MsgInfo | null): void {
+  try {
+    const payload = JSON.stringify({ op, info });
+    if (payload.length > 1500000) return; /* тяжёлые тела в очередь не кладём (retry через «!») */
+    const list = outboxLoad();
+    const key = outboxKey(op);
+    const filtered = list.filter((e) => outboxKey(e.op) !== key || key.endsWith("::"));
+    filtered.push({ op, info, ts: Date.now() });
+    outboxSave(filtered);
+  } catch { /* noop */ }
+}
+let outboxFlushing = false;
+async function flushOutbox(): Promise<void> {
+  if (outboxFlushing || mode !== "server" || !token) return;
+  outboxFlushing = true;
+  try {
+    const list = outboxLoad();
+    if (!list.length) return;
+    const failed: OutboxEntry[] = [];
+    for (const e of list) {
+      try {
+        await apiJson("/api/sync", { method: "POST", body: JSON.stringify({ op: e.op, info: e.info ?? null, src: clientId }) });
+      } catch { failed.push(e); }
+    }
+    outboxSave(failed);
+  } finally { outboxFlushing = false; }
+}
+
 /** Отправить операцию на сервер с повторами. Возвращает true при успехе. */
-export function push(op: SyncOp, info?: MsgInfo | null, file?: { blob: Blob; size: number } | null): Promise<boolean> {
+export function push(op: SyncOp, info?: MsgInfo | null, file?: { blob: Blob; size: number } | null, onProgress?: (frac: number) => void): Promise<boolean> {
   if (mode !== "server" || !token) return Promise.resolve(true);
   const row = (op.row ?? null) as { file_data?: unknown } | null;
   const rowData = typeof row?.file_data === "string" ? row.file_data : null;
@@ -632,13 +702,15 @@ export function push(op: SyncOp, info?: MsgInfo | null, file?: { blob: Blob; siz
 
   const attempt = (left: number): Promise<boolean> => {
     const job = heavy
-      ? pushHeavy(op, info ?? null, heavy, field)
+      ? pushHeavy(op, info ?? null, heavy, field, onProgress)
       : apiJson("/api/sync", { method: "POST", body: JSON.stringify({ op, info: info ?? null, src: clientId }) }).then(() => undefined);
     return job
       .then(() => true)
       .catch((e) => {
         if (left > 0) return new Promise<boolean>((r) => window.setTimeout(() => r(attempt(left - 1)), 1200));
         console.warn("[net] push failed:", e);
+        /* Не потеряем операцию: в persistent outbox (лёгкие ops), уйдёт при реконнекте */
+        if (!heavy) outboxEnqueue(op, info ?? null);
         onPushFail?.(e instanceof Error ? e.message : "Не удалось отправить");
         return false;
       });
@@ -831,7 +903,7 @@ export function getDeviceId(): string {
 export function authRegister(name: string, username: string, password: string, email?: string, termsAccepted?: boolean, privacyAccepted?: boolean): Promise<{ user: Record<string, unknown>; token: string }> {
   return apiJson("/api/auth/register", { method: "POST", body: JSON.stringify({ name, username, password, email, deviceId: getDeviceId(), termsAccepted, privacyAccepted }) });
 }
-export function authLogin(username: string, password: string): Promise<{ user: Record<string, unknown>; token: string; totp_required?: boolean }> {
+export function authLogin(username: string, password: string): Promise<{ user: Record<string, unknown>; token: string; totp_required?: boolean; totp_token?: string }> {
   return apiJson("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password, deviceId: getDeviceId() }) });
 }
 /* Получить профиль текущего пользователя по токену (для восстановления сессии после перезагрузки).
@@ -998,8 +1070,8 @@ export function authTOTPStatus(): Promise<{ enabled: boolean }> {
   return apiJson("/api/auth/totp/status");
 }
 /* Подтвердить TOTP код и получить токен (для 2FA). */
-export function authVerifyTOTP(userId: string, code: string): Promise<{ user: Record<string, unknown>; token: string }> {
-  return apiJson("/api/auth/totp/verify", { method: "POST", body: JSON.stringify({ userId, code }) });
+export function authVerifyTOTP(userId: string, code: string, totpToken?: string): Promise<{ user: Record<string, unknown>; token: string }> {
+  return apiJson("/api/auth/totp/verify", { method: "POST", body: JSON.stringify({ userId, code, totpToken }) });
 }
 /* Безвозвратное удаление своего аккаунта (подтверждение паролем). */
 export function apiDeleteAccount(password: string): Promise<{ ok: boolean }> {

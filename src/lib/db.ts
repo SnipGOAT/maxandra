@@ -500,6 +500,9 @@ export async function registerUser(name: string, username: string, password: str
   // При регистрации через сервер согласия передаются отдельно, здесь — только локальный режим
   if (serverMode) {
     const r = await net.authRegister(n, u, password, mail || undefined, termsAccepted, privacyAccepted);
+    if ((r as { email_verification_required?: boolean }).email_verification_required || !r.token) {
+      throw new Error("Аккаунт создан. Подтвердите email по ссылке из письма, затем войдите.");
+    }
     net.setToken(r.token);
     const user = r.user as unknown as RawUser;
     return toUser(user);
@@ -519,12 +522,12 @@ export async function registerUser(name: string, username: string, password: str
   return { id, name: n, username: u, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: termsAccepted ? 1 : 0, privacy_accepted: privacyAccepted ? 1 : 0, legal_version: legalVersion, legal_accepted_at: nowTs, is_admin: 0, phone: null, phone_verified: 0 };
 }
 
-export async function loginUser(username: string, password: string): Promise<{ user: UserRow; totp_required: boolean }> {
+export async function loginUser(username: string, password: string): Promise<{ user: UserRow; totp_required: boolean; totpToken?: string }> {
   const u = username.trim().toLowerCase();
   if (serverMode) {
     const r = await net.authLogin(u, password);
     if (r.totp_required) {
-      return { user: toUser(r.user as unknown as RawUser), totp_required: true };
+      return { user: toUser(r.user as unknown as RawUser), totp_required: true, totpToken: r.totp_token };
     }
     net.setToken(r.token);
     return { user: toUser(r.user as unknown as RawUser), totp_required: false };
@@ -888,7 +891,19 @@ export function saveSettings(userId: string, s: SettingsRow): void {
 }
 
 /* ---------- чаты ---------- */
+/* Кэш списка чатов по версии БД: listChats дёргают 5+ мест на каждый tick
+   (бейджи в App, ChatsList, ForwardModal…) — внутри ~12 запросов. */
+let listChatsCache: { me: string; v: number; rows: ChatListItem[] } | null = null;
 export function listChats(meId: string): ChatListItem[] {
+  if (listChatsCache && listChatsCache.me === meId && listChatsCache.v === version) {
+    return [...listChatsCache.rows];
+  }
+  const rows = listChatsUncached(meId);
+  listChatsCache = { me: meId, v: version, rows };
+  return [...rows];
+}
+
+function listChatsUncached(meId: string): ChatListItem[] {
   /* 1. Все чаты пользователя — один запрос вместо N+1 */
   const chats = all<{
     id: string; type: "direct" | "group" | "channel"; title: unknown;
@@ -1276,7 +1291,8 @@ export function leaveChat(chatId: string, userId: string): void {
 }
 export function listChannels(meId: string): Array<{ id: string; title: string; subscribed: boolean }> {
   const mine = new Set(all<{ chat_id: string }>("SELECT chat_id FROM chat_members WHERE user_id=?", [meId]).map((r) => r.chat_id));
-  return all<{ id: string; title: string }>("SELECT id,title FROM chats WHERE type='channel' ORDER BY created_at DESC").map((c) => ({
+  /* В каталог — только публичные каналы (приватные из локальной БД не светим) */
+  return all<{ id: string; title: string }>("SELECT id,title FROM chats WHERE type='channel' AND (privacy='public' OR privacy IS NULL) ORDER BY created_at DESC").map((c) => ({
     id: c.id, title: c.title, subscribed: mine.has(c.id),
   }));
 }
@@ -1387,6 +1403,13 @@ export function listMessages(chatId: string, limit = 100, offset = 0): MessageRo
     [chatId, limit, offset]
   ).map(normMsg);
 }
+/** Последние N сообщений чата в хронологическом порядке (окно ленты). */
+export function listMessagesRecent(chatId: string, limit = 50): MessageRow[] {
+  return all<Record<string, unknown>>(
+    "SELECT * FROM messages WHERE chat_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+    [chatId, limit]
+  ).map(normMsg).reverse();
+}
 
 export function listMessagesOlder(chatId: string, beforeTs: number, limit = 50): MessageRow[] {
   return all<Record<string, unknown>>(
@@ -1429,6 +1452,19 @@ export function listPendingScheduled(chatId: string): MessageRow[] {
  * Отслеживаются только на устройстве отправителя. */
 export type SendState = "sending" | "failed";
 const sendStates = new Map<string, SendState>();
+/* Прогресс загрузки вложений (0..1) по id сообщения — для подписи в пузыре */
+const uploadProgress = new Map<string, number>();
+export function getUploadProgress(id: string): number | null {
+  return uploadProgress.get(id) ?? null;
+}
+function makeProgressCb(id: string): (frac: number) => void {
+  return (frac) => {
+    const prev = uploadProgress.get(id) ?? 0;
+    if (Math.abs(frac - prev) < 0.05 && frac < 1) return;
+    uploadProgress.set(id, frac);
+    emit();
+  };
+}
 export function getSendState(id: string): SendState | null {
   return serverMode ? (sendStates.get(id) ?? null) : null;
 }
@@ -1442,11 +1478,63 @@ function trackPush(id: string, p: Promise<boolean>): void {
     emit();
   });
 }
+/* ---------- Blob-хранилище больших файлов (IndexedDB) ----------
+ * Файлы >25 МБ не пишутся в sql.js (OOM), а до подтверждения сервером
+ * лежат в IndexedDB по id сообщения — иначе после перезагрузки страницы
+ * retrySend отправлял пустое сообщение без вложения (S3-баг). */
+const BLOB_DB = "maxandra-blobs";
+let blobDbPromise: Promise<IDBDatabase> | null = null;
+function openBlobDb(): Promise<IDBDatabase> {
+  if (blobDbPromise) return blobDbPromise;
+  blobDbPromise = new Promise((resolve, reject) => {
+    const r = indexedDB.open(BLOB_DB, 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("files"); };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+  return blobDbPromise;
+}
+async function idbPutBlob(id: string, blob: Blob): Promise<void> {
+  try {
+    const d = await openBlobDb();
+    await new Promise<void>((res, rej) => {
+      const tx = d.transaction("files", "readwrite");
+      tx.objectStore("files").put(blob, id);
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  } catch { /* без IDB retry деградирует к обычному пути */ }
+}
+async function idbGetBlob(id: string): Promise<Blob | null> {
+  try {
+    const d = await openBlobDb();
+    return await new Promise((res) => {
+      const rq = d.transaction("files").objectStore("files").get(id);
+      rq.onsuccess = () => res((rq.result as Blob) ?? null);
+      rq.onerror = () => res(null);
+    });
+  } catch { return null; }
+}
+async function idbDelBlob(id: string): Promise<void> {
+  try {
+    const d = await openBlobDb();
+    const tx = d.transaction("files", "readwrite");
+    tx.objectStore("files").delete(id);
+  } catch { /* noop */ }
+}
+
 /** Повторная отправка сообщения, которое не ушло (клик по значку «!»). */
 export function retrySend(id: string): void {
   const m = get<MessageRow>("SELECT * FROM messages WHERE id=?", [id]);
   if (!m) return;
-  trackPush(id, net.push({ kind: "msg.upsert", row: m }));
+  void idbGetBlob(id).then((blob) => {
+    if (blob) {
+      trackPush(id, net.push({ kind: "msg.upsert", row: m }, undefined, { blob, size: blob.size })
+        .then(async (ok) => { if (ok) await idbDelBlob(id); return ok; }));
+    } else {
+      trackPush(id, net.push({ kind: "msg.upsert", row: m }));
+    }
+  });
 }
 
 export function sendMessage(args: {
@@ -1455,12 +1543,14 @@ export function sendMessage(args: {
   text?: string; fileName?: string; fileMime?: string; fileData?: string;
   /** Большой файл: уходит потоково по частям (Blob), в локальную БД не кладётся (иначе OOM/переполнение). */
   fileBlob?: Blob;
+  /** Существующий серверный файл (пересылка вложения без повторной загрузки). */
+  fileRef?: string | null;
   replyTo?: string | null; forwardedFrom?: string | null; extra?: string | null;
 }): MessageRow {
   const row: MessageRow = {
     id: uid(), chat_id: args.chatId, sender_id: args.senderId, kind: args.kind,
     text: args.text ?? "", file_name: args.fileName ?? null, file_mime: args.fileMime ?? null,
-    file_data: args.fileBlob ? null : (args.fileData ?? null), file_ref: null, created_at: Date.now(),
+    file_data: args.fileBlob ? null : (args.fileData ?? null), file_ref: args.fileRef ?? null, created_at: Date.now(),
     reply_to: args.replyTo ?? null, edited: 0, forwarded_from: args.forwardedFrom ?? null, extra: args.extra ?? null,
     send_at: Date.now(), ttl: 0,
   };
@@ -1479,17 +1569,28 @@ export function sendMessage(args: {
     ),
     { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind }
   );
-  trackPush(
-    row.id,
-    net.push({ kind: "msg.upsert", row }, { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind },
-      args.fileBlob ? { blob: args.fileBlob, size: args.fileBlob.size } : null)
-  );
+  /* Отложенное на будущее: НЕ публикуем на сервер до срока (получатель не должен
+     видеть текст раньше времени, а created_at при доставке выставит поллер). */
+  let scheduledAt = 0;
+  try { scheduledAt = Number((JSON.parse(args.extra || "{}") as { scheduledAt?: number }).scheduledAt) || 0; } catch { /* noop */ }
+  const isFutureScheduled = scheduledAt > Date.now();
+  if (args.fileBlob) void idbPutBlob(row.id, args.fileBlob);
+  if (!isFutureScheduled) {
+    trackPush(
+      row.id,
+      net.push({ kind: "msg.upsert", row }, { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind },
+        args.fileBlob ? { blob: args.fileBlob, size: args.fileBlob.size } : null,
+        args.fileBlob || (args.fileData && args.fileData.length > 1024 * 1024) ? makeProgressCb(row.id) : undefined)
+        .then(async (ok) => { uploadProgress.delete(row.id); if (ok && args.fileBlob) await idbDelBlob(row.id); return ok; })
+    );
+  }
   return row;
 }
 export function scheduleMessage(args: { chatId: string; senderId: string; senderName: string; text: string; deliverAt: number }): MessageRow {
   return sendMessage({ chatId: args.chatId, senderId: args.senderId, senderName: args.senderName, kind: "text", text: args.text, extra: JSON.stringify({ scheduledAt: args.deliverAt }) });
 }
 export function updateMessage(id: string, patch: { text?: string; fileName?: string | null; fileMime?: string | null; fileData?: string | null; fileBlob?: Blob }): void {
+  if (patch.fileBlob) void idbPutBlob(id, patch.fileBlob);
   mutate((d) => {
     d.run(
       "UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime), file_data=CASE WHEN ? THEN NULL ELSE COALESCE(?,file_data) END, edited=1 WHERE id=?",
@@ -1506,7 +1607,9 @@ export function deleteMessage(id: string): void {
     d.run("DELETE FROM message_reads WHERE message_id=?", [id]);
     d.run("DELETE FROM message_deliveries WHERE message_id=?", [id]);
     d.run("DELETE FROM poll_votes WHERE message_id=?", [id]);
+    d.run("DELETE FROM pinned_messages WHERE message_id=?", [id]);
   });
+  void idbDelBlob(id);
   net.push({ kind: "msg.delete", id });
 }
 export function reactionsForChat(chatId: string): ReactionRow[] {
@@ -1660,7 +1763,11 @@ export function markChatRead(chatId: string, userId: string): void {
       [userId, nowTs, chatId, userId, userId]
     )
   );
-  net.push({ kind: "read.add", rows: rows.map((r) => ({ message_id: r.id, user_id: userId, read_at: nowTs })) });
+  /* Локально прочитано всегда (бейдж гаснет), на сервер уводим отметку
+     только при включённых отчётах о прочтении у меня самого. */
+  if (getSettings(userId)?.prefs?.readReceipts !== false) {
+    net.push({ kind: "read.add", rows: rows.map((r) => ({ message_id: r.id, user_id: userId, read_at: nowTs })) });
+  }
 }
 export interface ReadDetail { user_id: string; name: string; avatar: string | null; read_at: number }
 export function readDetails(messageId: string, meId: string): ReadDetail[] {
@@ -1706,15 +1813,25 @@ export function unpinMessage(chatId: string, messageId: string): void {
 export function getDraftSafe(userId: string, chatId: string): string {
   return get<{ text: string }>("SELECT text FROM drafts WHERE user_id=? AND chat_id=?", [userId, chatId])?.text ?? "";
 }
+/* Debounce серверных draft.set: на каждый keystroke HTTP — спам; локально пишем сразу */
+const draftPushTimers = new Map<string, number>();
 export function setDraft(userId: string, chatId: string, text: string): void {
-  const t = text.trim();
-  if (!t) {
+  const key = `${userId}:${chatId}`;
+  if (!text.trim()) {
+    const tm = draftPushTimers.get(key);
+    if (tm) { window.clearTimeout(tm); draftPushTimers.delete(key); }
     mutate((d) => d.run("DELETE FROM drafts WHERE user_id=? AND chat_id=?", [userId, chatId]));
     net.push({ kind: "draft.del", user_id: userId, chat_id: chatId });
   } else {
     const nowTs = Date.now();
-    mutate((d) => d.run("INSERT OR REPLACE INTO drafts(user_id,chat_id,text,updated_at) VALUES(?,?,?,?)", [userId, chatId, t, nowTs]));
-    net.push({ kind: "draft.set", row: { user_id: userId, chat_id: chatId, text: t, updated_at: nowTs } });
+    /* Сохраняем текст как есть (без trim — пробелы по краям не теряем при восстановлении) */
+    mutate((d) => d.run("INSERT OR REPLACE INTO drafts(user_id,chat_id,text,updated_at) VALUES(?,?,?,?)", [userId, chatId, text, nowTs]));
+    const prev = draftPushTimers.get(key);
+    if (prev) window.clearTimeout(prev);
+    draftPushTimers.set(key, window.setTimeout(() => {
+      draftPushTimers.delete(key);
+      net.push({ kind: "draft.set", row: { user_id: userId, chat_id: chatId, text, updated_at: nowTs } });
+    }, 600));
   }
 }
 
@@ -1849,10 +1966,17 @@ export function storyViews(storyId: string): StoryViewDetail[] {
 
 /* ---------- медиа ---------- */
 export function chatMedia(chatId: string): MessageRow[] {
-  return listMessages(chatId).filter((m) => m.kind === "image" || m.kind === "video" || m.kind === "file" || m.kind === "audio");
+  /* Свежие медиа (DESC+LIMIT), а не первые 100 сообщений чата. */
+  return all<Record<string, unknown>>(
+    "SELECT * FROM messages WHERE chat_id=? AND kind IN ('image','video','file','audio') ORDER BY created_at DESC, rowid DESC LIMIT 100",
+    [chatId]
+  ).map(normMsg).reverse();
 }
 export function myMedia(meId: string): MessageRow[] {
-  return listMessages(meId).filter((m) => m.sender_id === meId && (m.kind === "image" || m.kind === "video" || m.kind === "file" || m.kind === "audio"));
+  return all<Record<string, unknown>>(
+    "SELECT * FROM messages WHERE sender_id=? AND kind IN ('image','video','file','audio') ORDER BY created_at DESC, rowid DESC LIMIT 100",
+    [meId]
+  ).map(normMsg).reverse();
 }
 export function myFiles(meId: string): MessageRow[] {
   return all<Record<string, unknown>>("SELECT * FROM messages WHERE sender_id=? AND kind='file' ORDER BY created_at DESC LIMIT 120", [meId]).map(normMsg);
@@ -1887,18 +2011,23 @@ export function deliverScheduledDue(): void {
     } catch { /* игнорируем ошибку отправки одного сообщения */ }
   }
 
-  /* 2) Старая схема: поле extra с scheduledAt (совместимость с уже созданными отложенными) */
+  /* 2) Схема extra.scheduledAt: доставляет ТОЛЬКО отправитель (местное сообщение
+     публикуется на сервер в момент срока с created_at = время доставки).
+     Получатели получают его обычным путём и свою локальную legacy-копию
+     (созданную до этого фикса) не должны переотправлять от своего имени. */
   const rows = all<Record<string, unknown>>(
-    "SELECT id,chat_id,sender_id,kind,text,extra,created_at FROM messages WHERE extra IS NOT NULL AND extra LIKE '%scheduledAt%' AND extra NOT LIKE '%delivered%'"
+    "SELECT * FROM messages WHERE extra IS NOT NULL AND extra LIKE '%scheduledAt%' AND extra NOT LIKE '%delivered%'"
   );
   const t = Date.now();
+  const myId = getCurrentUser();
   for (const r of rows) {
     const m = normMsg(r);
     const ex = parseExtra(m);
     if (!ex.scheduledAt || ex.delivered || ex.scheduledAt > t) continue;
-    const next: MessageRow = { ...m, extra: JSON.stringify({ ...ex, delivered: t }) };
+    if (myId && m.sender_id !== myId) continue;
+    const next: MessageRow = { ...m, created_at: ex.scheduledAt, extra: JSON.stringify({ ...ex, delivered: t }) };
     const sender = getUser(m.sender_id);
-    mutate((d) => d.run("UPDATE messages SET extra=? WHERE id=?", [next.extra, m.id]),
+    mutate((d) => d.run("UPDATE messages SET extra=?, created_at=? WHERE id=?", [next.extra, next.created_at, m.id]),
       { chatId: m.chat_id, senderId: m.sender_id, senderName: sender?.name ?? "", preview: m.text || "Сообщение", kind: m.kind });
     net.push({ kind: "msg.upsert", row: next }, { chatId: m.chat_id, senderId: m.sender_id, senderName: sender?.name ?? "", preview: m.text || "Сообщение", kind: m.kind });
   }
@@ -2182,6 +2311,9 @@ function importSnapshot(s: net.Snapshot): void {
         if (m) pending.push(m);
       }
     }
+    /* Весь импорт — одной транзакцией: раньше тысячи INSERT шли autocommit-ом,
+       на слабых устройствах это секунды фриза при каждом реконнекте. */
+    db.run("BEGIN");
     for (const t of ["users", "chats", "chat_members", "messages", "message_reads", "message_deliveries", "reactions", "settings",
       "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views"]) {
       db.run(`DELETE FROM ${t}`);
@@ -2230,9 +2362,11 @@ function importSnapshot(s: net.Snapshot): void {
     }
     /* После снапшота подтверждаем доставку всего входящего: получатель мог не
        открывать чаты, но устройства сообщения уже получили. */
+    db.run("COMMIT");
     if (currentUser) ackIncomingDeliveries(currentUser);
     emit();
   } catch (e) {
+    try { db.run("ROLLBACK"); } catch { /* транзакции может не быть */ }
     console.warn("[db] snapshot import failed:", e);
   }
 }

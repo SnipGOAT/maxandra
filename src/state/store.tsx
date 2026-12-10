@@ -148,6 +148,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [cloud, setCloud] = useState(false);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [pendingTotpUser, setPendingTotpUser] = useState<SessionUser | null>(null);
+  const [pendingTotpToken, setPendingTotpToken] = useState<string | null>(null);
   const [settings, setSettings] = useState<Settings>(() => settingsWithAppearance(DEFAULT_SETTINGS, loadAppearance()));
   const [effectiveTheme, setEffectiveTheme] = useState<Exclude<db.ThemeId, "auto">>("midnight");
   const [tab, setTab] = useState<Tab>("chats");
@@ -568,6 +569,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (r.totp_required) {
       /* Требуется подтверждение 2FA — сохраняем пользователя во временном состоянии */
       setPendingTotpUser(u);
+      setPendingTotpToken(r.totpToken ?? null);
       return;
     }
     try {
@@ -600,7 +602,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const verifyTotp = useCallback(async (code: string) => {
     const u = pendingTotpUser;
     if (!u) throw new Error("Нет пользователя для подтверждения 2FA");
-    const r = await net.authVerifyTOTP(u.id, code);
+    const r = await net.authVerifyTOTP(u.id, code, pendingTotpToken ?? undefined);
     net.setToken(r.token);
     try {
       sessionStorage.removeItem(SESSION_KEY);
@@ -612,6 +614,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSettings(db.getSettings(u.id));
     setProfileUserId(null);
     setPendingTotpUser(null);
+    setPendingTotpToken(null);
     router.navigate(router.currentPath(), true);
     void db.resyncNow().then(() => {
       const fresh = db.getUser(u.id);
@@ -622,7 +625,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       loadNotifications();
     });
     pushToast("success", `Добро пожаловать, ${u.name}!`);
-  }, [pendingTotpUser, pushToast, loadNotifications]);
+  }, [pendingTotpUser, pendingTotpToken, pushToast, loadNotifications]);
 
   /* Вход/регистрация по SMS-коду (телефон, как в Telegram).
      Принимает { user, token } из /api/auth/verify-sms. */

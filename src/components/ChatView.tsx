@@ -8,7 +8,7 @@ import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
 import {
   Avatar, GlassButton, IconAttach, IconBack, IconCamera, IconCheck, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
   IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconPhone, IconPin, IconPoll, IconReply, IconSearch,
-  IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconWarning, MenuRow, Spinner,
+  IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconWarning, IconLogout, MenuRow, Spinner,
   ErrorBoundary,
 } from "./ui";
 import { Bubble, DangerConfirm, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
@@ -42,7 +42,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [attachOpen, setAttachOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [videoModal, setVideoModal] = useState<{ src: string; name: string; poster: string | null } | null>(null);
-  const [pendingImage, setPendingImage] = useState<{ b64: string; name: string } | null>(null);
+  const [pendingImage, setPendingImage] = useState<{ b64: string; name: string; mime?: string } | null>(null);
   const [caption, setCaption] = useState("");
   const [sendingFile, setSendingFile] = useState(false);
   const [fileProgress, setFileProgress] = useState(0);
@@ -71,12 +71,15 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [videoProgress, setVideoProgress] = useState(0);
   const [calling, setCalling] = useState(false); // состояние вызова
 
-  /* ---------- ленивая загрузка старых сообщений (виртуализация по страницам) ---------- */
-  const [messagesOffset, setMessagesOffset] = useState(0);
+  /* ---------- окно ленты: последние N сообщений, догрузка вверх наращивает окно ----------
+   * Раньше было «первые 50 за всё время» (ORDER ASC LIMIT 50 OFFSET) — в чатах
+   * длиннее 50 новые сообщения не появлялись никогда. Теперь окно растёт от конца. */
+  const [loadedCount, setLoadedCount] = useState(50);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [hasOlderMessages, setHasOlderMessages] = useState(true);
-  const olderLoadedRef = useRef(false);
   const initialLimit = 50;
+  const preserveScrollRef = useRef<{ h: number; t: number } | null>(null);
+  const lastRenderedIdRef = useRef<string | null>(null);
+  const renderedChatRef = useRef<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileImgRef = useRef<HTMLInputElement>(null);
@@ -103,7 +106,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   vidSecRef.current = vidSec;
 
   const meta = useMemo(() => (user ? db.getChatMeta(chatId, user.id) : null), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const messages = useMemo(() => db.listMessages(chatId, initialLimit, messagesOffset), [chatId, messagesOffset, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const messages = useMemo(() => db.listMessagesRecent(chatId, loadedCount), [chatId, loadedCount, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const totalMsgCount = useMemo(() => db.countMessages(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const reactions = useMemo(() => db.reactionsForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const readSet = useMemo(() => (user ? db.readsByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const deliveredSet = useMemo(() => (user ? db.deliveriesByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -116,7 +120,15 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const msgById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const reactionArr = useCallback((msgId: string) => reactions.filter((r) => r.message_id === msgId), [reactions]);
 
-  const typingInfo = typing[chatId];
+  /* «Печатает…» только пока не истёк TTL записи (раньше висело вечно) */
+  const typingRaw = typing[chatId];
+  const [typingNow, setTypingNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!typingRaw || !Object.keys(typingRaw).length) return;
+    const iv = window.setInterval(() => setTypingNow(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [typingRaw]);
+  const typingInfo = typingRaw && Object.values(typingRaw).some((t) => t.until > typingNow) ? typingRaw : undefined;
   const pendingScheduled = useMemo(
     () => messages.filter((m) => m.sender_id === user?.id && db.isScheduledPending(m)),
     [messages, user]
@@ -151,20 +163,21 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   /* Писать могут: личные чаты — всегда; группы — все участники (раньше обычный
      участник группы видел «только администраторы» — баг); каналы — только админы. */
   const canPost = isDirect || meta.type === "group" || isManager;
+  const otherBlocked = isDirect && meta.other ? db.isBlocked(user.id, meta.other.id) : false;
   const isChannelReader = meta.type === "channel" && !myRole;
 
   /* ---------- эффекты ---------- */
   useEffect(() => {
     if (!user) return;
-    const rs = db.readsByOthers(chatId, user.id);
-    const first = db.listMessages(chatId).find((m) => m.sender_id !== user.id && !rs.has(m.id));
-    setDividerId(first ? first.id : null);
+    /* Разделитель «НОВЫЕ» — перед первым непрочитанным МНОЙ сообщением (не «прочли все») */
+    setDividerId(db.firstUnreadId(chatId, user.id));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
   useEffect(() => {
-    /* «Отчёты о прочтении» выключены — не отправляем галочки собеседнику */
-    if (user && db.hasUnread(chatId, user.id) && settings.prefs.readReceipts) db.markChatRead(chatId, user.id);
-  }, [chatId, user, tick, settings.prefs.readReceipts]);
+    /* Локально помечаем прочитанным всегда (бейдж гаснет); на сервер отметка
+       уходит только при включённых отчётах (гейт внутри markChatRead). */
+    if (user && db.hasUnread(chatId, user.id)) db.markChatRead(chatId, user.id);
+  }, [chatId, user, tick]);
   /* «Долечивание» вложений: если у сообщения нет ни данных, ни ссылки на серверный
      файл (остаток от старых сбоев), один раз перезапрашиваем снапшот — серверная
      копия почти всегда содержит file_ref, и вложение снова становится видимым. */
@@ -177,37 +190,57 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       void db.resyncNow();
     }
   }, [messages, user, chatId]);
+  /* Скролл: вниз — при смене чата и при новых сообщениях у нижнего края;
+     вверх при догрузке истории — с сохранением позиции (preserveScrollRef). */
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    // если чат короткий и прокрутка не нужна — разделитель не нужен
-    window.setTimeout(() => {
-      const e2 = scrollRef.current;
-      if (e2 && e2.scrollHeight - e2.clientHeight < 60) setDividerId(null);
-    }, 300);
-  }, [chatId, messages.length]);
+    if (!el) return;
+    const lastId = messages.length ? messages[messages.length - 1].id : null;
+    if (preserveScrollRef.current) {
+      const d = el.scrollHeight - preserveScrollRef.current.h;
+      el.scrollTop = preserveScrollRef.current.t + d;
+      preserveScrollRef.current = null;
+      lastRenderedIdRef.current = lastId;
+      renderedChatRef.current = chatId;
+      return;
+    }
+    const chatChanged = renderedChatRef.current !== chatId;
+    const newLast = lastId !== null && lastId !== lastRenderedIdRef.current;
+    renderedChatRef.current = chatId;
+    lastRenderedIdRef.current = lastId;
+    if (chatChanged) {
+      el.scrollTo({ top: el.scrollHeight });
+      window.setTimeout(() => {
+        const e2 = scrollRef.current;
+        if (e2 && e2.scrollHeight - e2.clientHeight < 60) setDividerId(null);
+      }, 300);
+      return;
+    }
+    if (newLast) {
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 220;
+      const lm = messages[messages.length - 1];
+      if (nearBottom || lm?.sender_id === user?.id) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, chatId]);
   const handleFeedScroll = useCallback(() => {
-    if (!dividerId) return;
     const el = scrollRef.current;
-    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 150) setDividerId(null);
-
-    /* Ленивая загрузка старых сообщений при скролле вверх (виртуализация по страницам). */
-    if (!loadingOlder && hasOlderMessages && el && el.scrollTop < 100) {
-      const beforeTs = messages.length > 0 ? messages[0].created_at : Date.now();
+    if (!el) return;
+    if (dividerId && el.scrollHeight - el.scrollTop - el.clientHeight < 150) setDividerId(null);
+    /* Догрузка старых сообщений: окно наращивается от конца истории. */
+    if (!loadingOlder && loadedCount < totalMsgCount && el.scrollTop < 100) {
+      preserveScrollRef.current = { h: el.scrollHeight, t: el.scrollTop };
       setLoadingOlder(true);
-      const older = db.listMessagesOlder(chatId, beforeTs, initialLimit);
-      if (older.length === 0) {
-        setHasOlderMessages(false);
-      } else {
-        setMessagesOffset((prev) => prev + initialLimit);
-      }
+      setLoadedCount((c) => c + initialLimit);
       setLoadingOlder(false);
     }
-  }, [dividerId, loadingOlder, hasOlderMessages, messages, chatId, initialLimit]);
+  }, [dividerId, loadingOlder, loadedCount, totalMsgCount, initialLimit]);
   useEffect(() => {
     setText(""); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); setPendingImage(null);
     setCaption(""); setPendingVoice(null); setPendingFile(null); setEditReplace(null);
     editReplaceRef.current = false; setPinnedIndex(0); setReplyTo(null); setEditing(null);
+    setLoadedCount(initialLimit);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
   useEffect(() => {
     if (!highlight || highlight.chatId !== chatId) return;
@@ -225,16 +258,30 @@ function ChatViewInner({ chatId }: { chatId: string }) {
 
   /* ---------- действия ---------- */
   const scrollToMessage = (id: string) => {
-    const el = msgEls.current.get(id);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      setHighlightId(id);
-      window.setTimeout(() => setHighlightId(null), 1600);
+    const doScroll = () => {
+      const el = msgEls.current.get(id);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        setHighlightId(id);
+        window.setTimeout(() => setHighlightId(null), 1600);
+        return true;
+      }
+      return false;
+    };
+    if (!doScroll()) {
+      /* Сообщение старше загруженного окна — расширяем окно до всей истории и повторяем */
+      setLoadedCount(totalMsgCount);
+      window.setTimeout(doScroll, 500);
     }
     setMenu(null); setSearchOpen(false);
   };
   const clearComposer = () => { setReplyTo(null); setEditing(null); setEditReplace(null); editReplaceRef.current = false; };
+  const sendLockRef = useRef(false);
   const send = () => {
+    /* Защита от дублей при зажатом Enter: состояние text ещё не перерендерилось */
+    if (sendLockRef.current) return;
+    sendLockRef.current = true;
+    window.setTimeout(() => { sendLockRef.current = false; }, 350);
     const t = text.trim();
     if (editing) {
       const hasChange = t !== (editing.text ?? "") || !!editReplace;
@@ -320,7 +367,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     db.sendMessage({
       chatId: targetChatId, senderId: user.id, senderName: user.name, kind: forwardMsg.kind, text: forwardMsg.text,
       fileName: forwardMsg.file_name ?? undefined, fileMime: forwardMsg.file_mime ?? undefined,
-      fileData: forwardMsg.file_data ?? undefined,
+      fileData: forwardMsg.file_data ?? undefined, fileRef: forwardMsg.file_ref ?? undefined,
       forwardedFrom: db.isSavedChat(tmeta) ? null : fromName,
       extra: forwardMsg.kind === "poll" ? forwardMsg.extra : null,
     });
@@ -328,7 +375,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     setForwardMsg(null);
   };
   const exportChat = () => {
-    const lines = messages.map((m) => `[${new Date(m.created_at).toLocaleString("ru-RU")}] ${memberById.get(m.sender_id)?.name ?? m.sender_id}: ${m.text || `[${m.kind}]`}`);
+    /* Экспорт — вся история, а не только загруженное окно ленты */
+    const all = db.listMessages(chatId, 1000000);
+    const lines = all.map((m) => `[${new Date(m.created_at).toLocaleString("ru-RU")}] ${memberById.get(m.sender_id)?.name ?? m.sender_id}: ${m.text || `[${m.kind}]`}`);
     const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/plain;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -355,7 +404,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       rec.start();
       setRecording(true);
       setRecSec(0);
-      recTimerRef.current = window.setInterval(() => setRecSec((s) => s + 1), 1000);
+      /* Кап 180 с: без него запись росла в многосотмегабайтный base64 в памяти */
+      recTimerRef.current = window.setInterval(() => {
+        setRecSec((s) => {
+          if (s + 1 >= 180) { stopRecorder(true); return s; }
+          return s + 1;
+        });
+      }, 1000);
     } catch {
       pushToast("error", "Нет доступа к микрофону", "Разрешите доступ в настройках браузера");
     }
@@ -459,7 +514,11 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     try {
       const result = await processRecordedVideo(blob, dur, setVideoProgress);
       if (!result) {
-        pushToast("error", "Не удалось получить видео", "Не получилось подготовить ролик со звуком. Обновите браузер (Chrome/Edge/Safari) и попробуйте снова.");
+        /* Конвертация не удалась — запись не теряем: отправляем оригинал как есть */
+        pushToast("info", "Отправим видео как есть", "Не удалось сконвертировать в MP4 — отправим записанный формат");
+        videoMimeRef.current = blob.type || "video/webm";
+        const b64 = await fileToDataURL(new File([blob], "circle.webm", { type: blob.type || "video/webm" }));
+        setPendingVideo({ src: b64, dur, poster: null });
         return;
       }
       videoMimeRef.current = result.mime;
@@ -489,14 +548,36 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (!f.type.startsWith("image/")) { pushToast("error", "Это не изображение", "Выберите файл картинки"); return; }
     setSendingFile(true);
     try {
+      /* GIF не сжимаем в статичный JPEG — анимация сохраняется как есть */
+      if (f.type === "image/gif") {
+        const gifB64 = await fileToDataURL(f);
+        if (editReplaceRef.current) setEditReplace({ kind: "image", b64: gifB64, name: f.name, mime: "image/gif" });
+        else setPendingImage({ b64: gifB64, name: f.name, mime: "image/gif" });
+        return;
+      }
       const imgB64 = await compressImage(f, 1920, 0.85);
       if (editReplaceRef.current) setEditReplace({ kind: "image", b64: imgB64, name: f.name, mime: "image/jpeg" });
       else setPendingImage({ b64: imgB64, name: f.name });
-    } catch (e) { pushToast("error", "Ошибка", e instanceof Error ? e.message : undefined); }
+    } catch (e) {
+      /* HEIC и прочие canvas-неподдерживаемые форматы — отправляем файлом */
+      if (/heic|heif/i.test(f.type) || /heic|heif/i.test(f.name)) {
+        pushToast("info", "Формат HEIC отправим файлом", "Браузер не может показать его как картинку");
+        if (editReplaceRef.current) setEditReplace({ kind: "file", b64: "", file: f, name: f.name, mime: f.type || "application/octet-stream" });
+        else setPendingFile({ file: f, name: f.name, mime: f.type || "application/octet-stream", size: f.size });
+      } else {
+        pushToast("error", "Ошибка", e instanceof Error ? e.message : undefined);
+      }
+    }
     finally { setSendingFile(false); }
   };
   const onPickDoc = async (f: File | undefined) => {
     if (!f) return;
+    /* Размер проверяем ДО чтения в память/загрузки: сверх лимита сервера — сразу отказ */
+    const maxBytes = net.getMaxUploadSizeBytes();
+    if (f.size > maxBytes) {
+      pushToast("error", "Файл слишком большой", `Максимум ${Math.round(maxBytes / (1024 * 1024 * 1024))} ГБ, ваш файл — ${(f.size / (1024 * 1024 * 1024)).toFixed(2)} ГБ`);
+      return;
+    }
     /* Крупные файлы (>25 МБ) НЕ читаем в base64 целиком — это уронило бы вкладку.
        Они уйдут потоково по частям (Blob-путь chunked upload). */
     const BLOB_THRESHOLD = 25 * 1024 * 1024;
@@ -516,7 +597,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
   const sendImage = () => {
     if (!pendingImage) return;
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null });
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: pendingImage.mime || "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null });
     setPendingImage(null); setCaption(""); clearComposer();
     db.setDraft(user.id, chatId, "");
   };
@@ -680,6 +761,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     </>
                   )}
                   <MenuRow icon={<IconFileText size={16} />} label="Экспорт истории (.txt)" onClick={exportChat} />
+                  {!isDirect && myRole && myRole !== "owner" && (
+                    <MenuRow icon={<IconLogout size={16} />} label={meta.type === "channel" ? "Отписаться" : "Покинуть группу"}
+                      onClick={() => { db.leaveChat(chatId, user.id); setHeadMenu(false); closeChat(); pushToast("info", meta.type === "channel" ? "Вы отписались" : "Вы покинули группу"); }} />
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -796,6 +881,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                       onReact={(e) => db.toggleReaction(item.m.id, user.id, e)}
                       onImage={() => setLightbox(db.attachmentUrl(item.m))}
                       onReplyClick={item.m.reply_to ? () => scrollToMessage(item.m.reply_to!) : undefined}
+                      onSwipeReply={() => { setReplyTo(item.m); setEditing(null); window.setTimeout(() => taRef.current?.focus(), 50); }}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -877,7 +963,11 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       </AnimatePresence>
 
       {/* ======= Композер ======= */}
-      {isChannelReader ? (
+      {otherBlocked ? (
+        <div className="shrink-0 text-center text-[13px] text-[var(--tx-faint)] font-semibold py-3.5 glass-soft border-x-0 border-b-0">
+          Вы заблокировали этого пользователя — сообщения недоступны
+        </div>
+      ) : isChannelReader ? (
         <div className="shrink-0 px-3 sm:px-6 pb-4 pt-1">
           <GlassButton variant="primary" size="lg" className="w-full max-w-[860px] mx-auto flex"
             onClick={() => { db.joinChannel(chatId, user.id); pushToast("success", "Вы подписались", title); }}>
@@ -1129,7 +1219,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
               <MenuRow icon={<IconInfo size={16} />} label="Отложить…" onClick={() => { setScheduleText(menu.msg.text); setMenu(null); }} />
             )}
             <MenuRow icon={<IconInfo size={16} />} label="Подробнее" onClick={() => { setInfoMsg(menu.msg); setMenu(null); }} />
-            {menu.msg.sender_id === user.id && (
+            {(menu.msg.sender_id === user.id || (isManager && (meta.type === "group" || meta.type === "channel"))) && (
               <MenuRow danger icon={<IconTrash size={16} />} label="Удалить" onClick={() => { setConfirmDel(menu.msg); setMenu(null); }} />
             )}
           </motion.div>
@@ -1490,16 +1580,18 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                         </span>
                       </span>
                       {isOwner && m.id !== meId && (
-                        <>
-                          <button
-                            onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", m.name); }}
-                            className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-colors ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
-                            title={m.role === "admin" ? "Снять админа" : "Назначить админом"}>
-                            {m.role === "admin" ? "админ ✓" : "в админы"}
-                          </button>
-                          <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Участник удалён", m.name); }}
-                            aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[#ff8aa5] cursor-pointer p-1"><IconTrash size={16} /></button>
-                        </>
+                        <button
+                          onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", m.name); }}
+                          className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-colors ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
+                          title={m.role === "admin" ? "Снять админа" : "Назначить админом"}>
+                          {m.role === "admin" ? "админ ✓" : "в админы"}
+                        </button>
+                      )}
+                      {/* Удалять участников могут менеджеры (сервер это разрешает),
+                          а не только владелец */}
+                      {isManager && m.id !== meId && m.role !== "owner" && (
+                        <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Участник удалён", m.name); }}
+                          aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[#ff8aa5] cursor-pointer p-1"><IconTrash size={16} /></button>
                       )}
                     </div>
                   ))}
@@ -1653,15 +1745,15 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                         </span>
                       </span>
                       {isOwner && m.id !== meId && (
-                        <>
-                          <button onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", m.name); }}
-                            className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-colors ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
-                            title={m.role === "admin" ? "Снять админа" : "Назначить админом (сможет публиковать)"}>
-                            {m.role === "admin" ? "админ ✓" : "в админы"}
-                          </button>
-                          <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Подписчик удалён", m.name); }}
-                            aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[#ff8aa5] cursor-pointer p-1"><IconTrash size={16} /></button>
-                        </>
+                        <button onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", m.name); }}
+                          className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-colors ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
+                          title={m.role === "admin" ? "Снять админа" : "Назначить админом (сможет публиковать)"}>
+                          {m.role === "admin" ? "админ ✓" : "в админы"}
+                        </button>
+                      )}
+                      {isManager && m.id !== meId && m.role !== "owner" && (
+                        <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Подписчик удалён", m.name); }}
+                          aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[#ff8aa5] cursor-pointer p-1"><IconTrash size={16} /></button>
                       )}
                     </div>
                   ))}
@@ -1828,7 +1920,8 @@ function MediaGrid({ items, onOpen, emptyText }: {
 function PollModal({ onClose, onSend }: { onClose: () => void; onSend: (q: string, options: string[]) => void }) {
   const [q, setQ] = useState("");
   const [opts, setOpts] = useState<string[]>(["", ""]);
-  const valid = q.trim().length >= 2 && opts.filter((o) => o.trim()).length >= 2;
+  const filledOpts = opts.map((o) => o.trim()).filter(Boolean);
+  const valid = q.trim().length >= 2 && filledOpts.length >= 2 && new Set(filledOpts.map((o) => o.toLowerCase())).size === filledOpts.length;
   return (
     <ModalShell onClose={onClose} width={400}>
       <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2"><IconPoll size={19} /> Новый опрос</div>

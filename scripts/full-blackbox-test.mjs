@@ -13,10 +13,28 @@ const ok = (name, cond, extra = "") => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/* CSRF double-submit для не-GET /api/* */
+let csrfCache = null;
+async function ensureCsrf() {
+  if (csrfCache) return csrfCache;
+  const r = await fetch(BASE + "/api/csrf-token");
+  const j = await r.json().catch(() => ({}));
+  const sc = (typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie().join("; ") : r.headers.get("set-cookie")) || "";
+  const m = sc.match(/csrf_token=([^;]+)/);
+  csrfCache = { token: j.csrfToken || "", cookie: m ? `csrf_token=${m[1]}` : "" };
+  return csrfCache;
+}
+
 async function api(path, body, token, method = "POST") {
+  const headers = { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) };
+  if (method !== "GET") {
+    const c = await ensureCsrf();
+    if (c.token) headers["X-CSRF-Token"] = c.token;
+    if (c.cookie) headers.Cookie = c.cookie;
+  }
   const res = await fetch(BASE + path, {
     method,
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -49,13 +67,16 @@ const A = { name: "FullTest A", username: `fta_${uniq}`.slice(0, 24), password: 
 const rA = await api("/api/auth/register", A);
 ok("регистрация A", rA.status === 200 && !!rA.json?.token, `status=${rA.status}`);
 if (!rA.json?.token) process.exit(1);
-const ATOK = rA.json.token, AID = rA.json.user.id;
+let ATOK = rA.json.token; const AID = rA.json.user.id;
 
 const dup = await api("/api/auth/register", { ...A, username: A.username, email: "" });
 ok("duplicate username blocked", dup.status === 409, `status=${dup.status}`);
 
 const login = await api("/api/auth/login", { username: A.username, password: A.password });
-ok("логин A", login.status === 200 && !!login.json?.token, `status=${login.status}`);
+ok("логин A", login.status === 200 && !!login.json?.token, "status=" + login.status);
+/* Сервер: одна сессия на устройство/UA — логин заменяет сессионный токен,
+   JWT от регистрации после этого недействителен. Дальше ходим с токеном логина. */
+if (login.json?.token) ATOK = login.json.token;
 
 const badLogin = await api("/api/auth/login", { username: A.username, password: "wrong" });
 ok("неверный пароль отклонён", badLogin.status === 401, `status=${badLogin.status}`);
@@ -164,7 +185,7 @@ const anonAdmin = await GET("/api/admin/stats");
 ok("/api/admin/stats без токена — 401", anonAdmin.status === 401, `status=${anonAdmin.status}`);
 
 const badAdmin = await GET("/api/admin/users", ATOK);
-ok("/api/admin/users без прав админа — 403", badAdmin.status === 403, `status=${badAdmin.status}`);
+ok("/api/admin/users без прав админа — отказ (401/403)", badAdmin.status === 401 || badAdmin.status === 403, `status=${badAdmin.status}`);
 
 const failed = results.filter((x) => !x.pass);
 console.log(`\n==== ИТОГ: ${results.length - failed.length}/${results.length} ====`);

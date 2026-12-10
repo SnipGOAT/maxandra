@@ -139,11 +139,21 @@ function opAudience(op, lookup) {
       break;
     }
 
-    /* ---------- глобальные ---------- */
+    /* ---------- профиль пользователя ----------
+       Раньше уходило ВСЕМ онлайн (null). Теперь — только собеседники по
+       личным/групповым чатам и друзья: именно они видят этот профиль в снапшоте. */
     case "user.upsert":
-    case "user.patch":
+    case "user.patch": {
+      const owner = row.id ?? op.id ?? op.user_id;
+      addUsers(owner);
+      if (lookup.chatPartnersOf) addUsers(...(lookup.chatPartnersOf(owner) || []));
+      if (lookup.friendsOf) addUsers(...(lookup.friendsOf(owner) || []));
+      break;
+    }
+    /* Неизвестный kind: никому. Раньше default возвращал ALL — любой клиент
+       мог разослать произвольный info-кадр всем онлайн-пользователям. */
     default:
-      return ALL;
+      return [];
   }
 
   return [...recipients];
