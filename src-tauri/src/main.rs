@@ -2,7 +2,7 @@
 
 use tauri::Manager;
 
-mod commands;
+pub mod commands;
 
 fn main() {
     tauri::Builder::default()
