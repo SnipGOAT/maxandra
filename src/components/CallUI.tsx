@@ -86,8 +86,10 @@ export function CallUI() {
         remoteRef.current.play().catch(() => undefined);
       }
       
-      // Удалённый АУДИО — для ВСЕХ звонков!
-      if (newRs && remoteAudioRef.current) {
+      // Удалённый АУДИО отдельным элементом — ТОЛЬКО для аудиозвонков.
+      // В видеозвонках звук уже играет из <video>: второй элемент с тем же
+      // потоком давал двойной звук/эхо.
+      if (newRs && remoteAudioRef.current && calls.getCallType() === "audio") {
         remoteAudioRef.current.srcObject = newRs;
         remoteAudioRef.current.play().catch(() => undefined);
       }

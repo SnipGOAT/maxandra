@@ -19,10 +19,28 @@ const ok = (name, cond, extra = "") => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/* CSRF double-submit для не-GET /api/* */
+let csrfCache = null;
+async function ensureCsrf() {
+  if (csrfCache) return csrfCache;
+  const r = await fetch(BASE + "/api/csrf-token");
+  const j = await r.json().catch(() => ({}));
+  const sc = (typeof r.headers.getSetCookie === "function" ? r.headers.getSetCookie().join("; ") : r.headers.get("set-cookie")) || "";
+  const m = sc.match(/csrf_token=([^;]+)/);
+  csrfCache = { token: j.csrfToken || "", cookie: m ? `csrf_token=${m[1]}` : "" };
+  return csrfCache;
+}
+
 async function api(path, body, token) {
+  const headers = { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) };
+  if (body) {
+    const c = await ensureCsrf();
+    if (c.token) headers["X-CSRF-Token"] = c.token;
+    if (c.cookie) headers.Cookie = c.cookie;
+  }
   const res = await fetch(BASE + path, {
     method: body ? "POST" : "GET",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();

@@ -1236,8 +1236,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       <AnimatePresence>
         {videoModal && (
           <ModalShell onClose={() => setVideoModal(null)} width={720}>
-            <div className="flex items-center justify-between gap-3 mb-3">
-              <div className="font-display font-bold text-[15px] text-[var(--tx)] truncate">{videoModal.name}</div>
+            <div className="flex items-center justify-between gap-3 mb-3 min-w-0">
+              <div className="flex-1 min-w-0 font-display font-bold text-[15px] text-[var(--tx)] truncate">{videoModal.name}</div>
               <button onClick={() => setVideoModal(null)} aria-label="Закрыть"
                 className="glass-soft rounded-xl p-2 text-[var(--tx-dim)] hover:text-[var(--acc)] hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
                 <IconClose size={18} />
@@ -1245,6 +1245,11 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             </div>
             <video src={videoModal.src} poster={videoModal.poster ?? undefined} controls autoPlay playsInline
               className="w-full max-h-[70vh] rounded-2xl bg-black" />
+            <div className="flex items-center justify-between gap-3 mt-3 min-w-0">
+              <span className="text-[12px] text-[var(--tx-faint)] truncate">Браузер не поддерживает этот кодек? Скачайте файл:</span>
+              <a href={videoModal.src} download={videoModal.name} onClick={(e) => e.stopPropagation()}
+                className="shrink-0 glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--acc)] cursor-pointer">Скачать</a>
+            </div>
           </ModalShell>
         )}
       </AnimatePresence>
@@ -1287,6 +1292,10 @@ function PendingVideoPreview({ src }: { src: string }) {
       urlRef.current = URL.createObjectURL(new Blob([arr], { type: mime }));
     } catch { urlRef.current = src; }
   }
+  /* blob-URL превью не должен течь после закрытия превью */
+  useEffect(() => () => {
+    if (urlRef.current && urlRef.current.startsWith("blob:")) URL.revokeObjectURL(urlRef.current);
+  }, []);
   return (
     <div className="relative mx-auto w-[200px] h-[200px]">
       <video ref={vref} src={urlRef.current} autoPlay loop muted={muted} playsInline

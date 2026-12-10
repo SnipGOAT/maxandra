@@ -20,13 +20,9 @@ import { navigate } from "./lib/router";
 import { CookieConsentBanner } from "./components/LegalDocuments";
 import GlobalSearch from "./components/GlobalSearch";
 import { NewYearDecorations } from "./components/NewYearDecorations";
-import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck, IconSticker, IconShield, IconClock, IconFolder, IconBan } from "./components/ui";
-import StickersScreen from "./components/StickersScreen";
-import ScheduledScreen from "./components/ScheduledScreen";
-import SecretChatsScreen from "./components/SecretChatsScreen";
-import ChatFoldersScreen from "./components/ChatFoldersScreen";
-import BlockedUsersScreen from "./components/BlockedUsersScreen";
-import ActiveSessionsScreen from "./components/ActiveSessionsScreen";
+import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
+/* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
+   вкладки навигации, а под-экраны раздела «Настройки» (см. SettingsScreen). */
 
 export default function App() {
   return (
@@ -347,13 +343,10 @@ function TitleManager() {
 }
 
 function Shell() {
-  const { user, tab, chatId, setTab } = useApp();
-  const [moreOpen, setMoreOpen] = useState(false);
+  const { user, tab, chatId } = useApp();
   if (!user) return null;
   const chatOpen = tab === "chats" && !!chatId;
   const adminOpen = tab === "admin";
-  const secondaryTabs: Tab[] = ["stickers", "secretChats", "scheduled", "chatFolders", "blockedUsers", "activeSessions"];
-  const moreActive = secondaryTabs.includes(tab);
   return (
     <div className="h-full flex">
       {/* левая навигация (desktop) */}
@@ -362,17 +355,11 @@ function Shell() {
         <NavBtn t="chats" label="Чаты"><IconChats size={20} /></NavBtn>
         <NavBtn t="friends" label="Друзья"><IconUsers size={20} /></NavBtn>
         <NavBtn t="settings" label="Настройки"><IconGear size={20} /></NavBtn>
-        <NavBtn t="stickers" label="Стикеры"><IconSticker size={20} /></NavBtn>
-        <NavBtn t="secretChats" label="Секретные"><IconShield size={20} /></NavBtn>
         {user.is_admin === 1 && (
           <NavBtn t="admin" label="Админка"><IconShieldCheck size={20} /></NavBtn>
         )}
         <div className="flex-1" />
         <NavBtn t="profile" label="Профиль"><IconProfile size={20} /></NavBtn>
-        <NavBtn t="scheduled" label="Отложенные"><IconClock size={20} /></NavBtn>
-        <NavBtn t="chatFolders" label="Папки"><IconFolder size={20} /></NavBtn>
-        <NavBtn t="blockedUsers" label="Блокировки"><IconBan size={20} /></NavBtn>
-        <NavBtn t="activeSessions" label="Сессии"><IconShield size={20} /></NavBtn>
       </nav>
 
       {/* список чатов */}
@@ -381,18 +368,6 @@ function Shell() {
         {tab === "friends" && <FriendsScreen />}
         {tab === "settings" && <div className="h-full overflow-hidden"><SettingsScreen /></div>}
         {tab === "profile" && <div className="h-full overflow-hidden"><ProfileScreen /></div>}
-        {tab === "stickers" && <div className="h-full overflow-hidden"><StickersScreen onClose={() => setTab("chats")} /></div>}
-        {tab === "secretChats" && <div className="h-full overflow-hidden"><SecretChatsScreen onClose={() => setTab("chats")} userId={user.id} /></div>}
-        {tab === "chatFolders" && <div className="h-full overflow-hidden"><ChatFoldersScreen onClose={() => setTab("chats")} userId={user.id} /></div>}
-        {tab === "scheduled" && chatId ? (
-          <div className="h-full overflow-hidden"><ScheduledScreen chatId={chatId} onClose={() => setTab("chats")} userId={user.id} /></div>
-        ) : tab === "scheduled" ? (
-          <div className="h-full flex flex-col items-center justify-center text-[var(--tx-dim)]">
-            <div className="text-[13px] mb-2">Выберите чат для просмотра отложенных сообщений</div>
-          </div>
-        ) : null}
-        {tab === "blockedUsers" && <div className="h-full overflow-hidden"><BlockedUsersScreen onClose={() => setTab("chats")} userId={user.id} /></div>}
-        {tab === "activeSessions" && <div className="h-full overflow-hidden"><ActiveSessionsScreen onClose={() => setTab("chats")} userId={user.id} /></div>}
       </aside>
 
       {/* диалог */}
@@ -420,47 +395,6 @@ function Shell() {
       {/* flex (не grid): кнопки MobileTabBtn уже flex-1 и делят ширину поровну;
           grid-вариант в ряде окружений переносил 4-ю кнопку на вторую строку,
           из-за чего навигация становилась ~120px и перекрывала поле ввода чата */}
-      {/* Нижний лист «Ещё» для вторичных разделов на мобильных (Стикеры, Секретные, Папки и т.д.) */}
-      <AnimatePresence>
-        {moreOpen && (
-          <>
-            <motion.div key="more-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="md:hidden fixed inset-0 z-40 bg-black/40" onClick={() => setMoreOpen(false)} />
-            <motion.div key="more-sheet" initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }}
-              transition={{ type: "spring", stiffness: 380, damping: 34 }}
-              className="md:hidden fixed bottom-0 inset-x-0 z-[45] glass-deep rounded-t-3xl border-t border-[var(--g-border)] px-3 pt-3 pb-6"
-              style={{ paddingBottom: "calc(20px + env(safe-area-inset-bottom))" }}>
-              <div className="w-10 h-1 rounded-full bg-[rgba(255,255,255,0.25)] mx-auto mb-3" />
-              <div className="grid grid-cols-3 gap-2">
-                <button onClick={() => { setTab("stickers"); setMoreOpen(false); }}
-                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "stickers" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
-                  <IconSticker size={22} /> Стикеры
-                </button>
-                <button onClick={() => { setTab("secretChats"); setMoreOpen(false); }}
-                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "secretChats" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
-                  <IconShield size={22} /> Секретные
-                </button>
-                <button onClick={() => { setTab("scheduled"); setMoreOpen(false); }}
-                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "scheduled" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
-                  <IconClock size={22} /> Отложенные
-                </button>
-                <button onClick={() => { setTab("chatFolders"); setMoreOpen(false); }}
-                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "chatFolders" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
-                  <IconFolder size={22} /> Папки
-                </button>
-                <button onClick={() => { setTab("blockedUsers"); setMoreOpen(false); }}
-                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "blockedUsers" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
-                  <IconBan size={22} /> Блокировки
-                </button>
-                <button onClick={() => { setTab("activeSessions"); setMoreOpen(false); }}
-                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "activeSessions" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
-                  <IconShield size={22} /> Сессии
-                </button>
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
       <div className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-soft border-t border-[var(--g-border)] rounded-none flex"
         style={{
           paddingBottom: "env(safe-area-inset-bottom)",
@@ -470,13 +404,6 @@ function Shell() {
         <MobileTabBtn t="settings" label="Настройки"><IconGear size={21} /></MobileTabBtn>
         {user.is_admin === 1 && <MobileTabBtn t="admin" label="Админка"><IconShieldCheck size={21} /></MobileTabBtn>}
         <MobileTabBtn t="profile" label="Профиль"><IconProfile size={21} /></MobileTabBtn>
-        <button onClick={() => setMoreOpen((v) => !v)} aria-label="Ещё"
-          className={`relative flex-1 py-2.5 flex flex-col items-center gap-0.5 text-[10.5px] font-bold transition-colors cursor-pointer ${moreActive || moreOpen ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}`}>
-          <svg width={21} height={21} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-            <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
-          </svg>
-          Ещё
-        </button>
       </div>
       {/* отступ под нижнюю панель на мобильных */}
       <style>{`@media (max-width: 767px) { aside, main { padding-bottom: calc(76px + env(safe-area-inset-bottom)); } }`}</style>

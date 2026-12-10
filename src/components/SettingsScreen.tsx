@@ -8,7 +8,13 @@ import { formatDayLabel, formatTime } from "../lib/utils";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
-import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield } from "./ui";
+import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack } from "./ui";
+import StickersScreen from "./StickersScreen";
+import SecretChatsScreen from "./SecretChatsScreen";
+import ChatFoldersScreen from "./ChatFoldersScreen";
+import BlockedUsersScreen from "./BlockedUsersScreen";
+import ActiveSessionsScreen from "./ActiveSessionsScreen";
+import ScheduledScreen from "./ScheduledScreen";
 import type { ThemeId } from "../lib/db";
 
 const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
@@ -328,8 +334,14 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
   );
 }
 
+type SettingsSubView = "stickers" | "secret" | "folders" | "blocked" | "sessions" | "scheduled" | null;
+
 function SettingsScreenInner() {
-  const { settings, updateSettings, cloud, user, isAdmin, pushToast, addPhoneConfirm } = useApp();
+  const { settings, updateSettings, cloud, user, isAdmin, pushToast, addPhoneConfirm, chatId } = useApp();
+  /* Вторичные разделы (бывшие отдельные вкладки навигации) живут внутри
+     настроек под-экранами, а не отдельными кнопками в панели навигации. */
+  const [subView, setSubView] = useState<SettingsSubView>(null);
+  const [scheduledChatId, setScheduledChatId] = useState<string | null>(null);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -380,6 +392,50 @@ function SettingsScreenInner() {
       pushToast("error", "Не удалось экспортировать данные", e instanceof Error ? e.message : undefined);
     }
   };
+
+  /* Под-экраны раздела «Управление» */
+  if (subView && user) {
+    const back = () => { setSubView(null); setScheduledChatId(null); };
+    return (
+      <div className="h-full flex flex-col overflow-hidden">
+        {subView === "stickers" && <StickersScreen onClose={back} />}
+        {subView === "secret" && <SecretChatsScreen onClose={back} userId={user.id} />}
+        {subView === "folders" && <ChatFoldersScreen onClose={back} userId={user.id} />}
+        {subView === "blocked" && <BlockedUsersScreen onClose={back} userId={user.id} />}
+        {subView === "sessions" && <ActiveSessionsScreen onClose={back} userId={user.id} />}
+        {subView === "scheduled" && (
+          scheduledChatId ? (
+            <ScheduledScreen chatId={scheduledChatId} onClose={() => setScheduledChatId(null)} userId={user.id} />
+          ) : (
+            <div className="flex-1 flex flex-col min-h-0">
+              <header className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] glass-soft">
+                <button onClick={back} className="glass p-2 rounded-lg cursor-pointer" aria-label="Назад в настройки">
+                  <IconBack size={20} />
+                </button>
+                <div className="font-medium text-[var(--tx)]">Отложенные сообщения</div>
+              </header>
+              <div className="flex-1 overflow-y-auto scroll-slim p-4 space-y-2">
+                <div className="text-[12.5px] text-[var(--tx-faint)] px-1 pb-1">Выберите чат, чтобы посмотреть запланированные сообщения:</div>
+                {db.listChats(user.id).map((c) => (
+                  <button key={c.id} onClick={() => setScheduledChatId(c.id)}
+                    className="w-full text-left glass rounded-2xl px-4 py-3 cursor-pointer hover:bg-[rgba(255,255,255,0.06)] transition-colors">
+                    <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{c.title}</span>
+                    <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">{c.type === "channel" ? "Канал" : c.type === "group" ? "Группа" : "Личный чат"}</span>
+                  </button>
+                ))}
+                {chatId && !db.listChats(user.id).some((c) => c.id === chatId) && (
+                  <button onClick={() => setScheduledChatId(chatId)}
+                    className="w-full text-left glass rounded-2xl px-4 py-3 cursor-pointer">
+                    <span className="block font-bold text-[14px] text-[var(--tx)]">Текущий открытый чат</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="h-full overflow-y-auto scroll-slim">
@@ -523,6 +579,21 @@ function SettingsScreenInner() {
           >
             <Toggle checked={prefs.reducedMotion} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, reducedMotion: v } })} />
           </SettingRow>
+        </Section>
+
+        <Section title="Управление">
+          {([
+            { view: "stickers" as const, icon: <IconSticker size={19} />, title: "Стикеры", sub: "Управление наборами стикеров" },
+            { view: "secret" as const, icon: <IconShield size={19} />, title: "Секретные чаты", sub: "Временные чаты с автоматическим удалением" },
+            { view: "folders" as const, icon: <IconFolder size={19} />, title: "Папки чатов", sub: "Организация чатов по папкам" },
+            { view: "scheduled" as const, icon: <IconClock size={19} />, title: "Отложенные сообщения", sub: "Запланированные сообщения по чатам" },
+            { view: "blocked" as const, icon: <IconBan size={19} />, title: "Заблокированные пользователи", sub: "Список заблокированных аккаунтов" },
+            { view: "sessions" as const, icon: <IconShield size={19} />, title: "Активные сессии", sub: "Устройства, где выполнен вход" },
+          ]).map((row, i, arr) => (
+            <SettingRow key={row.view} icon={row.icon} title={row.title} sub={row.sub} last={i === arr.length - 1}>
+              <GlassButton variant="soft" size="sm" onClick={() => setSubView(row.view)}>Открыть</GlassButton>
+            </SettingRow>
+          ))}
         </Section>
 
         <Section title="Приватность и безопасность">

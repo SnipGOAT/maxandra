@@ -77,6 +77,21 @@ let bcChannel: BroadcastChannel | null = null;
 let currentPeerName: string = ""; // имя собеседника
 let pendingOffer: RTCSessionDescriptionInit | null = null; // сохранённый offer для входящего звонка
 let currentCallType: CallType = "video"; // тип текущего звонка
+/* ICE-кандидаты, пришедшие до создания pc / установки remoteDescription.
+   Без буфера они терялись (pc?.addIceCandidate молча игнорировался) —
+   в сетях, где нужен именно relay-кандидат, звонок не соединялся. */
+let pendingIce: RTCIceCandidateInit[] = [];
+
+function flushPendingIce(): void {
+  if (!pc || !pc.remoteDescription) return;
+  const buffered = pendingIce;
+  pendingIce = [];
+  for (const cand of buffered) {
+    void pc.addIceCandidate(new RTCIceCandidate(cand)).catch((e) => {
+      console.error(`[call] Error adding buffered ICE candidate:`, e);
+    });
+  }
+}
 
 function notify(state: CallState, extra?: Partial<CallEvent>) {
   console.log(`[call] notify() state: ${state}`, extra);
@@ -256,6 +271,7 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
     }
     currentPeerId = from;
     currentCallId = callId;
+    pendingIce = [];
     isCaller = false;
     currentCallType = (data.callType as CallType) || "video";
     console.log(`[call] Call type from signal: ${data.callType}, set to: ${currentCallType}`);
@@ -301,6 +317,7 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
     }))
       .then(() => {
         console.log(`[call] Remote description (answer) set successfully`);
+        flushPendingIce();
       })
       .catch((e) => {
         console.error(`[call] Error setting remote description (answer):`, e);
@@ -314,9 +331,16 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
       return;
     }
     console.log(`[call] Received ICE candidate`);
-    void pc?.addIceCandidate(new RTCIceCandidate(data.candidate as RTCIceCandidateInit)).catch((e) => {
-      console.error(`[call] Error adding ICE candidate:`, e);
-    });
+    const candidate = data.candidate as RTCIceCandidateInit;
+    if (pc && pc.remoteDescription) {
+      void pc.addIceCandidate(new RTCIceCandidate(candidate)).catch((e) => {
+        console.error(`[call] Error adding ICE candidate:`, e);
+      });
+    } else {
+      /* pc ещё нет (звонящему ответят позже) или remoteDescription не установлен —
+         буферизуем и применим после setRemoteDescription/offer. */
+      pendingIce.push(candidate);
+    }
     return;
   }
 
@@ -408,6 +432,7 @@ function cleanup(): void {
   localStream = null;
   remoteStream = null;
   pendingOffer = null;
+  pendingIce = [];
   currentCallType = "video";
   pc?.close();
   pc = null;
@@ -567,6 +592,7 @@ export async function acceptCall(): Promise<void> {
   try {
     await conn.setRemoteDescription(new RTCSessionDescription(pendingOffer!));
     console.log(`[call] Remote description (offer) set successfully`);
+    flushPendingIce();
   } catch (e) {
     console.error(`[call] Error setting remote description:`, e);
     console.error(`[call] pendingOffer content:`, pendingOffer);
