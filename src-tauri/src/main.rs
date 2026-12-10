@@ -1,8 +1,74 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_notification::NotificationExt;
 
-pub mod commands;
+// Команды лежат в корне крейта специально: #[tauri::command] генерирует
+// приватные макросы __cmd__*, и generate_handler! из другого модуля
+// не может их импортировать (E0603), даже если модуль pub.
+
+#[tauri::command]
+async fn is_mobile() -> bool {
+    cfg!(target_os = "android") || cfg!(target_os = "ios")
+}
+
+#[tauri::command]
+async fn get_platform() -> String {
+    std::env::consts::OS.to_string()
+}
+
+#[tauri::command]
+async fn check_permissions() -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({ "granted": true }))
+}
+
+#[tauri::command]
+async fn request_permissions() -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({ "granted": true }))
+}
+
+#[tauri::command]
+async fn create_notification_channel(
+    channel_id: String,
+    name: String,
+    description: String,
+    importance: Option<u32>,
+    sound: Option<String>,
+) -> Result<(), String> {
+    // На десктопе каналов уведомлений нет (это Android-понятие) — no-op.
+    let _ = (channel_id, name, description, importance, sound);
+    Ok(())
+}
+
+#[tauri::command]
+async fn show_local_notification(
+    app: AppHandle,
+    title: String,
+    body: String,
+    notification_id: Option<u32>,
+    channel_id: Option<String>,
+    sound: Option<String>,
+    extra: Option<serde_json::Value>,
+    ongoing: Option<bool>,
+    auto_cancel: Option<bool>,
+) -> Result<u32, String> {
+    let _ = (channel_id, sound, extra, ongoing, auto_cancel);
+    let id = notification_id.unwrap_or(1);
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+#[tauri::command]
+async fn cancel_notification(notification_id: u32) -> Result<(), String> {
+    // tauri-plugin-notification не умеет отменять по id — no-op.
+    let _ = notification_id;
+    Ok(())
+}
 
 fn main() {
     tauri::Builder::default()
@@ -23,13 +89,13 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::is_mobile,
-            commands::get_platform,
-            commands::check_permissions,
-            commands::request_permissions,
-            commands::create_notification_channel,
-            commands::show_local_notification,
-            commands::cancel_notification,
+            is_mobile,
+            get_platform,
+            check_permissions,
+            request_permissions,
+            create_notification_channel,
+            show_local_notification,
+            cancel_notification,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
