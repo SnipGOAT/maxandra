@@ -46,3 +46,7 @@ test-results/
 # Misc
 *.orig
 *.tmp
+
+# Android signing (CI secrets only, never commit)
+*.keystore
+android/keystore.properties

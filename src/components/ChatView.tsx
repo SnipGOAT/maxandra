@@ -24,7 +24,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<db.MessageRow | null>(null);
   const [editing, setEditing] = useState<db.MessageRow | null>(null);
-  const [editReplace, setEditReplace] = useState<{ kind: "image" | "file"; b64: string; name: string; mime: string } | null>(null);
+  const [editReplace, setEditReplace] = useState<{ kind: "image" | "file"; b64: string; file?: File; name: string; mime: string } | null>(null);
   const editReplaceRef = useRef(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   
@@ -38,6 +38,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
   const hoverTimeoutRef = useRef<number | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [pickerTab, setPickerTab] = useState<"emoji" | "stickers">("emoji");
   const [attachOpen, setAttachOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [videoModal, setVideoModal] = useState<{ src: string; name: string; poster: string | null } | null>(null);
@@ -45,7 +46,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [caption, setCaption] = useState("");
   const [sendingFile, setSendingFile] = useState(false);
   const [fileProgress, setFileProgress] = useState(0);
-  const [pendingFile, setPendingFile] = useState<{ b64: string; name: string; mime: string; size: number } | null>(null);
+  const [pendingFile, setPendingFile] = useState<{ b64?: string; file?: File; name: string; mime: string; size: number } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [headMenu, setHeadMenu] = useState(false);
@@ -147,7 +148,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         : `${meta.members.length} ${plural(meta.members.length, "участник", "участника", "участников")}${meta.description ? " · " + meta.description : ""}`;
   const memberById = new Map(meta.members.map((m) => [m.id, m]));
   const isManager = myRole === "owner" || myRole === "admin";
-  const canPost = isDirect || isManager;
+  /* Писать могут: личные чаты — всегда; группы — все участники (раньше обычный
+     участник группы видел «только администраторы» — баг); каналы — только админы. */
+  const canPost = isDirect || meta.type === "group" || isManager;
   const isChannelReader = meta.type === "channel" && !myRole;
 
   /* ---------- эффекты ---------- */
@@ -238,7 +241,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       if (!hasChange) { setText(""); clearComposer(); return; }
       db.updateMessage(editing.id, {
         text: t,
-        ...(editReplace ? { fileName: editReplace.name, fileMime: editReplace.mime, fileData: editReplace.b64 } : {}),
+        ...(editReplace ? { fileName: editReplace.name, fileMime: editReplace.mime, fileData: editReplace.file ? undefined : editReplace.b64, fileBlob: editReplace.file } : {}),
       });
       pushToast("success", "Сообщение изменено");
     } else {
@@ -248,6 +251,35 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     setText(""); setEditReplace(null); editReplaceRef.current = false; clearComposer();
     db.setDraft(user.id, chatId, "");
     if (taRef.current) taRef.current.style.height = "auto";
+  };
+  /* Стикеры для пикера в чате: недавние + избранное + установленные паки (дедуп по id). */
+  const pickerStickers = useMemo<db.StickerRow[]>(() => {
+    if (!user || pickerTab !== "stickers") return [];
+    const seen = new Set<string>();
+    const out: db.StickerRow[] = [];
+    const pushAll = (rows: db.StickerRow[]) => {
+      for (const s of rows) {
+        if (seen.has(s.id)) continue;
+        seen.add(s.id);
+        out.push(s);
+      }
+    };
+    try { pushAll(db.listRecentStickers(user.id)); } catch { /* noop */ }
+    try { pushAll(db.listFavoriteStickers(user.id)); } catch { /* noop */ }
+    try {
+      for (const pack of db.listInstalledStickerPacks(user.id)) {
+        pushAll(db.listStickersInPack(pack.id));
+        if (out.length >= 120) break;
+      }
+    } catch { /* noop */ }
+    return out.slice(0, 120);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, pickerTab, emojiOpen, tick]);
+  const sendSticker = (sticker: db.StickerRow) => {
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "sticker", text: sticker.emoji || "✨", replyTo: replyTo?.id ?? null });
+    void net.apiAddRecentSticker(sticker.id).catch(() => {});
+    setEmojiOpen(false);
+    setReplyTo(null);
   };
   const startEdit = (m: db.MessageRow) => {
     setEditing(m); setReplyTo(null); setText(m.text); setMenu(null);
@@ -278,7 +310,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       pushToast("success", "Скачивание началось", m.file_name ?? "");
     } catch {
       /* фолбэк — открыть напрямую (для фото/видео браузер предложит сохранить) */
-      window.open(url, "_blank");
+      window.open(url, "_blank", "noopener,noreferrer");
     }
   };
   const doForward = (targetChatId: string) => {
@@ -465,6 +497,14 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
   const onPickDoc = async (f: File | undefined) => {
     if (!f) return;
+    /* Крупные файлы (>25 МБ) НЕ читаем в base64 целиком — это уронило бы вкладку.
+       Они уйдут потоково по частям (Blob-путь chunked upload). */
+    const BLOB_THRESHOLD = 25 * 1024 * 1024;
+    if (f.size > BLOB_THRESHOLD) {
+      if (editReplaceRef.current) setEditReplace({ kind: "file", b64: "", file: f, name: f.name, mime: f.type || "application/octet-stream" });
+      else setPendingFile({ file: f, name: f.name, mime: f.type || "application/octet-stream", size: f.size });
+      return;
+    }
     setSendingFile(true);
     setFileProgress(0);
     try {
@@ -484,7 +524,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (!pendingFile) return;
     /* размер сохраняем в extra — он останется виден и после того, как
        тяжёлый file_data будет заменён ссылкой file_ref на сервере */
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "file", fileName: pendingFile.name, fileMime: pendingFile.mime, fileData: pendingFile.b64, replyTo: replyTo?.id ?? null, extra: JSON.stringify({ size: pendingFile.size }) });
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "file", fileName: pendingFile.name, fileMime: pendingFile.mime, fileData: pendingFile.b64, fileBlob: pendingFile.file, replyTo: replyTo?.id ?? null, extra: JSON.stringify({ size: pendingFile.size }) });
     setPendingFile(null);
     db.setDraft(user.id, chatId, "");
   };
@@ -688,7 +728,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             </div>
           </div>
         ) : (
-          <div className="max-w-[860px] mx-auto flex flex-col gap-1.5">
+          <div className="max-w-[860px] w-full min-w-0 mx-auto flex flex-col gap-1.5">
             {feed.map((item) =>
               item.type === "day" ? (
                 <div key={item.key} className="flex justify-center my-3">
@@ -701,7 +741,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                   <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, color-mix(in srgb, var(--acc) 50%, transparent), transparent)" }} />
                 </div>
               ) : (
-<div key={item.m.id} ref={(el) => { if (el) msgEls.current.set(item.m.id, el); }}
+<div key={item.m.id} className="w-full min-w-0" ref={(el) => { if (el) msgEls.current.set(item.m.id, el); }}
                      onMouseEnter={() => { if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current); setHoveredMsg(item.m.id); }}
                      onMouseLeave={() => { hoverTimeoutRef.current = window.setTimeout(() => setHoveredMsg(null), 150); }}>
                     <Bubble
@@ -824,11 +864,41 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             <AnimatePresence>
               {emojiOpen && (
                 <motion.div initial={{ opacity: 0, y: 10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                  className="glass-deep rounded-2xl p-3 mb-2 grid grid-cols-8 gap-1">
-                  {INPUT_EMOJIS.map((e) => (
-                    <button key={e} onClick={() => { setText((t) => t + e); taRef.current?.focus(); }}
-                      className="text-[20px] rounded-lg py-1 hover:bg-[rgba(255,255,255,0.1)] transition-colors cursor-pointer">{e}</button>
-                  ))}
+                  className="glass-deep rounded-2xl p-3 mb-2">
+                  <div className="flex gap-1.5 mb-2">
+                    <button onClick={() => setPickerTab("emoji")}
+                      className={`px-3 py-1 rounded-full text-[12px] font-bold cursor-pointer ${pickerTab === "emoji" ? "text-[var(--acc-ink)]" : "glass-soft text-[var(--tx-dim)]"}`}
+                      style={pickerTab === "emoji" ? { background: "var(--acc-grad)" } : undefined}>
+                      Эмодзи
+                    </button>
+                    <button onClick={() => setPickerTab("stickers")}
+                      className={`px-3 py-1 rounded-full text-[12px] font-bold cursor-pointer ${pickerTab === "stickers" ? "text-[var(--acc-ink)]" : "glass-soft text-[var(--tx-dim)]"}`}
+                      style={pickerTab === "stickers" ? { background: "var(--acc-grad)" } : undefined}>
+                      Стикеры
+                    </button>
+                  </div>
+                  {pickerTab === "emoji" ? (
+                    <div className="grid grid-cols-8 gap-1">
+                      {INPUT_EMOJIS.map((e) => (
+                        <button key={e} onClick={() => { setText((t) => t + e); taRef.current?.focus(); }}
+                          className="text-[20px] rounded-lg py-1 hover:bg-[rgba(255,255,255,0.1)] transition-colors cursor-pointer">{e}</button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-6 gap-1.5 max-h-[240px] overflow-y-auto scroll-slim">
+                      {pickerStickers.length === 0 && (
+                        <div className="col-span-6 text-[12.5px] text-[var(--tx-dim)] py-3 text-center">
+                          Нет стикеров. Откройте раздел «Стикеры», чтобы установить пакеты.
+                        </div>
+                      )}
+                      {pickerStickers.map((s) => (
+                        <button key={s.id} onClick={() => sendSticker(s)} aria-label={s.emoji}
+                          className="text-[26px] rounded-xl py-1.5 hover:bg-[rgba(255,255,255,0.1)] transition-colors cursor-pointer">
+                          {s.emoji || "✨"}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>

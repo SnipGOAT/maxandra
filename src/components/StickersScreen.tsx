@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
+import { useApp } from "../state/store";
 import { IconBack, IconClose, IconPlus, IconSticker, IconTrash, IconBan } from "./ui";
 
 /* Экран управления стикерами: пакеты, установка/удаление, избранное, недавние. */
 export default function StickersScreen({ onClose }: { onClose: () => void }) {
+  const { user, chatId, pushToast } = useApp();
   const [packs, setPacks] = useState<db.StickerPackRow[]>([]);
   const [installed, setInstalled] = useState<string[]>([]);
   const [selectedPack, setSelectedPack] = useState<string | null>(null);
@@ -76,8 +78,13 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
   };
 
   const sendSticker = async (sticker: db.StickerRow) => {
-    await net.apiAddRecentSticker(sticker.id);
-    onClose();
+    await net.apiAddRecentSticker(sticker.id).catch(() => {});
+    if (user && chatId) {
+      db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "sticker", text: sticker.emoji || "✨" });
+      onClose();
+    } else {
+      pushToast("info", "Откройте чат", "Стикер можно отправить только в открытом чате");
+    }
   };
 
   return (
@@ -137,21 +144,25 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
             </div>
             <div className="grid grid-cols-5 gap-2">
               {packStickers.map((sticker) => (
-                <button
+                <div
                   key={sticker.id}
-                  onClick={() => sendSticker(sticker)}
-                  className="glass p-2 rounded-lg cursor-pointer hover:bg-[var(--g-hover)] border border-transparent hover:border-[var(--acc)]"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => void sendSticker(sticker)}
+                  onKeyDown={(e) => { if (e.key === "Enter") void sendSticker(sticker); }}
+                  className="relative glass p-2 rounded-lg cursor-pointer hover:bg-[var(--g-hover)] border border-transparent hover:border-[var(--acc)]"
                 >
                   <div className="w-10 h-10 rounded-lg bg-[var(--g-panel)] flex items-center justify-center overflow-hidden">
                     <span className="text-[24px]">{sticker.emoji}</span>
                   </div>
                   <button
-                    onClick={(e) => { e.stopPropagation(); toggleFavorite(sticker.id); }}
+                    onClick={(e) => { e.stopPropagation(); void toggleFavorite(sticker.id); }}
+                    aria-label={isFavorite(sticker.id) ? "Убрать из избранного" : "В избранное"}
                     className="absolute -top-1 -right-1 glass p-1 rounded-full hover:bg-red/10"
                   >
                     {isFavorite(sticker.id) ? "★" : "☆"}
                   </button>
-                </button>
+                </div>
               ))}
             </div>
           </div>

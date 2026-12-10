@@ -47,9 +47,11 @@ self.addEventListener('push', (event) => {
     messageId, 
     senderId, 
     senderName,
-    icon = '/favicon.svg',
-    badge = '/favicon.svg',
-    tag = messageId ? `msg-${messageId}` : chatId ? `chat-${chatId}` : 'maxandra',
+    /* PNG-иконки: SVG Chrome в уведомлениях не показывает. */
+    icon = '/android-chrome-192x192.png',
+    badge = '/favicon-32x32.png',
+    /* Сворачиваем уведомления одного чата в одно. */
+    tag = chatId ? `chat-${chatId}` : messageId ? `msg-${messageId}` : 'maxandra',
     requireInteraction = false,
     silent = false,
     vibrate = [200, 100, 200]
@@ -71,7 +73,9 @@ self.addEventListener('push', (event) => {
       messageId,
       senderId,
       senderName,
-      url: chatId ? `/?chat=${chatId}` : '/',
+      /* Роутер мессенджера понимает путь /chat/:id (query ?chat= раньше игнорировался,
+         и клик открывал список чатов вместо нужного диалога). */
+      url: chatId ? `/chat/${chatId}` : '/',
       timestamp: Date.now()
     }
   };

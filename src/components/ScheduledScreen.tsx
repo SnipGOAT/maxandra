@@ -1,34 +1,35 @@
 import { useEffect, useState } from "react";
 import * as db from "../lib/db";
-import * as net from "../lib/net";
+import { useApp } from "../state/store";
 import { IconBack, IconClock, IconTrash } from "./ui";
 
-/* Экран запланированных сообщений для конкретного чата. */
+/* Экран запланированных сообщений для конкретного чата.
+   Реальная схема — extra.scheduledAt в таблице messages (табличная
+   scheduled_messages никем не заполняется и здесь не используется). */
 export default function ScheduledScreen({
   chatId,
   onClose,
   userId,
 }: { chatId: string; onClose: () => void; userId: string }) {
-  const [scheduled, setScheduled] = useState<db.ScheduledMessageRow[]>([]);
+  const { tick } = useApp();
+  const [scheduled, setScheduled] = useState<db.MessageRow[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
-      try {
-        const res = await net.apiScheduledMessages(chatId);
-        if (!mounted) return;
-        setScheduled((Array.isArray(res?.scheduled) ? res.scheduled : []) as db.ScheduledMessageRow[]);
-      } catch { /* ignored */ } finally {
-        if (mounted) setLoading(false);
-      }
-    })();
+    try {
+      const rows = db.listPendingScheduled(chatId).filter((m) => m.sender_id === userId);
+      if (mounted) setScheduled(rows);
+    } catch { /* noop */ } finally {
+      if (mounted) setLoading(false);
+    }
     return () => { mounted = false; };
-  }, [chatId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatId, userId, tick]);
 
-  const deleteScheduled = async (id: string) => {
-    await net.apiDeleteScheduledMessage(id);
-    setScheduled(scheduled.filter((s) => s.id !== id));
+  const deleteScheduled = (id: string) => {
+    db.deleteMessage(id);
+    setScheduled((prev) => prev.filter((s) => s.id !== id));
   };
 
   const formatTime = (ts: number) => new Date(ts).toLocaleString("ru-RU", {
@@ -67,7 +68,7 @@ export default function ScheduledScreen({
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] text-[var(--tx)] truncate">{msg.text || `[${msg.kind}]`}</div>
-                  <div className="text-[11px] text-[var(--tx-dim)]">{formatTime(msg.send_at)}</div>
+                  <div className="text-[11px] text-[var(--tx-dim)]">{formatTime(db.parseExtra(msg).scheduledAt ?? msg.created_at)}</div>
                 </div>
                 <button
                   onClick={() => deleteScheduled(msg.id)}

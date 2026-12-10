@@ -218,6 +218,21 @@ export function CallUI() {
                 {videoOff ? <IconVideoOff size={24} /> : <IconVideo size={24} />}
               </GlassButton>
             )}
+            {/* Переключение фронтальной/тыльной камеры — только для видео */}
+            {!isAudio && (
+              <GlassButton
+                variant="soft"
+                size="lg"
+                onClick={async () => {
+                  try { await calls.switchCamera(); } catch { /* камера недоступна */ }
+                }}
+                title="Переключить камеру"
+                aria-label="Переключить камеру"
+                className="w-14 h-14 rounded-full flex items-center justify-center"
+              >
+                <svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>
+              </GlassButton>
+            )}
             <GlassButton
               variant="danger"
               size="lg"

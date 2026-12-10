@@ -23,6 +23,11 @@ ENV NODE_ENV=production
 # Добавляем dumb-init для корректной обработки сигналов
 RUN apk add --no-cache dumb-init
 
+# Непривилегированный пользователь приложения (node, uid/gid 1000 из базового образа):
+# процесс не работает от root — компрометация приложения не равна root в контейнере.
+# Свежие volume на /data инициализируются из образа с владельцем node.
+RUN mkdir -p /data && chown node:node /data
+
 # готовые node_modules из этапа компиляции (python3/make/g++ сюда НЕ попадают)
 COPY --from=serverdeps /build/node_modules ./server/node_modules
 COPY server/package.json ./server/package.json
@@ -47,5 +52,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://localhost:8080/api/health || exit 1
 
 # Используем dumb-init для корректной обработки SIGTERM
+USER node
+
 ENTRYPOINT ["dumb-init", "--"]
 CMD ["./server/node_modules/.bin/tsx", "server/index.ts"]

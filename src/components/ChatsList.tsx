@@ -90,6 +90,11 @@ export default function ChatsList() {
             onClearAll={clearAllNotifications}
             onOpenChat={(cid) => openChat(cid)}
           />
+          <motion.button whileTap={{ scale: 0.92 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
+            onClick={() => window.dispatchEvent(new CustomEvent("maxandra:open-search"))} aria-label="Глобальный поиск" title="Глобальный поиск (Ctrl+K)"
+            className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer hover:border-[var(--g-border-hi)]">
+            <IconSearch size={20} sw={2} />
+          </motion.button>
           <motion.button whileTap={{ scale: 0.92 }} whileHover={{ rotate: 90 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
             onClick={() => setShowNew(true)} aria-label="Новый чат"
             className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)]">

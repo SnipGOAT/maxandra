@@ -3,7 +3,9 @@ import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { IconBack, IconShield, IconTrash } from "./ui";
 
-/* Экран секретных чатов (E2E с таймером самоуничтожения). */
+/* Экран секретных чатов. ВНИМАНИЕ: полноценного E2E-шифрования сообщений пока нет —
+   секретные чаты сейчас являются organisational списками с таймером; сообщения
+   проходят обычный серверный путь. Не вводите пользователей в заблуждение. */
 export default function SecretChatsScreen({ onClose, userId }: { onClose: () => void; userId: string }) {
   const [chats, setChats] = useState<db.SecretChatRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,10 +49,10 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
         <div className="px-2">
           <div className="flex items-center gap-2">
             <IconShield size={18} className="text-red/60" />
-            <span className="text-[13px] font-medium text-[var(--tx-dim)]">E2E-шифрование, ключи только на устройствах</span>
+            <span className="text-[13px] font-medium text-[var(--tx-dim)]">Чаты с таймером самоуничтожения</span>
           </div>
           <div className="text-[11px] text-[var(--tx-dim)] mt-1">
-            Сообщения в секретных чатах не хранятся на сервере и могут самоуничтожаться.
+            E2E-шифрование пока не реализовано: сообщения проходят через сервер как обычные. Не используйте этот раздел для действительно секретной переписки.
           </div>
         </div>
 

@@ -53,19 +53,38 @@ let apiBase = "";
 let token: string | null = null;
 let csrfToken: string | null = null;
 
-/* Получает CSRF-токен с сервера (устанавливает cookie + возвращает значение для заголовка). */
+/* Получает CSRF-токен с сервера (устанавливает cookie + возвращает значение для заголовка).
+   Параллельные запросы делят один in-flight запрос: иначе каждый получает СВОЙ токен,
+   cookie в браузере остаётся от последнего ответа, и заголовки остальных запросов
+   не совпадают с cookie → массовые 403 на фоне «CSRF token mismatch». */
+let csrfFetchPromise: Promise<string> | null = null;
 async function fetchCsrfToken(): Promise<string> {
+  if (csrfFetchPromise) return csrfFetchPromise;
+  csrfFetchPromise = (async () => {
+    try {
+      const res = await fetch(apiBase + "/api/csrf-token", { method: "GET", credentials: "include" });
+      if (res.ok) {
+        const body = await res.json();
+        csrfToken = body.csrfToken || null;
+        return csrfToken ?? "";
+      }
+    } catch { /* игнорируем, попробуем без куки */ }
+    csrfToken = null;
+    return "";
+  })();
   try {
-    const res = await fetch(apiBase + "/api/csrf-token", { method: "GET", credentials: "include" });
-    if (res.ok) {
-      const body = await res.json();
-      csrfToken = body.csrfToken || null;
-      return csrfToken;
-    }
-  } catch { /* игнорируем, попробуем без куки */ }
-  csrfToken = null;
-  return "";
+    return (await csrfFetchPromise) ?? "";
+  } finally {
+    csrfFetchPromise = null;
+  }
 }
+/** CSRF-заголовок для «сырых» fetch вне apiJson (чанки загрузки, call-notify и т.п.):
+    сервер требует совпадающие cookie csrf_token + заголовок X-CSRF-Token на все не-GET запросы. */
+export async function csrfHeaders(): Promise<Record<string, string>> {
+  if (!csrfToken) await fetchCsrfToken();
+  return csrfToken ? { "X-CSRF-Token": csrfToken } : {};
+}
+
 let clientId = "";
 let ws: WebSocket | null = null;
 let wsToken: string | null = null;
@@ -152,7 +171,7 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
     if (!csrfToken) await fetchCsrfToken();
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
   }
-  const res = await fetch(apiBase + path, { ...opts, headers });
+  const res = await fetch(apiBase + path, { ...opts, credentials: "include", headers });
   const text = await res.text();
   let body: Record<string, unknown> | null = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
@@ -172,7 +191,7 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
         const retryHeaders: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as Record<string, string>) };
         if (token) retryHeaders.Authorization = "Bearer " + token;
         retryHeaders["X-CSRF-Token"] = csrfToken;
-        const retryRes = await fetch(apiBase + path, { ...opts, headers: retryHeaders });
+        const retryRes = await fetch(apiBase + path, { ...opts, credentials: "include", headers: retryHeaders });
         const retryText = await retryRes.text();
         let retryBody: Record<string, unknown> | null = null;
         try { retryBody = retryText ? JSON.parse(retryText) : null; } catch { retryBody = null; }
@@ -324,12 +343,27 @@ export function init(h: NetHandlers): Promise<boolean> {
   })();
 }
 
+/* Разрешено ли хранить долгоживущий JWT в localStorage (переживает закрытие браузера).
+   Выставляется из логина/регистрации по чекбоксу «Запомнить меня». При remember=false
+   токен лежит только в sessionStorage — кража при XSS ограничена этой вкладкой/сессией. */
+let persistTokenLocal = true;
+export function setTokenPersistLocal(v: boolean): void {
+  persistTokenLocal = v;
+  if (!v) {
+    try { localStorage.removeItem(TOKEN_KEY); } catch { /* noop */ }
+  }
+}
+
 export function setToken(t: string | null) {
   token = t;
   /* Дублируем токен в sessionStorage: fileUrl читает его для <img>/<video>/скачивания,
      и так вложения остаются видимыми сразу после перезагрузки страницы. */
   try {
-    if (t) { localStorage.setItem(TOKEN_KEY, t); sessionStorage.setItem(TOKEN_KEY, t); }
+    if (t) {
+      if (persistTokenLocal) localStorage.setItem(TOKEN_KEY, t);
+      else localStorage.removeItem(TOKEN_KEY);
+      sessionStorage.setItem(TOKEN_KEY, t);
+    }
     else { localStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(TOKEN_KEY); }
   } catch { /* игнорируем */ }
   /* Новый вход — это не «переподключение»: снапшот уже грузится ниже. */
@@ -439,10 +473,12 @@ async function postChunk(upId: string, bytes: Uint8Array): Promise<void> {
     try {
       const res = await fetch(apiBase + "/api/upload/chunk", {
         method: "POST",
+        credentials: "include",
         headers: {
           Authorization: "Bearer " + (token ?? ""),
           "Content-Type": "application/octet-stream",
           "x-upload-id": upId,
+          ...(await csrfHeaders()),
         },
         body: bytes as unknown as BodyInit,
       });
@@ -459,7 +495,8 @@ async function postChunk(upId: string, bytes: Uint8Array): Promise<void> {
 async function initUpload(name: string, mime: string, size: number): Promise<string> {
   const initRes = await fetch(apiBase + "/api/upload/init", {
     method: "POST",
-    headers: { Authorization: "Bearer " + (token ?? ""), "Content-Type": "application/json" },
+    credentials: "include",
+    headers: { Authorization: "Bearer " + (token ?? ""), "Content-Type": "application/json", ...(await csrfHeaders()) },
     body: JSON.stringify({ name, mime, size }),
   });
   if (initRes.status === 404 || initRes.status === 405) throw new NoChunkEndpoint();
@@ -516,9 +553,11 @@ async function cleanupUpload(upId: string): Promise<void> {
   try {
     await fetch(apiBase + "/api/upload/cleanup", {
       method: "POST",
+      credentials: "include",
       headers: {
         Authorization: "Bearer " + (token ?? ""),
         "Content-Type": "application/json",
+        ...(await csrfHeaders()),
       },
       body: JSON.stringify({ id: upId }),
     });
@@ -711,10 +750,17 @@ export function apiCheckChannelLink(link: string): Promise<{ free: boolean }> {
   if (mode !== "server" || !token) return Promise.resolve({ free: false });
   return apiJson<{ free: boolean }>("/api/channels/check-link?link=" + encodeURIComponent(link)).catch(() => ({ free: false }));
 }
-export interface PublicChannel { id: string; title: string; description: string; avatar: string | null; members: number; joined: number | null }
-export function apiPublicChannels(): Promise<PublicChannel[]> {
+export interface PublicChannel { id: string; title: string; description: string; avatar: string | null; invite_link: string | null; members: number; joined: number | null }
+export function apiPublicChannels(q = ""): Promise<PublicChannel[]> {
   if (mode !== "server" || !token) return Promise.resolve([]);
-  return apiJson<{ channels: PublicChannel[] }>("/api/channels/public").then((r) => r.channels).catch(() => []);
+  const qs = q.trim() ? "?q=" + encodeURIComponent(q.trim()) : "";
+  return apiJson<{ channels: PublicChannel[] }>("/api/channels/public" + qs).then((r) => r.channels).catch(() => []);
+}
+export interface PublicGroup { id: string; title: string; description: string; avatar: string | null; invite_link: string | null; members: number; joined: number | null }
+export function apiPublicGroups(q = ""): Promise<PublicGroup[]> {
+  if (mode !== "server" || !token) return Promise.resolve([]);
+  const qs = q.trim() ? "?q=" + encodeURIComponent(q.trim()) : "";
+  return apiJson<{ groups: PublicGroup[] }>("/api/groups/public" + qs).then((r) => r.groups).catch(() => []);
 }
 export function apiJoinChannel(link: string): Promise<{ chatId: string; title: string } | null> {
   if (mode !== "server" || !token) return Promise.resolve(null);
@@ -944,8 +990,8 @@ export function authTOTPEnable(secret: string, code: string): Promise<void> {
   return apiJson("/api/auth/totp/enable", { method: "POST", body: JSON.stringify({ secret, code }) }).then(() => undefined);
 }
 /* Выключить 2FA. Требует аутентификации. */
-export function authTOTPDisable(): Promise<void> {
-  return apiJson("/api/auth/totp/disable", { method: "POST" }).then(() => undefined);
+export function authTOTPDisable(password: string): Promise<void> {
+  return apiJson("/api/auth/totp/disable", { method: "POST", body: JSON.stringify({ password }) }).then(() => undefined);
 }
 /* Статус 2FA. Требует аутентификации. */
 export function authTOTPStatus(): Promise<{ enabled: boolean }> {
@@ -954,6 +1000,10 @@ export function authTOTPStatus(): Promise<{ enabled: boolean }> {
 /* Подтвердить TOTP код и получить токен (для 2FA). */
 export function authVerifyTOTP(userId: string, code: string): Promise<{ user: Record<string, unknown>; token: string }> {
   return apiJson("/api/auth/totp/verify", { method: "POST", body: JSON.stringify({ userId, code }) });
+}
+/* Безвозвратное удаление своего аккаунта (подтверждение паролем). */
+export function apiDeleteAccount(password: string): Promise<{ ok: boolean }> {
+  return apiJson("/api/auth/delete-account", { method: "POST", body: JSON.stringify({ password }) });
 }
 export function rtPresence(userId: string) { if (mode === "server") wsSend({ t: "presence", userId }); }
 export function rtTyping(chatId: string, userId: string, name: string) { if (mode === "server") wsSend({ t: "typing", chatId, userId, name }); }

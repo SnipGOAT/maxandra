@@ -1,7 +1,11 @@
 import UIKit
 import Capacitor
+#if canImport(FirebaseCore)
 import FirebaseCore
+#endif
+#if canImport(FirebaseMessaging)
 import FirebaseMessaging
+#endif
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -11,7 +15,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Firebase для FCM (iOS): GoogleService-Info.plist лежит рядом в App/.
         // Без этого шага FCM-токен получить нельзя, и сервер не сможет доставить пуши.
+        // Если FirebaseMessaging SPM-пакета в проекте нет (CI-сборка без него),
+        // приложение всё равно собирается и работает, но iOS-пуши требуют
+        // ручного добавления пакета в Xcode (см. XCODE_MANUAL_STEP_REQUIRED.md).
+        #if canImport(FirebaseCore)
         FirebaseApp.configure()
+        #endif
 
         // Сообщаем APNs-токен Firebase, когда система его выдаст — после этого
         // Messaging.messaging().token возвращает FCM-токен для регистрации на сервере.
@@ -21,8 +30,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     /// APNs-токен от системы: передаём его Firebase для получения FCM-токена.
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        #if canImport(FirebaseMessaging)
         Messaging.messaging().apnsToken = deviceToken
         fetchAndShareFcmToken()
+        #endif
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
@@ -33,6 +44,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     /// которое слушает Capacitor Push-плагин (capacitorDidRegisterForRemoteNotifications).
     /// Плагин принимает строковый токен — push.ts отправляет его на сервер как platform: "ios".
     private func fetchAndShareFcmToken(retryIfNeeded: Bool = true) {
+        #if canImport(FirebaseMessaging)
         Messaging.messaging().token { [weak self] token, error in
             guard let self = self else { return }
             if let token = token, !token.isEmpty {
@@ -48,6 +60,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 }
             }
         }
+        #endif
     }
 
     /// Постит FCM-токен так, чтобы Capacitor Push-плагин разослал событие

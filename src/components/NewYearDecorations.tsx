@@ -52,8 +52,6 @@ const MOBILE_SNOWFLAKE_COUNT = 40;
 const LOW_PERF_SNOWFLAKE_COUNT = 25;
 const GARLAND_SEGMENTS = 30;
 const GARLAND_BULBS = 14;
-const MAX_SNOW_BANK_HEIGHT = 90;
-
 const BULB_TYPES = [
   { name: "teardrop", weight: 3, glowIntensity: 1.0 },
   { name: "round", weight: 3, glowIntensity: 0.9 },
@@ -140,7 +138,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   const [snowflakes, setSnowflakes] = useState<Snowflake[]>([]);
   const [garlandPoints, setGarlandPoints] = useState<GarlandPoint[]>([]);
   const [bulbs, setBulbs] = useState<Bulb[]>([]);
-  const [groundSnowHeight, setGroundSnowHeight] = useState(0);
   const [windowSize, setWindowSize] = useState({ width: 0, height: 0 });
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -148,7 +145,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   const [showGarland, setShowGarland] = useState(false);
   const [decorationsEnabled, setDecorationsEnabled] = useState(true);
   const [garlandInteraction, setGarlandInteraction] = useState<{ x: number; y: number; active: boolean } | null>(null);
-  const [snowDrag, setSnowDrag] = useState<{ x: number; y: number; active: boolean } | null>(null);
   const [mousePos, setMousePos] = useState({ x: -9999, y: -9999 });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -161,7 +157,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   
   // Refs for render loop (avoid React batching delays)
   const snowflakesRef = useRef<Snowflake[]>([]);
-  const groundSnowHeightRef = useRef(0);
   const garlandPointsRef = useRef<GarlandPoint[]>([]);
   const bulbsRef = useRef<Bulb[]>([]);
   const garlandNeedlesRef = useRef<GarlandNeedle[]>([]);
@@ -335,11 +330,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     return newBulbs;
   }, []);
 
-  const createGroundSnow = useCallback((width: number, height: number): number => {
-    // Начинаем с 0 — снег накапливается по мере падения снежинок
-    return 0;
-  }, []);
-
   const initializeDecorations = useCallback(() => {
     const { width, height } = windowSize;
     if (width === 0 || height === 0) return;
@@ -347,7 +337,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     const newSnowflakes = Array.from({ length: maxSnowflakes }, (_, i) => createSnowflake(i, width, height));
     const newGarland = createGarland(width);
     const newBulbs = createBulbs(width, newGarland);
-    const newGroundSnowHeight = createGroundSnow(width, height);
     const newGarlandNeedles = createGarlandNeedles(width, newGarland);
 
     // Pre-generate snowflake vertices
@@ -358,13 +347,12 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     setSnowflakes(newSnowflakes);
     setGarlandPoints(newGarland);
     setBulbs(newBulbs);
-    setGroundSnowHeight(newGroundSnowHeight);
     snowflakesRef.current = newSnowflakes;
     garlandPointsRef.current = newGarland;
     bulbsRef.current = newBulbs;
     garlandNeedlesRef.current = newGarlandNeedles;
     showGarlandRef.current = decorationsEnabled;
-  }, [windowSize, maxSnowflakes, createSnowflake, createGarland, createBulbs, createGroundSnow, createGarlandNeedles]);
+  }, [windowSize, maxSnowflakes, createSnowflake, createGarland, createBulbs, createGarlandNeedles]);
 
 
   useEffect(() => {
@@ -395,40 +383,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     setGarlandInteraction(null);
   }, [splashOnly]);
 
-  const handleSnowDragStart = useCallback((e: React.MouseEvent | React.TouchEvent) => {
-    if (splashOnly) return;
-    e.stopPropagation();
-    e.preventDefault();
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-    setSnowDrag({ x: clientX, y: clientY, active: true });
-  }, [splashOnly]);
-
-  const handleSnowDragMove = useCallback((e: React.MouseEvent | React.TouchEvent) => {
-    if (!snowDrag?.active || splashOnly) return;
-    e.stopPropagation();
-    e.preventDefault();
-    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-
-    interactionForceRef.current = {
-      x: clientX,
-      y: clientY,
-      force: 30,
-      radius: 200,
-      decay: 0.9,
-    };
-
-    setSnowDrag({ x: clientX, y: clientY, active: true });
-  }, [snowDrag, splashOnly]);
-
-  const handleSnowDragEnd = useCallback((e: React.MouseEvent | React.TouchEvent) => {
-    if (splashOnly) return;
-    e.stopPropagation();
-    setSnowDrag(null);
-    interactionForceRef.current = null;
-  }, [splashOnly]);
-
   // Render loop for canvas - combines physics + drawing in single RAF
   useEffect(() => {
     if (prefersReducedMotion || settings.prefs.bgMotion === "off") return;
@@ -442,14 +396,31 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     const dpr = window.devicePixelRatio || 1;
     const { width, height } = windowSize;
     
+    let lastFrameTime = 0;
+    const FRAME_INTERVAL = 1000 / 30; // ~30 FPS: вдвое меньше нагрузка на CPU/GPU
+
     const render = (timestamp: number) => {
       if (width === 0 || height === 0) {
         animationFrameRef.current = requestAnimationFrame(render);
         return;
       }
-      
+
+      /* Троттлинг до 30 FPS. При возврате на видимую вкладку timestamp даёт большой
+         разрыв — deltaTime ниже клампится, а lastFrameTime сбрасывается, чтобы
+         снежинки не «замирали» и не прыгали после переключения вкладок. */
+      if (timestamp - lastFrameTime < FRAME_INTERVAL) {
+        animationFrameRef.current = requestAnimationFrame(render);
+        return;
+      }
+      lastFrameTime = timestamp;
+      if (document.hidden) {
+        lastTimeRef.current = timestamp;
+        animationFrameRef.current = requestAnimationFrame(render);
+        return;
+      }
+
       // ===== PHYSICS UPDATE =====
-      const deltaTime = Math.min((timestamp - lastTimeRef.current) / 16.67, 3);
+      const deltaTime = Math.min((timestamp - lastTimeRef.current) / 16.67, 6);
       lastTimeRef.current = timestamp;
       timestampRef.current = timestamp;
       
@@ -483,15 +454,8 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
           }
         }
 
-        // Snowflake hits ground - accumulate into single snow bank
-        const groundY = height - 10; // Ground level at bottom
-        if (newY > groundY) {
-          // Increase snow bank height by small amount per flake
-          groundSnowHeightRef.current = Math.min(
-            groundSnowHeightRef.current + flake.size * 0.05,
-            MAX_SNOW_BANK_HEIGHT
-          );
-          // Respawn at top
+        // Snowflake respawns at top when it leaves the screen
+        if (newY > height + 30) {
           newY = -30;
           newX = Math.random() * width;
           newAngle = Math.random() * Math.PI * 2;
@@ -587,8 +551,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         });
         bulbsRef.current = newBulbs;
 
-        // Ground snow is static (particles rest on ground as piles),
-        // no physics update needed here.
+        // (no ground snow anymore)
 
         // Decay interaction force
         if (interactionForceRef.current) {
@@ -607,67 +570,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       ctx.save();
       ctx.scale(dpr, dpr);
       
-      // Draw snowflakes
-      for (let i = 0; i < snowflakesRef.current.length; i++) {
-        const flake = snowflakesRef.current[i];
-        const vertices = snowflakeVerticesRef.current[i];
-        if (!vertices) continue;
-        
-        ctx.save();
-        ctx.translate(flake.x, flake.y);
-        ctx.rotate(flake.angle);
-        ctx.globalAlpha = Math.min(flake.opacity * 1.2, 0.95);
-        
-        // Glow effect - disabled on low-performance devices
-        if (!isLowPerformance) {
-          ctx.shadowColor = "rgba(255, 255, 255, 0.9)";
-          ctx.shadowBlur = flake.size * 0.8;
-        }
-        
-        ctx.beginPath();
-        ctx.moveTo(vertices[0][0], vertices[0][1]);
-        for (let j = 1; j < vertices.length; j++) {
-          ctx.lineTo(vertices[j][0], vertices[j][1]);
-        }
-        ctx.closePath();
-        
-        // Gradient fill for snowflake
-        const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, flake.size);
-        gradient.addColorStop(0, "rgba(255, 255, 255, 0.95)");
-        gradient.addColorStop(0.5, "rgba(220, 240, 255, 0.8)");
-        gradient.addColorStop(1, "rgba(180, 220, 255, 0.6)");
-        ctx.fillStyle = gradient;
-        ctx.fill();
-        
-        // Subtle stroke
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.5)";
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-        
-        ctx.restore();
-      }
-      
-      // Draw accumulated snow bank at bottom - straight white band that grows up
-      if (groundSnowHeightRef.current > 0) {
-        const groundY = height;
-        const bankTop = groundY - groundSnowHeightRef.current;
-        
-        ctx.save();
-        
-        // Straight white band - solid color, straight top edge
-        ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
-        ctx.beginPath();
-        ctx.moveTo(0, groundY);
-        ctx.lineTo(width, groundY);
-        ctx.lineTo(width, bankTop);
-        ctx.lineTo(0, bankTop);
-        ctx.closePath();
-        ctx.fill();
-        
-        ctx.restore();
-      }
-      
-      // Draw garland wire and needles
+      // Draw garland wire and needles (background layer)
       if (showGarlandRef.current && garlandPointsRef.current.length > 1) {
         // Draw needles (behind wire)
         ctx.save();
@@ -762,6 +665,43 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         }
       }
       
+      // Draw snowflakes (foreground layer, fall on top of garland)
+      for (let i = 0; i < snowflakesRef.current.length; i++) {
+        const flake = snowflakesRef.current[i];
+        const vertices = snowflakeVerticesRef.current[i];
+        if (!vertices) continue;
+        
+        ctx.save();
+        ctx.translate(flake.x, flake.y);
+        ctx.rotate(flake.angle);
+        ctx.globalAlpha = Math.min(flake.opacity * 1.2, 0.95);
+        
+        // Без shadowBlur: он очень дорогой на холсте (70 снежинок × каждый кадр).
+        // Свечение уже даёт радиальный градиент заливки ниже.
+        
+        ctx.beginPath();
+        ctx.moveTo(vertices[0][0], vertices[0][1]);
+        for (let j = 1; j < vertices.length; j++) {
+          ctx.lineTo(vertices[j][0], vertices[j][1]);
+        }
+        ctx.closePath();
+        
+        // Gradient fill for snowflake
+        const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, flake.size);
+        gradient.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+        gradient.addColorStop(0.5, "rgba(220, 240, 255, 0.8)");
+        gradient.addColorStop(1, "rgba(180, 220, 255, 0.6)");
+        ctx.fillStyle = gradient;
+        ctx.fill();
+        
+        // Subtle stroke
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.5)";
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        
+        ctx.restore();
+      }
+      
       ctx.restore();
       animationFrameRef.current = requestAnimationFrame(render);
     };
@@ -771,7 +711,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     return () => {
       cancelAnimationFrame(animationFrameRef.current);
     };
-  }, [snowflakes, groundSnowHeight, garlandPoints, bulbs, showGarland, windowSize, garlandNeedlesRef]);
+  }, [windowSize, splashOnly, prefersReducedMotion, isLowPerformance, settings.prefs.bgMotion]);
 
   function drawBulb(ctx: CanvasRenderingContext2D, bulb: Bulb) {
     const size = 11 * bulb.scale;
@@ -959,8 +899,9 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
             top: 20, 
             left: 0, 
             width: '100%', 
-            height: 140, 
-            pointerEvents: 'auto', 
+            height: 140,
+            /* Декоративный слой не должен перехватывать клики интерфейса (кнопки в верхней части экрана) */
+            pointerEvents: 'none',
             zIndex: 1, 
             touchAction: 'none',
             cursor: 'pointer'
@@ -975,29 +916,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         />
       )}
 
-      {!splashOnly && (
-        <div
-          className="snow-pile-interaction"
-          style={{ 
-            position: 'fixed', 
-            bottom: 0, 
-            left: 0, 
-            right: 0, 
-            height: Math.max(windowSize.height * 0.3, 100), 
-            pointerEvents: 'auto', 
-            touchAction: 'none', 
-            zIndex: 2,
-            cursor: 'grab'
-          }}
-          onMouseDown={handleSnowDragStart}
-          onMouseMove={handleSnowDragMove}
-          onMouseUp={handleSnowDragEnd}
-          onMouseLeave={handleSnowDragEnd}
-          onTouchStart={handleSnowDragStart}
-          onTouchMove={handleSnowDragMove}
-          onTouchEnd={handleSnowDragEnd}
-        />
-      )}
     </div>
   );
 }

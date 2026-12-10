@@ -7,16 +7,12 @@
  * WebM НИКОГДА не попадает в чат: на выходе только валидный MP4 со звуком.
  */
 import { FFmpeg } from "@ffmpeg/ffmpeg";
-import { fetchFile, toBlobURL } from "@ffmpeg/util";
-
-const CDN_CORES = [
-  "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.js",
-  "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.js",
-];
-const CDN_WASM = [
-  "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.wasm",
-  "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.wasm",
-];
+import { fetchFile } from "@ffmpeg/util";
+/* Ядро ffmpeg бандлится локально (same-origin): раньше грузилось с CDN, и CSP
+   (connectSrc 'self') блокировал кросс-ориджинный fetch — в продакшене WebM→MP4
+   падал и видеокружки из Firefox не отправлялись вообще. */
+import ffmpegCoreURL from "@ffmpeg/core?url";
+import ffmpegWasmURL from "@ffmpeg/core/wasm?url";
 
 let ffmpegPromise: Promise<FFmpeg | null> | null = null;
 
@@ -30,16 +26,14 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T | n
 function loadFFmpeg(): Promise<FFmpeg | null> {
   if (!ffmpegPromise) {
     ffmpegPromise = (async () => {
-      for (let i = 0; i < CDN_CORES.length; i++) {
-        try {
-          const ff = new FFmpeg();
-          const ok = await withTimeout(
-            ff.load({ coreURL: await toBlobURL(CDN_CORES[i], "text/javascript"), wasmURL: await toBlobURL(CDN_WASM[i], "application/wasm") }),
-            25000, "загрузка ffmpeg"
-          );
-          if (ok) { console.info("[video] ffmpeg загружен"); return ff; }
-        } catch (e) { console.warn("[video] CDN недоступен:", e); }
-      }
+      try {
+        const ff = new FFmpeg();
+        const ok = await withTimeout(
+          ff.load({ coreURL: ffmpegCoreURL, wasmURL: ffmpegWasmURL }),
+          25000, "загрузка ffmpeg"
+        );
+        if (ok) { console.info("[video] ffmpeg загружен (локальное ядро)"); return ff; }
+      } catch (e) { console.warn("[video] локальное ядро ffmpeg недоступно:", e); }
       return null;
     })();
   }

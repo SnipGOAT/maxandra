@@ -113,8 +113,38 @@ export function compressImage(file: File, maxSide = 1920, quality = 0.85): Promi
 let audioCtx: AudioContext | null = null;
 let notificationAudio: HTMLAudioElement | null = null;
 
+/* Политики автозагрузки браузеров блокируют звук без жеста пользователя.
+   При первом pointerdown/keydown «разблокируем» аудио (тихий play+pause и
+   resume AudioContext) — после этого звуки уведомлений смогут играть сами. */
+let audioUnlockArmed = false;
+function armAudioUnlockOnFirstGesture(): void {
+  if (audioUnlockArmed || typeof window === "undefined") return;
+  audioUnlockArmed = true;
+  const unlock = () => {
+    try {
+      if (!notificationAudio) {
+        notificationAudio = new Audio('/notification-sound.mp3');
+        notificationAudio.preload = 'auto';
+      }
+      const a = notificationAudio;
+      a.volume = 0;
+      const p = a.play();
+      if (p) {
+        void p.then(() => { a.pause(); a.currentTime = 0; a.volume = 0.7; }).catch(() => { a.volume = 0.7; });
+      }
+    } catch { /* без звука */ }
+    try {
+      audioCtx = audioCtx ?? new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+      if (audioCtx.state === "suspended") void audioCtx.resume();
+    } catch { /* без звука */ }
+  };
+  window.addEventListener("pointerdown", unlock, { once: true });
+  window.addEventListener("keydown", unlock, { once: true });
+}
+
 /** Звук уведомления из public/notification-sound.mp3 (с откатом на wav). */
 export function playNotificationSound(): void {
+  armAudioUnlockOnFirstGesture();
   try {
     if (!notificationAudio) {
       notificationAudio = new Audio('/notification-sound.mp3');
@@ -164,6 +194,7 @@ export function sanitizeDisplayName(value: unknown): string {
 }
 
 export function playPing(kind: "msg" | "call" = "msg") {
+  armAudioUnlockOnFirstGesture();
   if (kind === "msg") {
     playNotificationSound();
     return;

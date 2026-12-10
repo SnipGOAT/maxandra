@@ -1,7 +1,8 @@
-import { Component, useEffect, useMemo, useState } from "react";
+import { Component, lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import * as db from "./lib/db";
+import * as net from "./lib/net";
 import { AppProvider, useApp } from "./state/store";
 import type { Tab } from "./state/store";
 import { initPushNotifications } from "./lib/push";
@@ -13,9 +14,11 @@ import ProfileScreen from "./components/ProfileScreen";
 import UserProfileScreen from "./components/UserProfileScreen";
 import InvitePreviewModal from "./components/InvitePreview";
 import SettingsScreen from "./components/SettingsScreen";
-import { AdminApp } from "./components/admin/AdminApp";
+/* Админка — лениво: тяжёлый раздел не попадает в стартовый бандл обычных пользователей. */
+const AdminApp = lazy(() => import("./components/admin/AdminApp").then((m) => ({ default: m.AdminApp })));
 import { navigate } from "./lib/router";
 import { CookieConsentBanner } from "./components/LegalDocuments";
+import GlobalSearch from "./components/GlobalSearch";
 import { NewYearDecorations } from "./components/NewYearDecorations";
 import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck, IconSticker, IconShield, IconClock, IconFolder, IconBan } from "./components/ui";
 import StickersScreen from "./components/StickersScreen";
@@ -35,31 +38,85 @@ export default function App() {
 
 function Root() {
   const { booted, user, settings, effectiveTheme, profileUserId, closeUserProfile, invitePreview, closeInvitePreview, tab, setTab, openChat, chatId } = useApp();
+  const [searchOpen, setSearchOpen] = useState(false);
 
   /* ---------- Горячие клавиши (глобальные) ---------- */
-  /* Ctrl+K — поиск сообщений в текущем чате (фокус на поле ввода, если чат открыт).
-     Enter — отправка сообщения обрабатывается локально в ChatView (textarea).
-     Esc — закрыть контекстное меню, профиль пользователя, превью приглашения. */
+  /* Ctrl+K — глобальный поиск (люди, чаты, группы, каналы, сообщения).
+     Esc — закрыть поиск, контекстное меню, профиль пользователя, превью приглашения. */
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === "k") {
+      if (e.ctrlKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        if (user && tab === "chats" && chatId) {
-          /* Переключаемся на вкладку чата и фокусируем поле ввода */
-          openChat(chatId);
-          const ta = document.querySelector<HTMLTextAreaElement>('textarea[name="chat-input"]');
-          if (ta) ta.focus();
-        }
+        if (user) setSearchOpen(true);
       }
       if (e.key === "Escape") {
+        if (searchOpen) { setSearchOpen(false); return; }
         if (profileUserId) closeUserProfile();
         if (invitePreview) closeInvitePreview();
         /* Закрыть контекстное меню — клик по body сработает через onClick на обёртке ChatView */
       }
     };
+    const onOpenSearch = () => { if (user) setSearchOpen(true); };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [user, tab, chatId, openChat, closeUserProfile, closeInvitePreview]);
+    window.addEventListener("maxandra:open-search", onOpenSearch as EventListener);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("maxandra:open-search", onOpenSearch as EventListener);
+    };
+  }, [user, searchOpen, profileUserId, closeUserProfile, invitePreview, closeInvitePreview]);
+
+  /* Клик по системному уведомлению при уже открытом приложении: SW шлёт
+     postMessage NAVIGATE_TO_CHAT — раньше слушателя не было, и клик только
+     фокусировал окно. Теперь открываем нужный чат. */
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const onSwMessage = (e: MessageEvent) => {
+      const d = e.data as { type?: string; chatId?: string; messageId?: string } | null;
+      if (!d || d.type !== "NAVIGATE_TO_CHAT" || !d.chatId) return;
+      setTab("chats");
+      openChat(d.chatId, d.messageId ? { highlight: d.messageId } : undefined);
+    };
+    navigator.serviceWorker.addEventListener("message", onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onSwMessage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* Тап по мобильному пушу (Capacitor): открыть нужный чат в уже запущенном приложении. */
+  useEffect(() => {
+    const onNavigateChat = (e: Event) => {
+      const chatId = String((e as CustomEvent<{ chatId?: string }>).detail?.chatId || "");
+      if (!chatId) return;
+      setTab("chats");
+      openChat(chatId);
+    };
+    window.addEventListener("maxandra:navigate-chat", onNavigateChat);
+    return () => window.removeEventListener("maxandra:navigate-chat", onNavigateChat);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* Клик по @упоминанию в сообщении → открыть профиль пользователя. */
+  useEffect(() => {
+    const onMention = async (e: Event) => {
+      const username = String((e as CustomEvent<{ username?: string }>).detail?.username || "").trim();
+      if (!username) return;
+      let foundId: string | null = null;
+      try {
+        const local = db.searchUsers(username, user?.id ?? "").find((u) => u.username.toLowerCase() === username.toLowerCase());
+        if (local) foundId = local.id;
+      } catch { /* noop */ }
+      if (!foundId) {
+        try {
+          const rows = await net.apiSearchUsers(username);
+          const hit = (rows as Array<Record<string, unknown>>).find((r) => String(r.username || "").toLowerCase() === username.toLowerCase());
+          if (hit) foundId = String(hit.id);
+        } catch { /* noop */ }
+      }
+      if (foundId) navigate("/user/" + foundId);
+    };
+    window.addEventListener("maxandra:open-mention", onMention as EventListener);
+    return () => window.removeEventListener("maxandra:open-mention", onMention as EventListener);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
   
   // Инициализация Tauri для нативных приложений
   useEffect(() => {
@@ -114,9 +171,11 @@ function Root() {
   
   return (
     <>
-      {/* Новогодние декорации вне app-root, чтобы не обрезались overflow */}
+      {/* Новогодние декорации на заднем фоне контента (z-index 1 — выше жидкого фона,
+          ниже FadeScreen z-10): гирлянда и снег не лежат на пузырях сообщений и кнопках.
+          Шапка Санты — фирменная в LogoMark (festive), отдельный дубль убран. */}
       {!booted && <NewYearDecorations splashOnly style={{ zIndex: 99999 }} />}
-      {booted && <NewYearDecorations style={{ zIndex: 99999 }} />}
+      {booted && <NewYearDecorations style={{ zIndex: 1 }} />}
       <div
         data-theme={effectiveTheme}
         className={`app-root app-h relative overflow-hidden text-[var(--tx)] font-body ${effectiveTheme === "light" ? "theme-light" : ""} ${
@@ -150,6 +209,7 @@ function Root() {
               {user && invitePreview && <InvitePreviewModal key="invite-preview" />}
             </AnimatePresence>
             <Toasts />
+            <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
             {/* Cookie Consent Banner — показывается только если пользователь не дал согласия */}
             <CookieConsentBanner />
           </ErrorBoundary>
@@ -288,20 +348,23 @@ function TitleManager() {
 
 function Shell() {
   const { user, tab, chatId, setTab } = useApp();
+  const [moreOpen, setMoreOpen] = useState(false);
   if (!user) return null;
   const chatOpen = tab === "chats" && !!chatId;
   const adminOpen = tab === "admin";
+  const secondaryTabs: Tab[] = ["stickers", "secretChats", "scheduled", "chatFolders", "blockedUsers", "activeSessions"];
+  const moreActive = secondaryTabs.includes(tab);
   return (
     <div className="h-full flex">
       {/* левая навигация (desktop) */}
-      <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-2 border-r border-[var(--g-border)] glass-soft rounded-none">
+      <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-1.5 border-r border-[var(--g-border)] glass-soft rounded-none overflow-y-auto scroll-slim">
         <div className="mb-4"><LogoMark size={42} /></div>
         <NavBtn t="chats" label="Чаты"><IconChats size={20} /></NavBtn>
         <NavBtn t="friends" label="Друзья"><IconUsers size={20} /></NavBtn>
         <NavBtn t="settings" label="Настройки"><IconGear size={20} /></NavBtn>
         <NavBtn t="stickers" label="Стикеры"><IconSticker size={20} /></NavBtn>
         <NavBtn t="secretChats" label="Секретные"><IconShield size={20} /></NavBtn>
-        {user.is_admin && (
+        {user.is_admin === 1 && (
           <NavBtn t="admin" label="Админка"><IconShieldCheck size={20} /></NavBtn>
         )}
         <div className="flex-1" />
@@ -335,7 +398,9 @@ function Shell() {
       {/* диалог */}
       <main className={`${adminOpen ? "flex" : chatOpen ? "flex" : "hidden md:flex"} flex-1 min-w-0 flex-col`}>
         {adminOpen ? (
-          <AdminApp />
+          <Suspense fallback={<div className="flex-1 flex items-center justify-center"><Spinner size={28} /></div>}>
+            <AdminApp />
+          </Suspense>
         ) : tab === "chats" && chatId ? (
           <ChatView key={chatId} chatId={chatId} />
         ) : (
@@ -352,19 +417,69 @@ function Shell() {
       </main>
 
       {/* нижняя навигация (mobile) */}
-      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-soft border-t border-[var(--g-border)] rounded-none grid"
+      {/* flex (не grid): кнопки MobileTabBtn уже flex-1 и делят ширину поровну;
+          grid-вариант в ряде окружений переносил 4-ю кнопку на вторую строку,
+          из-за чего навигация становилась ~120px и перекрывала поле ввода чата */}
+      {/* Нижний лист «Ещё» для вторичных разделов на мобильных (Стикеры, Секретные, Папки и т.д.) */}
+      <AnimatePresence>
+        {moreOpen && (
+          <>
+            <motion.div key="more-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              className="md:hidden fixed inset-0 z-40 bg-black/40" onClick={() => setMoreOpen(false)} />
+            <motion.div key="more-sheet" initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }}
+              transition={{ type: "spring", stiffness: 380, damping: 34 }}
+              className="md:hidden fixed bottom-0 inset-x-0 z-[45] glass-deep rounded-t-3xl border-t border-[var(--g-border)] px-3 pt-3 pb-6"
+              style={{ paddingBottom: "calc(20px + env(safe-area-inset-bottom))" }}>
+              <div className="w-10 h-1 rounded-full bg-[rgba(255,255,255,0.25)] mx-auto mb-3" />
+              <div className="grid grid-cols-3 gap-2">
+                <button onClick={() => { setTab("stickers"); setMoreOpen(false); }}
+                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "stickers" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
+                  <IconSticker size={22} /> Стикеры
+                </button>
+                <button onClick={() => { setTab("secretChats"); setMoreOpen(false); }}
+                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "secretChats" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
+                  <IconShield size={22} /> Секретные
+                </button>
+                <button onClick={() => { setTab("scheduled"); setMoreOpen(false); }}
+                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "scheduled" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
+                  <IconClock size={22} /> Отложенные
+                </button>
+                <button onClick={() => { setTab("chatFolders"); setMoreOpen(false); }}
+                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "chatFolders" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
+                  <IconFolder size={22} /> Папки
+                </button>
+                <button onClick={() => { setTab("blockedUsers"); setMoreOpen(false); }}
+                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "blockedUsers" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
+                  <IconBan size={22} /> Блокировки
+                </button>
+                <button onClick={() => { setTab("activeSessions"); setMoreOpen(false); }}
+                  className={`flex flex-col items-center gap-1.5 py-3 rounded-2xl text-[11px] font-bold cursor-pointer ${tab === "activeSessions" ? "text-[var(--acc)] bg-[rgba(69,224,192,0.12)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}>
+                  <IconShield size={22} /> Сессии
+                </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-soft border-t border-[var(--g-border)] rounded-none flex"
         style={{
           paddingBottom: "env(safe-area-inset-bottom)",
-          gridTemplateColumns: user.is_admin ? "repeat(5, 1fr)" : "repeat(4, 1fr)",
         }}>
         <MobileTabBtn t="chats" label="Чаты"><IconChats size={21} /></MobileTabBtn>
         <MobileTabBtn t="friends" label="Друзья"><IconUsers size={21} /></MobileTabBtn>
         <MobileTabBtn t="settings" label="Настройки"><IconGear size={21} /></MobileTabBtn>
-        {user.is_admin && <MobileTabBtn t="admin" label="Админка"><IconShieldCheck size={21} /></MobileTabBtn>}
+        {user.is_admin === 1 && <MobileTabBtn t="admin" label="Админка"><IconShieldCheck size={21} /></MobileTabBtn>}
         <MobileTabBtn t="profile" label="Профиль"><IconProfile size={21} /></MobileTabBtn>
+        <button onClick={() => setMoreOpen((v) => !v)} aria-label="Ещё"
+          className={`relative flex-1 py-2.5 flex flex-col items-center gap-0.5 text-[10.5px] font-bold transition-colors cursor-pointer ${moreActive || moreOpen ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}`}>
+          <svg width={21} height={21} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+            <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+          </svg>
+          Ещё
+        </button>
       </div>
       {/* отступ под нижнюю панель на мобильных */}
-      <style>{`@media (max-width: 767px) { aside, main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); } }`}</style>
+      <style>{`@media (max-width: 767px) { aside, main { padding-bottom: calc(76px + env(safe-area-inset-bottom)); } }`}</style>
     </div>
   );
 }
@@ -380,10 +495,11 @@ function NavBtn({ t, label, children }: { t: Tab; label: string; children: React
   }, [user, t, tick]);
   return (
     <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))} title={label} aria-label={label}
-      className={`relative w-[52px] h-[46px] rounded-2xl flex items-center justify-center transition-all duration-200 cursor-pointer ${
+      className={`relative w-[64px] min-h-[52px] py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-all duration-200 cursor-pointer ${
         active ? "text-[var(--acc-ink)] shadow-[0_6px_18px_rgba(0,0,0,0.3)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}
       style={active ? { background: "var(--acc-grad)" } : undefined}>
       {children}
+      <span className="text-[9px] font-bold leading-tight text-center px-0.5">{label}</span>
       {badge > 0 && (
         <span className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full text-[9.5px] font-extrabold flex items-center justify-center bg-[#ff5c7a] text-white">
           {badge}
@@ -394,12 +510,25 @@ function NavBtn({ t, label, children }: { t: Tab; label: string; children: React
 }
 
 function MobileTabBtn({ t, label, children }: { t: Tab; label: string; children: ReactNode }) {
-  const { tab, setTab } = useApp();
+  const { tab, setTab, user, tick } = useApp();
   const active = tab === t;
+  const badge = useMemo(() => {
+    if (!user) return 0;
+    if (t === "chats") return db.listChats(user.id).reduce((s, c) => s + c.unread, 0);
+    return 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, t, tick]);
   return (
     <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))}
-      className={`flex-1 py-2.5 flex flex-col items-center gap-0.5 text-[10.5px] font-bold transition-colors cursor-pointer ${active ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}`}>
-      {children}
+      className={`relative flex-1 py-2.5 flex flex-col items-center gap-0.5 text-[10.5px] font-bold transition-colors cursor-pointer ${active ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}`}>
+      <span className="relative inline-flex">
+        {children}
+        {badge > 0 && (
+          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-extrabold flex items-center justify-center bg-[#ff5c7a] text-white">
+            {badge > 99 ? "99+" : badge}
+          </span>
+        )}
+      </span>
       {label}
     </button>
   );

@@ -303,12 +303,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // In-app notifications via WebSocket
     if (t === "notification" && raw.notification) {
       const n = raw.notification as Notification;
+      let isDuplicate = false;
       setNotifications((prev) => {
         // Avoid duplicates
-        if (prev.some((x) => x.id === n.id)) return prev;
+        if (prev.some((x) => x.id === n.id)) { isDuplicate = true; return prev; }
         return [n, ...prev].slice(0, 500); // Keep max 500 notifications
       });
-      setUnreadNotificationsCount((prev) => prev + 1);
+      /* Счётчик увеличиваем только для действительно новых уведомлений:
+         дубль доставки по WS раньше накручивал счётчик без записи в список. */
+      if (!isDuplicate) setUnreadNotificationsCount((prev) => prev + 1);
       // Play notification sound if enabled
       const s = settingsRef.current;
       if (s.sound && s.notifications) {
@@ -559,6 +562,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const login = useCallback(async (username: string, password: string, remember: boolean) => {
+    net.setTokenPersistLocal(remember);
     const r = await db.loginUser(username, password);
     const u = r.user;
     if (r.totp_required) {
@@ -686,6 +690,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [pushToast]);
 
   const register = useCallback(async (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean) => {
+    net.setTokenPersistLocal(remember);
     const u = await db.registerUser(name, username, password, email || undefined, termsAccepted, privacyAccepted);
     try {
       if (remember) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
@@ -710,17 +715,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [pushToast, loadNotifications]);
 
   const logout = useCallback(() => {
-    // Синхронно сбрасываем флаг инициализации push, чтобы при следующем входе
-    // (возможно, другим пользователем) push-подписка зарегистрировалась заново.
-    // Без этого isInitialized остаётся true, и initPushNotifications() пропускает регистрацию.
-    resetPushInitialization();
-    
-    // Отписываемся от push-уведомлений ДО очистки токена — нужен авторизованный запрос
+    /* Порядок ВАЖЕН: сначала отписка от push (нужны текущие подписка/токен и авторизация),
+       затем серверный логаут, и только потом сброс состояния. Раньше reset шёл первым
+       и обнулял подписку — отписка становилась no-op, и push продолжали приходить
+       уже залогиненному-никем браузеру. */
     unsubscribeFromPush().catch(console.error);
-    
     try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* игнорируем */ }
     void net.apiLogout(); // завершаем сессию на сервере (до сброса токена)
-    
+    // Синхронно сбрасываем флаг инициализации push, чтобы при следующем входе
+    // (возможно, другим пользователем) push-подписка зарегистрировалась заново.
+    resetPushInitialization();
+
     net.setToken(null);
     db.logoutLocal();
     setUser(null);

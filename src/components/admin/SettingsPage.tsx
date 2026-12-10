@@ -57,7 +57,7 @@ export function AdminSettings() {
     if (!settings) return;
     setSaving(true);
     try {
-      const data = await net.adminPost<{ settings?: AdminSettingsShape }>("/settings", settings);
+      const data = await net.adminPost<{ settings?: AdminSettingsShape }>("/settings", settings as unknown as Record<string, unknown>);
       if (data.settings) setSettings(data.settings);
       pushToast("success", "Настройки сохранены", "Новые пороги применяются сразу");
     } catch (err) {

@@ -1,0 +1,351 @@
+name: Release
+
+# Релиз собирается по тегу вида v2.1.0:
+#   git tag v2.1.0 && git push origin v2.1.0
+# Артефакты (веб-zip, Docker-образ в GHCR, Android APK/AAB, iOS IPA,
+# Tauri-установщики Windows/macOS/Linux) прикрепляются к GitHub Release.
+# Ручной запуск (workflow_dispatch) собирает те же артефакты без публикации
+# (скачать можно во вкладке Actions → артефакты запуска) — удобно для проверки.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Тег/ветка для сборки (пусто = текущая ветка) и версия (vX.Y.Z)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------------- Веб + Docker-образ ----------------
+  web:
+    name: Web + Docker (GHCR)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then RAW="${{ inputs.tag }}";
+          elif [ "${{ github.event_name }}" = "push" ]; then RAW="${{ github.ref_name }}";
+          else RAW="2.0.0"; fi
+          echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+      - name: Pack web dist
+        run: |
+          cd dist && zip -qr "../maxandra-web-${{ steps.ver.outputs.version }}.zip" . && cd ..
+          ls -lh maxandra-web-*.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: maxandra-web-*.zip
+          retention-days: 30
+
+      - name: Attach web zip to Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: MAXandra ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: false
+          files: maxandra-web-*.zip
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (and push on tag) Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.event_name == 'push' }}
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ steps.ver.outputs.version }}
+            ghcr.io/${{ github.repository }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ---------------- Android (Capacitor) ----------------
+  android:
+    name: Android APK/AAB
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0 build-tools;35.0.0"
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then RAW="${{ inputs.tag }}";
+          elif [ "${{ github.event_name }}" = "push" ]; then RAW="${{ github.ref_name }}";
+          else RAW="2.0.0"; fi
+          echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+
+      - name: Set version from tag
+        run: node scripts/set-version.cjs "${{ steps.ver.outputs.version }}" "${{ github.run_number }}"
+
+      - name: Optional google-services.json from secret
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > android/app/google-services.json
+            echo "google-services.json replaced from secret"
+          fi
+
+      - name: Optional release signing from secrets
+        id: sign
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+            printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" \
+              > android/keystore.properties
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing enabled (keystore from secrets)"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 not set — building debug-signed APK (installable, not store-publishable)"
+          fi
+
+      - name: Build Android
+        working-directory: android
+        run: |
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            ./gradlew :app:assembleRelease :app:bundleRelease
+          else
+            ./gradlew :app:assembleDebug
+          fi
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p release-assets
+          V="${{ steps.ver.outputs.version }}"
+          for f in android/app/build/outputs/apk/release/*.apk android/app/build/outputs/apk/debug/*.apk; do
+            [ -f "$f" ] && cp "$f" "release-assets/maxandra-android-$V.apk"
+          done
+          for f in android/app/build/outputs/bundle/release/*.aab; do
+            [ -f "$f" ] && cp "$f" "release-assets/maxandra-android-$V.aab"
+          done
+          ls -lh release-assets/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: release-assets/*
+          retention-days: 30
+
+      - name: Attach Android artifacts to Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          fail_on_unmatched_files: false
+          files: release-assets/*
+
+  # ---------------- iOS (Capacitor, unsigned IPA) ----------------
+  ios:
+    name: iOS unsigned IPA
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then RAW="${{ inputs.tag }}";
+          elif [ "${{ github.event_name }}" = "push" ]; then RAW="${{ github.ref_name }}";
+          else RAW="2.0.0"; fi
+          echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync ios
+
+      - name: Set version from tag
+        run: node scripts/set-version.cjs "${{ steps.ver.outputs.version }}" "${{ github.run_number }}"
+
+      - name: Optional GoogleService-Info.plist from secret
+        env:
+          GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_B64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
+            echo "$GOOGLE_SERVICE_INFO_PLIST_B64" | base64 -d > ios/App/App/GoogleService-Info.plist
+          fi
+
+      - name: Build unsigned iOS app
+        run: |
+          set -x
+          xcodebuild build \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY="" \
+          || xcodebuild build \
+            -project ios/App/App.xcodeproj \
+            -target App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY=""
+          APP_PATH=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -name "App.app" -type d | head -n 1)
+          echo "APP_PATH=$APP_PATH"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qr "maxandra-ios-${{ steps.ver.outputs.version }}-unsigned.ipa" Payload
+          ls -lh *.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: maxandra-ios-*.ipa
+          retention-days: 30
+
+      - name: Attach IPA to Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          fail_on_unmatched_files: false
+          files: maxandra-ios-*.ipa
+
+  # ---------------- Desktop (Tauri): Windows / macOS / Linux ----------------
+  tauri:
+    name: Tauri (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: nsis,msi
+            asset_globs: |
+              src-tauri/target/release/bundle/nsis/*.exe
+              src-tauri/target/release/bundle/msi/*.msi
+          - os: macos-latest
+            bundles: dmg
+            asset_globs: |
+              src-tauri/target/release/bundle/dmg/*.dmg
+          - os: ubuntu-24.04
+            bundles: appimage,deb
+            asset_globs: |
+              src-tauri/target/release/bundle/appimage/*.AppImage
+              src-tauri/target/release/bundle/deb/*.deb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Linux Tauri dependencies
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then RAW="${{ inputs.tag }}";
+          elif [ "${{ github.event_name }}" = "push" ]; then RAW="${{ github.ref_name }}";
+          else RAW="2.0.0"; fi
+          echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+
+      - name: Set version from tag
+        shell: bash
+        run: node scripts/set-version.cjs "${{ steps.ver.outputs.version }}" "${{ github.run_number }}"
+
+      - name: Build Tauri bundles
+        shell: bash
+        run: npx tauri build --bundles ${{ matrix.bundles }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tauri-${{ matrix.os }}
+          path: ${{ matrix.asset_globs }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Attach desktop installers to Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          fail_on_unmatched_files: false
+          files: ${{ matrix.asset_globs }}

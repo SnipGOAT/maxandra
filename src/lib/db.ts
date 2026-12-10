@@ -45,11 +45,13 @@ export interface Prefs {
   reducedMotion: boolean;
   /** Автоскачивание медиа: "wifi" — только по Wi-Fi, "mobile" — всегда, "never" — никогда. */
   autoDownloadMedia: "wifi" | "mobile" | "never";
+  /** Дефолтный таймер автоудаления для НОВЫХ чатов (секунды, 0 = выключено). Каждый чат можно переопределить в его настройках. */
+  autoDeleteTimer: number;
 }
 export const DEFAULT_PREFS: Prefs = {
   themeMode: "midnight", wallpaper: "none", enterSend: true,
   bgMotion: "lively", vibration: true, hideLastSeen: false, readReceipts: true, notifPreview: true,
-  fontScale: 1, reducedMotion: false, autoDownloadMedia: "wifi",
+  fontScale: 1, reducedMotion: false, autoDownloadMedia: "wifi", autoDeleteTimer: 0,
 };
 export interface SettingsRow {
   theme: ThemeId; sound: boolean; notifications: boolean; glass: number; calls_seen: number; prefs: Prefs;
@@ -199,17 +201,6 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_drafts_user_chat ON drafts(user_id, chat_id);
   CREATE INDEX IF NOT EXISTS idx_chat_members_chat ON chat_members(chat_id);
   CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
-  CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, content='messages', content_rowid='rowid');
-  CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
-  END;
-  CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, old.text);
-  END;
-  CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, old.text);
-    INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
-  END;
 
   /* ---------- СТИКЕРЫ ---------- */
   CREATE TABLE IF NOT EXISTS sticker_packs(id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL,
@@ -265,8 +256,26 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_active_sessions_user ON active_sessions(user_id);
 `;
 
+/* FTS5 может отсутствовать в сборке sql.js (no such module: fts5): часть схемы
+   выполняется отдельным запуском в try/catch, чтобы её недоступность не ломала
+   создание остальных таблиц и ALTER-миграции ниже. */
+const FTS_SCHEMA = `
+  CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text, content='messages', content_rowid='rowid');
+  CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+  END;
+  CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, old.text);
+  END;
+  CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, text) VALUES('delete', old.rowid, old.text);
+    INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+  END;
+`;
+
 function schema(d: Database) {
   d.run(SCHEMA);
+  try { d.run(FTS_SCHEMA); } catch { /* FTS5 недоступен в этой сборке sql.js — поиск работает через LIKE-fallback */ }
   for (const sql of [
     "ALTER TABLE messages ADD COLUMN reply_to TEXT",
     "ALTER TABLE messages ADD COLUMN edited INTEGER DEFAULT 0",
@@ -592,8 +601,14 @@ function scheduleUserSearch(q: string) {
 
 export function searchUsers(q: string, excludeId: string): UserRow[] {
   scheduleUserSearch(q);
-  const s = `%${q.trim().toLowerCase()}%`;
-  return all<RawUser>("SELECT * FROM users WHERE id<>? AND (LOWER(name) LIKE ? OR LOWER(username) LIKE ?) ORDER BY name LIMIT 30", [excludeId, s, s]).map(toUser);
+  const needle = q.trim().toLowerCase();
+  /* Фильтр в JS: SQLite LOWER()/LIKE не сворачивают кириллицу (только ASCII).
+     Пустой запрос = все пользователи (пикер участников группы полагается на это). */
+  const rows = all<RawUser>("SELECT * FROM users WHERE id<>? ORDER BY name", [excludeId]).map(toUser);
+  if (!needle) return rows.slice(0, 30);
+  return rows
+    .filter((u) => u.name.toLowerCase().includes(needle) || u.username.toLowerCase().includes(needle))
+    .slice(0, 30);
 }
 export function updateUserProfile(id: string, patch: { name?: string; username?: string; status?: string; avatar?: string | null }): void {
   mutate((d) => {
@@ -1115,6 +1130,14 @@ export function ensureSavedChat(meId: string): string {
   net.push({ kind: "chat.upsert", row: { id, type: "direct", title: null, avatar: null, created_by: meId, created_at: nowTs }, members: [{ chat_id: id, user_id: meId, role: "owner", joined_at: nowTs }] });
   return id;
 }
+/** Дефолтный таймер автоудаления из настроек создателя — применяется к новым чатам. */
+function applyDefaultAutoDelete(meId: string, chatId: string): void {
+  try {
+    const t = getSettings(meId).prefs.autoDeleteTimer;
+    if (t && t > 0) updateChatMeta(chatId, { autoDeleteTimer: t });
+  } catch { /* настройки недоступны — пропускаем */ }
+}
+
 export function openDirectChat(meId: string, otherId: string): string {
   const existing = get<{ id: string }>(
     `SELECT c.id FROM chats c
@@ -1139,6 +1162,7 @@ export function openDirectChat(meId: string, otherId: string): string {
       { chat_id: id, user_id: otherId, role: "member", joined_at: nowTs },
     ],
   });
+  applyDefaultAutoDelete(meId, id);
   return id;
 }
 /** Группы всегда приватные: не видны в каталоге, вход — только по ссылке-приглашению
@@ -1160,6 +1184,7 @@ export function createGroup(meId: string, title: string, memberIds: string[]): s
     row: { id, type: "group", title: t, avatar: null, description: "", privacy: "private", invite_link: slug, created_by: meId, created_at: nowTs },
     members: [{ chat_id: id, user_id: meId, role: "owner", joined_at: nowTs }, ...memberIds.map((mid) => ({ chat_id: id, user_id: mid, role: "member", joined_at: nowTs }))],
   });
+  applyDefaultAutoDelete(meId, id);
   return id;
 }
 /** Короткая случайная ссылка-приглашение (латиница + цифры). */
@@ -1187,6 +1212,7 @@ export function createChannel(meId: string, title: string): string {
     row: { id, type: "channel", title: t, avatar: null, description: "", privacy: "public", invite_link: slug, created_by: meId, created_at: nowTs },
     members: [{ chat_id: id, user_id: meId, role: "owner", joined_at: nowTs }],
   });
+  applyDefaultAutoDelete(meId, id);
   return id;
 }
 /** Свободна ли ссылка (общее пространство ссылок каналов и групп; без учёта регистра). */
@@ -1389,6 +1415,15 @@ export function isScheduledPending(m: MessageRow): boolean {
   const ex = parseExtra(m);
   return !!ex.scheduledAt && !ex.delivered;
 }
+/* Реально отложенные сообщения чата (механизм extra.scheduledAt — рабочая схема;
+   табличная scheduled_messages никем не заполняется). Для экрана «Отложенные». */
+export function listPendingScheduled(chatId: string): MessageRow[] {
+  const rows = all<Record<string, unknown>>(
+    "SELECT * FROM messages WHERE chat_id=? AND extra IS NOT NULL AND extra LIKE '%scheduledAt%' AND extra NOT LIKE '%delivered%' ORDER BY created_at ASC",
+    [chatId]
+  ).map(normMsg);
+  return rows.filter(isScheduledPending);
+}
 /* ---------- статусы доставки исходящих сообщений ----------
  * «sending» — ждём подтверждения сервера, «failed» — сервер не принял (значок «!»).
  * Отслеживаются только на устройстве отправителя. */
@@ -1418,12 +1453,14 @@ export function sendMessage(args: {
   chatId: string; senderId: string; senderName: string;
   kind: "text" | "image" | "file" | "voice" | "video" | "poll" | "audio" | "sticker";
   text?: string; fileName?: string; fileMime?: string; fileData?: string;
+  /** Большой файл: уходит потоково по частям (Blob), в локальную БД не кладётся (иначе OOM/переполнение). */
+  fileBlob?: Blob;
   replyTo?: string | null; forwardedFrom?: string | null; extra?: string | null;
 }): MessageRow {
   const row: MessageRow = {
     id: uid(), chat_id: args.chatId, sender_id: args.senderId, kind: args.kind,
     text: args.text ?? "", file_name: args.fileName ?? null, file_mime: args.fileMime ?? null,
-    file_data: args.fileData ?? null, file_ref: null, created_at: Date.now(),
+    file_data: args.fileBlob ? null : (args.fileData ?? null), file_ref: null, created_at: Date.now(),
     reply_to: args.replyTo ?? null, edited: 0, forwarded_from: args.forwardedFrom ?? null, extra: args.extra ?? null,
     send_at: Date.now(), ttl: 0,
   };
@@ -1437,28 +1474,30 @@ export function sendMessage(args: {
     args.kind === "file" ? `Файл · ${row.file_name}` : row.text;
   mutate((d) =>
     d.run(
-      "INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       [row.id, row.chat_id, row.sender_id, row.kind, row.text, row.file_name, row.file_mime, row.file_data, row.file_ref, row.created_at, row.reply_to, row.edited, row.forwarded_from, row.extra, row.send_at, row.ttl]
     ),
     { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind }
   );
   trackPush(
     row.id,
-    net.push({ kind: "msg.upsert", row }, { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind })
+    net.push({ kind: "msg.upsert", row }, { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind },
+      args.fileBlob ? { blob: args.fileBlob, size: args.fileBlob.size } : null)
   );
   return row;
 }
 export function scheduleMessage(args: { chatId: string; senderId: string; senderName: string; text: string; deliverAt: number }): MessageRow {
   return sendMessage({ chatId: args.chatId, senderId: args.senderId, senderName: args.senderName, kind: "text", text: args.text, extra: JSON.stringify({ scheduledAt: args.deliverAt }) });
 }
-export function updateMessage(id: string, patch: { text?: string; fileName?: string | null; fileMime?: string | null; fileData?: string | null }): void {
-  mutate((d) =>
+export function updateMessage(id: string, patch: { text?: string; fileName?: string | null; fileMime?: string | null; fileData?: string | null; fileBlob?: Blob }): void {
+  mutate((d) => {
     d.run(
-      "UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime), file_data=COALESCE(?,file_data), edited=1 WHERE id=?",
-      [patch.text ?? null, patch.fileName ?? null, patch.fileMime ?? null, patch.fileData ?? null, id]
-    )
-  );
-  net.push({ kind: "msg.update", id, text: patch.text, fileName: patch.fileName, fileMime: patch.fileMime, fileData: patch.fileData });
+      "UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime), file_data=CASE WHEN ? THEN NULL ELSE COALESCE(?,file_data) END, edited=1 WHERE id=?",
+      [patch.text ?? null, patch.fileName ?? null, patch.fileMime ?? null, patch.fileBlob ? 1 : 0, patch.fileBlob ? null : (patch.fileData ?? null), id]
+    );
+  });
+  net.push({ kind: "msg.update", id, text: patch.text, fileName: patch.fileName, fileMime: patch.fileMime, fileData: patch.fileBlob ? undefined : patch.fileData },
+    undefined, patch.fileBlob ? { blob: patch.fileBlob, size: patch.fileBlob.size } : null);
 }
 export function deleteMessage(id: string): void {
   mutate((d) => {
@@ -1693,19 +1732,29 @@ export function searchInChat(chatId: string, q: string): MessageRow[] {
       [chatId, query]
     );
     if (rows.length > 0) return rows.map(normMsg);
-  } catch { /* FTS5 не поддерживается — fallback на LIKE */ }
-  const s = `%${query.toLowerCase()}%`;
-  return all<Record<string, unknown>>("SELECT * FROM messages WHERE chat_id=? AND kind IN ('text','image') AND LOWER(text) LIKE ? ORDER BY created_at DESC LIMIT 30", [chatId, s]).map(normMsg);
+  } catch { /* FTS5 не поддерживается — fallback ниже */ }
+  /* LIKE/LOWER в SQLite не сворачивают кириллицу — фильтруем в JS. */
+  const needle = query.toLowerCase();
+  const rows = all<Record<string, unknown>>("SELECT * FROM messages WHERE chat_id=? AND kind IN ('text','image') ORDER BY created_at DESC LIMIT 1000", [chatId]).map(normMsg);
+  return rows.filter((m) => (m.text || "").toLowerCase().includes(needle)).slice(0, 30);
 }
 export interface MessageSearchHit { id: string; chat_id: string; text: string; kind: string; created_at: number; chat_title: string; chat_type: string }
 export function searchMessages(meId: string, q: string): MessageSearchHit[] {
-  const s = `%${q.trim().toLowerCase()}%`;
-  return all<MessageSearchHit>(
-    `SELECT m.id, m.chat_id, m.text, m.kind, m.created_at, c.title AS chat_title, c.type AS chat_type
+  const needle = q.trim().toLowerCase();
+  if (!needle) return [];
+  /* SQLite LOWER()/LIKE не сворачивают регистр кириллицы (только ASCII),
+     поэтому для корректного поиска по русскому тексту фильтруем в JS. */
+  const rows = all<MessageSearchHit>(
+    `SELECT m.id, m.chat_id, m.text, m.kind, m.created_at,
+            CASE WHEN c.type='direct' THEN COALESCE((SELECT u2.name FROM chat_members cm2 JOIN users u2 ON u2.id=cm2.user_id WHERE cm2.chat_id=c.id AND cm2.user_id<>? LIMIT 1), 'Избранное')
+                 ELSE c.title END AS chat_title,
+            c.type AS chat_type
      FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id JOIN chats c ON c.id=m.chat_id
-     WHERE cm.user_id=? AND m.kind IN ('text','image') AND LOWER(m.text) LIKE ? ORDER BY m.created_at DESC LIMIT 25`,
-    [meId, s]
+     WHERE cm.user_id=? AND m.kind IN ('text','image')
+     ORDER BY m.created_at DESC LIMIT 1000`,
+    [meId, meId]
   );
+  return rows.filter((r) => (r.text || "").toLowerCase().includes(needle)).slice(0, 25);
 }
 
 /* ---------- друзья ---------- */
@@ -2139,9 +2188,9 @@ function importSnapshot(s: net.Snapshot): void {
     }
     const ins = {
       user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
-      chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)"),
+      chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at,auto_delete_timer) VALUES(?,?,?,?,?,?,?,?,?,?)"),
       member: db.prepare("INSERT OR REPLACE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)"),
-      msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+      msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       read: db.prepare("INSERT OR REPLACE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)"),
       delivery: db.prepare("INSERT OR REPLACE INTO message_deliveries(message_id,user_id,delivered_at) VALUES(?,?,?)"),
       react: db.prepare("INSERT OR REPLACE INTO reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)"),
@@ -2160,7 +2209,7 @@ function importSnapshot(s: net.Snapshot): void {
        администратор теряет доступ к админ-центру (кнопка исчезает, /admin
        отвечает «Доступ запрещён»). */
     for (const u of s.users) ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin)]);
-    for (const c of s.chats) ins.chat.run([str(c.id), str(c.type), str(c.title), str(c.avatar), str(c.description) ?? "", str(c.privacy) ?? "public", str(c.invite_link), str(c.created_by), num(c.created_at)]);
+    for (const c of s.chats) ins.chat.run([str(c.id), str(c.type), str(c.title), str(c.avatar), str(c.description) ?? "", str(c.privacy) ?? "public", str(c.invite_link), str(c.created_by), num(c.created_at), num(c.auto_delete_timer)]);
     for (const m of s.members) ins.member.run([str(m.chat_id), str(m.user_id), str(m.role) ?? "member", num(m.joined_at)]);
     for (const m of s.messages) ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl)]);
     for (const r of s.reads) ins.read.run([str(r.message_id), str(r.user_id), num(r.read_at)]);

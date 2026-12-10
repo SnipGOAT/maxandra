@@ -452,7 +452,8 @@ export async function startCall(myId: string, peerId: string, callType: CallType
     if (token) {
       await fetch("/api/call-notify", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        credentials: "include",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(await net.csrfHeaders()) },
         body: JSON.stringify({ userId: peerId, callId: currentCallId }),
       });
     }

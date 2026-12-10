@@ -35,7 +35,8 @@ describe("net: админские API-помощники", () => {
     const net = await import("./net");
     net.setToken("tok");
     await net.adminPost("/users/u1/ban", { reason: "spam" });
-    const [url, opts] = fetchMock.mock.calls[0];
+    /* не-GET запросы сначала получают CSRF-токен — ищем именно админ-вызов */
+    const [url, opts] = fetchMock.mock.calls.find((c) => String(c[0]).includes("/api/admin/"))!;
     expect(url).toBe("/api/admin/users/u1/ban");
     expect((opts as RequestInit).body).toBe(JSON.stringify({ reason: "spam" }));
   });
@@ -44,7 +45,7 @@ describe("net: админские API-помощники", () => {
     const net = await import("./net");
     net.setToken("tok");
     await net.adminDelete("/messages/m1");
-    const [url, opts] = fetchMock.mock.calls[0];
+    const [url, opts] = fetchMock.mock.calls.find((c) => String(c[0]).includes("/api/admin/"))!;
     expect(url).toBe("/api/admin/messages/m1");
     expect((opts as RequestInit).method).toBe("DELETE");
   });

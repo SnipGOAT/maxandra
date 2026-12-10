@@ -8,7 +8,7 @@ import { formatDayLabel, formatTime } from "../lib/utils";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
-import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone } from "./ui";
+import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield } from "./ui";
 import type { ThemeId } from "../lib/db";
 
 const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
@@ -105,9 +105,234 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
   );
 }
 
+function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { pushToast } = useApp();
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setSecret(null);
+    setCode("");
+    setError(null);
+    setEnabled(null);
+    (async () => {
+      try {
+        const s = await net.authTOTPStatus();
+        setEnabled(!!s.enabled);
+      } catch {
+        setEnabled(false);
+      }
+    })();
+  }, [open]);
+
+  if (!open) return null;
+
+  const startSetup = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await net.authTOTPSetup();
+      setSecret(r.secret);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось подготовить 2FA");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmEnable = async () => {
+    if (!secret) return;
+    if (!/^\d{6}$/.test(code)) { setError("Введите 6-значный код из приложения"); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      await net.authTOTPEnable(secret, code);
+      setEnabled(true);
+      setSecret(null);
+      setCode("");
+      pushToast("success", "Двухфакторная аутентификация включена");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Неверный код");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const [disablePassword, setDisablePassword] = useState("");
+  const [confirmingDisable, setConfirmingDisable] = useState(false);
+
+  const disable = async () => {
+    if (!disablePassword) { setError("Введите пароль для отключения 2FA"); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      await net.authTOTPDisable(disablePassword);
+      setEnabled(false);
+      setConfirmingDisable(false);
+      setDisablePassword("");
+      pushToast("success", "Двухфакторная аутентификация выключена");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось выключить 2FA");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ModalShell onClose={onClose} width={440}>
+      <div className="p-5">
+        <div className="font-display font-bold text-[18px] text-[var(--tx)] mb-1">Двухфакторная аутентификация</div>
+        <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mb-4">
+          После входа приложение будет запрашивать одноразовый код из приложения-аутентификатора (Google Authenticator, Authy и др.).
+        </p>
+
+        {enabled === null ? (
+          <div className="flex h-24 items-center justify-center"><Spinner /></div>
+        ) : enabled ? (
+          <>
+            <div className="glass-soft rounded-2xl p-3.5 mb-4 flex items-start gap-3">
+              <span className="text-[var(--acc)] mt-0.5"><IconCheck size={19} sw={2.5} /></span>
+              <span className="text-[13px] text-[var(--tx)] leading-relaxed">
+                <b>2FA включена.</b> При следующем входе потребуется код из приложения-аутентификатора.
+              </span>
+            </div>
+            {confirmingDisable ? (
+              <>
+                <input className="field mb-3" type="password" placeholder="Пароль для отключения 2FA" value={disablePassword}
+                  onChange={(e) => setDisablePassword(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !busy && disablePassword) void disable(); }}
+                  autoComplete="current-password" autoFocus />
+                {error && (
+                  <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
+                    style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                    {error}
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <GlassButton variant="soft" className="flex-1" onClick={() => { setConfirmingDisable(false); setDisablePassword(""); setError(null); }} disabled={busy}>Отмена</GlassButton>
+                  <GlassButton variant="danger" className="flex-1" onClick={() => void disable()} disabled={busy || !disablePassword}>
+                    {busy ? <Spinner size={16} /> : "Выключить 2FA"}
+                  </GlassButton>
+                </div>
+              </>
+            ) : (
+              <GlassButton variant="danger" className="w-full" onClick={() => setConfirmingDisable(true)}>
+                Выключить двухфакторную аутентификацию
+              </GlassButton>
+            )}
+          </>
+        ) : secret ? (
+          <>
+            <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mb-3">
+              Добавьте аккаунт в приложение-аутентификатор вручную по этому секрету, затем введите 6-значный код:
+            </p>
+            <div className="glass-soft rounded-2xl p-3.5 mb-3 text-center">
+              <span className="font-mono font-bold text-[15px] tracking-wider text-[var(--tx)] break-all">{secret}</span>
+            </div>
+            <input className="field mb-3" placeholder="123456" value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              autoComplete="one-time-code" autoFocus maxLength={6} inputMode="numeric" />
+            {error && (
+              <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
+                style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                {error}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <GlassButton variant="soft" className="flex-1" onClick={() => { setSecret(null); setCode(""); setError(null); }}>Отмена</GlassButton>
+              <GlassButton variant="primary" className="flex-1" onClick={() => void confirmEnable()} disabled={busy || code.length !== 6}>
+                {busy ? <Spinner size={16} /> : "Включить 2FA"}
+              </GlassButton>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="glass-soft rounded-2xl p-3.5 mb-4 flex items-start gap-3">
+              <span className="text-[var(--tx-dim)] mt-0.5"><IconShield size={19} /></span>
+              <span className="text-[13px] text-[var(--tx-dim)] leading-relaxed">
+                <b className="text-[var(--tx)]">2FA выключена.</b> Включение добавит второй уровень защиты входа по одноразовому коду.
+              </span>
+            </div>
+            {error && (
+              <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
+                style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                {error}
+              </div>
+            )}
+            <GlassButton variant="primary" className="w-full" onClick={() => void startSetup()} disabled={busy}>
+              {busy ? <Spinner size={16} /> : "Включить двухфакторную аутентификацию"}
+            </GlassButton>
+          </>
+        )}
+      </div>
+    </ModalShell>
+  );
+}
+
+function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { logout, pushToast } = useApp();
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) { setPassword(""); setError(null); setBusy(false); }
+  }, [open]);
+
+  if (!open) return null;
+
+  const confirm = async () => {
+    if (!password) { setError("Введите пароль для подтверждения"); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      await net.apiDeleteAccount(password);
+      pushToast("info", "Аккаунт удалён");
+      logout();
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось удалить аккаунт");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ModalShell onClose={onClose} width={440}>
+      <div className="p-5">
+        <div className="font-display font-bold text-[18px] text-[#ffb3c4] mb-1">Удалить аккаунт?</div>
+        <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mb-4">
+          Действие <b className="text-[var(--tx)]">необратимо</b>: аккаунт, все сообщения, медиа и настройки будут удалены без возможности восстановления. Введите пароль, чтобы подтвердить.
+        </p>
+        <input className="field mb-3" type="password" placeholder="Пароль аккаунта" value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !busy) void confirm(); }}
+          autoComplete="current-password" autoFocus />
+        {error && (
+          <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
+            style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+            {error}
+          </div>
+        )}
+        <div className="flex gap-2">
+          <GlassButton variant="soft" className="flex-1" onClick={onClose} disabled={busy}>Отмена</GlassButton>
+          <GlassButton variant="danger" className="flex-1" onClick={() => void confirm()} disabled={busy || !password}>
+            {busy ? <Spinner size={16} /> : "Удалить навсегда"}
+          </GlassButton>
+        </div>
+      </div>
+    </ModalShell>
+  );
+}
+
 function SettingsScreenInner() {
   const { settings, updateSettings, cloud, user, isAdmin, pushToast, addPhoneConfirm } = useApp();
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [twoFactorOpen, setTwoFactorOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
@@ -130,6 +355,30 @@ function SettingsScreenInner() {
 
   const handleSupport = () => {
     setSupportOpen(true);
+  };
+
+  /* Экспорт своих данных (право доступа): скачивание JSON с сервера. */
+  const handleExport = async () => {
+    try {
+      const token = net.getToken();
+      const res = await fetch("/api/auth/export", {
+        credentials: "include",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error(`Ошибка сервера (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `maxandra-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      pushToast("success", "Экспорт данных сохранён");
+    } catch (e) {
+      pushToast("error", "Не удалось экспортировать данные", e instanceof Error ? e.message : undefined);
+    }
   };
 
   return (
@@ -198,12 +447,72 @@ function SettingsScreenInner() {
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>}
             title="Уведомления"
-            sub="Звук и всплывающие уведомления"
+            sub="Всплывающие push-уведомления о новых сообщениях"
             last={false}
           >
-            <div className="flex items-center gap-3">
-              <Toggle checked={settings.notifications} onChange={(v) => updateSettings({ ...settings, notifications: v })} />
-              <Toggle checked={settings.sound} onChange={(v) => updateSettings({ ...settings, sound: v })} />
+            <Toggle checked={settings.notifications} onChange={(v) => updateSettings({ ...settings, notifications: v })} />
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M11 5 6 9H3v6h3l5 4V5z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /></svg>}
+            title="Звук уведомлений"
+            sub="Звуковой сигнал при входящем сообщении"
+            last={false}
+          >
+            <Toggle checked={settings.sound} onChange={(v) => updateSettings({ ...settings, sound: v })} />
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" /></svg>}
+            title="Текст в уведомлениях"
+            sub="Показывать превью текста сообщения в push (иначе — «Новое сообщение»)"
+            last={false}
+          >
+            <Toggle checked={prefs.notifPreview} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifPreview: v } })} />
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>}
+            title="Отчёты о прочтении"
+            sub="Сообщать собеседникам, когда вы прочитали их сообщения"
+            last={false}
+          >
+            <Toggle checked={prefs.readReceipts} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, readReceipts: v } })} />
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5L20 7" /></svg>}
+            title="Enter — отправить сообщение"
+            sub="Если выключено, Enter будет начинать новую строку"
+            last={false}
+          >
+            <Toggle checked={prefs.enterSend} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, enterSend: v } })} />
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="7" y="2" width="10" height="20" rx="2" /><path d="M12 18h.01" /></svg>}
+            title="Вибрация"
+            sub="Вибрация телефона при входящих сообщениях и звонках"
+            last={false}
+          >
+            <Toggle checked={prefs.vibration} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, vibration: v } })} />
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></svg>}
+            title="Анимация фона"
+            sub="Живой фон и новогодние декорации"
+            last={false}
+          >
+            <div className="flex items-center gap-1.5">
+              {(["off", "calm", "lively"] as const).map((v) => (
+                <button
+                  key={v}
+                  onClick={() => updateSettings({ ...settings, prefs: { ...prefs, bgMotion: v } })}
+                  aria-pressed={prefs.bgMotion === v}
+                  className={`px-2.5 py-1 rounded-md text-[12px] font-bold transition-all cursor-pointer ${
+                    prefs.bgMotion === v
+                      ? "text-[var(--acc-ink)] bg-[var(--acc)]"
+                      : "glass-soft text-[var(--tx-dim)] hover:text-[var(--tx)]"
+                  }`}
+                >
+                  {v === "off" ? "Выкл" : v === "calm" ? "Спокойная" : "Живая"}
+                </button>
+              ))}
             </div>
           </SettingRow>
           <SettingRow
@@ -219,11 +528,11 @@ function SettingsScreenInner() {
         <Section title="Приватность и безопасность">
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" /><path d="M12 6v6l4 2" /></svg>}
-            title="Последний визит"
-            sub="Кто видит время вашего выхода из сети"
+            title="Скрывать «был(а) в сети»"
+            sub={prefs.hideLastSeen ? "Собеседники видят «был(а) недавно» вместо точного времени" : "Кто видит время вашего выхода из сети"}
             last={false}
           >
-            <GlassButton variant="ghost" size="sm" onClick={() => {}}>Настроить (скоро)</GlassButton>
+            <Toggle checked={prefs.hideLastSeen} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, hideLastSeen: v } })} />
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>}
@@ -231,15 +540,15 @@ function SettingsScreenInner() {
             sub="Необратимо удалить все данные"
             last={false}
           >
-            <GlassButton variant="danger" size="sm" onClick={() => {}}>Удалить (скоро)</GlassButton>
+            <GlassButton variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>Удалить</GlassButton>
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 12h12" /></svg>}
             title="Двухфакторная аутентификация (2FA)"
-            sub="Дополнительная защита входа"
+            sub="Дополнительная защита входа одноразовым кодом"
             last={false}
           >
-            <GlassButton variant="ghost" size="sm" onClick={() => {}}>Настроить (скоро)</GlassButton>
+            <GlassButton variant="ghost" size="sm" onClick={() => setTwoFactorOpen(true)}>Настроить</GlassButton>
           </SettingRow>
           <SettingRow
             icon={<IconPhone size={18} />}
@@ -277,10 +586,30 @@ function SettingsScreenInner() {
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M19 4v5l-4-4-4 4V4l6-6 6 6z" /></svg>}
             title="Таймер автоудаления сообщений"
-            sub="Сообщения в чатах удаляются автоматически по истечении срока (0 = выключено)"
+            sub="Применяется по умолчанию к новым чатам; в каждом чате можно изменить"
             last={false}
           >
-            <GlassButton variant="ghost" size="sm" onClick={() => {}}>Настроить (скоро)</GlassButton>
+            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+              {([
+                [0, "Выкл"],
+                [86400, "24 ч"],
+                [604800, "7 дн"],
+                [2592000, "30 дн"],
+              ] as const).map(([v, label]) => (
+                <button
+                  key={v}
+                  onClick={() => updateSettings({ ...settings, prefs: { ...prefs, autoDeleteTimer: v } })}
+                  className={`px-2.5 py-1 rounded-md text-[12px] font-bold transition-all ${
+                    (prefs.autoDeleteTimer ?? 0) === v
+                      ? "text-[var(--acc-ink)] bg-[var(--acc)]"
+                      : "glass-soft text-[var(--tx-dim)] hover:text-[var(--tx)]"
+                  }`}
+                  aria-pressed={(prefs.autoDeleteTimer ?? 0) === v}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 12h12" /></svg>}
@@ -310,7 +639,7 @@ function SettingsScreenInner() {
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 3v18h18V3H3z" /><path d="M3 13h18v-8H3v8z" /></svg>}
             title="Автоскачивание медиа"
             sub="Когда автоматически скачивать фото, видео и файлы"
-            last={true}
+            last={false}
           >
             <div className="flex items-center gap-2">
               {(["wifi", "mobile", "never"] as const).map((v) => (
@@ -327,6 +656,16 @@ function SettingsScreenInner() {
                 </button>
               ))}
             </div>
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>}
+            title="Экспорт данных"
+            sub="Скачать копию своих данных (профиль, чаты, сообщения) в JSON"
+            last={true}
+          >
+            <GlassButton variant="ghost" size="sm" onClick={() => void handleExport()}>
+              Скачать
+            </GlassButton>
           </SettingRow>
         </Section>
 
@@ -347,6 +686,8 @@ function SettingsScreenInner() {
         <LegalDocumentModal title="Настройки Cookies" content={PRIVACY_POLICY} onClose={() => setShowCookieSettings(false)} open={showCookieSettings} />
         {supportOpen && <SupportChat onClose={() => setSupportOpen(false)} />}
         <SessionsModal open={sessionsOpen} cloud={cloud} onClose={() => setSessionsOpen(false)} />
+        <TwoFactorModal open={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} />
+        <DeleteAccountModal open={deleteOpen} onClose={() => setDeleteOpen(false)} />
         {/* Модалка добавления номера телефона */}
         {phoneModalOpen && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}

@@ -67,7 +67,7 @@ function highlightMentions(text: string): ReactNode {
       // This is a mention (username)
       return (
         <span key={i} className="text-[var(--acc)] font-semibold cursor-pointer hover:underline transition-colors"
-          onClick={(e) => { e.stopPropagation(); }}>
+          onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent("maxandra:open-mention", { detail: { username: part } })); }}>
           @{part}
         </span>
       );
@@ -129,7 +129,7 @@ export function VoicePlayer({ src, dur }: { src: string; dur: number }) {
   };
   const bars = 26;
   return (
-    <div className="relative flex items-center gap-2.5 py-1 min-w-[210px]">
+    <div className="relative flex items-center gap-2.5 py-1 min-w-0 w-full max-w-[300px]">
       <audio ref={ref} src={url} preload="auto"
         onTimeUpdate={(e) => { if (!dragRef.current) setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }}
         onEnded={() => { setPlaying(false); setProg(0); }}
@@ -180,7 +180,7 @@ export function VoicePlayer({ src, dur }: { src: string; dur: number }) {
       <span className="text-[11px] font-bold text-[var(--tx-faint)] w-8 text-right">{formatDuration(Math.round(dur))}</span>
       {/* кнопка скачивания голосового */}
       <a href={url} download="voice.webm" onClick={(e) => e.stopPropagation()}
-        className="absolute -right-10 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110"
+        className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110 opacity-90"
         style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.4)" }} aria-label="Скачать" title="Скачать голосовое">
         <IconDownload size={14} sw={2.2} />
       </a>
@@ -376,8 +376,8 @@ export function PollBubble({ m, meId, votes, onVote }: { m: db.MessageRow; meId:
   const total = votes.length;
   const myVote = votes.find((v) => v.user_id === meId)?.option_id ?? null;
   return (
-    <div className="min-w-[220px] max-w-[280px]">
-      <div className="font-bold text-[14.5px] text-[var(--tx)] mb-2">{poll.question}</div>
+    <div className="w-full min-w-0 max-w-[280px]">
+      <div className="font-bold text-[14.5px] text-[var(--tx)] mb-2 [overflow-wrap:anywhere]">{poll.question}</div>
       <div className="space-y-1.5">
         {poll.options.map((o) => {
           const n = votes.filter((v) => v.option_id === o.id).length;
@@ -387,8 +387,8 @@ export function PollBubble({ m, meId, votes, onVote }: { m: db.MessageRow; meId:
             <button key={o.id} onClick={() => onVote(o.id)}
               className={`relative w-full rounded-xl overflow-hidden text-left px-3 py-2 transition-all cursor-pointer border ${mineV ? "!border-[color-mix(in_srgb,var(--acc)_60%,transparent)]" : "border-[var(--g-border)] hover:border-[var(--g-border-hi)]"}`}>
               <span className="absolute inset-y-0 left-0 transition-all duration-500" style={{ width: `${pct}%`, background: "color-mix(in srgb, var(--acc) 22%, transparent)" }} />
-              <span className="relative flex items-center justify-between gap-2">
-                <span className="text-[13.5px] font-semibold text-[var(--tx)] truncate">{o.text}</span>
+              <span className="relative flex items-center justify-between gap-2 min-w-0">
+                <span className="text-[13.5px] font-semibold text-[var(--tx)] truncate min-w-0">{o.text}</span>
                 <span className="text-[12px] font-bold text-[var(--tx-dim)] shrink-0">{mineV ? "✓ " : ""}{pct}%</span>
               </span>
             </button>
@@ -460,7 +460,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
   }
 
   return (
-    <div className="mb-1 cursor-pointer" onClick={() => onOpenModal(src, m.file_name ?? "video.mp4", poster)}>
+    <div className="mb-1 cursor-pointer min-w-0 w-full" onClick={() => onOpenModal(src, m.file_name ?? "video.mp4", poster)}>
       <div className="relative">
         <div className="rounded-xl max-h-[300px] border border-[rgba(255,255,255,0.14)] bg-black/40" style={{ width: "min(100%, 340px)" }}>
           {poster ? (
@@ -504,10 +504,10 @@ function InlineAudio({ m, src }: { m: db.MessageRow; src: string }) {
     );
   }
   return (
-    <div className="mb-1 py-0.5">
+    <div className="mb-1 py-0.5 min-w-0 w-full max-w-[240px]">
       <audio controls preload="metadata" src={src} onError={() => setFailed(true)} onClick={(e) => e.stopPropagation()}
-        className="max-w-[240px] h-[38px]" />
-      {m.file_name && <div className="text-[11.5px] text-[var(--tx-dim)] truncate mt-0.5" style={{ maxWidth: 240 }}>{m.file_name}</div>}
+        className="w-full max-w-[240px] min-w-0 h-[38px]" />
+      {m.file_name && <div className="text-[11.5px] text-[var(--tx-dim)] truncate mt-0.5 max-w-full">{m.file_name}</div>}
     </div>
   );
 }
@@ -591,7 +591,7 @@ function BubbleInner(p: BubbleProps) {
     <motion.div
       initial={{ opacity: 0, y: 14, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 0.26, ease: "easeOut" }}
-      className={`flex ${mine ? "justify-end" : "justify-start"} group`}
+      className={`flex w-full min-w-0 ${mine ? "justify-end" : "justify-start"} group`}
       onContextMenu={onContextMenu}
       onPointerDown={(e) => {
         if (e.pointerType === "mouse") return;
@@ -622,7 +622,7 @@ function BubbleInner(p: BubbleProps) {
         handlePointerCancel(e);
       }}
     >
-      <div className={`relative max-w-[82%] sm:max-w-[68%] ${mine ? "items-end" : "items-start"}`} style={swipeStyle}>
+      <div className={`relative flex flex-col min-w-0 max-w-[82%] sm:max-w-[68%] ${mine ? "items-end" : "items-start"}`} style={swipeStyle}>
         {/* Подсказка «Ответить» при свайпе */}
         {!mine && swipeX > 0 && (
           <div className="absolute right-full top-1/2 -translate-y-1/2 mr-3 flex items-center gap-1.5 text-[var(--acc-ink)] text-[11px] font-bold whitespace-nowrap pointer-events-none"
@@ -630,28 +630,28 @@ function BubbleInner(p: BubbleProps) {
             <IconReply size={14} /> Ответить
           </div>
         )}
-        <div className={`px-3.5 py-2.5 transition-shadow ${mine ? "bubble-me rounded-2xl rounded-br-md" : "bubble-other rounded-2xl rounded-bl-md"} ${highlighted ? "!shadow-[0_0_0_2px_var(--acc),0_0_24px_color-mix(in_srgb,var(--acc)_50%,transparent)]" : ""}`}>
+        <div className={`min-w-0 max-w-full ${m.kind === "sticker" ? "px-1 py-0.5" : `px-3.5 py-2.5 ${mine ? "bubble-me rounded-2xl rounded-br-md" : "bubble-other rounded-2xl rounded-bl-md"}`} transition-shadow ${highlighted ? "!shadow-[0_0_0_2px_var(--acc),0_0_24px_color-mix(in_srgb,var(--acc)_50%,transparent)]" : ""}`}>
           {m.forwarded_from && (
-            <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc-2)] mb-1">
-              <IconForward size={12} /> Переслано от {m.forwarded_from}
+            <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc-2)] mb-1 min-w-0 max-w-full">
+              <span className="shrink-0"><IconForward size={12} /></span> <span className="truncate min-w-0">Переслано от {m.forwarded_from}</span>
             </div>
           )}
           {showSender && !m.forwarded_from && (
             onSenderClick ? (
               <button onClick={(e) => { e.stopPropagation(); onSenderClick(m.sender_id); }}
-                className="block text-[12px] font-extrabold mb-0.5 hover:underline cursor-pointer" style={{ color: c1 }}>
+                className="block max-w-full truncate text-left text-[12px] font-extrabold mb-0.5 hover:underline cursor-pointer" style={{ color: c1 }}>
                 {senderName}
               </button>
             ) : (
-              <div className="text-[12px] font-extrabold mb-0.5" style={{ color: c1 }}>{senderName}</div>
+              <div className="max-w-full truncate text-[12px] font-extrabold mb-0.5" style={{ color: c1 }}>{senderName}</div>
             )
           )}
           {replyToMsg && (
             <button onClick={(e) => { e.stopPropagation(); onReplyClick?.(); }}
               className="block w-full text-left rounded-lg border-l-2 pl-2.5 pr-2 py-1 mb-1.5 cursor-pointer hover:opacity-80 transition-opacity"
               style={{ borderColor: "var(--acc)", background: "color-mix(in srgb, var(--acc) 10%, transparent)" }}>
-              <span className="block text-[11.5px] font-extrabold" style={{ color: c1 }}>{replyToSender}</span>
-              <span className="block text-[12px] text-[var(--tx-dim)] truncate">{replyToMsg.text || "[вложение]"}</span>
+              <span className="block max-w-full truncate text-[11.5px] font-extrabold" style={{ color: c1 }}>{replyToSender}</span>
+              <span className="block max-w-full text-[12px] text-[var(--tx-dim)] truncate">{replyToMsg.text || "[вложение]"}</span>
             </button>
           )}
           {/* Вложения рендерятся всегда — карточка не может «исчезнуть», даже если
@@ -661,7 +661,7 @@ function BubbleInner(p: BubbleProps) {
               <img src={attUrl} alt={m.text || "Фото"} onClick={(e) => { e.stopPropagation(); onImage(); }}
                 className="rounded-xl max-h-[280px] max-w-full object-cover cursor-zoom-in mb-1 border border-[rgba(255,255,255,0.14)]" />
             ) : (
-              <div className="rounded-xl w-[180px] h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1.5 text-[var(--tx-faint)]"
+              <div className="rounded-xl w-full max-w-[180px] min-w-0 h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1.5 text-[var(--tx-faint)]"
                 style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}>
                 <IconImage size={22} />
                 <span className="text-[11px] font-bold">Фото недоступно</span>
@@ -702,8 +702,11 @@ function BubbleInner(p: BubbleProps) {
             ? <VideoCircle src={attUrl} dur={db.parseExtra(m).dur ?? 0} poster={db.parseExtra(m).poster ?? null} />
             : <div className="text-[12px] text-[var(--tx-dim)] flex items-center gap-2 py-1"><IconVideo size={16} /> Видеосообщение недоступно</div>)}
           {m.kind === "poll" && <PollBubble m={m} meId={meId} votes={votes} onVote={onVote} />}
-          {m.text && (
-            <div className="text-[14.5px] leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words">{renderLinked(m.text)}</div>
+          {m.kind === "sticker" && (
+            <div className="text-[64px] leading-none py-1 select-none" aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>
+          )}
+          {m.kind !== "sticker" && m.text && (
+            <div className="min-w-0 max-w-full text-[14.5px] leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{renderLinked(m.text)}</div>
           )}
           <div className="flex items-center gap-1 justify-end mt-0.5">
             {pinned && <span className="text-[var(--acc)]"><IconPin size={11} sw={2.4} /></span>}

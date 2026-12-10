@@ -72,12 +72,13 @@
 /* ============ СТЕКЛО ============ */
 .glass {
   background: var(--g-bg);
-  -webkit-backdrop-filter: blur(12px) saturate(130%);
-  backdrop-filter: blur(12px) saturate(130%);
+  /* blur уменьшен (12→8px) ради производительности: backdrop-filter — самый дорогой эффект.
+     will-change убран: он на каждом стеклянном элементе создавал отдельный слой. */
+  -webkit-backdrop-filter: blur(8px) saturate(120%);
+  backdrop-filter: blur(8px) saturate(120%);
   border: 1px solid var(--g-border);
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
   position: relative;
-  will-change: transform;
 }
 .glass::after {
   content: "";
@@ -88,19 +89,17 @@
 .theme-light .glass::after { mix-blend-mode: overlay; }
 .glass-soft {
   background: var(--g-bg-soft);
-  -webkit-backdrop-filter: blur(10px) saturate(120%);
-  backdrop-filter: blur(10px) saturate(120%);
+  -webkit-backdrop-filter: blur(7px) saturate(115%);
+  backdrop-filter: blur(7px) saturate(115%);
   border: 1px solid var(--g-border);
   box-shadow: inset 0 1px 0 var(--g-hi);
-  will-change: transform;
 }
 .glass-deep {
   background: var(--g-bg-deep);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
-  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  backdrop-filter: blur(10px) saturate(120%);
   border: 1px solid var(--g-border);
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
-  will-change: transform;
 }
 .no-glass .glass, .no-glass .glass-soft, .no-glass .glass-deep,
 html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="0"] .glass-deep {
@@ -124,7 +123,8 @@ html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="
 .wave {
   position: absolute; border-radius: 50%;
   --wave-op: 0.6;
-  filter: blur(32px); opacity: var(--wave-op);
+  /* blur 18px вместо 32px: мягкий край волны сохраняется, нагрузка на GPU заметно ниже */
+  filter: blur(18px); opacity: var(--wave-op);
   mix-blend-mode: screen;
   will-change: transform;
   animation-fill-mode: both;
@@ -185,63 +185,27 @@ html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="
   background: linear-gradient(135deg, color-mix(in srgb, var(--acc) 26%, transparent), color-mix(in srgb, var(--acc-2) 20%, transparent));
   border: 1px solid color-mix(in srgb, var(--acc) 34%, transparent);
   box-shadow: 0 6px 20px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.2);
-  -webkit-backdrop-filter: blur(10px) saturate(130%);
-  backdrop-filter: blur(10px) saturate(130%);
-  will-change: transform;
+  /* Без backdrop-filter: blur на каждом пузыре тормозил скролл длинных чатов.
+     Градиентная заливка даёт «стеклянный» вид без живой дорогой обработки. */
 }
 .bubble-other {
   background: var(--g-bg-soft);
   border: 1px solid var(--g-border);
   box-shadow: 0 6px 18px rgba(4,12,24,0.22), inset 0 1px 0 var(--g-hi);
-  -webkit-backdrop-filter: blur(10px) saturate(130%);
-  backdrop-filter: blur(10px) saturate(130%);
-  will-change: transform;
 }
+/* Текст внутри пузырей никогда не вылезает за контейнер:
+   длинные URL/слова/имена переносятся где угодно */
+.bubble-me, .bubble-other { overflow-wrap: anywhere; min-width: 0; }
+.bubble-me img, .bubble-other img, .bubble-me video, .bubble-other video,
+.bubble-me audio, .bubble-other audio { max-width: 100%; }
 .no-glass .bubble-me, .no-glass .bubble-other,
 html[data-glass="0"] .bubble-me, html[data-glass="0"] .bubble-other { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .no-glass .bubble-me, html[data-glass="0"] .bubble-me { background: color-mix(in srgb, var(--acc) 30%, var(--bg-1)); }
 .no-glass .bubble-other, html[data-glass="0"] .bubble-other { background: color-mix(in srgb, var(--bg-1) 92%, transparent); }
 
-/* ============ СНЕГ НА СТЁКЛЕ (Lying & hanging snow on glass) ============ */
-.glass::before,
-.glass-soft::before,
-.glass-deep::before,
-.bubble-me::before,
-.bubble-other::before {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 5px;
-  right: 5px;
-  height: 9px;
-  background: linear-gradient(180deg, rgba(255,255,255,0.5) 0%, rgba(255,255,255,0.2) 40%, rgba(255,255,255,0) 100%);
-  border-radius: 5px 5px 3px 3px;
-  pointer-events: none;
-  filter: blur(0.5px);
-  mix-blend-mode: screen;
-  z-index: 3;
-  opacity: 0.85;
-}
-.glass::after,
-.glass-soft::after,
-.glass-deep::after,
-.bubble-me::after,
-.bubble-other::after {
-  content: "";
-  position: absolute;
-  bottom: 5px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 9px;
-  height: 5px;
-  background: linear-gradient(0deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0) 100%);
-  border-radius: 3px;
-  pointer-events: none;
-  filter: blur(0.3px);
-  mix-blend-mode: screen;
-  z-index: 3;
-  opacity: 0.8;
-}
+/* «Снег на стекле» (::before/::after белые полоски на пузырях и панелях) удалён:
+   выглядел как снег, лежащий на сообщениях и кнопках, и добавлял blend-слоёв.
+   Блик .glass::after выше остаётся. */
 .typing-dot { animation: tdot 1.2s ease-in-out infinite; }
 .typing-dot:nth-child(2) { animation-delay: 0.15s; }
 .typing-dot:nth-child(3) { animation-delay: 0.3s; }
@@ -299,7 +263,8 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
   left: 0;
   width: 100%;
   height: 140px;
-  pointer-events: auto;
+  /* Декорация не перехватывает клики по интерфейсу */
+  pointer-events: none;
   z-index: 1;
   touch-action: none;
   cursor: pointer;
@@ -317,7 +282,8 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
   height: 30%;
   min-height: 100px;
   max-height: 300px;
-  pointer-events: auto;
+  /* Декорация не перехватывает клики по интерфейсу (иначе блокируется весь низ экрана) */
+  pointer-events: none;
   touch-action: none;
   z-index: 2;
   cursor: grab;
@@ -368,11 +334,12 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
    Уменьшаем радиус размытия, убираем лишние слои волн и блик,
    чтобы интерфейс оставался плавным даже со включёнными эффектами. */
 @media (max-width: 768px) {
-  .wave { filter: blur(34px); mix-blend-mode: normal; opacity: calc(var(--wave-op) * 0.6); }
+  /* Раньше здесь блюр наоборот УВЕЛИЧИВАЛСЯ относительно десктопа (12/18px) вопреки
+     комментарию. Теперь мобильные значения строго меньше десктопных. */
+  .wave { filter: blur(14px); mix-blend-mode: normal; opacity: calc(var(--wave-op) * 0.6); }
   .wave-c, .wave-d { display: none; }
   .sheen { display: none; }
-  .glass { -webkit-backdrop-filter: blur(12px) saturate(135%); backdrop-filter: blur(12px) saturate(135%); }
-  .glass-soft { -webkit-backdrop-filter: blur(8px) saturate(125%); backdrop-filter: blur(8px) saturate(125%); }
-  .glass-deep { -webkit-backdrop-filter: blur(18px) saturate(150%); backdrop-filter: blur(18px) saturate(150%); }
-  .bubble-me, .bubble-other { -webkit-backdrop-filter: blur(6px) saturate(120%); backdrop-filter: blur(6px) saturate(120%); }
+  .glass { -webkit-backdrop-filter: blur(5px) saturate(110%); backdrop-filter: blur(5px) saturate(110%); }
+  .glass-soft { -webkit-backdrop-filter: blur(4px) saturate(108%); backdrop-filter: blur(4px) saturate(108%); }
+  .glass-deep { -webkit-backdrop-filter: blur(7px) saturate(112%); backdrop-filter: blur(7px) saturate(112%); }
 }

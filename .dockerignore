@@ -5,3 +5,10 @@ dist
 .git
 *.log
 .DS_Store
+# Секреты НЕ должны попадать в контекст сборки (COPY . . в builder-стейдже):
+.env
+.env.local
+service-account-key.json
+server/service-account-key.json
+google-services.json
+GoogleService-Info.plist
