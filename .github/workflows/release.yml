@@ -203,7 +203,7 @@ jobs:
   # ---------------- iOS (Capacitor, unsigned IPA) ----------------
   ios:
     name: iOS unsigned IPA
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:

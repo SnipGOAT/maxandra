@@ -8,36 +8,16 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [
-    "dialog-all",
-    "shell-all",
-    "notification",
-    "fs-all",
-    "http-all",
-    "clipboard-all",
-    "global-shortcut",
-    "process-all",
-    "path-all",
-    "window-all",
-    "updater",
-    "tray-icon"
-] }
-tauri-plugin-push = { version = "2", features = [] }
-tauri-plugin-local-notifications = { version = "2", features = [] }
-tauri-plugin-sql = { version = "2", features = ["libsqlite3"] }
-tauri-plugin-store = { version = "2", features = [] }
-tauri-plugin-opener = { version = "2", features = [] }
-tauri-plugin-deep-link = { version = "2", features = [] }
-tauri-plugin-fs = { version = "2", features = [] }
-tauri-plugin-http = { version = "2", features = [] }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-http = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-store = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
-uuid = { version = "1", features = ["v4", "serde"] }
-anyhow = "1"
-base64 = "0.21"
-chrono = { version = "0.4", features = ["serde"] }
-mime_guess = "2.0"
-futures-util = "0.3"
-lazy_static = "1.4"
