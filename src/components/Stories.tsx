@@ -105,7 +105,7 @@ function StoryPublisher({ onClose }: { onClose: () => void }) {
       style={{ background: "rgba(3,9,17,0.55)", backdropFilter: "blur(10px)" }} onClick={onClose}>
       <motion.div initial={{ opacity: 0, y: 26, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.96 }}
         transition={{ type: "spring", stiffness: 380, damping: 32 }} onClick={(e) => e.stopPropagation()}
-        className="glass-deep rounded-[26px] w-full max-w-[420px] max-h-[] overflow-y-auto scroll-slim p-6">
+        className="glass-deep rounded-[26px] w-full max-w-[420px] max-h-[85dvh] overflow-y-auto scroll-slim p-6">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-display font-bold text-[18px] text-[var(--tx)]">Новая история</h3>
           <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={20} /></button>

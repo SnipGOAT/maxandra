@@ -315,7 +315,7 @@ function ChatDrawer({
   const frozen = chat.frozen === 1;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(0,0,0,0.55)]" onClick={onClose}>
-      <div className="glass-deep rounded-[24px] w-full max-w-[760px] max-h-[] overflow-y-auto scroll-slim p-5" onClick={(e) => e.stopPropagation()}>
+      <div className="glass-deep rounded-[24px] w-full max-w-[760px] max-h-[85dvh] overflow-y-auto scroll-slim p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display font-bold text-[19px] text-[var(--tx)] truncate">{chat.title || "Без названия"}</h2>

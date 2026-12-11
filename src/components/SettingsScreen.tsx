@@ -51,7 +51,8 @@ function SettingRow({ icon, title, sub, children, last = false }: {
 }
 
 function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean; onClose: () => void }) {
-  if (!open) return null;
+  /* Хуки — ДО раннего return: иначе при открытии/закрытии меняется их число
+     и React роняет экран («Rendered more hooks…»). */
   const { user, pushToast } = useApp();
   const [sessions, setSessions] = useState<import("../lib/net").SessionInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,6 +66,7 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
       finally { setLoading(false); }
     })();
   }, [open, cloud]);
+  if (!open) return null;
   const revoke = async (id: string) => {
     try {
       await net.apiRevokeSession(id);
@@ -121,6 +123,11 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /* ВАЖНО: все хуки — до раннего return внизу: два useState отключения 2FA
+     раньше стояли после него, и открытие модалки роняло экран
+     («Rendered more hooks…»). */
+  const [disablePassword, setDisablePassword] = useState("");
+  const [confirmingDisable, setConfirmingDisable] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -170,9 +177,6 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
       setBusy(false);
     }
   };
-
-  const [disablePassword, setDisablePassword] = useState("");
-  const [confirmingDisable, setConfirmingDisable] = useState(false);
 
   const disable = async () => {
     if (!disablePassword) { setError("Введите пароль для отключения 2FA"); return; }

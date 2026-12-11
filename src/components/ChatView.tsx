@@ -1366,7 +1366,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
               </button>
             </div>
             <video src={videoModal.src} poster={videoModal.poster ?? undefined} controls autoPlay playsInline
-              className="w-full max-h-[] rounded-2xl bg-black" />
+              className="w-full max-h-[62dvh] object-contain rounded-2xl bg-black" />
             <div className="flex items-center justify-between gap-3 mt-3 min-w-0">
               <span className="text-[12px] text-[var(--tx-faint)] truncate">Браузер не поддерживает этот кодек? Скачайте файл:</span>
               <a href={videoModal.src} download={videoModal.name} onClick={(e) => e.stopPropagation()}
