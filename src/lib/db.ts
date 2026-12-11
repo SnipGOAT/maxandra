@@ -2311,12 +2311,25 @@ function importSnapshot(s: net.Snapshot): void {
         if (m) pending.push(m);
       }
     }
+    /* Локальные отложенные (ещё не опубликованы на сервер) тоже переживают
+       полный импорт — иначе расписание терялось при любом реконнекте. */
+    if (currentUser) {
+      try {
+        const sched = all<Record<string, unknown>>("SELECT * FROM messages WHERE extra LIKE '%scheduledAt%'").map(normMsg)
+          .filter((m) => m.sender_id === currentUser && isScheduledPending(m));
+        for (const m of sched) if (!pending.some((p) => p.id === m.id)) pending.push(m);
+      } catch { /* noop */ }
+    }
+    const incremental = (s as { incremental?: boolean }).incremental === true;
     /* Весь импорт — одной транзакцией: раньше тысячи INSERT шли autocommit-ом,
-       на слабых устройствах это секунды фриза при каждом реконнекте. */
+       на слабых устройствах это секунды фриза при каждом реконнекте.
+       Инкрементальный снапшот — merge без wipe (только upsert изменений). */
     db.run("BEGIN");
-    for (const t of ["users", "chats", "chat_members", "messages", "message_reads", "message_deliveries", "reactions", "settings",
-      "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views"]) {
-      db.run(`DELETE FROM ${t}`);
+    if (!incremental) {
+      for (const t of ["users", "chats", "chat_members", "messages", "message_reads", "message_deliveries", "reactions", "settings",
+        "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views"]) {
+        db.run(`DELETE FROM ${t}`);
+      }
     }
     const ins = {
       user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),

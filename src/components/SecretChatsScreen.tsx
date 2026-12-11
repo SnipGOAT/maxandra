@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
+import { useApp } from "../state/store";
 import { IconBack, IconShield, IconTrash } from "./ui";
 
 /* Экран секретных чатов. ВНИМАНИЕ: полноценного E2E-шифрования сообщений пока нет —
    секретные чаты сейчас являются organisational списками с таймером; сообщения
    проходят обычный серверный путь. Не вводите пользователей в заблуждение. */
 export default function SecretChatsScreen({ onClose, userId }: { onClose: () => void; userId: string }) {
+  const { openChat } = useApp();
   const [chats, setChats] = useState<db.SecretChatRow[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -72,17 +74,21 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
                 key={chat.id}
                 className="glass p-3 rounded-xl flex items-center gap-3 border border-[var(--g-border)]"
               >
-                <div className="w-10 h-10 rounded-lg bg-red/10 flex items-center justify-center">
+                <div className="w-10 h-10 rounded-lg bg-red/10 flex items-center justify-center shrink-0">
                   <IconShield size={16} className="text-red/70" />
                 </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-[13px] font-medium text-[var(--tx)]">Секретный чат</div>
-                  <div className="text-[11px] text-[var(--tx-dim)] flex items-center gap-1">
+                <button
+                  onClick={() => { const cid = db.openDirectChat(userId, chat.peer_id); openChat(cid); onClose(); }}
+                  className="flex-1 min-w-0 text-left cursor-pointer"
+                  title="Открыть переписку"
+                >
+                  <span className="block text-[13px] font-medium text-[var(--tx)]">Секретный чат</span>
+                  <span className="text-[11px] text-[var(--tx-dim)] flex items-center gap-1">
                     <span>{chat.state}</span>
                     <span>·</span>
                     <span>{ttlText(chat.ttl)}</span>
-                  </div>
-                </div>
+                  </span>
+                </button>
                 <button
                   onClick={() => deleteSecret(chat.id)}
                   className="glass p-1.5 rounded hover:bg-red/10 text-[var(--tx-dim)]"

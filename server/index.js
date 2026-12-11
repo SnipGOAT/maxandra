@@ -482,6 +482,10 @@ db.pragma("foreign_keys = ON");
 db.pragma("busy_timeout = 5000"); // ждёт до 5 секунд если БД занята
 db.pragma("cache_size = -64000"); // 64MB кэш
 db.pragma("temp_store = MEMORY"); // временные таблицы в памяти
+/* Права на файл БД: в ней хеши паролей и токены сессий — только владелец (600). */
+for (const suffix of ["", "-wal", "-shm"]) {
+  try { if (fs.existsSync(DB_FILE + suffix)) fs.chmodSync(DB_FILE + suffix, 0o600); } catch { /* не критично */ }
+}
 db.exec(`
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
     pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
@@ -1094,12 +1098,18 @@ function generateTOTPSecret() {
   const random = crypto.randomBytes(20);
   return base32Encode(random);
 }
+function totpCounterBuf(counter) {
+  /* КРИТИЧНО: сдвиги >>> в JS маскируются по модулю 32 — старый код
+     (counter >>> 56/48/40/32) давал мусор в старших байтах, и стандартные
+     коды аутентификаторов НЕ совпадали с серверными. Пишем через BigInt. */
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64BE(BigInt(counter >>> 0), 0);
+  return buf;
+}
 function computeTOTP(secretBase32, timeStep = 30, digits = 6) {
   const key = base32Decode(secretBase32);
   const counter = Math.floor(Date.now() / 1000 / timeStep);
-  const counterBuf = new ArrayBuffer(8);
-  const dv = new DataView(counterBuf);
-  for (let i = 0; i < 8; i++) dv.setUint8(i, (counter >>> ((7 - i) * 8)) & 0xff);
+  const counterBuf = totpCounterBuf(counter);
   const hmac = crypto.createHmac("sha1", key).update(Buffer.from(counterBuf)).digest();
   const offset = hmac[hmac.length - 1] & 0x0f;
   const binary = ((hmac[offset] & 0x7f) << 24) | ((hmac[offset + 1] & 0xff) << 16) | ((hmac[offset + 2] & 0xff) << 8) | (hmac[offset + 3] & 0xff);
@@ -1110,9 +1120,7 @@ function verifyTOTP(secretBase32, code, window = 1) {
   for (let i = -window; i <= window; i++) {
     const adjustedTime = Math.floor((Date.now() + i * 30000) / 1000 / 30);
     const key = base32Decode(secretBase32);
-    const counterBuf = new ArrayBuffer(8);
-    const dv = new DataView(counterBuf);
-    for (let j = 0; j < 8; j++) dv.setUint8(j, (adjustedTime >>> ((7 - j) * 8)) & 0xff);
+    const counterBuf = totpCounterBuf(adjustedTime);
     const hmac = crypto.createHmac("sha1", key).update(Buffer.from(counterBuf)).digest();
     const offset = hmac[hmac.length - 1] & 0x0f;
     const binary = ((hmac[offset] & 0x7f) << 24) | ((hmac[offset + 1] & 0xff) << 16) | ((hmac[offset + 2] & 0xff) << 8) | (hmac[offset + 3] & 0xff);
@@ -1849,6 +1857,10 @@ function forceRecoverDatabase() {
     db.pragma("busy_timeout = 5000"); // ждёт до 5 секунд если БД занята
     db.pragma("cache_size = -64000"); // 64MB кэш
 db.pragma("temp_store = MEMORY"); // временные таблицы в памяти
+/* Права на файл БД: в ней хеши паролей и токены сессий — только владелец (600). */
+for (const suffix of ["", "-wal", "-shm"]) {
+  try { if (fs.existsSync(DB_FILE + suffix)) fs.chmodSync(DB_FILE + suffix, 0o600); } catch { /* не критично */ }
+}
 
 /* ================= SHARDING БД ================= */
 /* Для масштабирования за пределы одного файла SQLite реализовано шардирование
@@ -2059,12 +2071,24 @@ const authLimiter = rateLimit({
 });
 app.use("/api/auth/", authLimiter);
 
+/* Чанки загрузки идут отдельным щедрым лимитом: общий 200/мин резал легитимные
+   загрузки больших файлов (при 450 КБ/чанк 6 ГБ = ~14000 запросов). Защита от злоупотреблений
+   остаётся на уровне владельца загрузки, капа размера (10 ГБ) и лимита параллельных загрузок. */
+const uploadChunkLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20000,
+  standardHeaders: true,
+  legacyHeaders: false
+});
+app.use("/api/upload/chunk", uploadChunkLimiter);
+
 /* Rate limiting for all other endpoints */
 const generalLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   max: 200,
   standardHeaders: true,
-  legacyHeaders: false
+  legacyHeaders: false,
+  skip: (req) => req.path.includes("upload/chunk"),
 });
 app.use("/api/", generalLimiter);
 app.use(express.json({ limit: "40mb" }));
@@ -3149,7 +3173,8 @@ app.post("/api/auth/login", async (req, res) => {
 /* Промежуточный токен входа для 2FA: выпускается ТОЛЬКО после верного пароля,
    живёт 5 минут, подменяемый userId из тела не принимается (sub — из токена). */
 function signTotpLoginToken(userId) {
-  const payloadB64 = base64UrlEncode(JSON.stringify({ sub: userId, purpose: "totp-login", exp: Math.floor(Date.now() / 1000) + 300 }));
+  /* base64UrlEncode принимает ОБЪЕКТ (внутри JSON.stringify) — строку не передаём */
+  const payloadB64 = base64UrlEncode({ sub: userId, purpose: "totp-login", exp: Math.floor(Date.now() / 1000) + 300 });
   const sig = crypto.createHmac("sha256", JWT_SECRET).update(payloadB64).digest("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return `${payloadB64}.${sig}`;
 }
@@ -5823,7 +5848,7 @@ app.get("/api/snapshot", (req, res) => {
      Для таблиц без updated_at используем created_at. */
   const incUsers = isIncremental ? ` AND u.updated_at > ?` : "";
   const incChats = isIncremental ? ` AND c.updated_at > ?` : "";
-  const incMembers = isIncremental ? ` AND m.joined_at > ?` : "";
+  const incMembers = isIncremental ? ` AND joined_at > ?` : "";
   const incMessages = isIncremental ? ` AND m.created_at > ?` : "";
   const incReads = isIncremental ? ` AND r.read_at > ?` : "";
   const incReactions = isIncremental ? ` AND r.created_at > ?` : "";
@@ -5837,7 +5862,7 @@ app.get("/api/snapshot", (req, res) => {
   const incFriends = isIncremental ? ` AND f.updated_at > ?` : "";
   const incStories = isIncremental ? ` AND s.created_at > ?` : "";
   const incStoryViews = isIncremental ? ` AND sv.viewed_at > ?` : "";
-  const incDeliveries = isIncremental ? ` AND md.delivered_at > ?` : "";
+  const incDeliveries = isIncremental ? ` AND d.delivered_at > ?` : "";
 
   const userArgs = visibleIds.length ? [...visibleIds, ...(isIncremental ? [sinceTs] : [])] : [];
   const chatArgs = isIncremental ? [me, sinceTs] : [me];
@@ -5888,11 +5913,11 @@ app.get("/api/snapshot", (req, res) => {
       `SELECT v.* FROM poll_votes v WHERE v.message_id IN (${isIncremental ? myMessages : cappedMessageIds})${incVotes}`
     ).all(...votesArgs),
     pinnedMessages: db.prepare(
-      `SELECT * FROM pinned_messages WHERE chat_id IN (${myChats})${incPinnedMsgs}`
+      `SELECT pm.* FROM pinned_messages pm WHERE pm.chat_id IN (${myChats})${incPinnedMsgs}`
     ).all(...pinnedMsgArgs),
     archived: db.prepare("SELECT * FROM archived_chats WHERE user_id=?").all(me).filter(a => !isIncremental || a.archived_at > sinceTs),
     muted: db.prepare("SELECT * FROM muted_chats WHERE user_id=?").all(me).filter(m => !isIncremental || m.updated_at > sinceTs),
-    friends: db.prepare(`SELECT * FROM friends WHERE user_id=? OR friend_id=?${incFriends}`).all(...friendsArgs),
+    friends: db.prepare(`SELECT f.* FROM friends f WHERE f.user_id=? OR f.friend_id=?${incFriends}`).all(...friendsArgs),
     stories: db.prepare(
       `SELECT * FROM stories s
        WHERE s.user_id=?
@@ -6399,6 +6424,10 @@ app.post("/api/sync", async (req, res) => {
        ни галочку, ни факт прочтения. */
     if (op.kind === "read.add" && !readReceiptsEnabledFor(me)) audience = [me];
     applyOp(op);
+    /* Контакты для presence могли измениться (новый чат/друг) — кэш контактов сбросить */
+    if (op.kind === "member.add" || op.kind === "member.remove" || op.kind === "chat.upsert" || op.kind === "friend.add" || op.kind === "friend.del") {
+      presenceContactsCache.clear();
+    }
     
     // Если это новое сообщение — отправляем push-уведомления получателям
     if (op.kind === "msg.upsert" && op.row) {
@@ -6628,12 +6657,19 @@ function directPartnersOf(userId) {
      WHERE mine.user_id=? AND other.user_id<>?`
   ).all(userId, userId).map((r) => r.user_id);
 }
-/** Кого пользователь вправе видеть в списке онлайн: собеседники по личным чатам и друзья. */
+/** Кого пользователь вправе видеть в списке онлайн: собеседники по личным чатам и друзья.
+ *  Кэш 60 с на пользователя: sendPresenceAll каждые 15 с раньше делал 3 запроса
+ *  на каждого онлайн-получателя. */
+const presenceContactsCache = new Map();
 function presenceContactsOf(userId) {
+  const t = Date.now();
+  const hit = presenceContactsCache.get(userId);
+  if (hit && t - hit.at < 60000) return hit.set;
   const set = new Set([userId]);
   for (const id of directPartnersOf(userId)) set.add(id);
   for (const id of friendsOf(userId)) set.add(id);
   for (const id of friendsTo(userId)) set.add(id);
+  presenceContactsCache.set(userId, { at: t, set });
   return set;
 }
 async function sendPresenceAll(extraLastSeen = null) {

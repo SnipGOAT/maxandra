@@ -196,8 +196,11 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                   <button
                     onClick={async () => {
                       try {
-                        await net.apiCreateSecretChat({ id: crypto.randomUUID(), peer_id: person.id, state: "waiting", ttl: 0 });
-                        pushToast("success", "Секретный чат создан", "Откройте его в Настройки → Управление → Секретные чаты");
+                        await net.apiCreateSecretChat({ id: crypto.randomUUID(), peer_id: person.id, state: "active", ttl: 3600 });
+                        /* Реальная механика: личному чату выставляем автоудаление через час */
+                        const cid = db.openDirectChat(user.id, person.id);
+                        db.updateChatMeta(cid, { autoDeleteTimer: 3600 });
+                        pushToast("success", "Секретный чат создан", "Сообщения будут удаляться через час. Список — Настройки → Управление → Секретные чаты");
                       } catch (e) {
                         pushToast("error", "Не удалось создать секретный чат", e instanceof Error ? e.message : undefined);
                       }

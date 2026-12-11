@@ -27,6 +27,9 @@ export interface Snapshot {
   friends?: Array<Record<string, unknown>>;
   stories?: Array<Record<string, unknown>>;
   storyViews?: Array<Record<string, unknown>>;
+  ts?: number;
+  /** true, если снапшот инкрементальный (только изменения с since_ts) — импорт без wipe */
+  incremental?: boolean;
 }
 
 /** Вызывается, когда тяжёлое вложение загружено на сервер и получен его file_ref.
@@ -408,11 +411,24 @@ export function setToken(t: string | null) {
   if (t && mode === "server") { void loadSnapshot(); void connectWs(); }
 }
 
+/* Инкрементальный снапшот: после первой полной загрузки в этой сессии
+   реконнекты/resync тянут только изменения (since_ts), импорт мержится без wipe.
+   Новая сессия/аккаунт (смена токена) — снова полный снапшот. */
+let lastSnapshotTs = 0;
+let lastSnapshotToken = "";
+
 export async function loadSnapshot(): Promise<Snapshot | null> {
   if (mode !== "server" || !token) return null;
+  if (lastSnapshotToken !== token) { lastSnapshotToken = token; lastSnapshotTs = 0; }
+  const since = lastSnapshotTs;
   if (!snapshotPromise) {
-    snapshotPromise = apiJson<Snapshot>("/api/snapshot")
-      .then((s) => { handlers?.onSnapshot(s); resolveWaiters(true); return s; })
+    const url = since > 0 ? `/api/snapshot?since_ts=${since}` : "/api/snapshot";
+    snapshotPromise = apiJson<Snapshot>(url)
+      .then((s) => {
+        if (since > 0) (s as Snapshot & { incremental?: boolean }).incremental = true;
+        lastSnapshotTs = Number((s as { ts?: number }).ts) || Date.now();
+        handlers?.onSnapshot(s); resolveWaiters(true); return s;
+      })
       .catch((e: unknown) => {
         if (e instanceof Error && /401|unauthorized/i.test(e.message)) setToken(null);
         resolveWaiters(false);
