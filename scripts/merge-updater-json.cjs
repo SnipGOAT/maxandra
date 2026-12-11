@@ -1,0 +1,105 @@
+/**
+ * Собирает единый latest.json для Tauri updater из артефактов CI (Windows/macOS/Linux).
+ *
+ * Использование:
+ *   node scripts/merge-updater-json.cjs --dir <artifacts> --tag v2.0.1 --repo owner/repo --out latest.json
+ *
+ * Вход: папка со скачанными артефактами tauri-джоб (установщики, *.sig и
+ * latest-fragment-*.json, если tauri CLI их положил). На выходе — файл
+ * latest.json формата Tauri v2 static updater с заполненными platforms и
+ * прямыми GitHub download-URL. Если подписанных артефактов нет (секрет
+ * TAURI_SIGNING_PRIVATE_KEY не задан) — предупреждает и завершается с кодом 0
+ * без файла (релиз при этом не ломается, просто без автообновления).
+ */
+const fs = require("fs");
+const path = require("path");
+
+function arg(name) {
+  const i = process.argv.indexOf("--" + name);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+const dir = arg("dir");
+const tag = (arg("tag") || "").replace(/^v/, "");
+const repo = arg("repo") || process.env.GITHUB_REPOSITORY || "SnipGOAT/maxandra";
+const out = arg("out") || "latest.json";
+
+if (!dir || !tag) {
+  console.error("merge-updater-json: нужны --dir и --tag");
+  process.exit(1);
+}
+
+function walk(current, acc) {
+  for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+    const full = path.join(current, entry.name);
+    if (entry.isDirectory()) walk(full, acc);
+    else acc.push(full);
+  }
+  return acc;
+}
+
+const files = walk(dir, []);
+const sigFiles = files.filter((f) => f.endsWith(".sig"));
+const fragmentFile = files.find((f) => /latest-fragment-.*\.json$/i.test(path.basename(f)));
+
+let notes = "";
+let pubDate = new Date().toISOString();
+if (fragmentFile) {
+  try {
+    const frag = JSON.parse(fs.readFileSync(fragmentFile, "utf8"));
+    if (frag.notes) notes = String(frag.notes);
+    if (frag.pub_date) pubDate = String(frag.pub_date);
+  } catch { /* фрагмент необязателен */ }
+}
+
+function platformFor(file) {
+  const name = path.basename(file).toLowerCase();
+  /* Путь может быть выровнен (скачанные артефакты лежат плоско) — определяем платформу по расширению */
+  if (name.endsWith(".exe") || name.endsWith(".msi")) return "windows-x86_64";
+  if (name.endsWith(".app.tar.gz")) {
+    if (name.includes("x86_64") || name.includes("intel")) return "darwin-x86_64";
+    return "darwin-aarch64"; // macos-latest в CI — Apple Silicon
+  }
+  if (name.endsWith(".appimage")) return "linux-x86_64";
+  return null;
+}
+
+function priorityOf(file) {
+  const name = path.basename(file).toLowerCase();
+  if (name.endsWith(".exe")) return 3; // NSIS-установщик — основной для Windows
+  if (name.endsWith(".appimage") || name.endsWith(".app.tar.gz")) return 2;
+  return 1;
+}
+
+const platforms = {};
+const priorities = {};
+for (const sig of sigFiles) {
+  const artifact = sig.slice(0, -".sig".length);
+  if (!fs.existsSync(artifact)) continue;
+  const platform = platformFor(artifact);
+  if (!platform) continue;
+  const signature = fs.readFileSync(sig, "utf8").trim();
+  if (!signature) continue;
+  const priority = priorityOf(artifact);
+  if (platforms[platform] && (priorities[platform] || 0) >= priority) continue;
+  priorities[platform] = priority;
+  const assetName = path.basename(artifact);
+  platforms[platform] = {
+    signature,
+    url: `https://github.com/${repo}/releases/download/v${tag}/${encodeURIComponent(assetName)}`,
+  };
+}
+
+if (Object.keys(platforms).length === 0) {
+  console.warn("⚠️ merge-updater-json: подписанных updater-артефактов не найдено — latest.json не создаётся (auto-update в этом релизе недоступно). Обычно это значит, что секрет TAURI_SIGNING_PRIVATE_KEY не задан.");
+  process.exit(0);
+}
+
+const doc = {
+  version: tag,
+  notes,
+  pub_date: pubDate,
+  platforms,
+};
+fs.writeFileSync(out, JSON.stringify(doc, null, 2) + "\n", "utf8");
+console.log(`merge-updater-json: ${out} — version=${tag}, platforms=${Object.keys(platforms).join(", ")}`);

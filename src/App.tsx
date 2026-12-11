@@ -19,6 +19,7 @@ const AdminApp = lazy(() => import("./components/admin/AdminApp").then((m) => ({
 import { navigate } from "./lib/router";
 import { CookieConsentBanner } from "./components/LegalDocuments";
 import GlobalSearch from "./components/GlobalSearch";
+import AppUpdatePrompt from "./components/AppUpdatePrompt";
 import { NewYearDecorations } from "./components/NewYearDecorations";
 import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
@@ -208,6 +209,8 @@ function Root() {
             <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
             {/* Cookie Consent Banner — показывается только если пользователь не дал согласия */}
             <CookieConsentBanner />
+            {/* Автообновление нативного приложения (на вебе компонент сам ничего не делает) */}
+            <AppUpdatePrompt />
           </ErrorBoundary>
         </MotionConfig>
       </div>

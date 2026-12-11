@@ -530,6 +530,22 @@ function SettingsScreenInner() {
             <Toggle checked={prefs.readReceipts} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, readReceipts: v } })} />
           </SettingRow>
           <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>}
+            title="Автообновление приложения"
+            sub="Проверять новые версии при входе и предлагать установку (только в приложении для компьютера/Android/iOS; веб-версия обновляется сама)"
+            last={false}
+          >
+            <Toggle checked={prefs.autoUpdate !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, autoUpdate: v } })} />
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>}
+            title="Проверить обновления"
+            sub="Найти новую версию приложения прямо сейчас"
+            last={false}
+          >
+            <GlassButton variant="soft" size="sm" onClick={() => window.dispatchEvent(new Event("maxandra:check-update"))}>Проверить</GlassButton>
+          </SettingRow>
+          <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5L20 7" /></svg>}
             title="Enter — отправить сообщение"
             sub="Если выключено, Enter будет начинать новую строку"

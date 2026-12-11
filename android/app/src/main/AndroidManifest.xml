@@ -54,4 +54,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Управление вибросигналом -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Установка обновлений приложения (APK скачивается плагином AppUpdate);
+         сам по себе permission ничего не устанавливает — пользователь подтверждает в системном установщике -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>

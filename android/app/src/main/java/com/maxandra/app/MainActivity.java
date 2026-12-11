@@ -13,6 +13,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Наш плагин скачивания/установки обновлений (AppUpdate) — регистрируется
+        // до super.onCreate, чтобы мост Capacitor его подхватил при инициализации.
+        registerPlugin(UpdatePlugin.class);
         super.onCreate(savedInstanceState);
         requestRuntimePermissions();
     }

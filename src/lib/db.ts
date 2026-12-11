@@ -47,11 +47,13 @@ export interface Prefs {
   autoDownloadMedia: "wifi" | "mobile" | "never";
   /** Дефолтный таймер автоудаления для НОВЫХ чатов (секунды, 0 = выключено). Каждый чат можно переопределить в его настройках. */
   autoDeleteTimer: number;
+  /** Автообновление нативного приложения (Tauri/Capacitor): проверка при входе и предложение установки. На вебе не применяется. */
+  autoUpdate: boolean;
 }
 export const DEFAULT_PREFS: Prefs = {
   themeMode: "midnight", wallpaper: "none", enterSend: true,
   bgMotion: "lively", vibration: true, hideLastSeen: false, readReceipts: true, notifPreview: true,
-  fontScale: 1, reducedMotion: false, autoDownloadMedia: "wifi", autoDeleteTimer: 0,
+  fontScale: 1, reducedMotion: false, autoDownloadMedia: "wifi", autoDeleteTimer: 0, autoUpdate: true,
 };
 export interface SettingsRow {
   theme: ThemeId; sound: boolean; notifications: boolean; glass: number; calls_seen: number; prefs: Prefs;
