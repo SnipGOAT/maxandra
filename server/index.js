@@ -639,13 +639,11 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_drafts_user_chat ON drafts(user_id, chat_id);
   CREATE INDEX IF NOT EXISTS idx_chat_members_chat ON chat_members(chat_id);
   CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
-  CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, device_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_stories_user ON stories(user_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_friends_friend ON friends(friend_id, user_id);
   CREATE INDEX IF NOT EXISTS idx_pinned_chat ON pinned_messages(chat_id, pinned_at);
   CREATE INDEX IF NOT EXISTS idx_pinned_msg ON pinned_messages(message_id);
   CREATE INDEX IF NOT EXISTS idx_messages_reply ON messages(reply_to, created_at);
-  CREATE INDEX IF NOT EXISTS idx_messages_file_ref ON messages(file_ref) WHERE file_ref IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_chats_type_privacy ON chats(type, privacy, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_chats_invite_lower ON chats(LOWER(invite_link));
 `);
@@ -706,6 +704,18 @@ for (const sql of [
 ]) {
   try { db.exec(sql); } catch { /* колонка уже есть */ }
 }
+
+/* Индексы по колонкам, которые добавляются ALTER-миграциями выше
+   (device_id у sessions, file_ref у messages): на ПОЛУсозданной БД от
+   упавшего первого запуска CREATE TABLE IF NOT EXISTS колонки не добавляет,
+   поэтому создавать эти индексы можно только после миграций — иначе
+   свежий/полусозданный деплой падает на старте (no such column). */
+try {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, device_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_messages_file_ref ON messages(file_ref) WHERE file_ref IS NOT NULL;
+  `);
+} catch (e) { console.warn("⚠️ Отложенные индексы не созданы:", e.message); }
 
 /* Триггеры для отслеживания времени последнего изменения (нужны для инкрементальной синхронизации). */
 db.exec(`

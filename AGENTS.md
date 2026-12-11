@@ -622,3 +622,10 @@ alias brave-mcp='nohup "/Applications/Brave Browser.app/Contents/MacOS/Brave Bro
 ## 2026-12-11 (part 27): v2.0.0 recreated with fresh-boot fix — all platforms green
 
 - Deleted previous v2.0.0 tag+release (id 477742172), recreated v2.0.0 at 40ef3d8 (fresh-DB boot fix). Release run 48732421934: ALL SIX jobs SUCCESS. Assets verified via API (8 files). CI on main green. USER ACTION pending: redeploy in Amvera panel so the fixed image replaces the crash-looping one; fresh /data initializes cleanly (verified locally with empty volume + admin login).
+
+## 2026-12-11 (part 28): half-created DB on Amvera still crashed — indexes moved after ALTERs
+
+- Second Amvera crash log (10:16) after part-26 fix deployed: DB integrity OK, then same `no such column: device_id`. Root cause refined: their /data volume contains a HALF-CREATED database from the first crashed boot (tables created, ALTER migrations never ran). `CREATE TABLE IF NOT EXISTS` does not add columns to existing tables, so part-26 base-schema fix alone could not heal it — indexes still ran before ALTERs that add device_id/file_ref.
+- Fix: idx_sessions_user and idx_messages_file_ref moved OUT of the initial schema exec to AFTER the ALTER migration loop (own try/catch). Order now: create tables (if missing) -> ALTERs add missing columns -> dependent indexes. Fresh DBs and half-created DBs both heal; existing healthy DBs unaffected.
+- Verified both scenarios with the built image: (a) empty volume -> clean boot + admin + health (part 26); (b) seeded old-shape DB (sessions without ua/device_id, messages without file_ref) -> boots, health OK, admin created, no crash. Existing dev volume: full-blackbox 25/25 after rebuild.
+- Tags: deleted v2.0.0+release, recreated single v2.0.0 at current HEAD. USER ACTION: redeploy in Amvera panel again — with this fix the EXISTING volume heals in place, data volume does NOT need wiping.
