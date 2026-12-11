@@ -3091,7 +3091,7 @@ function totpFail(userId) {
 function totpOk(userId) { totpAttempts.delete(userId); }
 
 app.post("/api/auth/register", async (req, res) => {
-  const { name = "", username = "", password = "", email = "", termsAccepted = false, privacyAccepted = false, is_admin } = req.body || {};
+  const { name = "", username = "", password = "", email = "", phone = "", termsAccepted = false, privacyAccepted = false, is_admin } = req.body || {};
   // ЯВНАЯ ЗАЩИТА: отклоняем любую попытку передать is_admin при регистрации
   if (is_admin === true || is_admin === 1 || is_admin === "1") {
     return res.status(400).json({ error: "Недопустимое поле: is_admin" });
@@ -3108,13 +3108,26 @@ app.post("/api/auth/register", async (req, res) => {
   if (String(password).length > 256) return res.status(400).json({ error: "Пароль слишком длинный (максимум 256 символов)" });
   if (db.prepare("SELECT id FROM users WHERE username=?").get(u)) return res.status(409).json({ error: "Этот логин уже занят" });
   if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) return res.status(400).json({ error: "Некорректный email" });
+  /* Номер телефона при регистрации обязателен, но БЕЗ подтверждения по SMS:
+     сохраняется как самозаявленный (phone_verified=0) и используется только
+     для поиска контактов; подтверждение аккаунта — по email (см. ниже). */
+  const ph = normalizePhone(phone);
+  if (!/^\+\d{10,15}$/.test(ph)) return res.status(400).json({ error: "Укажите номер телефона (10–15 цифр)" });
+  if (db.prepare("SELECT id FROM users WHERE phone=?").get(ph)) return res.status(409).json({ error: "Этот номер уже привязан к другому аккаунту" });
   const salt = crypto.randomBytes(16).toString("hex");
   const nowTs = now();
   const emailVerified = process.env.NODE_ENV === "production" && mail ? 0 : 1;
   const legalVersion = "1.0.0";
-  const row = { id: crypto.randomUUID(), name: n, username: u, pass_hash: hashPassword(password, salt), salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, email: mail || null, email_verified: emailVerified, terms_accepted: 1, privacy_accepted: 1, legal_version: legalVersion, legal_accepted_at: nowTs };
-  db.prepare(`INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(row.id, row.name, row.username, row.pass_hash, row.salt, row.avatar, row.status, row.created_at, row.last_seen, row.email, row.email_verified, row.terms_accepted, row.privacy_accepted, row.legal_version, row.legal_accepted_at);
+  const row = { id: crypto.randomUUID(), name: n, username: u, pass_hash: hashPassword(password, salt), salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, email: mail || null, email_verified: emailVerified, terms_accepted: 1, privacy_accepted: 1, legal_version: legalVersion, legal_accepted_at: nowTs, phone: ph, phone_verified: 0 };
+  try {
+    db.prepare(`INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,phone,phone_verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(row.id, row.name, row.username, row.pass_hash, row.salt, row.avatar, row.status, row.created_at, row.last_seen, row.email, row.email_verified, row.terms_accepted, row.privacy_accepted, row.legal_version, row.legal_accepted_at, ph, 0);
+  } catch (e) {
+    /* Без этого try/catch ошибка prepare уходила в unhandledRejection и запрос
+       зависал до таймаута клиента (случилось с плейсхолдером 16/17). */
+    console.error("❌ register insert failed:", e.message);
+    return res.status(500).json({ error: "internal error" });
+  }
   db.prepare("INSERT OR IGNORE INTO settings(user_id) VALUES(?)").run(row.id);
   /* Email задан, но не подтверждён (прод + задан SMTP-сценарий): полноценную
      сессию НЕ выдаём — иначе регистрация с чужим email без доступа к ящику

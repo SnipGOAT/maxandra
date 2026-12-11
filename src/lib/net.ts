@@ -937,8 +937,8 @@ export function getDeviceId(): string {
     return "dev-" + clientId;
   }
 }
-export function authRegister(name: string, username: string, password: string, email?: string, termsAccepted?: boolean, privacyAccepted?: boolean): Promise<{ user: Record<string, unknown>; token: string }> {
-  return apiJson("/api/auth/register", { method: "POST", body: JSON.stringify({ name, username, password, email, deviceId: getDeviceId(), platform: getDevicePlatform(), termsAccepted, privacyAccepted }) });
+export function authRegister(name: string, username: string, password: string, email?: string, termsAccepted?: boolean, privacyAccepted?: boolean, phone?: string): Promise<{ user: Record<string, unknown>; token: string }> {
+  return apiJson("/api/auth/register", { method: "POST", body: JSON.stringify({ name, username, password, email, phone, deviceId: getDeviceId(), platform: getDevicePlatform(), termsAccepted, privacyAccepted }) });
 }
 export function authLogin(username: string, password: string): Promise<{ user: Record<string, unknown>; token: string; totp_required?: boolean; totp_token?: string }> {
   return apiJson("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password, deviceId: getDeviceId(), platform: getDevicePlatform() }) });

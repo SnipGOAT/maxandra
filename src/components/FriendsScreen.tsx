@@ -1,19 +1,99 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
+import * as net from "../lib/net";
 import { useApp } from "../state/store";
 import { Avatar, ConfirmModal, EmptyState, GlassButton, IconBookmark, IconChats, IconEdit, IconSearch, IconTrash, IconUsers } from "./ui";
 
-/** Экран «Друзья»: мои друзья, поиск людей, быстрые действия. */
+interface SearchedPerson { id: string; name: string; username: string; avatar: string | null; status: string }
+
+/** Экран «Друзья»: входящие заявки, мои друзья, поиск людей (в т.ч. по телефону), приглашения. */
 export default function FriendsScreen() {
   const { user, tick, presence, openChat, openUserProfile, pushToast } = useApp();
   const [query, setQuery] = useState("");
   const [removeFor, setRemoveFor] = useState<{ id: string; name: string } | null>(null);
   const [renameFor, setRenameFor] = useState<{ id: string; name: string } | null>(null);
   const [addWithRename, setAddWithRename] = useState<{ id: string; name: string } | null>(null);
+  const [serverPeople, setServerPeople] = useState<SearchedPerson[]>([]);
+  const [searching, setSearching] = useState(false);
+  const searchSeqRef = useRef(0);
 
   const friends = useMemo(() => (user ? db.listFriends(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const people = useMemo(() => (user && query.trim() ? db.searchUsers(query, user.id) : []), [user, query, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const incoming = useMemo(() => (user ? db.listIncomingFriends(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const localPeople = useMemo(() => (user && query.trim() ? db.searchUsers(query, user.id) : []), [user, query, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Серверный поиск: профили вне моих чатов в локальный снапшот не попадают,
+     а поиск по номеру телефона локально вообще не матчится (номера чужих
+     аккаунтов клиенту не отдаются). Поэтому результаты сервера держим в
+     состоянии экрана и мержим с локальными — список не «исчезает» после
+     перезагрузки/снапшота. */
+  useEffect(() => {
+    const q = query.trim();
+    if (!user || q.length < 2) { setServerPeople([]); setSearching(false); return; }
+    const seq = ++searchSeqRef.current;
+    setSearching(true);
+    const t = window.setTimeout(() => {
+      void net.apiSearchUsers(q).then((rows) => {
+        if (searchSeqRef.current !== seq) return; // устаревший ответ — не затираем свежий
+        try { db.cachePublicUsers(rows); } catch { /* noop */ }
+        setServerPeople(rows
+          .map((r) => ({ id: String(r.id || ""), name: String(r.name || ""), username: String(r.username || ""), avatar: (r.avatar as string | null) ?? null, status: String(r.status || "") }))
+          .filter((p) => p.id && p.id !== user.id));
+        setSearching(false);
+      }).catch(() => { if (searchSeqRef.current === seq) setSearching(false); });
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [query, user]);
+
+  /* Локальные друзья/знакомые — первыми (с контактными именами), серверные — дополнением без дублей */
+  const people = useMemo(() => {
+    const byId = new Map<string, db.UserRow>();
+    for (const p of localPeople) byId.set(p.id, p);
+    for (const sp of serverPeople) {
+      if (!byId.has(sp.id)) byId.set(sp.id, { ...sp, created_at: 0, last_seen: 0 } as unknown as db.UserRow);
+    }
+    return [...byId.values()];
+  }, [localPeople, serverPeople]);
+
+  /* Запрос похож на номер телефона (только цифры/плюс/скобки и ≥10 цифр) */
+  const qTrim = query.trim();
+  const qDigits = qTrim.replace(/\D/g, "");
+  const isPhoneQuery = /^[+()\d][+()\d\s.-]*$/.test(qTrim) && qDigits.length >= 10;
+
+  /* Приглашение в MAXandra (ссылка на корень с реферальным логином) */
+  const inviteLink = user ? `${window.location.origin}/?ref=${encodeURIComponent(user.username)}` : window.location.origin;
+  const inviteText = `Присоединяйся ко мне в MAXandra: чаты, звонки и истории. ${inviteLink}`;
+  const copyInvite = async () => {
+    let ok = false;
+    try {
+      /* Буфер обмена в ряде браузеров может зависнуть на запросе разрешения —
+         не даём тосту ждать вечно: таймаут → фолбэк через textarea. */
+      await Promise.race([
+        navigator.clipboard.writeText(inviteText),
+        new Promise<never>((_, rej) => window.setTimeout(() => rej(new Error("clipboard timeout")), 1200)),
+      ]);
+      ok = true;
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = inviteText;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { ok = document.execCommand("copy"); } catch { ok = false; }
+      ta.remove();
+    }
+    if (ok) pushToast("success", "Приглашение скопировано", "Отправьте его другу в любом мессенджере или SMS");
+    else pushToast("info", "Не удалось скопировать автоматически", inviteLink);
+  };
+  const shareInvite = async () => {
+    const nav = navigator as Navigator & { share?: (d: { title?: string; text?: string; url?: string }) => Promise<void> };
+    if (nav.share) {
+      try { await nav.share({ title: "MAXandra", text: inviteText }); return; } catch { /* пользователь отменил — не копируем насильно */ }
+      return;
+    }
+    void copyInvite();
+  };
 
   if (!user) return null;
   const friendIds = new Set(friends.map((f) => f.id));
@@ -37,7 +117,7 @@ export default function FriendsScreen() {
       <div className="px-4 pb-3">
         <div className="relative">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={17} /></span>
-          <input className="field pl-10" placeholder="Найти людей по имени или логину" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="field pl-10" placeholder="Поиск по имени, логину или номеру телефона" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
       </div>
 
@@ -46,8 +126,28 @@ export default function FriendsScreen() {
           {query.trim() ? (
             <motion.div key="search" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-1">
               <div className="px-3 pt-1 pb-2 text-[11.5px] font-extrabold tracking-wide text-[var(--tx-faint)]">РЕЗУЛЬТАТЫ ПОИСКА</div>
-              {people.length === 0 ? (
-                <p className="text-[13.5px] text-[var(--tx-dim)] text-center py-8">Никого не нашли по запросу «{query}»</p>
+              {people.length === 0 && isPhoneQuery && !searching ? (
+                /* Номер не зарегистрирован: предлагаем пригласить человека по этому номеру */
+                <div className="mx-1 rounded-[22px] glass p-4">
+                  <div className="font-bold text-[14.5px] text-[var(--tx)]">Номер {qTrim} ещё не в MAXandra</div>
+                  <p className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed mt-1">
+                    Пригласите владельца номера — после регистрации он сможет найти вас по вашему номеру в контактах.
+                  </p>
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <GlassButton variant="primary" size="sm" onClick={() => void shareInvite()}>Поделиться</GlassButton>
+                    <a href={`sms:+${qDigits}?&body=${encodeURIComponent(inviteText)}`}
+                      className="glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--tx)] hover:text-[var(--acc)] transition-colors inline-flex items-center">
+                      SMS
+                    </a>
+                    <a href={`https://wa.me/${qDigits}?text=${encodeURIComponent(inviteText)}`} target="_blank" rel="noopener noreferrer"
+                      className="glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--tx)] hover:text-[var(--acc)] transition-colors inline-flex items-center">
+                      WhatsApp
+                    </a>
+                    <GlassButton variant="soft" size="sm" onClick={() => void copyInvite()}>Копировать ссылку</GlassButton>
+                  </div>
+                </div>
+              ) : people.length === 0 ? (
+                <p className="text-[13.5px] text-[var(--tx-dim)] text-center py-8">{searching ? "Поиск…" : `Никого не нашли по запросу «${query}»`}</p>
               ) : (
                 people.map((p) => {
                   const added = friendIds.has(p.id);
@@ -82,6 +182,44 @@ export default function FriendsScreen() {
             </motion.div>
           ) : (
             <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+              {/* Приглашение друзей: ссылка на регистрацию с реферальным логином */}
+              <div className="mx-1 mb-3 rounded-[22px] glass p-4">
+                <div className="flex items-center gap-3">
+                  <span className="glass-soft rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconUsers size={19} /></span>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-bold text-[14px] text-[var(--tx)] truncate">Пригласить в MAXandra</div>
+                    <div className="text-[12px] text-[var(--tx-faint)] truncate">Друг найдёт вас по номеру телефона после регистрации</div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2 mt-3">
+                  <GlassButton variant="primary" size="sm" onClick={() => void shareInvite()}>Поделиться ссылкой</GlassButton>
+                  <GlassButton variant="soft" size="sm" onClick={() => void copyInvite()}>Копировать</GlassButton>
+                </div>
+              </div>
+
+              {incoming.length > 0 && (
+                <div className="space-y-1 mb-3">
+                  <div className="px-3 pt-1 pb-2 text-[11.5px] font-extrabold tracking-wide text-[var(--tx-faint)]">ВХОДЯЩИЕ ЗАЯВКИ</div>
+                  {incoming.map((f) => {
+                    const cname = db.getContactName(f.id);
+                    return (
+                      <div key={f.id} className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.06)] transition-colors">
+                        <button onClick={() => openUserProfile(f.id)} className="cursor-pointer shrink-0">
+                          <Avatar name={cname ?? f.name} avatar={f.avatar} size={44} />
+                        </button>
+                        <button onClick={() => openUserProfile(f.id)} className="flex-1 min-w-0 text-left cursor-pointer">
+                          <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{cname ?? f.name}</span>
+                          <span className="block text-[12.5px] text-[var(--tx-faint)] truncate">@{f.username} · добавил вас в друзья</span>
+                        </button>
+                        <GlassButton variant="soft" size="sm" onClick={() => { db.addFriend(user.id, f.id); pushToast("success", "Добавлен в друзья", cname ?? f.name); }}>
+                          <IconUsers size={14} /> В друзья
+                        </GlassButton>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {friends.length === 0 ? (
                 <EmptyState icon={<IconUsers size={34} />} title="Пока нет друзей"
                   text="Найдите человека через поиск сверху — добавьте в друзья, и его истории с пометкой «для друзей» станут видны вам." />

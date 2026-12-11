@@ -33,6 +33,7 @@ export default function AuthScreen() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [remember, setRemember] = useState(false);
   /* Согласия */
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -74,12 +75,14 @@ export default function AuthScreen() {
     if (mode === "register") {
       if (!termsAccepted) { setError("Необходимо согласие с Пользовательским соглашением"); return; }
       if (!privacyAccepted) { setError("Необходимо согласие с Политикой конфиденциальности"); return; }
+      const phoneDigits = phone.replace(/\D/g, "");
+      if (phoneDigits.length < 10 || phoneDigits.length > 15) { setError("Укажите номер телефона (10–15 цифр) — он нужен, чтобы вас находили в контактах"); return; }
     }
     setBusy(true);
     setError(null);
     try {
       if (mode === "login") await login(username, password, remember);
-      else await register(name, username, password, email, remember, termsAccepted, privacyAccepted);
+      else await register(name, username, password, email, remember, termsAccepted, privacyAccepted, phone);
       
       // После успешного входа/регистрации проверяем флаг поддержки
       const pendingSupport = localStorage.getItem("pendingSupportChat");
@@ -308,6 +311,11 @@ export default function AuthScreen() {
                           onKeyDown={(e) => e.key === "Enter" && void submit()} />
                         <input className="field" placeholder="Email (для восстановления аккаунта)" value={email} maxLength={254}
                           onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+                        <input className="field" placeholder="Номер телефона *" type="tel" inputMode="tel" value={phone} maxLength={20}
+                          onChange={(e) => setPhone(e.target.value)} autoComplete="tel" />
+                        <p className="text-[11.5px] text-[var(--tx-faint)] leading-relaxed px-0.5">
+                          Обязательно: по номеру вас будут находить в контактах. Код по SMS не потребуется — подтверждение аккаунта идёт через email.
+                        </p>
                         <input className="field" placeholder="Пароль" type="password" value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           autoComplete="new-password"

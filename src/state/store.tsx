@@ -102,7 +102,7 @@ interface AppCtx {
   pushToast: (kind: Toast["kind"], title: string, text?: string) => void;
   dismissToast: (id: string) => void;
   login: (username: string, password: string, remember: boolean) => Promise<void>;
-  register: (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean) => Promise<void>;
+  register: (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean, phone?: string) => Promise<void>;
   verifyTotp: (code: string) => Promise<void>;
   setPhoneNumber: (phone: string) => Promise<void>;
   logout: () => void;
@@ -360,7 +360,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           db.setCurrentUser(u.id);
           db.ensureSavedChat(u.id);
           db.ackIncomingDeliveries(u.id);
-          setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin });
+          setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
           setSettings(db.getSettings(u.id));
         } else if (net.isServer() && net.getToken()) {
           // сессия есть, но снапшот ещё не пришёл — дождёмся и попробуем снова
@@ -581,7 +581,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch { /* игнорируем */ }
     db.setCurrentUser(u.id);
     db.ackIncomingDeliveries(u.id);
-    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin });
+    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
     setSettings(db.getSettings(u.id));
     setProfileUserId(null);
     /* применить текущий адрес: обычный вход ведёт на список чатов,
@@ -613,7 +613,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch { /* игнорируем */ }
     db.setCurrentUser(u.id);
     db.ackIncomingDeliveries(u.id);
-    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin });
+    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
     setSettings(db.getSettings(u.id));
     setProfileUserId(null);
     setPendingTotpUser(null);
@@ -639,9 +639,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     else pushToast("success", "Номер телефона удалён");
   }, [pushToast]);
 
-  const register = useCallback(async (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean) => {
+  const register = useCallback(async (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean, phone?: string) => {
     net.setTokenPersistLocal(remember);
-    const u = await db.registerUser(name, username, password, email || undefined, termsAccepted, privacyAccepted);
+    const u = await db.registerUser(name, username, password, email || undefined, termsAccepted, privacyAccepted, phone);
     try {
       if (remember) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
@@ -649,7 +649,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     db.setCurrentUser(u.id);
     db.ensureSavedChat(u.id);
     db.ackIncomingDeliveries(u.id);
-    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin });
+    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
     // Новый аккаунт: закрепляем выбранное на онбординге оформление в его настройках
     const merged = settingsWithAppearance(db.getSettings(u.id), loadAppearance());
     db.saveSettings(u.id, merged);

@@ -500,7 +500,7 @@ export async function getAttachmentUrl(m: { file_ref?: string | null; file_data?
 }
 
 /* ---------- пользователи ---------- */
-export async function registerUser(name: string, username: string, password: string, email?: string, termsAccepted?: boolean, privacyAccepted?: boolean): Promise<UserRow> {
+export async function registerUser(name: string, username: string, password: string, email?: string, termsAccepted?: boolean, privacyAccepted?: boolean, phone?: string): Promise<UserRow> {
   const n = sanitizeDisplayName(name);
   const u = username.trim().toLowerCase();
   const mail = String(email || "").trim().toLowerCase();
@@ -508,9 +508,13 @@ export async function registerUser(name: string, username: string, password: str
   if (!/^[a-z0-9_.-]{4,24}$/.test(u)) throw new Error("Логин: 4–24 символа, латиница, цифры, «_», «.» и «-»");
   if (password.length < 6) throw new Error("Пароль: минимум 6 символов");
   if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) throw new Error("Некорректный email");
+  /* Телефон при регистрации обязателен (без SMS-подтверждения — только для
+     поиска контактов; подтверждение аккаунта идёт через email). */
+  const phoneDigits = String(phone || "").replace(/\D/g, "");
+  if (phoneDigits.length < 10 || phoneDigits.length > 15) throw new Error("Укажите номер телефона (10–15 цифр)");
   // При регистрации через сервер согласия передаются отдельно, здесь — только локальный режим
   if (serverMode) {
-    const r = await net.authRegister(n, u, password, mail || undefined, termsAccepted, privacyAccepted);
+    const r = await net.authRegister(n, u, password, mail || undefined, termsAccepted, privacyAccepted, phone);
     if ((r as { email_verification_required?: boolean }).email_verification_required || !r.token) {
       throw new Error("Аккаунт создан. Подтвердите email по ссылке из письма, затем войдите.");
     }
@@ -1891,6 +1895,13 @@ export function listFriends(meId: string): Array<UserRow & { added_at: number }>
   return all<RawUser & { added_at: number }>(
     "SELECT u.*, f.created_at AS added_at FROM friends f JOIN users u ON u.id=f.friend_id WHERE f.user_id=? ORDER BY u.name",
     [meId]
+  ).map(toUser as unknown as (r: RawUser & { added_at: number }) => UserRow & { added_at: number });
+}
+/** Кто добавил меня, а я их ещё нет (входящие заявки в друзья) */
+export function listIncomingFriends(meId: string): Array<UserRow & { added_at: number }> {
+  return all<RawUser & { added_at: number }>(
+    "SELECT u.*, f.created_at AS added_at FROM friends f JOIN users u ON u.id=f.user_id WHERE f.friend_id=? AND NOT EXISTS (SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=f.user_id) ORDER BY u.name",
+    [meId, meId]
   ).map(toUser as unknown as (r: RawUser & { added_at: number }) => UserRow & { added_at: number });
 }
 export function isFriend(meId: string, otherId: string): boolean {
