@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { GlassButton, IconFileText, IconCheck, IconBack } from "./ui";
+import { GlassButton, IconFileText, IconCheck, IconBack, Toggle } from "./ui";
+import { ModalShell } from "./ChatParts";
 import { useApp } from "../state/store";
 
 /* ============================================================
@@ -79,7 +80,7 @@ export const TERMS_OF_SERVICE = `
 <p>Настоящее Соглашение регулируется законодательством Российской Федерации. Споры решаются путем переговоров, а при недостижении согласия — в суде по месту нахождения ответчика (в соответствии с ГПК РФ и Законом «О защите прав потребителей»).</p>
 
 <h3>13. Контакты</h3>
-<p>По вопросам, касающимся настоящего Соглашения, обращайтесь: <strong>legal@maxandra.local</strong></p>
+<p>По вопросам, касающимся настоящего Соглашения, обращайтесь: <strong><a href="mailto:maksimstrelnikov11@gmail.com">maksimstrelnikov11@gmail.com</a></strong>. Автор проекта на GitHub: <a href="https://github.com/SnipGOAT" target="_blank" rel="noopener noreferrer">https://github.com/SnipGOAT</a>.</p>
 `;
 
 /* ============================================================
@@ -176,7 +177,7 @@ export const PRIVACY_POLICY = `
 <p>Обновления публикуются здесь с новой датой вступления в силу. О существенных изменениях уведомляем через Приложение/email.</p>
 
 <h3>12. Контакты по персональным данным</h3>
-<p>По вопросам защиты данных (DPO): <strong>dpo@maxandra.local</strong>. Общие юридические вопросы: <strong>legal@maxandra.local</strong>.</p>
+<p>По вопросам защиты данных и общим юридическим вопросам: <strong><a href="mailto:maksimstrelnikov11@gmail.com">maksimstrelnikov11@gmail.com</a></strong>. Автор проекта на GitHub: <a href="https://github.com/SnipGOAT" target="_blank" rel="noopener noreferrer">https://github.com/SnipGOAT</a>.</p>
 `;
 
 /* ============================================================
@@ -194,6 +195,13 @@ interface LegalDocProps {
 }
 
 export function LegalDocumentModal({ title, content, onClose, open, onAccept, showAccept = false, acceptLabel = "Принять" }: LegalDocProps) {
+  /* Escape закрывает открытую модалку документа */
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
   return (
     <motion.div
       initial={false}
@@ -206,7 +214,7 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
       <motion.div
         initial={false}
         animate={{ scale: open ? 1 : 0.92, opacity: open ? 1 : 0 }}
-        className="glass-deep rounded-[28px] w-full max-w-[720px] max-h-[] flex flex-col"
+        className="glass-deep rounded-[28px] w-full max-w-[720px] max-h-[85dvh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
         transition={{ type: "spring", stiffness: 360, damping: 30 }}
       >
@@ -300,6 +308,9 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
 }) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [functionalOn, setFunctionalOn] = useState<boolean>(() => getCookieConsent()?.functional ?? true);
+  const [showTerms, setShowTerms] = useState(false);
+  const [showPrivacy, setShowPrivacy] = useState(false);
   /* Нижний отступ зависит от контекста: на экране входа таб-бара нет (16px),
      в списке — над таб-баром (84px), в открытом чате — над композером (96px). */
   const { user, tab, chatId } = useApp();
@@ -317,6 +328,7 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
   }, []);
 
   return (
+    <>
     <motion.div
       initial={false}
       animate={{ opacity: open ? 1 : 0, y: open ? 0 : 20 }}
@@ -362,10 +374,11 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
               </div>
               <div className="flex items-center gap-3">
                 <span className="glass-soft rounded-xl p-2.5 text-[var(--acc-2)] shrink-0"><IconCheck size={20} /></span>
-                <div>
+                <div className="flex-1 min-w-0">
                   <div className="font-bold text-[13.5px] text-[var(--tx)]">Функциональные</div>
                   <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">Тема, интенсивность Liquid Glass, живой фон, контактные имена (псевдонимы контактов).</div>
                 </div>
+                <Toggle checked={functionalOn} onChange={setFunctionalOn} label="Функциональные cookies" />
               </div>
               <div className="flex items-center gap-3 opacity-50">
                 <span className="glass-soft rounded-xl p-2.5 text-[var(--tx-faint)] shrink-0"><IconFileText size={20} /></span>
@@ -400,13 +413,13 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
                 <GlassButton variant="soft" className="flex-1" onClick={() => setExpanded(true)}>
                   Настроить
                 </GlassButton>
-                <GlassButton variant="soft" className="flex-1" onClick={() => { saveCookieConsent({ necessary: true, functional: false, analytics: false, marketing: false, timestamp: Date.now(), version: "1" }); setOpen(false); }}>
+                <GlassButton variant="soft" className="flex-1" onClick={() => { onDecline?.(); saveCookieConsent({ necessary: true, functional: false, analytics: false, marketing: false, timestamp: Date.now(), version: "1" }); setOpen(false); }}>
                   Только обязательные
                 </GlassButton>
               </>
             ) : (
               <>
-                <GlassButton variant="primary" className="flex-1" onClick={() => { onAccept?.(); saveCookieConsent({ necessary: true, functional: true, analytics: false, marketing: false, timestamp: Date.now(), version: "1" }); setOpen(false); }}>
+                <GlassButton variant="primary" className="flex-1" onClick={() => { if (functionalOn) onAccept?.(); else onDecline?.(); saveCookieConsent({ necessary: true, functional: functionalOn, analytics: false, marketing: false, timestamp: Date.now(), version: "1" }); setOpen(false); }}>
                   Сохранить выбор
                 </GlassButton>
                 <GlassButton variant="soft" className="flex-1" onClick={() => setExpanded(false)}>
@@ -417,11 +430,11 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
           </div>
 
           <div className="text-center pt-2">
-            <a href="#privacy" onClick={(e) => { e.preventDefault(); onCustomize?.("privacy"); }} className="text-[11.5px] text-[var(--acc)] hover:underline cursor-pointer">
+            <a href="#privacy" onClick={(e) => { e.preventDefault(); onCustomize?.("privacy"); setShowPrivacy(true); }} className="text-[11.5px] text-[var(--acc)] hover:underline cursor-pointer">
               Политика конфиденциальности
             </a>
             <span className="mx-2 text-[var(--tx-faint)]">·</span>
-            <a href="#terms" onClick={(e) => { e.preventDefault(); onCustomize?.("terms"); }} className="text-[11.5px] text-[var(--acc)] hover:underline cursor-pointer">
+            <a href="#terms" onClick={(e) => { e.preventDefault(); onCustomize?.("terms"); setShowTerms(true); }} className="text-[11.5px] text-[var(--acc)] hover:underline cursor-pointer">
               Пользовательское соглашение
             </a>
           </div>
@@ -429,5 +442,57 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
       </div>
       )}
     </motion.div>
+    <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
+    <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
+    </>
+  );
+}
+
+/* Модалка настроек cookies (открывается из Настроек): категории с тумблерами */
+export function CookieSettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { pushToast } = useApp();
+  const [functionalOn, setFunctionalOn] = useState<boolean>(() => getCookieConsent()?.functional ?? true);
+  useEffect(() => { if (open) setFunctionalOn(getCookieConsent()?.functional ?? true); }, [open]);
+  if (!open) return null;
+  return (
+    <ModalShell onClose={onClose} width={420}>
+      <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Настройки cookies</div>
+      <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
+        Обязательные cookies нужны для работы мессенджера и не отключаются. Функциональные можно выключить — оформление вернётся к стандартному.
+      </p>
+      <div className="space-y-3.5 mb-5">
+        <div className="flex items-center gap-3">
+          <div className="flex-1 min-w-0">
+            <div className="font-bold text-[13.5px] text-[var(--tx)]">Обязательные (всегда включены)</div>
+            <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">Токен сессии, кэш базы данных (sql.js), CSRF-защита.</div>
+          </div>
+          <Toggle checked={true} onChange={() => undefined} label="Обязательные cookies" />
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="flex-1 min-w-0">
+            <div className="font-bold text-[13.5px] text-[var(--tx)]">Функциональные</div>
+            <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">Тема, интенсивность Liquid Glass, живой фон, контактные имена.</div>
+          </div>
+          <Toggle checked={functionalOn} onChange={setFunctionalOn} label="Функциональные cookies" />
+        </div>
+        <div className="flex items-center gap-3 opacity-50">
+          <div className="flex-1 min-w-0">
+            <div className="font-bold text-[13.5px] text-[var(--tx-faint)]">Аналитические и маркетинговые</div>
+            <div className="text-[12px] text-[var(--tx-faint)] mt-0.5">Не используются: никаких трекеров и рекламы.</div>
+          </div>
+          <Toggle checked={false} onChange={() => undefined} label="Аналитические cookies" />
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <GlassButton variant="soft" className="flex-1" onClick={onClose}>Отмена</GlassButton>
+        <GlassButton variant="primary" className="flex-1" onClick={() => {
+          saveCookieConsent({ necessary: true, functional: functionalOn, analytics: false, marketing: false, timestamp: Date.now(), version: "1" });
+          pushToast("success", "Настройки cookies сохранены");
+          onClose();
+        }}>
+          Сохранить
+        </GlassButton>
+      </div>
+    </ModalShell>
   );
 }
