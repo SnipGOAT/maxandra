@@ -493,7 +493,7 @@ db.exec(`
     is_admin INTEGER DEFAULT 0, is_bot INTEGER DEFAULT 0,
     phone TEXT, phone_verified INTEGER DEFAULT 0);
   CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
-  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT);
   CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
     title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
@@ -501,7 +501,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
     joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
   CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
-    kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, created_at INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
     reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
   CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
@@ -1431,7 +1431,7 @@ function initShardSchemas() {
   if (SHARD_COUNT <= 1) return;
   const shardSchema = `
     CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
-      kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, created_at INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
       reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_chat ON messages(chat_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_sender ON messages(sender_id);
@@ -1927,7 +1927,7 @@ function initShardSchemas() {
   if (SHARD_COUNT <= 1) return;
   const shardSchema = `
     CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
-      kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, created_at INTEGER NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
       reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_chat ON messages(chat_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_sender ON messages(sender_id);
@@ -1956,14 +1956,14 @@ initShardSchemas();
     db.exec(`
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
         pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0);
-      CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT);
       CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
         title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
         created_by TEXT, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
         joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
       CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
-        kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, created_at INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
         reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
       CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
       CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));

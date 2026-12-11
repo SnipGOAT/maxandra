@@ -610,3 +610,11 @@ alias brave-mcp='nohup "/Applications/Brave Browser.app/Contents/MacOS/Brave Bro
 ## 2026-12-11 (part 25): v2.0.0 recreated after SMS removal — full platform release
 
 - Deleted previous v2.0.0 tag+release (id 477719748), recreated v2.0.0 at b8e9855. Release run 48725546361: ALL SIX jobs SUCCESS (Web+Docker, Android, iOS unsigned IPA, Tauri windows/macOS/ubuntu). Assets verified via API (8 files, same set as part 23). CI on main green (48725444869).
+
+## 2026-12-11 (part 26): FRESH-DB BOOT CRASH on Amvera fixed (schema indexes before ALTERs)
+
+- Amvera log: `SqliteError: no such column: device_id` at startup on a NEW empty /data volume. Root cause: indexes added in part 20 (idx_sessions_user on sessions(user_id,device_id,created_at), idx_messages_file_ref) ran in the initial schema exec BEFORE the ALTER migrations that add those columns; on existing DBs columns already existed so it never reproduced locally. Base CREATE TABLEs also lacked the columns entirely (sessions: ua/device_id; messages: file_ref).
+- Fix: columns added to ALL base CREATE TABLE statements (main schema + both shard schema copies + duplicated schema block): sessions(ua, device_id), messages(file_ref). Existing DBs unaffected (CREATE IF NOT EXISTS no-op, ALTERs idempotent-ish).
+- Verified the exact prod scenario: built image, ran with EMPTY named volume -> DB created, admin seeded, /api/health OK, admin login (with CSRF) 200 is_admin=1, DB file mode 600. Existing dev volume boots fine after fix, full-blackbox 25/25. NOTE for future schema changes: any new index must reference only columns present in base CREATEs, or create indexes AFTER alter block.
+- The first warnings in the Amvera log (redis not installed / S3 not configured) are expected informational fallbacks (SQLite + local disk), not errors. Firebase init line = success; VAPID generation = normal first run.
+- Tags: deleted v2.0.0+release, recreated single v2.0.0 at current HEAD. USER ACTION: redeploy the project in Amvera panel (new build from updated code) — the broken release will crash-loop on fresh volumes until then; existing Amvera volume (if DB was created before the index change... actually their log shows NEW db creation, so their volume was empty/new) — after redeploy it will initialize cleanly.
