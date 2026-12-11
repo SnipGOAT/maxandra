@@ -684,3 +684,7 @@ alias brave-mcp='nohup "/Applications/Brave Browser.app/Contents/MacOS/Brave Bro
 - BUG caught in testing: first server INSERT had 16 placeholders for 17 columns -> prepare threw -> unhandledRejection -> request hung until client timeout (undici HeadersTimeout ~5min). Fixed count to 17 and wrapped register INSERT in try/catch -> 500 JSON. Lesson: async Express handlers without try/catch hang instead of erroring.
 - Verified live: friends screen invite card + incoming (2 test daves; accepting one moves him to friends), search bob by +79991110002 found (no phone leak in response), unregistered number -> invite card, copy toast, registration UI end-to-end. Typecheck 0, vitest 72/72.
 - Release: versions bumped 2.0.3, tag v2.0.3.
+
+## 2026-12-11 (part 37): v2.0.3 released (contacts/invite/mandatory phone)
+
+- Tag v2.0.3 at 788ec73. Release run 48773022533: ALL SEVEN jobs SUCCESS first try. Assets verified via API (14 incl latest.json + sigs + app.tar.gz). Unauthenticated latest.json = 2.0.3, 3 platforms; windows setup.exe signature VALID. CI on main green. 2.0.2 installs will be offered 2.0.3 via updater.
