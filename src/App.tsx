@@ -183,7 +183,8 @@ function Root() {
         {/* Уважаем системную настройку prefers-reduced-motion для доступности (WCAG).
             Always блокирует exit-анимации модалок, поэтому оставляем "never" по умолчанию,
             но отключаем анимации если пользователь 요청ил減 movement. */}
-        <MotionConfig reducedMotion={typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "always" : "never"}>
+        {/* reducedMotion: работает и системная настройка ОС, и ручной тумблер в Настройках */}
+        <MotionConfig reducedMotion={settings.prefs.reducedMotion || (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "always" : "never"}>
           <ErrorBoundary>
             <TitleManager />
             {!booted ? (

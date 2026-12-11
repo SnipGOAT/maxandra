@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState } from "react";
+﻿import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
@@ -85,12 +85,15 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
         <div className="space-y-2 p-2">
           {sessions.map((s) => (
             <div key={s.id} className="flex items-center justify-between glass rounded-xl p-3">
-              <div className="flex items-center gap-3">
-                <div className="glass-soft rounded-xl p-2 text-[var(--acc)]"><IconFileText size={18} /></div>
-                <div>
-                  <div className="font-bold text-[14px] text-[var(--tx)]">{s.current ? "Текущая сессия" : "Другая сессия"}</div>
-                  <div className="text-[12px] text-[var(--tx-faint)]">
-                    {new Date(s.created_at).toLocaleString("ru-RU")}
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="glass-soft rounded-xl p-2 text-[var(--acc)] shrink-0"><IconFileText size={18} /></div>
+                <div className="min-w-0">
+                  <div className="font-bold text-[14px] text-[var(--tx)] truncate">
+                    {s.device || "Неизвестное устройство"}
+                    {s.current && <span className="ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-bold align-middle" style={{ background: "var(--acc-grad)", color: "var(--acc-ink)" }}>текущая</span>}
+                  </div>
+                  <div className="text-[12px] text-[var(--tx-faint)] truncate">
+                    {s.app ? `${s.app} · ` : ""}{new Date(s.created_at).toLocaleString("ru-RU")}
                   </div>
                 </div>
               </div>
@@ -356,6 +359,31 @@ function SettingsScreenInner() {
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const prefs = settings.prefs;
 
+  /* Размер шрифта: пока тянем ползунок — только локальный черновик и мгновенный
+     предпросмотр через CSS-переменную; сохранение — один раз после остановки
+     (иначе каждый тик ползунка писал SQL + слал settings.upsert по WS — лаги). */
+  const [fontDraft, setFontDraft] = useState<number | null>(null);
+  const fontTimerRef = useRef<number | null>(null);
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const flushFontDraft = useCallback((v: number) => {
+    if (fontTimerRef.current) { window.clearTimeout(fontTimerRef.current); fontTimerRef.current = null; }
+    setFontDraft(null);
+    updateSettings({ ...settingsRef.current, prefs: { ...prefsRef.current, fontScale: v } });
+  }, [updateSettings]);
+  const onFontChange = (v: number) => {
+    setFontDraft(v);
+    /* Предпросмотр: переменная живёт на .app-root (там её CSS-дефолт), не на html */
+    ((document.querySelector(".app-root") as HTMLElement | null) ?? document.documentElement).style.setProperty("--font-scale", String(v));
+    if (fontTimerRef.current) window.clearTimeout(fontTimerRef.current);
+    fontTimerRef.current = window.setTimeout(() => flushFontDraft(v), 450);
+  };
+  useEffect(() => () => {
+    if (fontTimerRef.current) window.clearTimeout(fontTimerRef.current);
+  }, []);
+
   const userConsent = user ? db.getUser(user.id) : null;
   const termsAccepted = userConsent?.terms_accepted === 1;
   const privacyAccepted = userConsent?.privacy_accepted === 1;
@@ -491,8 +519,10 @@ function SettingsScreenInner() {
             <div className="flex flex-wrap items-center gap-3 min-w-0">
               <span className="text-[12px] text-[var(--tx-faint)]">Мелкий</span>
               <input type="range" min="0.8" max="1.4" step="0.05"
-                value={prefs.fontScale ?? 1}
-                onChange={(e) => updateSettings({ ...settings, prefs: { ...prefs, fontScale: parseFloat(e.target.value) } })}
+                value={fontDraft ?? prefs.fontScale ?? 1}
+                onChange={(e) => onFontChange(parseFloat(e.target.value))}
+                onPointerUp={(e) => { if (fontDraft !== null) flushFontDraft(parseFloat((e.target as HTMLInputElement).value)); }}
+                onBlur={() => { if (fontDraft !== null) flushFontDraft(fontDraft); }}
                 className="flex-1 min-w-[110px] accent-[var(--acc)]" />
               <span className="text-[12px] text-[var(--tx-faint)]">Крупный</span>
             </div>
@@ -726,6 +756,7 @@ function SettingsScreenInner() {
               {(["wifi", "mobile", "never"] as const).map((v) => (
                 <button
                   key={v}
+                  aria-pressed={prefs.autoDownloadMedia === v}
                   onClick={() => updateSettings({ ...settings, prefs: { ...prefs, autoDownloadMedia: v } })}
                   className={`px-2.5 py-1 rounded-md text-[12px] font-bold transition-all ${
                     prefs.autoDownloadMedia === v

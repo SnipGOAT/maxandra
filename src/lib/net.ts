@@ -886,7 +886,28 @@ export function apiChannelByLink(link: string): Promise<ChannelPreview | null> {
 }
 
 /* ---------- управление сессиями ---------- */
-export interface SessionInfo { id: string; device: string; created_at: number; current: boolean }
+export interface SessionInfo { id: string; device: string; platform?: string | null; app?: string; created_at: number; current: boolean }
+
+/** Платформа клиента для точного отображения устройства в сессиях:
+    нативные приложения (Tauri/Capacitor) присылают свою платформу при входе,
+    сервер хранит её в сессии и показывает «Windows · приложение» и т.п. */
+export function getDevicePlatform(): string {
+  try {
+    const w = window as unknown as Record<string, unknown>;
+    const cap = w.Capacitor as { getPlatform?: () => string } | undefined;
+    const p = cap?.getPlatform?.();
+    if (p === "android") return "capacitor-android";
+    if (p === "ios") return "capacitor-ios";
+    if ("__TAURI_INTERNALS__" in w || "__TAURI__" in w) {
+      const ua = navigator.userAgent || "";
+      if (/Windows/i.test(ua)) return "tauri-windows";
+      if (/Macintosh|Mac OS X/i.test(ua)) return "tauri-macos";
+      if (/Linux/i.test(ua)) return "tauri-linux";
+      return "tauri";
+    }
+  } catch { /* обычный браузер */ }
+  return "web";
+}
 export function apiSessions(): Promise<SessionInfo[]> {
   if (mode !== "server" || !token) return Promise.resolve([]);
   return apiJson<{ sessions: SessionInfo[] }>("/api/sessions").then((r) => r.sessions).catch(() => []);
@@ -917,10 +938,10 @@ export function getDeviceId(): string {
   }
 }
 export function authRegister(name: string, username: string, password: string, email?: string, termsAccepted?: boolean, privacyAccepted?: boolean): Promise<{ user: Record<string, unknown>; token: string }> {
-  return apiJson("/api/auth/register", { method: "POST", body: JSON.stringify({ name, username, password, email, deviceId: getDeviceId(), termsAccepted, privacyAccepted }) });
+  return apiJson("/api/auth/register", { method: "POST", body: JSON.stringify({ name, username, password, email, deviceId: getDeviceId(), platform: getDevicePlatform(), termsAccepted, privacyAccepted }) });
 }
 export function authLogin(username: string, password: string): Promise<{ user: Record<string, unknown>; token: string; totp_required?: boolean; totp_token?: string }> {
-  return apiJson("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password, deviceId: getDeviceId() }) });
+  return apiJson("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password, deviceId: getDeviceId(), platform: getDevicePlatform() }) });
 }
 /* Получить профиль текущего пользователя по токену (для восстановления сессии после перезагрузки).
    С retry и валидацией токена перед запросом. */

@@ -492,6 +492,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     const p = settings.prefs;
     root.dataset.motion = p.bgMotion ?? "lively";
+    /* Масштаб текста сообщений применяется CSS-переменной (без ре-рендера пузырей).
+       Переменная задана в CSS на .app-root — ставить её надо именно туда:
+       значение с documentElement пузыри не увидят (свой cascaded --font-scale: 1
+       на .app-root перекрывает наследование). */
+    ((document.querySelector(".app-root") as HTMLElement | null) ?? root).style.setProperty("--font-scale", String(p.fontScale ?? 1));
     // Glass intensity: 0-100 -> 0-1
     root.style.setProperty("--glass-intensity", String(settings.glass / 100));
     // Also set data attribute for CSS selectors
@@ -702,16 +707,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateSettings = useCallback((patch: Partial<Omit<Settings, "prefs">> & { prefs?: db.Prefs }) => {
     const me = userRef.current;
-    setSettings((prev) => {
-      const next: Settings = { ...prev, ...patch, prefs: patch.prefs ? { ...patch.prefs } : prev.prefs };
-      if (me) {
-        db.saveSettings(me.id, next);
-      } else {
-        // До входа: сохраняем оформление как пред-настройки, чтобы они пережили перезагрузку
-        saveAppearance({ theme: next.theme, glass: next.glass, bgMotion: next.prefs.bgMotion });
-      }
-      return next;
-    });
+    /* Считаем next из settingsRef и сохраняем ВНЕ setState-апдейтера: раньше
+       сохранение (SQL + persist + WS-push) жило внутри апдейтера, который
+       React вправе вызвать дважды — настройки писались по два раза. */
+    const prev = settingsRef.current;
+    const next: Settings = { ...prev, ...patch, prefs: patch.prefs ? { ...patch.prefs } : prev.prefs };
+    settingsRef.current = next;
+    setSettings(next);
+    if (me) {
+      db.saveSettings(me.id, next);
+    } else {
+      // До входа: сохраняем оформление как пред-настройки, чтобы они пережили перезагрузку
+      saveAppearance({ theme: next.theme, glass: next.glass, bgMotion: next.prefs.bgMotion });
+    }
   }, []);
 
   /* ---------- навигация (действия пишут URL, состояние восстанавливается из него) ---------- */

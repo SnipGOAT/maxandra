@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { IconBack, IconShield, IconTrash } from "./ui";
 
-/* Экран активных сессий. */
+/* Экран активных сессий: устройства пользователя (сервер определяет платформу
+   и тип клиента — приложение/браузер — при входе, см. deviceName на сервере). */
 export default function ActiveSessionsScreen({ onClose, userId }: { onClose: () => void; userId: string }) {
-  const [sessions, setSessions] = useState<db.ActiveSessionRow[]>([]);
+  const [sessions, setSessions] = useState<net.SessionInfo[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -14,7 +14,7 @@ export default function ActiveSessionsScreen({ onClose, userId }: { onClose: () 
       try {
         const res = await net.apiSessions();
         if (!mounted) return;
-        setSessions((res ?? []) as unknown as db.ActiveSessionRow[]);
+        setSessions(res ?? []);
       } catch { /* ignored */ } finally {
         if (mounted) setLoading(false);
       }
@@ -24,10 +24,10 @@ export default function ActiveSessionsScreen({ onClose, userId }: { onClose: () 
 
   const revoke = async (id: string) => {
     await net.apiRevokeSession(id);
-    setSessions(sessions.filter((s) => s.id !== id));
+    setSessions((prev) => prev.filter((s) => s.id !== id));
   };
 
-  const formatTime = (ts: number | null) => {
+  const formatTime = (ts: number | null | undefined) => {
     if (!ts) return "—";
     return new Date(ts).toLocaleString("ru-RU", {
       day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
@@ -47,7 +47,7 @@ export default function ActiveSessionsScreen({ onClose, userId }: { onClose: () 
         <div className="px-2">
           <div className="flex items-center gap-2">
             <IconShield size={18} className="text-[var(--tx-dim)]" />
-            <span className="text-[13px] font-medium text-[var(--tx-dim)]">Сессии на других устройствах</span>
+            <span className="text-[13px] font-medium text-[var(--tx-dim)]">Ваши устройства</span>
           </div>
           <div className="text-[11px] text-[var(--tx-dim)] mt-1">
             Завершите сессию, чтобы выйти из аккаунта на этом устройстве.
@@ -70,25 +70,26 @@ export default function ActiveSessionsScreen({ onClose, userId }: { onClose: () 
                 key={s.id}
                 className="glass p-3 rounded-xl flex items-center justify-between border border-[var(--g-border)]"
               >
-                <div className="flex items-center gap-3 flex-1">
-                  <div className="w-9 h-9 rounded-full bg-[var(--g-panel)] flex items-center justify-center">
+                <div className="flex items-center gap-3 flex-1 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-[var(--g-panel)] flex items-center justify-center shrink-0">
                     <div className="w-5 h-5 rounded-full bg-[var(--acc)] flex items-center justify-center">
-                      <span className="text-[10px] text-white">{s.device?.[0] || "?"}</span>
+                      <span className="text-[10px] text-white">{(s.device || "?")[0]}</span>
                     </div>
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-[13px] font-medium text-[var(--tx)] truncate">
                       {s.device || "Неизвестное устройство"}
                     </div>
-                    <div className="text-[11px] text-[var(--tx-dim)]">
-                      {s.app || "MAXandra"} · {s.is_current ? "Текущая" : formatTime(s.last_active)}
+                    <div className="text-[11px] text-[var(--tx-dim)] truncate">
+                      {s.app || "MAXandra"} · {s.current ? "Текущая сессия" : formatTime(s.created_at)}
                     </div>
                   </div>
                 </div>
-                {!s.is_current && (
+                {!s.current && (
                   <button
                     onClick={() => revoke(s.id)}
-                    className="glass p-1.5 rounded hover:bg-red/10 text-[var(--tx-dim)]"
+                    className="glass p-1.5 rounded hover:bg-red/10 text-[var(--tx-dim)] shrink-0"
+                    aria-label="Завершить сессию"
                   >
                     <IconTrash size={16} />
                   </button>

@@ -890,6 +890,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                       onDelete={() => setConfirmDel(item.m)}
                       onSenderClick={openUserProfile}
                       onOpenVideoModal={(src, name, poster) => setVideoModal({ src, name, poster })}
+                      autoLoadMedia={isMediaAutoLoadAllowed(settings.prefs.autoDownloadMedia)}
+                      vibration={settings.prefs.vibration !== false}
                     />
                 </div>
               )
@@ -2033,6 +2035,22 @@ function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: stri
       )}
     </ModalShell>
   );
+}
+
+/* Настройка «Автоскачивание медиа»: «mobile» (Всегда) — всегда; «never» (Никогда) —
+   только по касанию; «wifi» — автоматически, кроме заведомо дорогих соединений
+   (мобильная сеть/слабый 2G-3G/режим экономии трафика по данным браузера). */
+function isMediaAutoLoadAllowed(mode: string | undefined): boolean {
+  if (mode === "mobile") return true;
+  if (mode === "never") return false;
+  try {
+    const conn = (navigator as unknown as { connection?: { saveData?: boolean; type?: string; effectiveType?: string } }).connection;
+    if (!conn) return true;
+    if (conn.saveData) return false;
+    if (conn.type === "cellular") return false;
+    if (conn.effectiveType && ["slow-2g", "2g", "3g"].includes(conn.effectiveType)) return false;
+  } catch { /* нет данных о соединении — разрешаем */ }
+  return true;
 }
 
 export default function ChatView({ chatId }: { chatId: string }) {

@@ -345,7 +345,16 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
     serverMode = true;
     db = new SQL.Database();
     schema(db);
-    if (net.getToken()) await net.waitForSnapshot(8000);
+    /* Снапшот мог прилететь раньше db (net.init не ждёт sql.js): импортируем
+       отложенный; если снапшота ещё нет — ждём первый, его onSnapshot теперь
+       гарантированно найдёт готовую базу. */
+    if (pendingSnapshot) {
+      const s = pendingSnapshot;
+      pendingSnapshot = null;
+      importSnapshot(s);
+    } else if (net.getToken()) {
+      await net.waitForSnapshot(8000);
+    }
   } else {
     db = openLocal();
     /* Догоняем схему для уже сохранённой локальной базы: иначе новые таблицы
@@ -880,7 +889,8 @@ export function saveSettings(userId: string, s: SettingsRow): void {
   const prefs: Prefs = { ...DEFAULT_PREFS, ...s.prefs, themeMode: s.theme };
   const prefsJson = JSON.stringify(prefs);
   const glassValue = Math.max(0, Math.min(100, Math.round(s.glass)));
-  try { localStorage.setItem(SETTINGS_CACHE, JSON.stringify({ theme: s.theme, glass: glassValue, prefs })); } catch { /* игнорируем */ }
+  /* sound/notifications тоже в кэш: их читают обработчики push вне стора */
+  try { localStorage.setItem(SETTINGS_CACHE, JSON.stringify({ theme: s.theme, glass: glassValue, sound: !!s.sound, notifications: !!s.notifications, prefs })); } catch { /* игнорируем */ }
   mutate((d) =>
     d.run(
       `INSERT INTO settings(user_id,theme,sound,notifications,glass,calls_seen,prefs) VALUES(?,?,?,?,?,?,?)
@@ -2300,8 +2310,14 @@ function applyRemoteOp(op: SyncOpLike): void {
   }
 }
 
+/* Снапшот, прилетевший до готовности sql.js (net.init стартует загрузку раньше,
+   чем initDatabase создаёт db): импорт откладывается и выполняется сразу после
+   создания базы — иначе после перезагрузки страницы с существующим токеном
+   чаты/сообщения не появлялись до следующего логина/переподключения. */
+let pendingSnapshot: net.Snapshot | null = null;
+
 function importSnapshot(s: net.Snapshot): void {
-  if (!db) return;
+  if (!db) { pendingSnapshot = s; return; }
   try {
     /* Сохраняем локальные сообщения, которые ещё не подтвердил сервер
        («Отправляется…»/«Не отправлено»): снапшот их не содержит, а без этого

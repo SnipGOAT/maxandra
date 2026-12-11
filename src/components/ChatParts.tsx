@@ -429,6 +429,10 @@ export interface BubbleProps {
   onImage: () => void; onReplyClick?: () => void; onContextMenu: (e: React.MouseEvent) => void;
   onDelete: () => void; onSenderClick?: (userId: string) => void;
   onOpenVideoModal: (src: string, name: string, poster: string | null) => void;
+  /** Настройка «Автоскачивание медиа»: разрешено ли грузить фото автоматически */
+  autoLoadMedia: boolean;
+  /** Настройка «Вибрация» для тактильного отклика на длинное нажатие */
+  vibration: boolean;
 }
 /* ---------- встроенный просмотр видео/аудио, отправленных как файлы ----------
    Видео и аудио ЛЮБОГО расширения можно просмотреть прямо в чате. Если браузер
@@ -531,7 +535,9 @@ function InlineAudio({ m, src }: { m: db.MessageRow; src: string }) {
 }
 
 function BubbleInner(p: BubbleProps) {
-  const { m, mine, showSender, senderName, read, delivered, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onSwipeReply, onContextMenu, onDelete, onSenderClick, onOpenVideoModal } = p;
+  const { m, mine, showSender, senderName, read, delivered, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onSwipeReply, onContextMenu, onDelete, onSenderClick, onOpenVideoModal, autoLoadMedia, vibration } = p;
+  /* Ручная загрузка фото по касанию (когда автоскачивание выключено настройкой/сетью) */
+  const [mediaUnlocked, setMediaUnlocked] = useState(false);
   const [c1] = gradientFor(m.sender_id);
   const grouped = new Map<string, number>();
   reactions.forEach((r) => grouped.set(r.emoji, (grouped.get(r.emoji) ?? 0) + 1));
@@ -615,7 +621,7 @@ function BubbleInner(p: BubbleProps) {
         longPress.current = window.setTimeout(() => {
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
           onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.left + 40, clientY: Math.min(r.top, window.innerHeight - 360) } as unknown as React.MouseEvent);
-          try { navigator.vibrate?.(30); } catch { /* нет вибрации */ }
+          if (vibration) { try { navigator.vibrate?.(30); } catch { /* нет вибрации */ } }
         }, 460);
         // Swipe-to-reply: только для чужих сообщений
         if (!mine) {
@@ -674,9 +680,21 @@ function BubbleInner(p: BubbleProps) {
           {/* Вложения рендерятся всегда — карточка не может «исчезнуть», даже если
               файл временно недоступен (показывается заглушка). */}
           {m.kind === "image" && (
-            attUrl ? (
+            attUrl && (autoLoadMedia || mediaUnlocked || mine) ? (
               <img src={attUrl} alt={m.text || "Фото"} loading="lazy" decoding="async" onClick={(e) => { e.stopPropagation(); onImage(); }}
                 className="rounded-xl max-h-[280px] w-auto max-w-full object-contain cursor-zoom-in mb-1 border border-[rgba(255,255,255,0.14)]" />
+            ) : attUrl ? (
+              /* Автоскачивание выключено настройкой или сеть «дорогая» (мобильная/экономия):
+                 фото не грузится само — загрузка по касанию */
+              <button type="button"
+                onClick={(e) => { e.stopPropagation(); setMediaUnlocked(true); }}
+                className="rounded-xl w-full max-w-[180px] min-w-0 h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1.5 text-[var(--tx-faint)] cursor-pointer hover:text-[var(--tx-dim)]"
+                style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}
+                aria-label="Загрузить фото">
+                <IconImage size={22} />
+                <span className="text-[11px] font-bold">Фото{fileSize > 0 ? ` · ${formatBytes(fileSize)}` : ""}</span>
+                <span className="text-[11px]">Нажмите, чтобы загрузить</span>
+              </button>
             ) : (
               <div className="rounded-xl w-full max-w-[180px] min-w-0 h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1.5 text-[var(--tx-faint)]"
                 style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}>
@@ -723,7 +741,7 @@ function BubbleInner(p: BubbleProps) {
             <div className="text-[64px] leading-none py-1 select-none" aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>
           )}
           {m.kind !== "sticker" && m.text && (
-            <div className="min-w-0 max-w-full text-[14.5px] leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{renderLinked(m.text)}</div>
+            <div className="min-w-0 max-w-full leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>{renderLinked(m.text)}</div>
           )}
           <div className="flex items-center gap-1 justify-end mt-0.5">
             {pinned && <span className="text-[var(--acc)]"><IconPin size={11} sw={2.4} /></span>}
@@ -801,6 +819,7 @@ function bubbleEqual(a: BubbleProps, b: BubbleProps): boolean {
     a.m.sender_id === b.m.sender_id &&
     a.m.forwarded_from === b.m.forwarded_from && a.m.extra === b.m.extra && a.m.created_at === b.m.created_at &&
     a.mine === b.mine && a.read === b.read && a.delivered === b.delivered && a.highlighted === b.highlighted && a.pinned === b.pinned &&
+    a.autoLoadMedia === b.autoLoadMedia && a.vibration === b.vibration &&
     a.sendState === b.sendState &&
     a.senderName === b.senderName && a.showSender === b.showSender && a.meId === b.meId &&
     a.replyToSender === b.replyToSender &&

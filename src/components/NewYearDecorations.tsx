@@ -135,6 +135,9 @@ function generateSnowflakeVertices(type: number, size: number): number[][] {
 
 export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?: boolean; style?: React.CSSProperties }) {
   const { settings } = useApp();
+  /* «Спокойная»: меньше снежинок, медленнее падение, без взаимодействия мыши,
+     гирлянда статична. «Живая»: полная анимация. «Выкл»: компонент не рендерится. */
+  const bgCalm = settings.prefs.bgMotion === "calm";
   const [snowflakes, setSnowflakes] = useState<Snowflake[]>([]);
   const [garlandPoints, setGarlandPoints] = useState<GarlandPoint[]>([]);
   const [bulbs, setBulbs] = useState<Bulb[]>([]);
@@ -153,6 +156,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   const timestampRef = useRef<number>(0);
   const garlandBaseYRef = useRef(0);
   const interactionForceRef = useRef<{ x: number; y: number; force: number; radius: number; decay: number } | null>(null);
+  /* Зеркало взаимодействия с гирляндой для рендер-цикла: цикл живёт в эффекте
+     без этой зависимости в deps, поэтому state-замыкание было устаревшим
+     (перетаскивание гирлянды мышью не доходило до физики). */
+  const garlandInteractionRef = useRef<{ x: number; y: number; active: boolean } | null>(null);
   const snowflakeVerticesRef = useRef<number[][][]>([]);
   
   // Refs for render loop (avoid React batching delays)
@@ -306,7 +313,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       const bulbX = (i + 1) * bulbSpacing;
       const progress = (i + 1) / (GARLAND_BULBS + 1);
       const sag = Math.sin(progress * Math.PI) * 28;
-      const bulbY = 70 + sag;
+      /* Стартовая позиция у провода (baseY 40 + sag + 8): в «живом» режиме лампочки
+         тут же переставляются физикой на точки провода, а в «спокойном» (статика)
+         остаются ровно на проводе, а не на 22px ниже */
+      const bulbY = 48 + sag;
       
       const bulbType = getRandomBulbType();
       const colorInfo = BULB_COLORS[Math.floor(Math.random() * BULB_COLORS.length)];
@@ -369,21 +379,26 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     e.preventDefault();
     const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
     const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-    setGarlandInteraction({ x: clientX, y: clientY, active: true });
+    const pos = { x: clientX, y: clientY, active: true };
+    garlandInteractionRef.current = pos;
+    setGarlandInteraction(pos);
   }, [splashOnly]);
 
   const handleGarlandPointerMove = useCallback((e: React.MouseEvent | React.TouchEvent) => {
-    if (!garlandInteraction?.active || splashOnly) return;
+    if (!garlandInteractionRef.current?.active || splashOnly) return;
     e.stopPropagation();
     e.preventDefault();
     const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
     const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
-    setGarlandInteraction({ x: clientX, y: clientY, active: true });
-  }, [garlandInteraction, splashOnly]);
+    const pos = { x: clientX, y: clientY, active: true };
+    garlandInteractionRef.current = pos;
+    setGarlandInteraction(pos);
+  }, [splashOnly]);
 
   const handleGarlandPointerUp = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     if (splashOnly) return;
     e.stopPropagation();
+    garlandInteractionRef.current = null;
     setGarlandInteraction(null);
   }, [splashOnly]);
 
@@ -399,6 +414,18 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const { width, height } = windowSize;
+    const calm = settings.prefs.bgMotion === "calm";
+
+    /* Канва могла быть пересоздана (переключение «Выкл» → «Живая» восстанавливает
+       элемент с дефолтным размером 300×150): размер выставляем здесь, при старте
+       цикла, а не только в resize-обработчике — иначе гирлянда и снег рисуются
+       в обрезанной области и «ломаются» после смены анимации фона. */
+    if (width > 0 && height > 0 && (canvas.width !== width * dpr || canvas.height !== height * dpr)) {
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      canvas.style.width = width + "px";
+      canvas.style.height = height + "px";
+    }
     
     let lastFrameTime = 0;
     const FRAME_INTERVAL = 1000 / 30; // ~30 FPS: вдвое меньше нагрузка на CPU/GPU
@@ -433,17 +460,18 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       
       // Update snowflakes with physics
       /* Мутируем снежинки на месте (без map+spread на каждый кадр) */
+      const speedFactor = calm ? 0.45 : 1;
       for (const flake of snowflakesRef.current) {
-        let newY = flake.y + flake.speedY * deltaTime * 20;
-        let newX = flake.x + flake.speedX * deltaTime * 20;
+        let newY = flake.y + flake.speedY * deltaTime * 20 * speedFactor;
+        let newX = flake.x + flake.speedX * deltaTime * 20 * speedFactor;
         let newAngle = flake.angle + flake.angleSpeed * deltaTime;
         
-        // Sway motion
-        newX += Math.sin((timestamp * 0.001 + flake.swayOffset) * flake.sway) * 0.8 * deltaTime;
+        // Sway motion (в «спокойном» режиме — едва заметное)
+        newX += Math.sin((timestamp * 0.001 + flake.swayOffset) * flake.sway) * 0.8 * deltaTime * (calm ? 0.25 : 1);
         
-        // Mouse interaction
+        // Mouse interaction (в «спокойном» режиме отключено)
         const mouseDist = Math.hypot(mousePosRef.current.x - newX, mousePosRef.current.y - newY);
-        if (mouseDist < 120 && mouseDist > 0) {
+        if (!calm && mouseDist < 120 && mouseDist > 0) {
           const force = (120 - mouseDist) / 120 * 3;
           const angle = Math.atan2(newY - mousePosRef.current.y, newX - mousePosRef.current.x);
           newX += Math.cos(angle) * force * deltaTime;
@@ -474,7 +502,9 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         flake.x = newX; flake.y = newY; flake.angle = newAngle;
       }
 
-      if (!splashOnly) {
+      /* В «спокойном» режиме гирлянда статична: точки остаются в targetY,
+         лампочки — в стартовых позициях на проводе, пульсация свечения приглушена */
+      if (!splashOnly && !calm) {
         // Update garland physics
         const newGarlandPoints = garlandPointsRef.current;
         const k = 0.1;
@@ -486,7 +516,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
            держит форму без переходного процесса. */
         const tension = 0.06;
 
-        const interaction = garlandInteraction;
+        const interaction = garlandInteractionRef.current;
 
         for (let iter = 0; iter < 5; iter++) {
           for (let i = 1; i < newGarlandPoints.length - 1; i++) {
@@ -672,8 +702,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         }
       }
       
-      // Draw snowflakes (foreground layer, fall on top of garland)
-      for (let i = 0; i < snowflakesRef.current.length; i++) {
+      // Draw snowflakes (foreground layer, fall on top of garland);
+      // в «спокойном» режиме рисуется только часть (физика остальных дёшева, но рисовать не нужно)
+      const flakeLimit = calm ? Math.ceil(snowflakesRef.current.length * 0.4) : snowflakesRef.current.length;
+      for (let i = 0; i < flakeLimit; i++) {
         const flake = snowflakesRef.current[i];
         const vertices = snowflakeVerticesRef.current[i];
         if (!vertices) continue;
@@ -724,8 +756,8 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     const size = 11 * bulb.scale;
     const { x, y, rotation, color, capColor, glowColor, type, phase, pulseSpeed, pulseOffset } = bulb;
     
-    // Pulsing glow intensity (sin wave from 0.6 to 1.0)
-    const pulse = Math.sin(timestampRef.current * pulseSpeed + pulseOffset) * 0.2 + 0.8;
+    // Pulsing glow intensity (sin wave from 0.6 to 1.0); в «спокойном» режиме — ровное свечение
+    const pulse = bgCalm ? 0.85 : Math.sin(timestampRef.current * pulseSpeed + pulseOffset) * 0.2 + 0.8;
     const pulseBlur = size * (0.8 + pulse * 0.6);
     const pulseAlpha = 0.4 + pulse * 0.6;
     

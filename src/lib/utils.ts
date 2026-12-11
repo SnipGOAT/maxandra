@@ -193,6 +193,20 @@ export function sanitizeDisplayName(value: unknown): string {
   return s.trim();
 }
 
+/** Учитывает настройку «Вибрация» там, где нет доступа к стору (длинные нажатия):
+    значение читается из кэша настроек, который db.saveSettings пишет при каждой
+    смене. Нет кэша (до входа) — вибрация разрешена по умолчанию. */
+export function isVibrationEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem("maxandra.settings.cache");
+    if (raw) {
+      const v = (JSON.parse(raw) as { prefs?: { vibration?: boolean } })?.prefs?.vibration;
+      if (typeof v === "boolean") return v;
+    }
+  } catch { /* игнорируем */ }
+  return true;
+}
+
 export function playPing(kind: "msg" | "call" = "msg") {
   armAudioUnlockOnFirstGesture();
   if (kind === "msg") {

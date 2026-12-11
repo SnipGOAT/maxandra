@@ -4,7 +4,7 @@ import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useApp } from "../state/store";
 import type { TypingInfo } from "../state/store";
-import { formatListTime, plural } from "../lib/utils";
+import { formatListTime, plural, isVibrationEnabled } from "../lib/utils";
 import { typingPreviewMany } from "../lib/realtime";
 import {
   Avatar, ConfirmModal, EmptyState, GlassButton, IconArchive, IconBellOff, IconBookmark, IconChats, IconCheck, IconChecks,
@@ -259,7 +259,7 @@ function ChatRow({ c, meId, active, online, typists, index, onOpen, onMenu, dimm
           moved.current = true;
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
           onMenu(Math.min(r.left + 40, window.innerWidth - 230), Math.min(r.top + 10, window.innerHeight - 190));
-          try { navigator.vibrate?.(30); } catch { /* нет вибрации */ }
+          if (isVibrationEnabled()) { try { navigator.vibrate?.(30); } catch { /* нет вибрации */ } }
         }, 480);
       }}
       onPointerMove={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; moved.current = true; } }}

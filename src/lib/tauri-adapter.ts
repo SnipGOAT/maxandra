@@ -120,9 +120,27 @@ export async function initTauriPush(): Promise<void> {
   } catch (e) { console.error('[Tauri Push] Init error:', e); }
 }
 
+/* Настройки звука/уведомлений из кэша (db.saveSettings пишет его при каждой смене):
+   легаси-путь Tauri-push раньше играл звук и показывал уведомление безусловно. */
+function cachedSettingsFlags(): { sound: boolean; notifications: boolean } {
+  try {
+    const raw = localStorage.getItem("maxandra.settings.cache");
+    if (raw) {
+      const c = JSON.parse(raw) as { sound?: boolean | number; notifications?: boolean | number };
+      return {
+        sound: c.sound === undefined ? true : Boolean(c.sound),
+        notifications: c.notifications === undefined ? true : Boolean(c.notifications),
+      };
+    }
+  } catch { /* игнорируем */ }
+  return { sound: true, notifications: true };
+}
+
 async function handlePushMessage(m: any) {
+  const flags = cachedSettingsFlags();
+  if (!flags.notifications) return;
   await showLocalNotification({ title: m.title || 'MAXandra', body: m.body || 'Новое сообщение', channel_id: 'messages', sound: 'notification_sound.mp3', extra: m.data });
-  playNotificationSound();
+  if (flags.sound) playNotificationSound();
 }
 
 /* Capacitor Push (Android FCM / iOS APNs): запрашиваем разрешение, регистрируемся,

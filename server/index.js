@@ -493,7 +493,7 @@ db.exec(`
     is_admin INTEGER DEFAULT 0, is_bot INTEGER DEFAULT 0,
     phone TEXT, phone_verified INTEGER DEFAULT 0);
   CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
-  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT);
+  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT, platform TEXT);
   CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
     title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
@@ -674,6 +674,7 @@ for (const sql of [
   "ALTER TABLE sessions ADD COLUMN id TEXT",
   "ALTER TABLE sessions ADD COLUMN ua TEXT DEFAULT ''",
   "ALTER TABLE sessions ADD COLUMN device_id TEXT",
+  "ALTER TABLE sessions ADD COLUMN platform TEXT",
   "ALTER TABLE messages ADD COLUMN file_ref TEXT",
   "ALTER TABLE users ADD COLUMN push_enabled INTEGER DEFAULT 1",
   "ALTER TABLE users ADD COLUMN email TEXT",
@@ -879,28 +880,55 @@ function ensureAdminUser() {
   }
 }
 
-/* Человекочитаемое имя устройства по User-Agent */
-function deviceName(ua) {
+/* Человекочитаемое имя устройства: приоритет — явная платформа клиента
+   (присылается при входе: tauri-windows / capacitor-android / web / ...),
+   иначе определение по User-Agent (старые сессии без platform). */
+function deviceName(ua, platform) {
+  const p = String(platform || "");
+  if (p === "tauri-windows") return "Windows · приложение";
+  if (p === "tauri-macos") return "macOS · приложение";
+  if (p === "tauri-linux") return "Linux · приложение";
+  if (p === "capacitor-android") return "Android · приложение";
+  if (p === "capacitor-ios") return "iOS · приложение";
+
   const s = String(ua || "");
   let os = "Устройство";
   if (/Windows/i.test(s)) os = "Windows";
   else if (/iPhone|iPad|iPod/i.test(s)) os = "iOS";
   else if (/Android/i.test(s)) os = "Android";
-  else if (/Mac OS X/i.test(s)) os = "macOS";
+  else if (/CrOS/i.test(s)) os = "ChromeOS";
+  else if (/Mac OS X|Macintosh/i.test(s)) os = "macOS";
   else if (/Linux/i.test(s)) os = "Linux";
 
-  /* Capacitor WebView на Android/Chrome (нативное приложение) */
-  const isCapacitorWebView = /wv\)|wv\)|wv/i.test(s) && /Android/i.test(s);
-  if (isCapacitorWebView) return os + " · приложение";
+  /* Нативные WebView без явной platform (старые сессии):
+     Android WebView помечается «; wv)», iOS WKWebView не имеет токена Safari/ */
+  const isNativeWebView =
+    (/Android/i.test(s) && /;\s*wv\)/i.test(s)) ||
+    (/iPhone|iPad|iPod/i.test(s) && !/Safari\//i.test(s));
+  if (isNativeWebView) return os + " · приложение";
 
   let br = "";
-  if (/Edg\//i.test(s)) br = "Edge";
+  if (/YaBrowser/i.test(s)) br = "Яндекс Браузер";
+  else if (/Edg\//i.test(s)) br = "Edge";
   else if (/OPR\//i.test(s)) br = "Opera";
-  else if (/YaBrowser/i.test(s)) br = "Яндекс Браузер";
+  else if (/SamsungBrowser\//i.test(s)) br = "Samsung Internet";
+  else if (/Vivaldi\//i.test(s)) br = "Vivaldi";
+  else if (/CriOS\//i.test(s)) br = "Chrome";
+  else if (/FxiOS\//i.test(s)) br = "Firefox";
   else if (/Chrome\//i.test(s)) br = "Chrome";
   else if (/Safari\//i.test(s)) br = "Safari";
   else if (/Firefox\//i.test(s)) br = "Firefox";
   return br ? `${os} · ${br}` : os;
+}
+
+/* Тип клиента для сессии: нативное приложение или браузер (для UI и обновлений) */
+function sessionAppKind(platform, ua) {
+  const p = String(platform || "");
+  if (p.startsWith("tauri") || p.startsWith("capacitor")) return "Приложение";
+  if (p === "web") return "Браузер";
+  const s = String(ua || "");
+  if ((/Android/i.test(s) && /;\s*wv\)/i.test(s)) || (/iPhone|iPad|iPod/i.test(s) && !/Safari\//i.test(s))) return "Приложение";
+  return "Браузер";
 }
 
 /* ================= УТИЛИТЫ ================= */
@@ -1756,6 +1784,7 @@ function initializeDatabase() {
     "ALTER TABLE sessions ADD COLUMN id TEXT",
     "ALTER TABLE sessions ADD COLUMN ua TEXT DEFAULT ''",
     "ALTER TABLE sessions ADD COLUMN device_id TEXT",
+  "ALTER TABLE sessions ADD COLUMN platform TEXT",
     "ALTER TABLE messages ADD COLUMN file_ref TEXT",
     "ALTER TABLE users ADD COLUMN push_enabled INTEGER DEFAULT 1",
     "ALTER TABLE users ADD COLUMN email TEXT",
@@ -1966,7 +1995,7 @@ initShardSchemas();
     db.exec(`
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
         pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0);
-      CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT);
+      CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT, platform TEXT);
       CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
         title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
         created_by TEXT, created_at INTEGER NOT NULL);
@@ -3521,6 +3550,11 @@ app.post("/api/call-notify", async (req, res) => {
 function issueToken(userId, req) {
   const ua = String(req.headers["user-agent"] || "");
   const deviceId = String((req.body && req.body.deviceId) || "") || null;
+  /* Платформа клиента (tauri-windows/capacitor-android/web/...): клиент присылает
+     при входе, сервер только валидирует allowlist-ом и хранит для точного
+     отображения устройства в «Активных сессиях». */
+  const rawPlatform = String((req.body && req.body.platform) || "");
+  const platform = /^[a-z]+(-[a-z]+)?$/.test(rawPlatform) ? rawPlatform : null;
   try {
     /* чистим старые сессии пользователя (старше 30 дней) */
     db.prepare("DELETE FROM sessions WHERE user_id=? AND created_at < ?").run(userId, now() - 30 * 86400000);
@@ -3532,10 +3566,11 @@ function issueToken(userId, req) {
     }
     const sessionToken = crypto.randomBytes(24).toString("hex");
     if (existing) {
-      db.prepare("UPDATE sessions SET created_at=?, ua=?, device_id=?, token=? WHERE token=?").run(now(), ua, deviceId, sessionToken, existing.token);
+      /* platform обновляем только если клиент её прислал (COALESCE сохраняет старую) */
+      db.prepare("UPDATE sessions SET created_at=?, ua=?, device_id=?, platform=COALESCE(?, platform), token=? WHERE token=?").run(now(), ua, deviceId, platform, sessionToken, existing.token);
     } else {
-      db.prepare("INSERT INTO sessions(token,user_id,created_at,id,ua,device_id) VALUES(?,?,?,?,?,?)")
-        .run(sessionToken, userId, now(), crypto.randomUUID(), ua, deviceId);
+      db.prepare("INSERT INTO sessions(token,user_id,created_at,id,ua,device_id,platform) VALUES(?,?,?,?,?,?,?)")
+        .run(sessionToken, userId, now(), crypto.randomUUID(), ua, deviceId, platform);
     }
     /* Кэшируем сессию в Redis для быстрого доступа (TTL 5 мин) */
     if (REDIS_ENABLED && redis) {
@@ -3612,7 +3647,7 @@ app.get("/api/sessions", (req, res) => {
   /* по одному устройству: группируем по стабильному device_id (или user-agent, если его нет),
      берём самый свежий вход — поэтому в списке нет дублей одного и того же устройства */
   const rows = db.prepare(
-    `SELECT s.id, s.token, s.created_at, s.ua FROM sessions s
+    `SELECT s.id, s.token, s.created_at, s.ua, s.platform FROM sessions s
      WHERE s.user_id=? AND s.created_at = (
        SELECT MAX(s2.created_at) FROM sessions s2
        WHERE s2.user_id=s.user_id AND COALESCE(s2.device_id,'') = COALESCE(s.device_id,'')
@@ -3623,7 +3658,9 @@ app.get("/api/sessions", (req, res) => {
   res.json({
     sessions: rows.map((r) => ({
       id: r.id ?? r.token.slice(0, 8),
-      device: deviceName(r.ua),
+      device: deviceName(r.ua, r.platform),
+      platform: r.platform || null,
+      app: sessionAppKind(r.platform, r.ua),
       created_at: r.created_at,
       current: r.token === curToken,
     })),
@@ -5029,8 +5066,8 @@ app.get("/api/admin/users/:id", requireAdmin, (req, res) => {
   try {
     const user = db.prepare("SELECT * FROM users WHERE id=?").get(req.params.id);
     if (!user) return res.status(404).json({ error: "user not found" });
-    const sessions = db.prepare("SELECT id, device_id, ua, created_at FROM sessions WHERE user_id=? ORDER BY created_at DESC").all(user.id)
-      .map((s) => ({ id: s.id, device: deviceName(s.ua) || s.device_id || "Устройство", ua: s.ua, created_at: s.created_at }));
+    const sessions = db.prepare("SELECT id, device_id, ua, platform, created_at FROM sessions WHERE user_id=? ORDER BY created_at DESC").all(user.id)
+      .map((s) => ({ id: s.id, device: deviceName(s.ua, s.platform) || s.device_id || "Устройство", platform: s.platform || null, app: sessionAppKind(s.platform, s.ua), ua: s.ua, created_at: s.created_at }));
     const stats = {
       messages: db.prepare("SELECT COUNT(*) n FROM messages WHERE sender_id=?").get(user.id).n,
       chats: db.prepare("SELECT COUNT(*) n FROM chat_members WHERE user_id=?").get(user.id).n,
