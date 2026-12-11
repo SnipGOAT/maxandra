@@ -705,3 +705,7 @@ alias brave-mcp='nohup "/Applications/Brave Browser.app/Contents/MacOS/Brave Bro
 
 - Removed the sessions row from Settings «Управление» section and the now-dead ActiveSessionsScreen subview (file deleted, import/render/type-union cleaned). Sessions remain only in «Устройства» → SessionsModal (device labels + текущая chip verified live after rebuild). Legacy route/tab plumbing for activeSessions left as-is (same as other settings subviews).
 - Release: versions bumped 2.0.5, tag v2.0.5.
+
+## 2026-12-11 (part 41): v2.0.5 released (sessions dedup)
+
+- Tag v2.0.5 at ad35494. Release run 48784964337: ALL SEVEN jobs SUCCESS first try. Assets verified via API (14 incl latest.json + sigs + app.tar.gz). Unauthenticated latest.json = 2.0.5, 3 platforms; windows setup.exe signature crypto-VALID. API releases/latest = v2.0.5; 2.0.4 installs will be offered 2.0.5 via updater.
