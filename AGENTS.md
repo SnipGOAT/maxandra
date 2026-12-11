@@ -618,3 +618,7 @@ alias brave-mcp='nohup "/Applications/Brave Browser.app/Contents/MacOS/Brave Bro
 - Verified the exact prod scenario: built image, ran with EMPTY named volume -> DB created, admin seeded, /api/health OK, admin login (with CSRF) 200 is_admin=1, DB file mode 600. Existing dev volume boots fine after fix, full-blackbox 25/25. NOTE for future schema changes: any new index must reference only columns present in base CREATEs, or create indexes AFTER alter block.
 - The first warnings in the Amvera log (redis not installed / S3 not configured) are expected informational fallbacks (SQLite + local disk), not errors. Firebase init line = success; VAPID generation = normal first run.
 - Tags: deleted v2.0.0+release, recreated single v2.0.0 at current HEAD. USER ACTION: redeploy the project in Amvera panel (new build from updated code) — the broken release will crash-loop on fresh volumes until then; existing Amvera volume (if DB was created before the index change... actually their log shows NEW db creation, so their volume was empty/new) — after redeploy it will initialize cleanly.
+
+## 2026-12-11 (part 27): v2.0.0 recreated with fresh-boot fix — all platforms green
+
+- Deleted previous v2.0.0 tag+release (id 477742172), recreated v2.0.0 at 40ef3d8 (fresh-DB boot fix). Release run 48732421934: ALL SIX jobs SUCCESS. Assets verified via API (8 files). CI on main green. USER ACTION pending: redeploy in Amvera panel so the fixed image replaces the crash-looping one; fresh /data initializes cleanly (verified locally with empty volume + admin login).
