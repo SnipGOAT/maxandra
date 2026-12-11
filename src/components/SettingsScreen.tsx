@@ -13,7 +13,6 @@ import StickersScreen from "./StickersScreen";
 import SecretChatsScreen from "./SecretChatsScreen";
 import ChatFoldersScreen from "./ChatFoldersScreen";
 import BlockedUsersScreen from "./BlockedUsersScreen";
-import ActiveSessionsScreen from "./ActiveSessionsScreen";
 import ScheduledScreen from "./ScheduledScreen";
 import type { ThemeId } from "../lib/db";
 
@@ -341,7 +340,7 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
   );
 }
 
-type SettingsSubView = "stickers" | "secret" | "folders" | "blocked" | "sessions" | "scheduled" | null;
+type SettingsSubView = "stickers" | "secret" | "folders" | "blocked" | "scheduled" | null;
 
 function SettingsScreenInner() {
   const { settings, updateSettings, cloud, user, isAdmin, pushToast, setPhoneNumber, chatId } = useApp();
@@ -431,7 +430,6 @@ function SettingsScreenInner() {
         {subView === "secret" && <SecretChatsScreen onClose={back} userId={user.id} />}
         {subView === "folders" && <ChatFoldersScreen onClose={back} userId={user.id} />}
         {subView === "blocked" && <BlockedUsersScreen onClose={back} userId={user.id} />}
-        {subView === "sessions" && <ActiveSessionsScreen onClose={back} userId={user.id} />}
         {subView === "scheduled" && (
           scheduledChatId ? (
             <ScheduledScreen chatId={scheduledChatId} onClose={() => setScheduledChatId(null)} userId={user.id} />
@@ -635,7 +633,6 @@ function SettingsScreenInner() {
             { view: "folders" as const, icon: <IconFolder size={19} />, title: "Папки чатов", sub: "Организация чатов по папкам" },
             { view: "scheduled" as const, icon: <IconClock size={19} />, title: "Отложенные сообщения", sub: "Запланированные сообщения по чатам" },
             { view: "blocked" as const, icon: <IconBan size={19} />, title: "Заблокированные пользователи", sub: "Список заблокированных аккаунтов" },
-            { view: "sessions" as const, icon: <IconShield size={19} />, title: "Активные сессии", sub: "Устройства, где выполнен вход" },
           ]).map((row, i, arr) => (
             <SettingRow key={row.view} icon={row.icon} title={row.title} sub={row.sub} last={i === arr.length - 1}>
               <GlassButton variant="soft" size="sm" onClick={() => setSubView(row.view)}>Открыть</GlassButton>
