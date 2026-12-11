@@ -606,3 +606,7 @@ alias brave-mcp='nohup "/Applications/Brave Browser.app/Contents/MacOS/Brave Bro
 - Phone linking kept WITHOUT verification: POST /api/auth/phone/set sets/clears users.phone (phone_verified=0, самозаявленный; 409 if another user has the number). Used ONLY for contact discovery: /api/users/search now also matches by phone digits (exact or last-10, >=10 digits) while publicUser projection still never exposes the number itself. Client: AuthScreen phone method/flow removed (email+username only), store loginByPhone/addPhone* replaced by setPhoneNumber, Settings phone modal is a simple save/remove form (no codes).
 - Verified: typecheck 0, vitest 65/65; suites full 25/25, calls 15/15, realtime 20/20, notif 29/29, security-probe 26/26; phone probe (temp): all 4 old SMS endpoints 404, set phone 200, search by full digits and by last-10 finds user without leaking phone, duplicate phone 409, unset works and discovery stops; browser: no phone toggle on auth screen, Settings row «Не указан — контакты смогут найти вас по номеру», modal saves +79991112233 and shows it.
 - Tags: deleted v2.0.0+release, recreated single v2.0.0 at current HEAD.
+
+## 2026-12-11 (part 25): v2.0.0 recreated after SMS removal — full platform release
+
+- Deleted previous v2.0.0 tag+release (id 477719748), recreated v2.0.0 at b8e9855. Release run 48725546361: ALL SIX jobs SUCCESS (Web+Docker, Android, iOS unsigned IPA, Tauri windows/macOS/ubuntu). Assets verified via API (8 files, same set as part 23). CI on main green (48725444869).
