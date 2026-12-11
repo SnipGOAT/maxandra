@@ -640,3 +640,7 @@ alias brave-mcp='nohup "/Applications/Brave Browser.app/Contents/MacOS/Brave Bro
 - Real contacts in both documents: legal@/dpo@maxandra.local placeholders replaced with maksimstrelnikov11@gmail.com (mailto) and author GitHub https://github.com/SnipGOAT. Operator requisites block stays removed (per earlier user request).
 - Cookie consent made granular: banner «Настроить» now has a real Toggle for functional cookies (previously static display, save always wrote functional=true); «Только обязательные» = decline functional (functional=false saved, onDecline fired); «Сохранить выбор» persists the toggle state. Banner links to Privacy/Terms now open the documents (internal modal state; previously called undefined onCustomize prop = no-op). New CookieSettingsModal (exported from LegalDocuments) with category toggles replaces the misleading Settings entry that showed the Privacy text; wired in SettingsScreen. Verified live: customize->functional off->save = {functional:false}; settings modal toggle on->save = {functional:true}; decline button saves false.
 - Tags: deleted v2.0.0+release, recreated single v2.0.0 at current HEAD.
+
+## 2026-12-11 (part 31): v2.0.0 recreated with legal/cookie fixes — all platforms green
+
+- Deleted previous v2.0.0 tag+release (id 477803640), recreated v2.0.0 at cb778ae. Release run 48740509254: ALL SIX jobs SUCCESS. Assets verified via API (8 files). CI on main green. USER ACTION: redeploy in Amvera panel (this build also contains the half-created-DB healing fix from part 28).
