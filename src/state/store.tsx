@@ -103,10 +103,8 @@ interface AppCtx {
   dismissToast: (id: string) => void;
   login: (username: string, password: string, remember: boolean) => Promise<void>;
   register: (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean) => Promise<void>;
-  loginByPhone: ({ user, token }: { user: Record<string, unknown>; token: string }) => Promise<void>;
   verifyTotp: (code: string) => Promise<void>;
-  addPhoneStart: (phone: string) => Promise<{ devCode?: string }>;
-  addPhoneConfirm: (phone: string, code: string) => Promise<void>;
+  setPhoneNumber: (phone: string) => Promise<void>;
   logout: () => void;
   saveProfile: (patch: { name?: string; username?: string; status?: string; avatar?: string | null }) => Promise<void>;
   updateSettings: (patch: Partial<Omit<Settings, "prefs">> & { prefs?: db.Prefs }) => void;
@@ -627,69 +625,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     pushToast("success", `Добро пожаловать, ${u.name}!`);
   }, [pendingTotpUser, pendingTotpToken, pushToast, loadNotifications]);
 
-  /* Вход/регистрация по SMS-коду (телефон, как в Telegram).
-     Принимает { user, token } из /api/auth/verify-sms. */
-  const loginByPhone = useCallback(async ({ user, token }: { user: Record<string, unknown>; token: string }) => {
-    net.setToken(token);
-    const uId = String(user.id);
-    try {
-      sessionStorage.removeItem(SESSION_KEY);
-      localStorage.setItem(SESSION_KEY, uId);
-    } catch { /* игнорируем */ }
-    db.setCurrentUser(uId);
-    db.ackIncomingDeliveries(uId);
-    setUser({
-      id: uId,
-      name: String(user.name || ""),
-      username: String(user.username || ""),
-      avatar: user.avatar ?? null,
-      status: String(user.status || ""),
-      is_admin: Number(user.is_admin || 0),
-      phone: user.phone ?? null,
-      phone_verified: Number(user.phone_verified || 0),
-    } as SessionUser);
-    setSettings(db.getSettings(uId) as Settings);
-    setProfileUserId(null);
-    router.navigate(router.currentPath(), true);
-    void db.resyncNow().then(() => {
-      const fresh = db.getUser(uId);
-      if (fresh) {
-        setUser({
-          id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar,
-          status: fresh.status, is_admin: fresh.is_admin,
-          phone: fresh.phone ?? null, phone_verified: fresh.phone_verified,
-        } as SessionUser);
-      }
-      setSettings(db.getSettings(uId) as Settings);
-      db.ensureSavedChat(uId);
-      initPushNotifications(uId).catch(console.error);
-      loadNotifications();
-    });
-    pushToast("success", `Добро пожаловать, ${user.name || user.username}!`);
-  }, [pushToast, loadNotifications]);
-
-  const addPhoneStart = useCallback(async (phone: string) => {
-    const r = await net.apiAddPhoneSend(phone);
-    return { devCode: r.devCode };
-  }, []);
-
-  const addPhoneConfirm = useCallback(async (phone: string, code: string) => {
-    const r = await net.apiAddPhoneConfirm(phone, code);
-    const userId = String(r.user.id);
-    db.setCurrentUser(userId);
-    db.ackIncomingDeliveries(userId);
-    setUser({
-      id: userId,
-      name: String(r.user.name || ""),
-      username: String(r.user.username || ""),
-      avatar: r.user.avatar ?? null,
-      status: String(r.user.status || ""),
-      is_admin: Number(r.user.is_admin || 0),
-      phone: r.user.phone ?? null,
-      phone_verified: Number(r.user.phone_verified || 0),
-    } as SessionUser);
-    setSettings(db.getSettings(userId) as Settings);
-    pushToast("success", `Номер ${phone} привязан и подтверждён`);
+  /* Установка/снятие номера телефона на своём аккаунте (без SMS):
+     номер нужен только чтобы контакты могли найти вас по нему. */
+  const setPhoneNumber = useCallback(async (phone: string) => {
+    const r = await net.setPhoneNumber(phone);
+    setUser((prev) => (prev ? { ...prev, phone: r.phone ?? null, phone_verified: 0 } : prev));
+    if (r.phone) pushToast("success", `Номер ${r.phone} сохранён`);
+    else pushToast("success", "Номер телефона удалён");
   }, [pushToast]);
 
   const register = useCallback(async (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean) => {
@@ -1013,7 +955,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
       invitePreview, joiningInvite, acceptInvite, closeInvitePreview,
       setTab: setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, loginByPhone, verifyTotp, addPhoneStart, addPhoneConfirm, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      login, register, verifyTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
       currentTrack, isPlaying, playTrack, togglePlay, nextTrack, prevTrack, playlist,
       isAdmin: user?.is_admin === 1,
       // Notifications
@@ -1023,7 +965,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
       invitePreview, joiningInvite, acceptInvite, closeInvitePreview,
       openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, loginByPhone, verifyTotp, addPhoneStart, addPhoneConfirm, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      login, register, verifyTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
       currentTrack, isPlaying, playTrack, togglePlay, nextTrack, prevTrack, playlist,
       notifications, unreadNotificationsCount, notificationsLoaded,
       loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications]

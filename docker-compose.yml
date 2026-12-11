@@ -27,9 +27,6 @@ services:
       - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-}
-      # GoSMS — бесплатный SMS-шлюз (Android + SIM-карта, работает в России)
-      - GOSMS_API_KEY=${GOSMS_API_KEY:-}
-      - GOSMS_DEVICE_ID=${GOSMS_DEVICE_ID:-}
       # Firebase credentials via Docker secrets (not in image)
       - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-}
       - FIREBASE_CLIENT_EMAIL=${FIREBASE_CLIENT_EMAIL:-}

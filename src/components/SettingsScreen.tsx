@@ -337,7 +337,7 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
 type SettingsSubView = "stickers" | "secret" | "folders" | "blocked" | "sessions" | "scheduled" | null;
 
 function SettingsScreenInner() {
-  const { settings, updateSettings, cloud, user, isAdmin, pushToast, addPhoneConfirm, chatId } = useApp();
+  const { settings, updateSettings, cloud, user, isAdmin, pushToast, setPhoneNumber, chatId } = useApp();
   /* Вторичные разделы (бывшие отдельные вкладки навигации) живут внутри
      настроек под-экранами, а не отдельными кнопками в панели навигации. */
   const [subView, setSubView] = useState<SettingsSubView>(null);
@@ -349,14 +349,11 @@ function SettingsScreenInner() {
   const [showTerms, setShowTerms] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [showCookieSettings, setShowCookieSettings] = useState(false);
-  /* Номер телефона */
+  /* Номер телефона (без SMS — только для поиска контактов) */
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
-  const [phoneStep, setPhoneStep] = useState<"number" | "code">("number");
   const [phone, setPhone] = useState("");
-  const [smsCode, setSmsCode] = useState("");
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [phoneError, setPhoneError] = useState<string | null>(null);
-  const [smsDevCode, setSmsDevCode] = useState<string | null>(null);
   const prefs = settings.prefs;
 
   const userConsent = user ? db.getUser(user.id) : null;
@@ -624,15 +621,12 @@ function SettingsScreenInner() {
           <SettingRow
             icon={<IconPhone size={18} />}
             title="Номер телефона"
-            sub={user?.phone ? `Привязан: ${user.phone}` : "Не привязан — добавьте для входа по SMS и восстановления"}
+            sub={user?.phone ? `Указан: ${user.phone} · для поиска контактов` : "Не указан — контакты смогут найти вас по номеру"}
             last={false}
           >
             <GlassButton variant="ghost" size="sm" onClick={() => {
-              setPhoneStep("number");
-              setPhone("");
-              setSmsCode("");
+              setPhone(user?.phone ?? "");
               setPhoneError(null);
-              setSmsDevCode(null);
               setPhoneModalOpen(true);
             }}>
               {user?.phone ? "Изменить" : "Добавить"}
@@ -759,7 +753,7 @@ function SettingsScreenInner() {
         <SessionsModal open={sessionsOpen} cloud={cloud} onClose={() => setSessionsOpen(false)} />
         <TwoFactorModal open={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} />
         <DeleteAccountModal open={deleteOpen} onClose={() => setDeleteOpen(false)} />
-        {/* Модалка добавления номера телефона */}
+        {/* Номер телефона: простая установка без SMS (только для поиска контактов) */}
         {phoneModalOpen && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             className="fixed inset-0 z-[80] flex items-center justify-center p-6"
@@ -767,90 +761,47 @@ function SettingsScreenInner() {
             <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.94, opacity: 0 }}
               transition={{ type: "spring", stiffness: 360, damping: 30 }}
               className="glass-deep rounded-[26px] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
-              <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">
-                {phoneStep === "number" ? "Добавить номер телефона" : "Подтвердить номер"}
-              </div>
+              <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Номер телефона</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
-                {phoneStep === "number"
-                  ? "Введите номер телефона — на него придёт код подтверждения."
-                  : `Введите код из SMS на номер <span className="font-bold text-[var(--tx)]">${phone}</span>.`}
+                Номер сохраняется на аккаунте и используется только для того, чтобы вас могли найти в поиске контактов. Подтверждение по SMS не требуется и вход по телефону не даёт.
               </p>
-              {phoneStep === "number" && (
-                <>
-                  <input className="field mb-3" placeholder="+7 900 123-45-67" value={phone}
-                    onChange={(e) => {
-                      const v = e.target.value.replace(/[^0-9+]/g, "");
-                      setPhone(v.length > 0 && !v.startsWith("+") ? "+" + v : v);
-                    }}
-                    autoComplete="tel" autoFocus maxLength={20} />
-                  {smsDevCode && (
-                    <div className="glass-soft rounded-xl p-3 mb-3 text-[12px] text-[var(--tx-dim)] border border-[rgba(255,255,255,0.1)]">
-                      <div className="font-bold text-[var(--acc)] mb-1">Код (режим разработки): <span className="font-mono text-[var(--tx)]">{smsDevCode}</span></div>
-                    </div>
-                  )}
-                  {phoneError && (
-                    <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                      className="rounded-xl px-3.5 py-2.5 mt-3 text-[13px] font-semibold text-[#ffb3c4]"
-                      style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
-                      {phoneError}
-                    </motion.div>
-                  )}
-                  <div className="flex gap-2">
-                    <GlassButton variant="soft" className="flex-1" onClick={() => setPhoneModalOpen(false)}>Отмена</GlassButton>
-                    <GlassButton variant="primary" className="flex-1" onClick={async () => {
-                      if (!/^\+\d{7,15}$/.test(phone)) { setPhoneError("Введите номер в формате +79001234567"); return; }
-                      setPhoneBusy(true);
-                      try {
-                        const r = await net.apiAddPhoneSend(phone);
-                        if (r.ok) {
-                          if (r.devCode) setSmsDevCode(r.devCode);
-                          setPhoneStep("code");
-                        } else { setPhoneError("Не удалось отправить код"); }
-                      } catch (e) { setPhoneError(e instanceof Error ? e.message : "Ошибка"); }
-                      finally { setPhoneBusy(false); }
-                    }} disabled={phoneBusy}>
-                      {phoneBusy ? <Spinner size={16} /> : "Отправить код"}
-                    </GlassButton>
-                  </div>
-                </>
+              <input className="field mb-3" placeholder="+7 900 123-45-67" value={phone}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/[^0-9+]/g, "");
+                  setPhone(v.length > 0 && !v.startsWith("+") ? "+" + v : v);
+                }}
+                autoComplete="tel" autoFocus maxLength={20} />
+              {phoneError && (
+                <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                  className="rounded-xl px-3.5 py-2.5 mt-3 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
+                  style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                  {phoneError}
+                </motion.div>
               )}
-              {phoneStep === "code" && (
-                <>
-                  <input className="field mb-3" placeholder="123456" value={smsCode}
-                    onChange={(e) => setSmsCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    autoComplete="one-time-code" autoFocus maxLength={6} />
-                  {smsDevCode && (
-                    <div className="glass-soft rounded-xl p-3 mb-3 text-[12px] text-[var(--tx-dim)] border border-[rgba(255,255,255,0.1)]">
-                      <div className="font-bold text-[var(--acc)] mb-1">Код (режим разработки): <span className="font-mono text-[var(--tx)]">{smsDevCode}</span></div>
-                    </div>
-                  )}
-                  {phoneError && (
-                    <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                      className="rounded-xl px-3.5 py-2.5 mt-3 text-[13px] font-semibold text-[#ffb3c4]"
-                      style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
-                      {phoneError}
-                    </motion.div>
-                  )}
-                  <div className="flex gap-2">
-                    <GlassButton variant="soft" className="flex-1" onClick={() => setPhoneStep("number")}>Назад</GlassButton>
-                    <GlassButton variant="primary" className="flex-1" onClick={async () => {
-                      if (!/^\d{6}$/.test(smsCode)) { setPhoneError("Введите 6-значный код"); return; }
-                      setPhoneBusy(true);
-                      try {
-                        await addPhoneConfirm(phone, smsCode);
-                        setPhoneModalOpen(false);
-                        setPhoneStep("number");
-                        setPhone("");
-                        setSmsCode("");
-                        pushToast("success", `Номер ${phone} привязан и подтверждён`);
-                      } catch (e) { setPhoneError(e instanceof Error ? e.message : "Ошибка подтверждения"); }
-                      finally { setPhoneBusy(false); }
-                    }} disabled={phoneBusy}>
-                      {phoneBusy ? <Spinner size={16} /> : "Подтвердить"}
-                    </GlassButton>
-                  </div>
-                </>
-              )}
+              <div className="flex gap-2">
+                <GlassButton variant="soft" className="flex-1" onClick={() => setPhoneModalOpen(false)}>Отмена</GlassButton>
+                {user?.phone && (
+                  <GlassButton variant="danger" size="sm" onClick={async () => {
+                    setPhoneBusy(true); setPhoneError(null);
+                    try { await setPhoneNumber(""); setPhoneModalOpen(false); }
+                    catch (e) { setPhoneError(e instanceof Error ? e.message : "Ошибка"); }
+                    finally { setPhoneBusy(false); }
+                  }} disabled={phoneBusy}>
+                    Удалить
+                  </GlassButton>
+                )}
+                <GlassButton variant="primary" className="flex-1" onClick={async () => {
+                  if (!/^\+\d{7,15}$/.test(phone)) { setPhoneError("Введите номер в формате +79001234567"); return; }
+                  setPhoneBusy(true); setPhoneError(null);
+                  try {
+                    await setPhoneNumber(phone);
+                    setPhoneModalOpen(false);
+                  } catch (e) { setPhoneError(e instanceof Error ? e.message : "Ошибка сохранения"); }
+                  finally { setPhoneBusy(false); }
+                }} disabled={phoneBusy}>
+                  {phoneBusy ? <Spinner size={16} /> : "Сохранить"}
+                </GlassButton>
+              </div>
             </motion.div>
           </motion.div>
         )}

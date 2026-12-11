@@ -975,27 +975,11 @@ export function authVerifyEmail(token: string): Promise<void> {
   return apiJson("/api/auth/verify-email", { method: "GET" }).then(() => undefined);
 }
 
-/* ---------- SMS-аутентификация (по номеру телефона, как в Telegram) ---------- */
-/* Запросить SMS-код на номер телефона. В режиме разработки сервер возвращает devCode. */
-export function sendSmsCode(phone: string, name?: string): Promise<{ ok: boolean; phone: string; devCode?: string; note?: string }> {
-  return apiJson("/api/auth/send-sms", { method: "POST", body: JSON.stringify({ phone, name }) });
-}
-
-/* Проверить SMS-код: вход существующего пользователя или регистрация нового.
-   Возвращает { user, token, isNew }. */
-export function verifySmsCode(phone: string, code: string, name?: string): Promise<{ user: Record<string, unknown>; token: string; isNew: boolean }> {
-  return apiJson("/api/auth/verify-sms", { method: "POST", body: JSON.stringify({ phone, code, name }) });
-}
-
-/* ---------- Добавление номера телефона к существующему аккаунту ---------- */
-/* Запросить код подтверждения для добавления номера. Требует аутентификации. */
-export function apiAddPhoneSend(phone: string): Promise<{ ok: boolean; phone: string; devCode?: string; note?: string }> {
-  return apiJson("/api/auth/phone/add-send", { method: "POST", body: JSON.stringify({ phone }) });
-}
-
-/* Подтвердить код и привязать номер к аккаунту. Требует аутентификации. */
-export function apiAddPhoneConfirm(phone: string, code: string): Promise<{ ok: boolean; phone: string; user: Record<string, unknown> }> {
-  return apiJson("/api/auth/phone/add-confirm", { method: "POST", body: JSON.stringify({ phone, code }) });
+/* ---------- Номер телефона на аккаунте (только для поиска контактов) ----------
+ * SMS-подтверждение убрано: номер записывается как есть (phone_verified не
+ * выставляется), вход по телефону не даёт. Пустой телефон — снять номер. */
+export function setPhoneNumber(phone: string): Promise<{ ok: boolean; phone: string | null; user?: Record<string, unknown> }> {
+  return apiJson("/api/auth/phone/set", { method: "POST", body: JSON.stringify({ phone }) });
 }
 
 /* ---------- уведомления (Notification Center) ---------- */

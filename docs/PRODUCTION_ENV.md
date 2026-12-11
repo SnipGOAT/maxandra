@@ -43,12 +43,15 @@
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `ADMIN_EMAIL` | Учётная запись администратора, создаётся/обновляется при старте |
 | `SUPPORT_LOGIN` / `SUPPORT_PASSWORD` / `SUPPORT_EMAIL` | Backup/restore-доступ. Пустой пароль = доступ полностью отключён |
 
-### Почта и SMS
+### Почта
 
 | Переменная | Назначение |
 |---|---|
 | `MAIL_HOST` / `MAIL_PORT` / `MAIL_USER` / `MAIL_PASS` / `MAIL_FROM` | SMTP для подтверждения email и сброса пароля |
-| `GOSMS_API_KEY` / `GOSMS_DEVICE_ID` | SMS-коды через GoSMS (если не заданы — SMS не отправляются) |
+
+SMS-подтверждение и регистрация по телефону убраны: номер телефона на аккаунте
+сохраняется без SMS (`POST /api/auth/phone/set`, `phone_verified=0`) и используется
+только для поиска контактов по номеру в `/api/users/search`.
 
 ### Push
 

@@ -492,9 +492,6 @@ db.exec(`
     terms_accepted INTEGER DEFAULT 0, privacy_accepted INTEGER DEFAULT 0, legal_version TEXT DEFAULT '', legal_accepted_at INTEGER DEFAULT 0,
     is_admin INTEGER DEFAULT 0, is_bot INTEGER DEFAULT 0,
     phone TEXT, phone_verified INTEGER DEFAULT 0);
-  CREATE TABLE IF NOT EXISTS sms_codes(phone TEXT NOT NULL, code TEXT NOT NULL, expires_at INTEGER NOT NULL,
-    PRIMARY KEY(phone, code));
-  CREATE INDEX IF NOT EXISTS idx_sms_codes_phone ON sms_codes(phone);
   CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
   CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
@@ -3419,230 +3416,31 @@ app.post("/api/auth/reset-password", async (req, res) => {
   res.json({ ok: true });
 });
 
-/* ================= SMS-АВТОРИЗАЦИЯ (по номеру телефона, как в Telegram) ================= */
-/*
- * Реальная отправка SMS через GoSMS (gosms.ru) — бесплатный SMS-шлюз на основе
- * собственного Android-телефона и SIM-карты. Работает в России, без подписок,
- * пробных периодов и комиссий посредников. Платите только стандартный тариф
- * вашего оператора за SMS.
- *
- * Настройка:
- *   1. Установите приложение GoSMS на Android, зарегистрируйте устройство.
- *   2. Получите API KEY и DEVICE_ID в личном кабинете.
- *   3. Задайте переменные окружения:
- *        GOSMS_API_KEY=ваш_api_ключ
- *        GOSMS_DEVICE_ID=идентификатор_устройства
- *   Если переменные не заданы — работает в dev-режиме (код возвращается в ответе API).
- */
-const smsStore = new Map(); // phone -> { code, expiresAt, attempts }
-const SMS_TTL_MS = 5 * 60 * 1000; // 5 минут
-const SMS_MAX_ATTEMPTS = 5;
-
-/* Нормализуем телефон: убрать всё кроме цифр и leading +, привести к E.164-like виду. */
+/* ================= НОМЕР ТЕЛЕФОНА (привязка к аккаунту без SMS) ================= */
+/* SMS-подтверждение и регистрация по телефону УБРАНЫ (2026-12-11): GoSMS отправлял
+   SMS с вашей SIM и тарифицировался оператором. Номер теперь просто сохраняется
+   на аккаунте (phone_verified=0 — самозаявленный) и используется ТОЛЬКО для поиска
+   контактов по номеру (см. /api/users/search). Вход/доступ он не даёт. */
 function normalizePhone(phone) {
   let p = String(phone || "").replace(/[^0-9+]/g, "");
-  if (!p.startsWith("+")) p = "+" + p;
+  if (p && !p.startsWith("+")) p = "+" + p;
   return p;
 }
 
-/* Отправка SMS через GoSMS API. Возвращает null если шлюз не настроен. */
-async function sendSmsViaGoSMS(phone, message) {
-  const apiKey = process.env.GOSMS_API_KEY;
-  const deviceId = process.env.GOSMS_DEVICE_ID;
-  if (!apiKey || !deviceId) return null;
-  try {
-    const res = await fetch("https://api.gosms.ru/api/ext/v1/sms", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        phone: phone.replace("+", ""),
-        message,
-        device_id: deviceId,
-      }),
-    });
-    const data = await res.json();
-    return { ok: res.ok, data };
-  } catch (e) {
-    return { ok: false, error: String(e.message || e) };
-  }
-}
-
-/* Запрос SMS-кода на номер телефона. */
-/* Кулдаун отправки SMS на номер: 60 с между кодами, не более 20/сутки.
-   Без этого любой мог «бомбить» чужой номер за счёт шлюза. */
-const smsSendLog = new Map();
-function smsCooldownLeft(phoneKey) {
-  const t = Date.now();
-  const arr = (smsSendLog.get(phoneKey) || []).filter((x) => t - x < 24 * 3600 * 1000);
-  smsSendLog.set(phoneKey, arr);
-  const last = arr[arr.length - 1];
-  if (last && t - last < 60000) return Math.ceil((60000 - (t - last)) / 1000);
-  if (arr.length >= 20) return 3600;
-  return 0;
-}
-function smsMarkSent(phoneKey) {
-  const arr = smsSendLog.get(phoneKey) || [];
-  arr.push(Date.now());
-  smsSendLog.set(phoneKey, arr);
-}
-
-app.post("/api/auth/send-sms", authLimiter, async (req, res) => {
-  const { phone = "", name = "" } = req.body || {};
-  const p = normalizePhone(phone);
-  if (!/^\+\d{7,15}$/.test(p)) return res.status(400).json({ error: "Некорректный номер телефона" });
-  const cooldown = smsCooldownLeft(p);
-  if (cooldown > 0) return res.status(429).json({ error: `Код можно запросить снова через ${cooldown} с` });
-  smsMarkSent(p);
-
-  const code = crypto.randomInt(100000, 1000000).toString();
-  const nowTs = now();
-  const entry = { code, expiresAt: nowTs + SMS_TTL_MS, attempts: 0, name: String(name || "").trim() };
-  smsStore.set(p, entry);
-
-  /* Очистка старых записей (простой GC). */
-  if (smsStore.size > 10000) {
-    for (const [k, v] of smsStore) if (v.expiresAt < nowTs) smsStore.delete(k);
-  }
-
-  /* Пытаемся отправить реальное SMS через GoSMS. */
-  const message = `Ваш код подтверждения MAXandra: ${code}. Действует 5 минут.`;
-  const gosms = await sendSmsViaGoSMS(p, message);
-
-  const isDev = process.env.NODE_ENV !== "production";
-  const smsInfo = isDev ? { devCode: code, note: "Код показан только в режиме разработки" } : null;
-
-  if (gosms && !gosms.ok) {
-    /* Шлюз настроен, но отправка не удалась — не раскрываем код в ответе. */
-    return res.status(502).json({ error: "Не удалось отправить SMS. Попробуйте позже." });
-  }
-
-  res.json({ ok: true, phone: p, ...(smsInfo ?? {}), gosmsSent: Boolean(gosms && gosms.ok) });
-});
-
-/* Проверка SMS-кода: вход существующего пользователя или регистрация нового. */
-app.post("/api/auth/verify-sms", authLimiter, async (req, res) => {
-  const { phone = "", code = "", name = "" } = req.body || {};
-  const p = normalizePhone(phone);
-  if (!/^\+\d{7,15}$/.test(p)) return res.status(400).json({ error: "Некорректный номер телефона" });
-  if (!/^\d{6}$/.test(String(code))) return res.status(400).json({ error: "Код должен состоять из 6 цифр" });
-
-  const entry = smsStore.get(p);
-  if (!entry || entry.expiresAt < now()) {
-    return res.status(400).json({ error: "Код истёк или не найден. Запросите новый." });
-  }
-  if (entry.attempts >= SMS_MAX_ATTEMPTS) {
-    return res.status(429).json({ error: "Слишком много попыток. Запросите новый код." });
-  }
-  if (entry.code !== String(code)) {
-    entry.attempts++;
-    smsStore.set(p, entry);
-    return res.status(401).json({ error: "Неверный код" });
-  }
-
-  /* Код верный — ищем или создаём пользователя. */
-  let row = db.prepare("SELECT * FROM users WHERE phone=?").get(p);
-  const isNew = !row;
-  const nowTs = now();
-  if (isNew) {
-    const n = String(name || "").trim() || `Пользователь ${p}`;
-    const uname = `user_${crypto.randomBytes(4).toString("hex")}`;
-    const salt = crypto.randomBytes(16).toString("hex");
-    const passHash = hashPassword(crypto.randomBytes(32).toString("hex"), salt); // случайный пароль, вход только по SMS
-    row = { id: crypto.randomUUID(), name: n, username: uname, pass_hash, salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: 1, privacy_accepted: 1, legal_version: "1.0.0", legal_accepted_at: nowTs, is_admin: 0, is_bot: 0, phone: p, phone_verified: 1 };
-    db.prepare(`INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,is_bot,phone,phone_verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(row.id, row.name, row.username, row.pass_hash, row.salt, row.avatar, row.status, row.created_at, row.last_seen, row.terms_accepted, row.privacy_accepted, row.legal_version, row.legal_accepted_at, row.is_admin, row.is_bot, row.phone, row.phone_verified);
-    db.prepare("INSERT OR IGNORE INTO settings(user_id) VALUES(?)").run(row.id);
-  } else {
-    /* Обновим телефон/верификацию, если ещё не подтверждён. */
-    db.prepare("UPDATE users SET phone=?, phone_verified=1 WHERE id=?").run(p, row.id);
-    row = { ...row, phone: p, phone_verified: 1 };
-  }
-
-  /* Удаля использованный код. */
-  smsStore.delete(p);
-
-  /* Инкрементальная активность. */
-  try {
-    const today = new Date(nowTs).toISOString().split("T")[0];
-    db.prepare(`INSERT INTO user_activity_daily(user_id, date, messages_count, last_activity) VALUES(?,?,0,?)
-      ON CONFLICT(user_id, date) DO UPDATE SET last_activity=excluded.last_activity`).run(row.id, today, nowTs);
-  } catch { /* игнорируем */ }
-
-  const token = issueToken(row.id, req);
-  const csrfToken = generateCsrfToken();
-  setCsrfCookie(res, csrfToken);
-  res.json({ user: pub(row, true), token, isNew });
-});
-
-/* ================= ДОБАВЛЕНИЕ НОМЕРА ТЕЛЕФОНА К АККАУНТУ ================= */
-/* Хранилище для подтверждения добавления номера: userId -> { phone, code, expiresAt, attempts } */
-const pendingPhoneStore = new Map();
-
-/* Отправить код подтверждения для добавления номера к текущему аккаунту. Требует аутентификации. */
-app.post("/api/auth/phone/add-send", authLimiter, async (req, res) => {
+/* Установить/снять номер телефона на своём аккаунте. Требует аутентификации. */
+app.post("/api/auth/phone/set", authLimiter, (req, res) => {
   const userId = auth(req);
   if (!userId) return res.status(401).json({ error: "unauthorized" });
-  const { phone = "" } = req.body || {};
-  const p = normalizePhone(phone);
+  const raw = String((req.body || {}).phone || "").trim();
+  if (!raw) {
+    db.prepare("UPDATE users SET phone=NULL, phone_verified=0 WHERE id=?").run(userId);
+    return res.json({ ok: true, phone: null });
+  }
+  const p = normalizePhone(raw);
   if (!/^\+\d{7,15}$/.test(p)) return res.status(400).json({ error: "Некорректный номер телефона" });
-
-  // Проверяем, не занят ли номер другим пользователем
   const existing = db.prepare("SELECT id FROM users WHERE phone=? AND id<>?").get(p, userId);
   if (existing) return res.status(409).json({ error: "Этот номер уже привязан к другому аккаунту" });
-
-  const cooldown = smsCooldownLeft(p);
-  if (cooldown > 0) return res.status(429).json({ error: `Код можно запросить снова через ${cooldown} с` });
-  smsMarkSent(p);
-
-  const code = crypto.randomInt(100000, 1000000).toString();
-  const nowTs = now();
-  pendingPhoneStore.set(userId, { phone: p, code, expiresAt: nowTs + SMS_TTL_MS, attempts: 0 });
-
-  const message = `Ваш код подтверждения добавления номера MAXandra: ${code}. Действует 5 минут.`;
-  const gosms = await sendSmsViaGoSMS(p, message);
-
-  const isDev = process.env.NODE_ENV !== "production";
-  const smsInfo = isDev ? { devCode: code, note: "Код показан только в режиме разработки" } : null;
-
-  if (gosms && !gosms.ok) {
-    return res.status(502).json({ error: "Не удалось отправить SMS. Попробуйте позже." });
-  }
-
-  res.json({ ok: true, phone: p, ...(smsInfo ?? {}), gosmsSent: Boolean(gosms && gosms.ok) });
-});
-
-/* Подтвердить код и привязать номер к текущему аккаунту. Требует аутентификации. */
-app.post("/api/auth/phone/add-confirm", authLimiter, async (req, res) => {
-  const userId = auth(req);
-  if (!userId) return res.status(401).json({ error: "unauthorized" });
-  const { phone = "", code = "" } = req.body || {};
-  const p = normalizePhone(phone);
-  if (!/^\+\d{7,15}$/.test(p)) return res.status(400).json({ error: "Некорректный номер телефона" });
-  if (!/^\d{6}$/.test(String(code))) return res.status(400).json({ error: "Код должен состоять из 6 цифр" });
-
-  const entry = pendingPhoneStore.get(userId);
-  if (!entry || entry.expiresAt < now()) {
-    return res.status(400).json({ error: "Код истёк или не найден. Запросите новый." });
-  }
-  if (entry.phone !== p) {
-    return res.status(400).json({ error: "Номер не совпадает с запрашиваемым" });
-  }
-  if (entry.attempts >= SMS_MAX_ATTEMPTS) {
-    return res.status(429).json({ error: "Слишком много попыток. Запросите новый код." });
-  }
-  if (entry.code !== String(code)) {
-    entry.attempts++;
-    pendingPhoneStore.set(userId, entry);
-    return res.status(401).json({ error: "Неверный код" });
-  }
-
-  // Код верный — привязываем номер к аккаунту
-  db.prepare("UPDATE users SET phone=?, phone_verified=1 WHERE id=?").run(p, userId);
-  pendingPhoneStore.delete(userId);
-
+  db.prepare("UPDATE users SET phone=?, phone_verified=0 WHERE id=?").run(p, userId);
   const row = db.prepare("SELECT id,name,username,avatar,status,phone,phone_verified FROM users WHERE id=?").get(userId);
   res.json({ ok: true, phone: p, user: row });
 });
@@ -4532,8 +4330,16 @@ app.get("/api/users/search", (req, res) => {
   const hiddenSeen = hiddenLastSeenSet();
   /* Фильтр в JS: SQLite LOWER()/LIKE не сворачивают кириллицу. */
   const allUsers = db.prepare(`SELECT * FROM users WHERE id<>? ORDER BY name`).all(me);
+  /* Поиск контактов также по привязанному номеру телефона (точное совпадение
+     цифр, без утечки самого номера в ответе — проекция publicUser его не отдаёт). */
+  const digits = needle.replace(/\D/g, "");
+  const phoneHit = (u) => {
+    if (digits.length < 10 || !u.phone) return false;
+    const pd = String(u.phone).replace(/\D/g, "");
+    return pd === digits || pd.endsWith(digits) || digits.endsWith(pd);
+  };
   const matched = needle
-    ? allUsers.filter((u) => String(u.name || "").toLowerCase().includes(needle) || String(u.username || "").toLowerCase().includes(needle))
+    ? allUsers.filter((u) => String(u.name || "").toLowerCase().includes(needle) || String(u.username || "").toLowerCase().includes(needle) || phoneHit(u))
     : allUsers;
   res.json(matched.slice(0, 30).map((u) => publicUser(u, hiddenSeen)));
 });

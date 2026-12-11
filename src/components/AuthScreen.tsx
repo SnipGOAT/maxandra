@@ -2,7 +2,6 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useApp } from "../state/store";
 import * as db from "../lib/db";
-import { sendSmsCode, verifySmsCode } from "../lib/net";
 import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, Spinner, Toggle } from "./ui";
 import type { ThemeId } from "../lib/db";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
@@ -25,12 +24,11 @@ const FEATURES = [
 ];
 
 export default function AuthScreen() {
-  const { login, register, loginByPhone, verifyTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
+  const { login, register, verifyTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
   const [step, setStep] = useState(0); // 0 — приветствие, 1 — оформление, 2 — вход
   const [supportOpen, setSupportOpen] = useState(false);
   const [dir, setDir] = useState(1);
   const [mode, setMode] = useState<"login" | "register">("login");
-  const [regMethod, setRegMethod] = useState<"email" | "phone">("email");
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -56,14 +54,6 @@ export default function AuthScreen() {
   /* 2FA ввод кода */
   const [totpCode, setTotpCode] = useState("");
   const [totpBusy, setTotpBusy] = useState(false);
-  /* ---------- Авторизация/регистрация по телефону (SMS) ---------- */
-  const [phoneStep, setPhoneStep] = useState<"number" | "code">("number");
-  const [phone, setPhone] = useState("");
-  const [smsCode, setSmsCode] = useState("");
-  const [newName, setNewName] = useState("");
-  const [phoneBusy, setPhoneBusy] = useState(false);
-  const [phoneError, setPhoneError] = useState<string | null>(null);
-  const [smsDevCode, setSmsDevCode] = useState<string | null>(null);
   const { user } = useApp();
 
   const go = (n: number) => { setDir(n > step ? 1 : -1); setStep(n); };
@@ -81,29 +71,6 @@ export default function AuthScreen() {
 
   const submit = async () => {
     if (busy) return;
-    if (mode === "register" && regMethod === "phone") {
-      // Регистрация через телефон — начинаем SMS поток
-      if (!/^\+\d{7,15}$/.test(phone)) {
-        setError("Введите номер в формате +79001234567");
-        return;
-      }
-      setBusy(true);
-      setError(null);
-      try {
-        const r = await sendSmsCode(phone, newName || undefined);
-        if (r.ok) {
-          if (r.devCode) setSmsDevCode(r.devCode);
-          setPhoneStep("code");
-        } else {
-          setError("Не удалось отправить код");
-        }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Что-то пошло не так");
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
     if (mode === "register") {
       if (!termsAccepted) { setError("Необходимо согласие с Пользовательским соглашением"); return; }
       if (!privacyAccepted) { setError("Необходимо согласие с Политикой конфиденциальности"); return; }
@@ -143,49 +110,6 @@ export default function AuthScreen() {
       setResetError(e instanceof Error ? e.message : "Не удалось сбросить пароль");
     } finally {
       setResetBusy(false);
-    }
-  };
-
-  /* ---------- Поток авторизации/регистрации по телефону (SMS) ---------- */
-  const submitSmsFlow = async () => {
-    if (phoneBusy) return;
-    setPhoneBusy(true);
-    setPhoneError(null);
-    try {
-      if (phoneStep === "number") {
-        if (!/^\+\d{7,15}$/.test(phone)) {
-          setPhoneError("Введите номер в формате +79001234567");
-          return;
-        }
-        const r = await sendSmsCode(phone, newName || undefined);
-        if (r.ok) {
-          if (r.devCode) setSmsDevCode(r.devCode);
-          setPhoneStep("code");
-        } else {
-          setPhoneError("Не удалось отправить код");
-        }
-      } else if (phoneStep === "code") {
-        if (!/^\d{6}$/.test(smsCode)) {
-          setPhoneError("Введите 6-значный код");
-          return;
-        }
-        const r = await verifySmsCode(phone, smsCode, newName || undefined);
-        if (r.user && r.token) {
-          await loginByPhone({ user: r.user, token: r.token });
-          setPhoneStep("number");
-          setPhone("");
-          setSmsCode("");
-          setNewName("");
-          setSmsDevCode(null);
-          setStep(0);
-        } else {
-          setPhoneError("Не удалось войти");
-        }
-      }
-    } catch (e) {
-      setPhoneError(e instanceof Error ? e.message : "Ошибка авторизации по телефону");
-    } finally {
-      setPhoneBusy(false);
     }
   };
 
@@ -362,7 +286,7 @@ export default function AuthScreen() {
 
                 <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-5">
                   {([["login", "Вход"], ["register", "Регистрация"]] as const).map(([m, label]) => (
-                    <button key={m} onClick={() => { setMode(m); setError(null); setPhoneStep("number"); setPhone(""); setSmsCode(""); setNewName(""); setSmsDevCode(null); }}
+                    <button key={m} onClick={() => { setMode(m); setError(null); }}
                       className={`relative rounded-xl py-2.5 text-[14px] font-bold transition-colors cursor-pointer ${mode === m ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                       {mode === m && (
                         <motion.span layoutId="auth-tab" className="absolute inset-0 rounded-xl"
@@ -373,25 +297,9 @@ export default function AuthScreen() {
                   ))}
                 </div>
 
-                {/* Регистрация через Email или Телефон */}
-                {mode === "register" && (
-                  <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-5">
-                    {([["email", "Email"], ["phone", "Телефон"]] as const).map(([m, label]) => (
-                      <button key={m} onClick={() => { setRegMethod(m); setError(null); }}
-                        className={`relative rounded-xl py-2.5 text-[14px] font-bold transition-colors cursor-pointer ${regMethod === m ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                        {regMethod === m && (
-                          <motion.span layoutId="auth-tab" className="absolute inset-0 rounded-xl"
-                            style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />
-                        )}
-                        <span className="relative z-10 [text-shadow:0_1px_2px_rgba(0,0,0,0.15)]">{label}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
                 <div className="space-y-3.5">
                   <AnimatePresence initial={false}>
-                    {mode === "register" && regMethod === "email" && (
+                    {mode === "register" && (
                       <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
                         <input className="field" placeholder="Имя и фамилия" value={name} maxLength={40}
                           onChange={(e) => setName(e.target.value)} autoComplete="name" />
@@ -404,55 +312,6 @@ export default function AuthScreen() {
                           onChange={(e) => setPassword(e.target.value)}
                           autoComplete="new-password"
                           onKeyDown={(e) => e.key === "Enter" && void submit()} />
-                      </motion.div>
-                    )}
-                    {mode === "register" && regMethod === "phone" && (
-                      <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
-                        {/* Регистрация через телефон: номер + код */}
-                        {phoneStep === "number" && (
-                          <>
-                            <div className="text-[12px] text-[var(--tx-dim)] mb-3">Введите номер телефона — на него придёт код подтверждения (как в Telegram).</div>
-                            <input className="field mb-3" placeholder="+7 900 123-45-67" value={phone}
-                              onChange={(e) => {
-                                const v = e.target.value.replace(/[^0-9+]/g, "");
-                                setPhone(v.length > 0 && !v.startsWith("+") ? "+" + v : v);
-                              }}
-                              autoComplete="tel" autoFocus maxLength={20} />
-                            {smsDevCode && (
-                              <div className="glass-soft rounded-xl p-3 mb-3 text-[12px] text-[var(--tx-dim)] border border-[rgba(255,255,255,0.1)]">
-                                <div className="font-bold text-[var(--acc)] mb-1">Код (режим разработки): <span className="font-mono text-[var(--tx)]">{smsDevCode}</span></div>
-                                <div className="text-[11px] text-[var(--tx-faint)]">Вставьте этот код на следующем шаге</div>
-                              </div>
-                            )}
-                            {phoneError && (
-                              <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                                className="rounded-xl px-3.5 py-2.5 mt-3 text-[13px] font-semibold text-[#ffb3c4]"
-                                style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
-                                {phoneError}
-                              </motion.div>
-                            )}
-                          </>
-                        )}
-                        {phoneStep === "code" && (
-                          <>
-                            <div className="text-[12px] text-[var(--tx-dim)] mb-3">Введите код из SMS на номер <span className="font-bold text-[var(--tx)]">{phone}</span>.</div>
-                            <input className="field mb-3" placeholder="123456" value={smsCode}
-                              onChange={(e) => setSmsCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                              autoComplete="one-time-code" autoFocus maxLength={6} />
-                            {smsDevCode && (
-                              <div className="glass-soft rounded-xl p-3 mb-3 text-[12px] text-[var(--tx-dim)] border border-[rgba(255,255,255,0.1)]">
-                                <div className="font-bold text-[var(--acc)] mb-1">Код (режим разработки): <span className="font-mono text-[var(--tx)]">{smsDevCode}</span></div>
-                              </div>
-                            )}
-                            {phoneError && (
-                              <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                                className="rounded-xl px-3.5 py-2.5 mt-3 text-[13px] font-semibold text-[#ffb3c4]"
-                                style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
-                                {phoneError}
-                              </motion.div>
-                            )}
-                          </>
-                        )}
                       </motion.div>
                     )}
                     {mode === "login" && (
@@ -468,7 +327,7 @@ export default function AuthScreen() {
                     )}
                   </AnimatePresence>
 
-                  {mode === "register" && regMethod === "email" && (
+                  {mode === "register" && (
                     <div className="space-y-2 pt-1 animate-in fade-in slide-in-from-top-2 duration-300">
                       <label className="flex items-start gap-3 cursor-pointer select-none">
                         <button type="button" role="checkbox" aria-checked={termsAccepted} onClick={() => setTermsAccepted((v) => !v)}
@@ -524,11 +383,9 @@ export default function AuthScreen() {
                       <GlassButton variant="soft" size="lg" className="shrink-0" onClick={() => go(1)}>
                         <IconBack size={17} />
                       </GlassButton>
-                      <GlassButton variant="primary" size="lg" className="flex-1" onClick={() => void submit()} disabled={busy || phoneBusy}>
-                        {busy || phoneBusy ? <Spinner size={19} /> :
-                          mode === "login" ? "Войти" :
-                          regMethod === "email" ? "Создать аккаунт" :
-                          phoneStep === "number" ? "Отправить код" : "Войти по коду"}
+                      <GlassButton variant="primary" size="lg" className="flex-1" onClick={() => void submit()} disabled={busy}>
+                        {busy ? <Spinner size={19} /> :
+                          mode === "login" ? "Войти" : "Создать аккаунт"}
                       </GlassButton>
                     </>
                   </div>
