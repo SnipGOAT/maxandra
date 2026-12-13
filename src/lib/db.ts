@@ -155,9 +155,27 @@ export function isServer(): boolean { return serverMode; }
 export function setCurrentUser(id: string | null) { currentUser = id; }
 export function getCurrentUser(): string | null { return currentUser; }
 
-function persist() {
+/* Экспорт всей базы в localStorage — дорогая операция (сериализация всего
+   sql.js): коалесируем пачку мутаций в один экспорт раз в 1.2с. В серверном
+   режиме не нужен вообще (данные на сервере; раньше heavyDoneHandler писал
+   экспорт впустую после каждой загрузки файла). */
+let persistTimer: number | null = null;
+function persistNow() {
   if (!db) return;
   try { localStorage.setItem(DB_KEY, b64encode(db.export())); } catch { /* переполнение */ }
+}
+function flushPersist() {
+  if (persistTimer) { window.clearTimeout(persistTimer); persistTimer = null; }
+  if (db && !serverMode) persistNow();
+}
+function persist() {
+  if (!db || serverMode) return;
+  if (persistTimer) return;
+  persistTimer = window.setTimeout(() => { persistTimer = null; persistNow(); }, 1200);
+}
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPersist(); });
+  window.addEventListener("pagehide", flushPersist);
 }
 
 const SCHEMA = `
@@ -1445,7 +1463,7 @@ export function countMessages(chatId: string): number {
   const row = get<{ n: number }>("SELECT COUNT(*) n FROM messages WHERE chat_id=?", [chatId]);
   return row?.n ?? 0;
 }
-export interface ExtraData { scheduledAt?: number; delivered?: number; dur?: number; poster?: string | null; size?: number; poll?: { question: string; options: Array<{ id: string; text: string }> } }
+export interface ExtraData { scheduledAt?: number; delivered?: number; dur?: number; poster?: string | null; size?: number; thumb?: string | null; poll?: { question: string; options: Array<{ id: string; text: string }> } }
 export function parseExtra(m: MessageRow): ExtraData {
   if (!m.extra) return {};
   try { return JSON.parse(m.extra) as ExtraData; } catch { return {}; }

@@ -42,7 +42,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [attachOpen, setAttachOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [videoModal, setVideoModal] = useState<{ src: string; name: string; poster: string | null } | null>(null);
-  const [pendingImage, setPendingImage] = useState<{ b64: string; name: string; mime?: string } | null>(null);
+  const [pendingImage, setPendingImage] = useState<{ b64: string; name: string; mime?: string; thumb?: string } | null>(null);
   const [caption, setCaption] = useState("");
   const [sendingFile, setSendingFile] = useState(false);
   const [fileProgress, setFileProgress] = useState(0);
@@ -556,8 +556,11 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         return;
       }
       const imgB64 = await compressImage(f, 1920, 0.85);
+      /* Миниатюра для ленты: пузырь декодирует 480px вместо 1920px
+         (память/трафик в разы меньше; полный файл — по открытию) */
+      const thumb = await compressImage(f, 480, 0.7).catch(() => undefined);
       if (editReplaceRef.current) setEditReplace({ kind: "image", b64: imgB64, name: f.name, mime: "image/jpeg" });
-      else setPendingImage({ b64: imgB64, name: f.name });
+      else setPendingImage({ b64: imgB64, name: f.name, thumb });
     } catch (e) {
       /* HEIC и прочие canvas-неподдерживаемые форматы — отправляем файлом */
       if (/heic|heif/i.test(f.type) || /heic|heif/i.test(f.name)) {
@@ -597,7 +600,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
   const sendImage = () => {
     if (!pendingImage) return;
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: pendingImage.mime || "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null });
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: pendingImage.mime || "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null, extra: pendingImage.thumb ? JSON.stringify({ thumb: pendingImage.thumb, size: Math.round((pendingImage.b64.length * 3) / 4) }) : undefined });
     setPendingImage(null); setCaption(""); clearComposer();
     db.setDraft(user.id, chatId, "");
   };

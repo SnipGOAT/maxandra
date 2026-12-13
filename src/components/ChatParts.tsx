@@ -708,7 +708,9 @@ function BubbleInner(p: BubbleProps) {
               файл временно недоступен (показывается заглушка). */}
           {m.kind === "image" && (
             attUrl && (autoLoadMedia || mediaUnlocked || mine) ? (
-              <img src={attUrl} alt={m.text || "Фото"} loading="lazy" decoding="async" onClick={(e) => { e.stopPropagation(); onImage(); }}
+              /* Миниатюра (480px из extra) для ленты: полноразмерный битмап
+                 1920px в памяти не держим; полный файл открывается по клику */
+              <img src={(() => { const th = db.parseExtra(m).thumb; return typeof th === "string" && th.startsWith("data:") ? th : attUrl; })()} alt={m.text || "Фото"} loading="lazy" decoding="async" onClick={(e) => { e.stopPropagation(); onImage(); }}
                 className="rounded-xl max-h-[280px] w-auto max-w-full object-contain cursor-zoom-in mb-1 border border-[rgba(255,255,255,0.14)]" />
             ) : attUrl ? (
               /* Автоскачивание выключено настройкой или сеть «дорогая» (мобильная/экономия):

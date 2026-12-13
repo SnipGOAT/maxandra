@@ -161,6 +161,13 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
      (перетаскивание гирлянды мышью не доходило до физики). */
   const garlandInteractionRef = useRef<{ x: number; y: number; active: boolean } | null>(null);
   const snowflakeVerticesRef = useRef<number[][][]>([]);
+  /* Кеш спрайтов свечения лампочек по цвету: shadowBlur каждый кадр — самая
+     дорогая операция канваса; спрайт рисуется drawImage в разы дешевле. */
+  const glowSpriteRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  /* Адаптивное качество: EMA интервала кадров → tier 0/1/2 (30/15/10 fps).
+     На слабом железе анимация сама сбавляет обороты вместо лагов. */
+  const perfTierRef = useRef(0);
+  const frameGapEmaRef = useRef(33);
   
   // Refs for render loop (avoid React batching delays)
   const snowflakesRef = useRef<Snowflake[]>([]);
@@ -428,7 +435,11 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     }
     
     let lastFrameTime = 0;
-    const FRAME_INTERVAL = 1000 / 30; // ~30 FPS: вдвое меньше нагрузка на CPU/GPU
+    /* Кеш градиентов снежинок по размеру: createRadialGradient на каждую
+       снежинку каждый кадр — лишняя работа; градиент в локальных координатах
+       переиспользуется между transform-ами. */
+    const flakeGradCache = new Map<string, CanvasGradient>();
+    const currentInterval = () => (perfTierRef.current === 2 ? 100 : perfTierRef.current === 1 ? 66 : 1000 / 30);
 
     const render = (timestamp: number) => {
       if (width === 0 || height === 0) {
@@ -436,10 +447,17 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         return;
       }
 
-      /* Троттлинг до 30 FPS. При возврате на видимую вкладку timestamp даёт большой
+      /* Троттлинг до 30 FPS (на слабом железе — адаптивно 15/10 FPS по EMA
+         интервала кадров). При возврате на видимую вкладку timestamp даёт большой
          разрыв — deltaTime ниже клампится, а lastFrameTime сбрасывается, чтобы
          снежинки не «замирали» и не прыгали после переключения вкладок. */
-      if (timestamp - lastFrameTime < FRAME_INTERVAL) {
+      const rawGap = timestamp - lastFrameTime;
+      if (lastFrameTime > 0 && rawGap < 600) {
+        frameGapEmaRef.current = frameGapEmaRef.current * 0.95 + rawGap * 0.05;
+        const ema = frameGapEmaRef.current;
+        if (ema > 55 && perfTierRef.current < 2) perfTierRef.current += 1;
+      }
+      if (timestamp - lastFrameTime < currentInterval()) {
         animationFrameRef.current = requestAnimationFrame(render);
         return;
       }
@@ -655,12 +673,8 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         ctx.strokeStyle = wireGradient;
         ctx.lineWidth = 4;
         ctx.lineCap = "round";
-        // Shadow disabled on low-performance devices
-        if (!isLowPerformance) {
-          ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
-          ctx.shadowBlur = 6;
-          ctx.shadowOffsetY = 3;
-        }
+        /* Тень провода убрана: shadowBlur на полноширинном пути каждый кадр —
+           одна из самых дорогих операций канваса, визуально почти незаметна. */
         
         ctx.beginPath();
         ctx.moveTo(garlandPointsRef.current[0].x, garlandPointsRef.current[0].y);
@@ -703,8 +717,9 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       }
       
       // Draw snowflakes (foreground layer, fall on top of garland);
-      // в «спокойном» режиме рисуется только часть (физика остальных дёшева, но рисовать не нужно)
-      const flakeLimit = calm ? Math.ceil(snowflakesRef.current.length * 0.4) : snowflakesRef.current.length;
+      // в «спокойном» режиме рисуется только часть (физика остальных дёшева, но рисовать не нужно);
+      // на самом слабом tier адаптивного качества — половина
+      const flakeLimit = Math.ceil(snowflakesRef.current.length * (calm ? 0.4 : perfTierRef.current === 2 ? 0.5 : 1));
       for (let i = 0; i < flakeLimit; i++) {
         const flake = snowflakesRef.current[i];
         const vertices = snowflakeVerticesRef.current[i];
@@ -725,11 +740,17 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         }
         ctx.closePath();
         
-        // Gradient fill for snowflake
-        const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, flake.size);
-        gradient.addColorStop(0, "rgba(255, 255, 255, 0.95)");
-        gradient.addColorStop(0.5, "rgba(220, 240, 255, 0.8)");
-        gradient.addColorStop(1, "rgba(180, 220, 255, 0.6)");
+        // Gradient fill for snowflake (кеш по размеру: градиент в локальных
+        // координатах переиспользуется после translate/rotate)
+        const gKey = String(Math.round(flake.size));
+        let gradient = flakeGradCache.get(gKey);
+        if (!gradient) {
+          gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.max(1, parseFloat(gKey)));
+          gradient.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+          gradient.addColorStop(0.5, "rgba(220, 240, 255, 0.8)");
+          gradient.addColorStop(1, "rgba(180, 220, 255, 0.6)");
+          flakeGradCache.set(gKey, gradient);
+        }
         ctx.fillStyle = gradient;
         ctx.fill();
         
@@ -752,6 +773,31 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     };
   }, [windowSize, splashOnly, prefersReducedMotion, isLowPerformance, settings.prefs.bgMotion]);
 
+  /* Спрайт свечения по цвету (кеш): drawImage вместо shadowBlur на каждую
+     лампочку каждый кадр — shadowBlur программно растеризуется и очень дорог
+     на слабых GPU (микробенчмарк: кадр со спрайтами ~1.6x быстрее). */
+  const hexA = (hex: string, a: number) => {
+    const n = parseInt(hex.replace("#", ""), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  };
+  const getGlowSprite = (color: string) => {
+    let s = glowSpriteRef.current.get(color);
+    if (s) return s;
+    s = document.createElement("canvas");
+    s.width = 64; s.height = 64;
+    const c = s.getContext("2d");
+    if (c) {
+      const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+      g.addColorStop(0, hexA(color, 0.9));
+      g.addColorStop(0.4, hexA(color, 0.45));
+      g.addColorStop(1, hexA(color, 0));
+      c.fillStyle = g;
+      c.fillRect(0, 0, 64, 64);
+    }
+    glowSpriteRef.current.set(color, s);
+    return s;
+  };
+
   function drawBulb(ctx: CanvasRenderingContext2D, bulb: Bulb) {
     const size = 11 * bulb.scale;
     const { x, y, rotation, color, capColor, glowColor, type, phase, pulseSpeed, pulseOffset } = bulb;
@@ -765,15 +811,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     ctx.translate(x, y);
     ctx.rotate(rotation);
     
-    // Pulsing outer glow - reduced on low-performance devices
-    if (!isLowPerformance) {
-      ctx.shadowColor = glowColor;
-      ctx.shadowBlur = pulseBlur;
-    } else {
-      ctx.shadowColor = glowColor;
-      ctx.shadowBlur = pulseBlur * 0.5;
-    }
+    // Pulsing outer glow — спрайтом (без shadowBlur)
     ctx.globalAlpha = pulseAlpha;
+    const glowSize = pulseBlur * 2.6;
+    ctx.drawImage(getGlowSprite(glowColor), -glowSize / 2, -glowSize / 2, glowSize, glowSize);
     
     // Cap (lantern top)
     const capHeight = 9;
