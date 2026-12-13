@@ -702,3 +702,7 @@ MCP-серверы установлены **одноразово глобаль�
 - Theme contrast audit (computed WCAG ratios for all 5 themes): tx/dim OK everywhere (>=5.0); --tx-faint fixed to >=4.6 on bg-2 in dark themes (midnight #798da4, emerald #779d8b, sunset #a68577, amethyst #9186aa) and light (#526a80, >=4.6 on all bgs); light theme acc #0aa884->#088166 + acc2 #0e86c4->#0d79b0 so near-white acc-ink reaches 4.6 on both gradient ends; amethyst ink #160a2b->#0a0413 (4.62 on acc2). Avatar initials: luminance-based ink (dark text on light gradients). Light theme screenshot verified readable.
 - AGENTS.md encoding: file had double-encoded CP1251 mojibake (first ~440 lines) + unresolved git conflict markers (HEAD vs macOS side). Repaired by python script (per-run cp1251->utf8 decode, U+0080..U+009F bytes direct for double-encoded heads, up to 3 passes; correct Russian untouched) and conflict resolved keeping HEAD (Windows) side. File now clean UTF-8 Russian; zero suspicious lines remain.
 - Release: versions bumped 2.0.8, tag v2.0.8.
+
+## 2026-12-13 (part 47): v2.0.8 released (global player, jump arrows, pinned fix, 2FA QR, contrast, AGENTS encoding)
+
+- Tag v2.0.8 at d0dc26e. Release run 49105191999: ALL SEVEN jobs SUCCESS first try. Assets verified via API (14 incl latest.json + sigs + app.tar.gz). Unauthenticated latest.json = 2.0.8, 3 platforms; windows setup.exe signature crypto-VALID. API releases/latest = v2.0.8; 2.0.7 installs will be offered 2.0.8 via updater.
