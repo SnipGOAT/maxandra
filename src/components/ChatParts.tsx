@@ -1,13 +1,14 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as router from "../lib/router";
 import { useApp } from "../state/store";
+import { globalPlayer } from "../lib/globalPlayer";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
 import {
   GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
-  IconMicOff, IconPin, IconReply, IconTrash, IconVideo, IconVolume, MenuRow, Spinner,
+  IconMicOff, IconPin, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, MenuRow, Spinner,
 } from "./ui";
 
 const REACTION_EMOJIS = ["❤️", "👍", "🔥", "😂", "😮", "😢"];
@@ -109,60 +110,38 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
   );
 }
 
-/* ---------- голосовой плеер (с перемоткой по «штрихкоду») ---------- */
-export function VoicePlayer({ src, dur }: { src: string; dur: number }) {
-  const ref = useRef<HTMLAudioElement>(null);
+/* ---------- голосовой плеер (с перемоткой по «штрихкоду») ----------
+   Воспроизведение — через глобальный плеер (globalPlayer): планка внизу
+   экрана остаётся при переходах между экранами, второй трек ставит первый на паузу. */
+export function VoicePlayer({ src, dur, title }: { src: string; dur: number; title?: string }) {
   const waveRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef(false);
   /* blob-URL создаётся синхронно — к первому нажатию источник уже готов */
   const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
   useEffect(() => () => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
-  const [playing, setPlaying] = useState(false);
-  const [prog, setProg] = useState(0);
-  const [buffered, setBuffered] = useState(0);
-  const [error, setError] = useState(false);
+  const pstate = useSyncExternalStore(globalPlayer.subscribe, globalPlayer.getState);
+  const isCurrent = pstate.track?.src === url;
+  const playing = isCurrent && pstate.playing;
+  const prog = isCurrent && pstate.duration ? pstate.currentTime / pstate.duration : 0;
+  const buffered = isCurrent ? pstate.buffered : 0;
+  const error = isCurrent && pstate.error;
+  const trackTitle = title || "Голосовое сообщение";
   const toggle = () => {
-    const a = ref.current;
-    if (!a) return;
-    if (playing) { a.pause(); setPlaying(false); return; }
-    /* Повторное нажатие после ошибки — пробуем снова (раньше плеер навсегда
-       умирал после первого сетевого сбоя: toggle возвращался при error). */
-    if (error) setError(false);
-    const doPlay = () => {
-      a.play().then(() => setPlaying(true)).catch((err) => {
-        console.warn("[VoicePlayer] play failed:", err);
-        setPlaying(false);
-        setError(true);
-      });
-    };
-    /* play() до готовности данных часто отклоняется — ждём canplay вместо
-       синхронного load()+play() (прежний паттерн мог навсегда увести в error). */
-    if (a.readyState >= 2) { doPlay(); return; }
-    const onCan = () => { a.removeEventListener("canplay", onCan); doPlay(); };
-    a.addEventListener("canplay", onCan);
-    a.load();
-    window.setTimeout(() => {
-      a.removeEventListener("canplay", onCan);
-      if (a.readyState >= 2 && a.paused) doPlay();
-    }, 4000);
+    if (isCurrent) globalPlayer.toggle();
+    else globalPlayer.playTrack({ src: url, title: trackTitle, kind: "voice" });
   };
   /* плавная перемотка: позиция указателя по горизонтали → доля длительности */
   const seekTo = (clientX: number) => {
-    const a = ref.current; const el = waveRef.current;
-    if (!a || !el || !a.duration) return;
+    const el = waveRef.current;
+    if (!el) return;
     const rect = el.getBoundingClientRect();
     const frac = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    a.currentTime = frac * a.duration;
-    setProg(frac);
+    if (isCurrent) globalPlayer.seek(frac);
+    else globalPlayer.playTrack({ src: url, title: trackTitle, kind: "voice" }, frac);
   };
   const bars = 26;
   return (
     <div className="relative flex items-center gap-2.5 py-1 min-w-0 w-full max-w-[300px]">
-      <audio ref={ref} src={url} preload="auto"
-        onTimeUpdate={(e) => { if (!dragRef.current) setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }}
-        onEnded={() => { setPlaying(false); setProg(0); }}
-        onError={() => setError(true)}
-        onProgress={(e) => { const a = e.currentTarget; if (a.buffered.length && a.duration) setBuffered(a.buffered.end(a.buffered.length - 1) / a.duration); }} />
       <button onClick={toggle} aria-label={playing ? "Пауза" : "Слушать"}
         className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer transition-transform hover:scale-105"
         style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.35)" }}>
@@ -533,30 +512,81 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
     </div>
   );
 }
-function InlineAudio({ m, src }: { m: db.MessageRow; src: string }) {
-  const [failed, setFailed] = useState(false);
-  const [retryKey, setRetryKey] = useState(0);
-  if (failed) {
-    return (
-      /* Клик по карточке — повторная загрузка (раньше после первой сетевой
-         ошибки плеер навсегда показывал «скачайте файл») */
-      <button type="button" onClick={(e) => { e.stopPropagation(); setFailed(false); setRetryKey((k) => k + 1); }}
-        className="flex items-center gap-3 py-1 pr-2 text-left cursor-pointer" aria-label="Повторить воспроизведение">
-        <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
-          <IconVolume size={19} sw={2.1} />
-        </span>
-        <span className="min-w-0">
-          <span className="block font-bold text-[14px] text-[var(--tx)] truncate max-w-[200px]">{m.file_name ?? "Аудио"}</span>
-          <span className="block text-[12px] text-[var(--tx-dim)]">Не удалось загрузить — нажмите, чтобы повторить</span>
-        </span>
-      </button>
-    );
-  }
+/* Музыкальный файл: тот же вид, что у голосового (круглая кнопка + «штрихкод»),
+   воспроизведение — через глобальный плеер. */
+function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subtitle?: string }) {
+  const waveRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef(false);
+  const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
+  useEffect(() => () => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
+  const pstate = useSyncExternalStore(globalPlayer.subscribe, globalPlayer.getState);
+  const isCurrent = pstate.track?.src === url;
+  const playing = isCurrent && pstate.playing;
+  const prog = isCurrent && pstate.duration ? pstate.currentTime / pstate.duration : 0;
+  const buffered = isCurrent ? pstate.buffered : 0;
+  const error = isCurrent && pstate.error;
+  const title = m.file_name ?? "Аудио";
+  const toggle = () => {
+    if (isCurrent) globalPlayer.toggle();
+    else globalPlayer.playTrack({ src: url, title, subtitle, kind: "audio" });
+  };
+  const seekTo = (clientX: number) => {
+    const el = waveRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const frac = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    if (isCurrent) globalPlayer.seek(frac);
+    else globalPlayer.playTrack({ src: url, title, subtitle, kind: "audio" }, frac);
+  };
+  const bars = 22;
+  let seed = 0;
+  for (const ch of title) seed = (seed * 31 + ch.charCodeAt(0)) % 9973;
   return (
-    <div className="mb-1 py-0.5 min-w-0 w-full max-w-[240px]">
-      <audio key={retryKey} controls preload="metadata" src={src} onError={() => setFailed(true)} onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[240px] min-w-0 h-[38px]" />
-      {m.file_name && <div className="text-[11.5px] text-[var(--tx-dim)] truncate mt-0.5 max-w-full">{m.file_name}</div>}
+    <div className="relative flex items-center gap-2.5 py-1 min-w-0 w-full max-w-[300px]">
+      <button onClick={toggle} aria-label={playing ? "Пауза" : "Слушать"}
+        className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer transition-transform hover:scale-105"
+        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.35)" }}>
+        {playing ? <span className="flex gap-[3px]"><span className="w-[3px] h-3.5 bg-current rounded-sm" /><span className="w-[3px] h-3.5 bg-current rounded-sm" /></span> : <IconPlay size={16} sw={2.2} />}
+      </button>
+      <div className="flex-1 min-w-0">
+        <div
+          ref={waveRef}
+          title="Перемотать"
+          className="flex items-center gap-[2.5px] h-8 cursor-pointer touch-none select-none relative"
+          onPointerDown={(e) => { dragRef.current = true; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); seekTo(e.clientX); }}
+          onPointerMove={(e) => { if (dragRef.current) seekTo(e.clientX); }}
+          onPointerUp={() => { dragRef.current = false; }}
+          onPointerCancel={() => { dragRef.current = false; }}
+        >
+          <div className="absolute inset-0 flex items-center gap-[2.5px]" style={{ opacity: 0.2 }}>
+            {Array.from({ length: bars }).map((_, i) => {
+              const h = 6 + (((seed + i * 7919) % 18) + 18) % 18;
+              return <span key={i} className="w-[3px] rounded-full" style={{ height: h, background: "var(--tx-faint)" }} />;
+            })}
+          </div>
+          <div className="absolute inset-0 flex items-center gap-[2.5px]" style={{ opacity: 0.4 }}>
+            {Array.from({ length: bars }).map((_, i) => {
+              const h = 6 + (((seed + i * 7919) % 18) + 18) % 18;
+              const on = i / bars <= buffered;
+              return <span key={i} className="w-[3px] rounded-full" style={{ height: h, background: on ? "var(--acc)" : "transparent" }} />;
+            })}
+          </div>
+          <div className="absolute inset-0 flex items-center gap-[2.5px] overflow-hidden" style={{ transition: "width 0.1s linear", willChange: "width" }}>
+            {Array.from({ length: bars }).map((_, i) => {
+              const h = 6 + (((seed + i * 7919) % 18) + 18) % 18;
+              const on = i / bars <= prog;
+              return <span key={i} className="w-[3px] rounded-full transition-all duration-75" style={{ height: h, background: on ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
+            })}
+          </div>
+        </div>
+        <div className="text-[11.5px] text-[var(--tx-dim)] truncate max-w-full">{title}{error ? " · не воспроизводится" : ""}</div>
+      </div>
+      <span className="text-[11px] font-bold text-[var(--tx-faint)] w-8 text-right shrink-0">{isCurrent && pstate.duration ? formatDuration(Math.round(pstate.duration)) : ""}</span>
+      <a href={url} download={title} onClick={(e) => e.stopPropagation()} aria-label="Скачать"
+        className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110 opacity-90"
+        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.35)" }}>
+        <IconDownload size={14} sw={2.2} />
+      </a>
     </div>
   );
 }
@@ -735,7 +765,7 @@ function BubbleInner(p: BubbleProps) {
           {m.kind === "file" && (
             attUrl ? (
               isPlayableVideoFile(m) ? <InlineVideo m={m} src={attUrl} onOpenModal={onOpenVideoModal} />
-              : isPlayableAudioFile(m) ? <InlineAudio m={m} src={attUrl} />
+              : isPlayableAudioFile(m) ? <InlineAudio m={m} src={attUrl} subtitle={mine ? "Вы" : senderName} />
               : (
               <a href={attUrl} download={m.file_name ?? "file"} onClick={(e) => e.stopPropagation()} className="flex items-center gap-3 py-1 pr-2 cursor-pointer">
                 <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
@@ -760,7 +790,7 @@ function BubbleInner(p: BubbleProps) {
             )
           )}
           {m.kind === "voice" && (attUrl
-            ? <VoicePlayer src={attUrl} dur={db.parseExtra(m).dur ?? 0} />
+            ? <VoicePlayer src={attUrl} dur={db.parseExtra(m).dur ?? 0} title={mine ? "Голосовое · Вы" : `Голосовое · ${senderName}`} />
             : <div className="text-[12px] text-[var(--tx-dim)] flex items-center gap-2 py-1"><IconMic size={16} /> Голосовое недоступно</div>)}
           {m.kind === "video" && (attUrl
             ? <VideoCircle src={attUrl} dur={db.parseExtra(m).dur ?? 0} poster={db.parseExtra(m).poster ?? null} />

@@ -82,6 +82,23 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const renderedChatRef = useRef<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  /* Стрелки быстрого перехода в начало/конец чата (видимость — от позиции скролла) */
+  const [showJumpTop, setShowJumpTop] = useState(false);
+  const [showJumpBottom, setShowJumpBottom] = useState(false);
+  const jumpToTop = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setLoadedCount(totalMsgCount);
+    el.scrollTo({ top: 0 });
+    window.setTimeout(() => { scrollRef.current?.scrollTo({ top: 0 }); }, 450);
+  };
+  const jumpToBottom = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    /* Мгновенно: плавный скролл на тысячи пикселей в фоне/на слабом железе
+       может не доезжать (проверено: dist оставался ~5800px) */
+    el.scrollTo({ top: el.scrollHeight });
+  };
   const fileImgRef = useRef<HTMLInputElement>(null);
   const fileDocRef = useRef<HTMLInputElement>(null);
   /* чаты, для которых уже пробовали «долечить» битые вложения — чтобы не зациклиться */
@@ -226,6 +243,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const handleFeedScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    /* Стрелки быстрой навигации: в начало/конец чата */
+    setShowJumpTop(el.scrollTop > 350);
+    setShowJumpBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 350);
     if (dividerId && el.scrollHeight - el.scrollTop - el.clientHeight < 150) setDividerId(null);
     /* Догрузка старых сообщений: окно наращивается от конца истории. */
     if (!loadingOlder && loadedCount < totalMsgCount && el.scrollTop < 100) {
@@ -258,6 +278,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
 
   /* ---------- действия ---------- */
   const scrollToMessage = (id: string) => {
+    setMenu(null); setSearchOpen(false);
     const doScroll = () => {
       const el = msgEls.current.get(id);
       if (el) {
@@ -268,12 +289,16 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       }
       return false;
     };
-    if (!doScroll()) {
-      /* Сообщение старше загруженного окна — расширяем окно до всей истории и повторяем */
-      setLoadedCount(totalMsgCount);
-      window.setTimeout(doScroll, 500);
-    }
-    setMenu(null); setSearchOpen(false);
+    if (doScroll()) return;
+    /* Сообщение старше загруженного окна — расширяем окно до всей истории
+       и повторяем ретраями: один таймаут 500мс на большой истории не успевал
+       (рендер всех сообщений + декодирование медиа), и переход молча не работал. */
+    setLoadedCount(totalMsgCount);
+    let tries = 0;
+    const iv = window.setInterval(() => {
+      tries += 1;
+      if (doScroll() || tries >= 16) window.clearInterval(iv);
+    }, 250);
   };
   const clearComposer = () => { setReplyTo(null); setEditing(null); setEditReplace(null); editReplaceRef.current = false; };
   const sendLockRef = useRef(false);
@@ -627,9 +652,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const pinnedCur = pinnedMsgs.length ? pinnedMsgs[Math.min(pinnedIndex, pinnedMsgs.length - 1)] : null;
 
   return (
-    <div className="flex flex-col h-full min-h-0" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
+    <div className="relative flex flex-col h-full min-h-0" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
       {/* ======= Шапка ======= */}
-      <div className="glass-soft border-x-0 border-t-0 rounded-none px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
+      {/* relative+z-40: шапка (и её меню «…» z-30 внутри) рисуется ПОВЕРХ закреплённой панели — раньше glass/backdrop-filter шапки создавал свой stacking-context, и закреп позже в DOM перекрывал меню */}
+      <div className="relative z-40 glass-soft border-x-0 border-t-0 rounded-none px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
         <button onClick={closeChat} className="md:hidden text-[var(--tx-dim)] hover:text-[var(--tx)] p-1 cursor-pointer" aria-label="Назад">
           <IconBack size={22} />
         </button>
@@ -807,7 +833,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       {/* ======= Закреплённые ======= */}
       <AnimatePresence>
         {pinnedCur && (
-          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden shrink-0">
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="relative z-10 overflow-hidden shrink-0">
             <div className="mx-3 sm:mx-6 mb-1.5 glass rounded-2xl px-3.5 py-2 flex items-center gap-2.5">
               <span className="text-[var(--acc)] shrink-0"><IconPin size={16} /></span>
               <button className="flex-1 min-w-0 text-left cursor-pointer" onClick={() => scrollToMessage(pinnedCur.message_id)}>
@@ -966,6 +992,24 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ======= Стрелки быстрой навигации в начало/конец чата ======= */}
+      {(showJumpTop || showJumpBottom) && (
+        <div className="absolute right-3 sm:right-5 bottom-[calc(96px+env(safe-area-inset-bottom))] z-30 flex flex-col gap-2">
+          {showJumpTop && (
+            <button onClick={jumpToTop} aria-label="В начало чата" title="В начало чата"
+              className="w-11 h-11 rounded-full glass-deep flex items-center justify-center text-[var(--acc)] shadow-xl cursor-pointer transition-transform hover:scale-105">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="m6 14 6-6 6 6" /></svg>
+            </button>
+          )}
+          {showJumpBottom && (
+            <button onClick={jumpToBottom} aria-label="В конец чата" title="В конец чата"
+              className="w-11 h-11 rounded-full glass-deep flex items-center justify-center text-[var(--acc)] shadow-xl cursor-pointer transition-transform hover:scale-105">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="m6 10 6 6 6-6" /></svg>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* ======= Композер ======= */}
       {otherBlocked ? (

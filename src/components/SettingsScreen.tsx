@@ -1,4 +1,5 @@
-﻿import { useCallback, useEffect, useRef, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import QRCode from "qrcode-generator";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
@@ -119,6 +120,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
   const { pushToast } = useApp();
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
+  const [qrUrl, setQrUrl] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,9 +130,21 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
   const [disablePassword, setDisablePassword] = useState("");
   const [confirmingDisable, setConfirmingDisable] = useState(false);
 
+  /* QR-код для аутентификатора из otpauth-URL сервера (секрет текстом остаётся ниже) */
+  const qrSvg = useMemo(() => {
+    if (!qrUrl) return null;
+    try {
+      const qr = QRCode(0, "M");
+      qr.addData(qrUrl);
+      qr.make();
+      return qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    } catch { return null; }
+  }, [qrUrl]);
+
   useEffect(() => {
     if (!open) return;
     setSecret(null);
+    setQrUrl(null);
     setCode("");
     setError(null);
     setEnabled(null);
@@ -152,6 +166,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
     try {
       const r = await net.authTOTPSetup();
       setSecret(r.secret);
+      setQrUrl(r.qrUrl || null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось подготовить 2FA");
     } finally {
@@ -240,8 +255,13 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
         ) : secret ? (
           <>
             <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mb-3">
-              Добавьте аккаунт в приложение-аутентификатор вручную по этому секрету, затем введите 6-значный код:
+              Отсканируйте QR-код приложением-аутентификатором (Google Authenticator, Authy и др.) — или введите секрет вручную, затем укажите 6-значный код:
             </p>
+            {qrSvg && (
+              <div className="flex justify-center mb-3">
+                <div className="bg-white rounded-2xl p-3 [&>svg]:w-[176px] [&>svg]:h-[176px] [&>svg]:block" dangerouslySetInnerHTML={{ __html: qrSvg }} aria-label="QR-код для 2FA" />
+              </div>
+            )}
             <div className="glass-soft rounded-2xl p-3.5 mb-3 text-center">
               <span className="font-mono font-bold text-[15px] tracking-wider text-[var(--tx)] break-all">{secret}</span>
             </div>
@@ -255,7 +275,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
               </div>
             )}
             <div className="flex gap-2">
-              <GlassButton variant="soft" className="flex-1" onClick={() => { setSecret(null); setCode(""); setError(null); }}>Отмена</GlassButton>
+              <GlassButton variant="soft" className="flex-1" onClick={() => { setSecret(null); setQrUrl(null); setCode(""); setError(null); }}>Отмена</GlassButton>
               <GlassButton variant="primary" className="flex-1" onClick={() => void confirmEnable()} disabled={busy || code.length !== 6}>
                 {busy ? <Spinner size={16} /> : "Включить 2FA"}
               </GlassButton>
@@ -381,7 +401,7 @@ function SettingsScreenInner() {
     /* Предпросмотр: переменная живёт на .app-root (там её CSS-дефолт), не на html */
     ((document.querySelector(".app-root") as HTMLElement | null) ?? document.documentElement).style.setProperty("--font-scale", String(v));
     if (fontTimerRef.current) window.clearTimeout(fontTimerRef.current);
-    fontTimerRef.current = window.setTimeout(() => flushFontDraft(v), 450);
+    fontTimerRef.current = window.setTimeout(() => flushFontDraft(v), 250);
   };
   useEffect(() => () => {
     if (fontTimerRef.current) window.clearTimeout(fontTimerRef.current);
@@ -518,15 +538,21 @@ function SettingsScreenInner() {
             sub="Масштаб текста в сообщениях"
             last={false}
           >
-            <div className="flex flex-wrap items-center gap-3 min-w-0">
-              <span className="text-[12px] text-[var(--tx-faint)]">Мелкий</span>
-              <input type="range" min="0.8" max="1.4" step="0.05"
-                value={fontDraft ?? prefs.fontScale ?? 1}
-                onChange={(e) => onFontChange(parseFloat(e.target.value))}
-                onPointerUp={(e) => { if (fontDraft !== null) flushFontDraft(parseFloat((e.target as HTMLInputElement).value)); }}
-                onBlur={() => { if (fontDraft !== null) flushFontDraft(fontDraft); }}
-                className="flex-1 min-w-[110px] accent-[var(--acc)]" />
-              <span className="text-[12px] text-[var(--tx-faint)]">Крупный</span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3 min-w-0">
+                <span className="text-[12px] text-[var(--tx-faint)]">Мелкий</span>
+                <input type="range" min="0.8" max="1.4" step="0.05"
+                  value={fontDraft ?? prefs.fontScale ?? 1}
+                  onChange={(e) => onFontChange(parseFloat(e.target.value))}
+                  onPointerUp={(e) => { if (fontDraft !== null) flushFontDraft(parseFloat((e.target as HTMLInputElement).value)); }}
+                  onBlur={() => { if (fontDraft !== null) flushFontDraft(fontDraft); }}
+                  className="flex-1 min-w-[110px] accent-[var(--acc)]" />
+                <span className="text-[12px] text-[var(--tx-faint)]">Крупный</span>
+              </div>
+              {/* Живая превью-строка: масштаб виден сразу, без ухода в чат */}
+              <p className="text-[var(--tx-dim)] leading-snug mt-1.5" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
+                Пример текста сообщения
+              </p>
             </div>
           </SettingRow>
           <SettingRow

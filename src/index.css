@@ -12,7 +12,8 @@
   --bg-2: #10233c;
   --tx: #eaf6ff;
   --tx-dim: #93aac4;
-  --tx-faint: #5d7691;
+  /* faint поднят brightness: #5d7691 давал лишь 3.4:1 на bg-2 (мелкий текст меток не читался) */
+  --tx-faint: #798da4;
   --g-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.035));
   --g-bg-soft: linear-gradient(135deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025));
   --g-bg-deep: linear-gradient(160deg, rgba(16, 34, 56, 0.72), rgba(8, 17, 30, 0.6));
@@ -36,35 +37,36 @@
 }
 .app-root[data-theme="emerald"] {
   --bg-0: #03110c; --bg-1: #07231a; --bg-2: #0c3325;
-  --tx: #e6fff4; --tx-dim: #8fbfa8; --tx-faint: #5d8a75;
+  --tx: #e6fff4; --tx-dim: #8fbfa8; --tx-faint: #779d8b;
   --g-border: rgba(150, 255, 210, 0.16); --g-border-hi: rgba(190, 255, 226, 0.34);
   --acc: #34e39b; --acc-2: #2ec9c0; --acc-3: #ffd166; --acc-ink: #03211a;
   --wave-a: #17c97d; --wave-b: #14b8a6; --wave-c: #0e9f6e; --wave-d: #84cc16;
 }
 .app-root[data-theme="sunset"] {
   --bg-0: #150a08; --bg-1: #261210; --bg-2: #3a1c14;
-  --tx: #ffece4; --tx-dim: #c9a08f; --tx-faint: #96705f;
+  --tx: #ffece4; --tx-dim: #c9a08f; --tx-faint: #a68577;
   --g-border: rgba(255, 200, 170, 0.17); --g-border-hi: rgba(255, 224, 200, 0.36);
   --acc: #ff8a5c; --acc-2: #ff5c8a; --acc-3: #ffc86b; --acc-ink: #2b0d06;
   --wave-a: #ff7a45; --wave-b: #e84393; --wave-c: #fdcb6e; --wave-d: #ff6b6b;
 }
 .app-root[data-theme="amethyst"] {
   --bg-0: #0d0716; --bg-1: #1a0f2e; --bg-2: #291a45;
-  --tx: #f0e9ff; --tx-dim: #a99cc9; --tx-faint: #7a6d99;
+  --tx: #f0e9ff; --tx-dim: #a99cc9; --tx-faint: #9186aa;
   --g-border: rgba(210, 190, 255, 0.17); --g-border-hi: rgba(228, 214, 255, 0.36);
-  --acc: #b07aff; --acc-2: #7a5cff; --acc-3: #ff7ad9; --acc-ink: #160a2b;
+  --acc: #b07aff; --acc-2: #7a5cff; --acc-3: #ff7ad9; --acc-ink: #0a0413;
   --wave-a: #9b5cf6; --wave-b: #7c3aed; --wave-c: #d946ef; --wave-d: #6366f1;
 }
 .app-root.theme-light {
   --bg-0: #d9ecf5; --bg-1: #e6f3f8; --bg-2: #f2fafd;
-  --tx: #0c2136; --tx-dim: #486581; --tx-faint: #7d97ae;
+  --tx: #0c2136; --tx-dim: #486581; --tx-faint: #526a80;
   --g-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.3));
   --g-bg-soft: linear-gradient(135deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.22));
   --g-bg-deep: linear-gradient(160deg, rgba(255, 255, 255, 0.82), rgba(233, 246, 252, 0.66));
   --g-border: rgba(255, 255, 255, 0.75); --g-border-hi: rgba(255, 255, 255, 0.95);
   --g-hi: rgba(255, 255, 255, 0.85);
   --g-shadow: 0 18px 44px rgba(43, 92, 128, 0.18);
-  --acc: #0aa884; --acc-2: #0e86c4; --acc-3: #e04e76; --acc-ink: #eafff7;
+  /* Акценты затемнены: белый acc-ink на исходных #0aa884/#0e86c4 давал лишь 3.0–4.0:1 */
+  --acc: #088166; --acc-2: #0d79b0; --acc-3: #e04e76; --acc-ink: #eafff7;
   --wave-a: #37d3ae; --wave-b: #4aa8e0; --wave-c: #e27ba4; --wave-d: #e8b45e;
   --wave-op: 0.5; --wave-blend: multiply;
 }

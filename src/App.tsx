@@ -20,6 +20,7 @@ import { navigate } from "./lib/router";
 import { CookieConsentBanner } from "./components/LegalDocuments";
 import GlobalSearch from "./components/GlobalSearch";
 import AppUpdatePrompt from "./components/AppUpdatePrompt";
+import GlobalPlayerBar from "./components/GlobalPlayerBar";
 import { NewYearDecorations } from "./components/NewYearDecorations";
 import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
@@ -207,6 +208,7 @@ function Root() {
               {user && invitePreview && <InvitePreviewModal key="invite-preview" />}
             </AnimatePresence>
             <Toasts />
+            <GlobalPlayerBar />
             <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
             {/* Cookie Consent Banner — показывается только если пользователь не дал согласия */}
             <CookieConsentBanner />

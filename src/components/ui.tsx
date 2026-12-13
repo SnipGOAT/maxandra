@@ -50,6 +50,8 @@ export const IconCamera = (p: IconProps) => (
 export const IconEdit = (p: IconProps) => (<svg {...base(p)}><path d="m14.5 5.5 4 4L8 20H4v-4L14.5 5.5Z" /><path d="m12.5 7.5 4 4" /></svg>);
 export const IconClose = (p: IconProps) => (<svg {...base(p)}><path d="m6 6 12 12M18 6 6 18" /></svg>);
 export const IconDownload = (p: IconProps) => (<svg {...base(p)}><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5" /><path d="M5 19.5h14" /></svg>);
+export const IconPlay = (p: IconProps) => (<svg {...base(p)}><path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none" /></svg>);
+export const IconPause = (p: IconProps) => (<svg {...base(p)}><rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" /><rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" /></svg>);
 export const IconMoon = (p: IconProps) => (<svg {...base(p)}><path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7Z" /></svg>);
 export const IconSun = (p: IconProps) => (
   <svg {...base(p)}><circle cx="12" cy="12" r="4.2" /><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.4 1.4m10 10 1.4 1.4m0-12.8-1.4 1.4m-10 10-1.4 1.4" /></svg>
@@ -385,6 +387,17 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
+/* Контраст инициалов на градиенте аватарки: светлым градиентам — тёмный текст */
+function avatarInk(hex: string): string {
+  const h = hex.replace("#", "");
+  const lum = (i: number) => {
+    const c = parseInt(h.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const L = 0.2126 * lum(0) + 0.7152 * lum(2) + 0.0722 * lum(4);
+  return L > 0.32 ? "rgba(10,25,35,0.72)" : "#ffffff";
+}
+
 export function Avatar({ name, avatar, size = 44, online = false, className = "", layoutId }: {
   name: string; avatar?: string | null; size?: number; online?: boolean; className?: string; layoutId?: string;
 }) {
@@ -395,8 +408,8 @@ export function Avatar({ name, avatar, size = 44, online = false, className = ""
         <img src={avatar} alt={name} className="w-full h-full rounded-full object-cover"
           style={{ border: "1.5px solid var(--g-border-hi)", boxShadow: "0 4px 14px rgba(0,0,0,0.3)" }} />
       ) : (
-        <div className="w-full h-full rounded-full flex items-center justify-center font-bold text-white select-none"
-          style={{ background: `linear-gradient(135deg, ${c1}, ${c2})`, fontSize: size * 0.34,
+        <div className="w-full h-full rounded-full flex items-center justify-center font-bold select-none"
+          style={{ background: `linear-gradient(135deg, ${c1}, ${c2})`, color: avatarInk(c1), fontSize: size * 0.34,
             border: "1.5px solid rgba(255,255,255,0.35)", boxShadow: "0 4px 14px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.4)",
             fontFamily: "var(--font-display)" }}>
           {initialsOf(name)}
