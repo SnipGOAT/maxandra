@@ -123,15 +123,28 @@ export function VoicePlayer({ src, dur }: { src: string; dur: number }) {
   const [error, setError] = useState(false);
   const toggle = () => {
     const a = ref.current;
-    if (!a || error) return;
+    if (!a) return;
     if (playing) { a.pause(); setPlaying(false); return; }
-    const go = () => a.play().then(() => setPlaying(true)).catch((err) => {
-      console.warn("[VoicePlayer] play failed:", err);
-      a.load();
-      a.play().then(() => setPlaying(true)).catch(() => { setPlaying(false); setError(true); });
-    });
-    if (a.readyState >= 2) void go();
-    else { a.load(); void go(); }
+    /* Повторное нажатие после ошибки — пробуем снова (раньше плеер навсегда
+       умирал после первого сетевого сбоя: toggle возвращался при error). */
+    if (error) setError(false);
+    const doPlay = () => {
+      a.play().then(() => setPlaying(true)).catch((err) => {
+        console.warn("[VoicePlayer] play failed:", err);
+        setPlaying(false);
+        setError(true);
+      });
+    };
+    /* play() до готовности данных часто отклоняется — ждём canplay вместо
+       синхронного load()+play() (прежний паттерн мог навсегда увести в error). */
+    if (a.readyState >= 2) { doPlay(); return; }
+    const onCan = () => { a.removeEventListener("canplay", onCan); doPlay(); };
+    a.addEventListener("canplay", onCan);
+    a.load();
+    window.setTimeout(() => {
+      a.removeEventListener("canplay", onCan);
+      if (a.readyState >= 2 && a.paused) doPlay();
+    }, 4000);
   };
   /* плавная перемотка: позиция указателя по горизонтали → доля длительности */
   const seekTo = (clientX: number) => {
@@ -236,15 +249,25 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
 
   const toggle = () => {
     const v = ref.current;
-    if (!v || failed) return;
+    if (!v) return;
     if (playing) { v.pause(); setPlaying(false); return; }
+    /* После ошибки повторное нажатие пробует снова (раньше failed навсегда
+       блокировал плеер); play() ждёт готовности данных (canplay). */
+    if (failed) setFailed(false);
     // Включаем звук при ручном запуске
     setMuted(false);
     v.muted = false;
-    v.play().then(() => setPlaying(true)).catch(() => {
-      v.load();
+    const doPlay = () => {
       v.play().then(() => setPlaying(true)).catch(() => setFailed(true));
-    });
+    };
+    if (v.readyState >= 2) { doPlay(); return; }
+    const onCan = () => { v.removeEventListener("canplay", onCan); doPlay(); };
+    v.addEventListener("canplay", onCan);
+    v.load();
+    window.setTimeout(() => {
+      v.removeEventListener("canplay", onCan);
+      if (v.readyState >= 2 && v.paused) doPlay();
+    }, 4000);
   };
 
   const toggleMute = (e: React.MouseEvent) => {
@@ -512,22 +535,26 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
 }
 function InlineAudio({ m, src }: { m: db.MessageRow; src: string }) {
   const [failed, setFailed] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   if (failed) {
     return (
-      <div className="flex items-center gap-3 py-1 pr-2">
+      /* Клик по карточке — повторная загрузка (раньше после первой сетевой
+         ошибки плеер навсегда показывал «скачайте файл») */
+      <button type="button" onClick={(e) => { e.stopPropagation(); setFailed(false); setRetryKey((k) => k + 1); }}
+        className="flex items-center gap-3 py-1 pr-2 text-left cursor-pointer" aria-label="Повторить воспроизведение">
         <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
           <IconVolume size={19} sw={2.1} />
         </span>
         <span className="min-w-0">
           <span className="block font-bold text-[14px] text-[var(--tx)] truncate max-w-[200px]">{m.file_name ?? "Аудио"}</span>
-          <span className="block text-[12px] text-[var(--tx-dim)]">браузер не может воспроизвести этот формат — скачайте файл</span>
+          <span className="block text-[12px] text-[var(--tx-dim)]">Не удалось загрузить — нажмите, чтобы повторить</span>
         </span>
-      </div>
+      </button>
     );
   }
   return (
     <div className="mb-1 py-0.5 min-w-0 w-full max-w-[240px]">
-      <audio controls preload="metadata" src={src} onError={() => setFailed(true)} onClick={(e) => e.stopPropagation()}
+      <audio key={retryKey} controls preload="metadata" src={src} onError={() => setFailed(true)} onClick={(e) => e.stopPropagation()}
         className="w-full max-w-[240px] min-w-0 h-[38px]" />
       {m.file_name && <div className="text-[11.5px] text-[var(--tx-dim)] truncate mt-0.5 max-w-full">{m.file_name}</div>}
     </div>

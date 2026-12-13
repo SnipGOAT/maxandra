@@ -4234,9 +4234,38 @@ app.get("/api/file/:id", async (req, res) => {
   const encrypted = !!(meta.encrypted && FILE_ENCRYPTION_ENABLED && meta.iv);
   let sourceStream: any = null;
   let plainLength: number | null = typeof meta.size === "number" ? meta.size : null;
+  /* Range-запросы (перемотка аудио/видео, iOS-требования): поддерживаем для
+     НЕзашифрованных файлов (локально и S3). Для зашифрованных потоковая
+     AES-GCM расшифровка идёт только последовательно — отдаём целиком (200),
+     как раньше. */
+  if (plainLength == null && !encrypted) {
+    try { plainLength = fs.statSync(path.join(UPLOADS_DIR, id)).size; } catch { plainLength = null; }
+  }
+  let rangeStart = 0;
+  let rangeEnd = -1;
+  let rangeApplied = false;
+  let rangeInvalid = false;
+  if (!encrypted && plainLength != null && plainLength > 0) {
+    const rm = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || "").trim());
+    if (rm) {
+      if (rm[1] === "" && rm[2] !== "") {
+        const suffix = Number(rm[2]);
+        if (suffix > 0) { rangeStart = Math.max(0, plainLength - suffix); rangeEnd = plainLength - 1; rangeApplied = true; }
+      } else if (rm[1] !== "") {
+        rangeStart = Number(rm[1]);
+        rangeEnd = rm[2] ? Math.min(Number(rm[2]), plainLength - 1) : plainLength - 1;
+        if (rangeStart < plainLength && rangeStart <= rangeEnd) rangeApplied = true;
+        else rangeInvalid = true;
+      }
+    }
+  }
+  if (rangeInvalid) {
+    res.setHeader("Content-Range", `bytes */${plainLength}`);
+    return res.status(416).end();
+  }
   if (meta.s3 && S3_ENABLED && s3Client) {
     try {
-      const response = await s3Client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: id }));
+      const response = await s3Client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: id, ...(rangeApplied ? { Range: `bytes=${rangeStart}-${rangeEnd}` } : {}) }));
       sourceStream = response.Body;
       if (encrypted) sourceStream = sourceStream.pipe(createS3DecryptStream());
     } catch (e) {
@@ -4256,7 +4285,9 @@ app.get("/api/file/:id", async (req, res) => {
       sourceStream = fs.createReadStream(file, { start: 28 }).pipe(decipher);
       if (plainLength == null) plainLength = Math.max(0, st.size - 28);
     } else {
-      sourceStream = fs.createReadStream(file);
+      sourceStream = rangeApplied
+        ? fs.createReadStream(file, { start: rangeStart, end: rangeEnd })
+        : fs.createReadStream(file);
       if (plainLength == null) plainLength = st.size;
     }
   }
@@ -4269,7 +4300,14 @@ app.get("/api/file/:id", async (req, res) => {
     res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(meta.name)}`);
   }
   res.setHeader("Content-Type", meta.mime || "application/octet-stream");
-  if (plainLength != null) res.setHeader("Content-Length", String(plainLength));
+  if (!encrypted && plainLength != null) res.setHeader("Accept-Ranges", "bytes");
+  if (rangeApplied && plainLength != null) {
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${rangeStart}-${rangeEnd}/${plainLength}`);
+    res.setHeader("Content-Length", String(rangeEnd - rangeStart + 1));
+  } else if (plainLength != null) {
+    res.setHeader("Content-Length", String(plainLength));
+  }
   try {
     await pipeline(sourceStream, res);
   } catch (e) {
