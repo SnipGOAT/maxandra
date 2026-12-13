@@ -731,3 +731,7 @@ alias brave-mcp='nohup "/Applications/Brave Browser.app/Contents/MacOS/Brave Bro
 - Verified post-change: typecheck 0, vitest 72/72; voice play (real click: t advancing, no error text), music play, decorations visual intact (screenshot), photo thumb E2E via UI file pick. Error-retry path in players code-reviewed (simulated media error not triggered live).
 - NOT done (awaiting user scope decision from part-42 report): server-side thumbnails, IndexedDB instead of localStorage DB export, list virtualization, blur diet for glass. Full Rust rewrite assessed as unjustified (months, loses web/iOS parity; bottleneck is rendering/compositing, not language).
 - Release: versions bumped 2.0.7, tag v2.0.7.
+
+## 2026-12-13 (part 45): v2.0.7 released (performance optimizations)
+
+- Tag v2.0.7 at c165d12. Release run 49093393955: ALL SEVEN jobs SUCCESS first try (CI on main green). Assets verified via API (14). Unauthenticated latest.json = 2.0.7, 3 platforms; windows setup.exe signature crypto-VALID. API releases/latest = v2.0.7; 2.0.6 installs will be offered 2.0.7 via updater.
