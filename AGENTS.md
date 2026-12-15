@@ -757,3 +757,9 @@ MCP-серверы установлены **одноразово глобаль�
 - Verified mobile lab AFTER: computed backdropFilter=none on glass panels, 0 blurred elements in DOM, .wave display:none, decorations absent, data-perf=low + data-glass=0 on iPhone viewport; screenshot confirms clean flat UI. Longtasks 868ms/7/max 274ms vs baseline 916/7/288 — JS-bound lab metric barely moves; the win is compositor/raster cost (backdrop blur forces backdrop re-raster under every panel on scroll) which headless longtasks do not capture — stated honestly, field verification pending user device.
 - Verified: typecheck 0, vitest 72/72, docker healthy, full blackbox 25/25.
 - Release: tag v2.1.1 release run was still in progress when superseded by v2.2.0 (flat mode). Versions bumped 2.2.0. USER ACTION: redeploy on Amvera (production bundle + flat mode).
+
+## 2026-12-15 (part 55): v2.1.1 and v2.2.0 released (v2.2.0 is current latest)
+
+- v2.1.1 (dead manualChunks fix, part 53): release run 49493551219 completed SUCCESS (all 7 jobs) — superseded ~an hour later by v2.2.0, no separate asset audit done for 2.1.1.
+- v2.2.0 at c15ecdb (flat mode, part 54): release run 49495120317 ALL SEVEN jobs SUCCESS first try. Assets verified via API (14 incl latest.json + sigs + app.tar.gz). Unauthenticated latest.json = 2.2.0, 3 platforms; windows setup.exe signature crypto-VALID. API releases/latest = v2.2.0; 2.1.x installs will be offered 2.2.0 via updater.
+- USER ACTION remains: redeploy on Amvera (production bundle + flat mode). Public URL serves the new build only after redeploy.
