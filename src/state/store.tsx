@@ -502,7 +502,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const cores = navigator.hardwareConcurrency || 8;
       const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
-      root.dataset.perf = cores <= 4 || mem <= 4 ? "low" : "full";
+      /* Телефоны часто сообщают 8 ядер и 8 ГБ, но их GPU всё равно слаб для
+         backdrop-blur больших площадей — coarse-pointer + узкий экран = low */
+      const coarseSmall = window.matchMedia("(pointer: coarse)").matches && window.innerWidth < 900;
+      root.dataset.perf = cores <= 4 || mem <= 4 || coarseSmall ? "low" : "full";
     } catch { /* noop */ }
     // Glass intensity: 0-100 -> 0-1
     root.style.setProperty("--glass-intensity", String(settings.glass / 100));

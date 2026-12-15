@@ -351,7 +351,7 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
                 <div className="font-bold text-[14px] text-[var(--tx)]">Cookies и локальное хранилище</div>
                 <div className="text-[12.5px] text-[var(--tx-dim)] mt-0.5 leading-snug">
                   Мы используем обязательные cookies для работы мессенджера (сессия, кэш БД, настройки).
-                  Функциональные cookies сохраняют ваши предпочтения оформления. Мы <strong>не используем</strong>
+                  Функциональные cookies сохраняют ваши предпочтения оформления. Мы <strong>не используем</strong>{" "}
                   рекламные и аналитические трекеры.
                 </div>
               </div>

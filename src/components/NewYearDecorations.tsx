@@ -180,7 +180,8 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     try {
       const cores = navigator.hardwareConcurrency || 8;
       const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
-      return cores <= 4 || mem <= 4 ? 1 : 0;
+      const coarseSmall = window.matchMedia("(pointer: coarse)").matches && window.innerWidth < 900;
+      return cores <= 4 || mem <= 4 || coarseSmall ? 1 : 0;
     } catch { return 0; }
   })());
   const frameGapEmaRef = useRef(33);
@@ -206,14 +207,22 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     return () => mediaQuery.removeEventListener("change", handler);
   }, []);
 
+  const lastSizeRef = useRef({ w: 0, h: 0 });
+
   useEffect(() => {
     const handleResize = () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
+      /* Мобильный URL-бар: высота «плавает» при скролле — смену только высоты
+         (<18%) не обрабатываем, иначе канва пересоздаётся и гирлянда/снег
+         дёргаются на каждом скролле (видимое «странное поведение» на телефоне). */
+      const prev = lastSizeRef.current;
+      if (prev.w === w && prev.h > 0 && Math.abs(h - prev.h) / prev.h < 0.18) return;
+      lastSizeRef.current = { w, h };
       setWindowSize({ width: w, height: h });
       const wasMobile = isMobile;
       setIsMobile(w < 768);
-      setIsLowPerformance(w < 768 || navigator.hardwareConcurrency <= 4 || w < 480);
+      setIsLowPerformance(w < 768 || navigator.hardwareConcurrency <= 4 || w < 480 || ((navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8) <= 4);
       setShowGarland(decorationsEnabled);
       // Reset decorations when switching between mobile/desktop
       if (wasMobile !== (w < 768)) {
@@ -236,17 +245,15 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   }, []);
 
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent | TouchEvent) => {
-      const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
-      const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    /* Отталкивание снега — только от мыши: touchmove во время скролла чата
+       заставлял снег разлетаться от пальца и выглядел как баг. */
+    const handleMouseMove = (e: MouseEvent) => {
       /* Только ref: раньше ещё и setState -> ре-рендер компонента на каждое движение мыши */
-      mousePosRef.current = { x: clientX, y: clientY };
+      mousePosRef.current = { x: e.clientX, y: e.clientY };
     };
     window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("touchmove", handleMouseMove, { passive: true });
     return () => {
       window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("touchmove", handleMouseMove);
     };
   }, []);
 

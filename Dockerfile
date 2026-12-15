@@ -1,7 +1,7 @@
 # ---------- Этап 1: сборка фронтенда ----------
 FROM node:22-alpine AS web
 WORKDIR /web
-ENV NODE_ENV=development
+ENV NODE_ENV=production
 COPY package*.json ./
 RUN npm ci --include=dev
 COPY . .
