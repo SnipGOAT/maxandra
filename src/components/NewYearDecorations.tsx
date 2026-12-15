@@ -706,8 +706,19 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
             current.vy += forceY;
             current.vy *= damping;
             current.vx *= damping;
-            current.y += current.vy * deltaTime;
-            current.x += current.vx * deltaTime;
+            /* Шаг интегрирования пружины — не больше 1: при deltaTime=3 (редкие
+               кадры WebView) 5 итераций пружины расходятся, Y точек улетает
+               в ~1e38, и лампочки уезжают за экран (drawImage с такими
+               координатами молча ничего не рисует — на телефоне видны только
+               иголки статического слоя). Плюс предохранительный кламп. */
+            const dt = Math.min(deltaTime, 1);
+            current.y += current.vy * dt;
+            current.x += current.vx * dt;
+            if (!Number.isFinite(current.y)) { current.y = current.targetY; current.vy = 0; }
+            if (!Number.isFinite(current.x)) { current.x = (width / Math.max(1, newGarlandPoints.length - 1)) * i; current.vx = 0; }
+            current.y = Math.max(current.targetY - 220, Math.min(current.targetY + 220, current.y));
+            current.vy = Math.max(-50, Math.min(50, current.vy));
+            current.vx = Math.max(-50, Math.min(50, current.vx));
           }
         }
 
