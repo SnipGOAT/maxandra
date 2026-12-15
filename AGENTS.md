@@ -872,3 +872,8 @@ MCP-серверы установлены **одноразово глобаль�
 - Verified with cropped screenshots (top 420px): Capacitor (midnight, two-canvas low mode) now shows colored lanterns (round/star/diamond/teardrop with gold caps + glow) hanging under wire + snow; desktop (light) garland bulbs intact. Pixel probe before fix: main canvas bandAlpha=0 for bulbs (snow only) — after fix bulbs visible in crops.
 - Also note: Capacitor renderer was OOM-killed once on emulator at 2GB AVD RAM with Chrome also resident; AVD bumped to 4GB (config.ini hw.ramSize=4096) — emulator resource limit, real devices unaffected evidence-wise, but two full-screen canvases at 2MP cap on low-perf remain a memory consideration for 3GB phones (static canvas could be strip-sized in future).
 - Published (established cycle): pushed fix, deleted v2.0.0 release+tag, recreated single v2.0.0.
+
+## 2026-12-15 (part 69): bulbs-fix release republished as single v2.0.0 and verified; emulator shut down
+
+- Release run 49540956033: ALL SEVEN jobs SUCCESS first try. Assets verified (14). latest.json = 2.0.0 (3 platforms); windows setup.exe signature crypto-VALID; API releases/latest = v2.0.0. Public Amvera already serves new entry /main-5Ckn1zhs.js.
+- Emulator killed after testing (adb emu kill); pixel6 AVD (now 4GB RAM) retained in ~/.android/avd for reuse. CDP attach recipes used this session: Chrome target via localabstract:chrome_devtools_remote (tcp:9222), Capacitor WebView via webview_devtools_remote_<pidof com.maxandra.app> (tcp:9223); screencap must go through cmd /c redirection (PowerShell corrupts PNG).
