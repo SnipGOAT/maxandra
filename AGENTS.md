@@ -720,3 +720,7 @@ MCP-серверы установлены **одноразово глобаль�
 - Client: new route verifyEmail (router + store case no-op) and VerifyEmailScreen rendered in App Root ahead of auth gating: loading -> success (check icon, «Email подтверждён», primary «Перейти ко входу» + secondary «Зарегистрироваться») or error (invalid/expired with guidance). Buttons set sessionStorage flags maxandra.authStep=2 / authMode so AuthScreen opens directly on the login (or register) tab; flags read once in useState initializers. Token POST guarded by ref (no double-submit).
 - Verified end-to-end live: register with email (email_verification_required, no token) -> open /verify-email?token=... from DB -> success page -> button lands on login form -> login works (email_verified=1). Legacy GET link: 302 to status=success + login works; bogus token -> 302 status=invalid and error page renders. Full blackbox suite re-run 25/25 after changes. Typecheck 0, vitest 72/72.
 - Release: versions bumped 2.0.9, tag v2.0.9.
+
+## 2026-12-15 (part 50): v2.0.9 released (email confirmation page)
+
+- Tag v2.0.9 at 9f70294. Release run 49483577876: ALL SEVEN jobs SUCCESS first try. Assets verified via API (14 incl latest.json + sigs + app.tar.gz). Unauthenticated latest.json = 2.0.9, 3 platforms; windows setup.exe signature crypto-VALID. API releases/latest = v2.0.9; 2.0.8 installs will be offered 2.0.9 via updater.
