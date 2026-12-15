@@ -92,9 +92,9 @@ let S3_ENDPOINT = "";
 let S3_CDN_URL = "";
 /* Команды S3 на уровне модуля: раньше были const внутри try-блока и недоступны
    из uploadToS3/downloadFromS3 (ReferenceError при включённом S3). */
-let PutObjectCommand: any = null;
-let GetObjectCommand: any = null;
-let DeleteObjectCommand: any = null;
+let PutObjectCommand = null;
+let GetObjectCommand = null;
+let DeleteObjectCommand = null;
 
 try {
   const s3Sdk = require("@aws-sdk/client-s3");
@@ -149,7 +149,7 @@ async function uploadToS3(key, buffer, mimeType) {
 /* Потоковая загрузка файла с диска в S3 (без загрузки файла в память целиком —
    критично для файлов в гигабайты). Бросает при ошибке S3: вызывающий код
    откатывается на локальное хранение. */
-async function streamUploadToS3(key: string, filePath: string, mimeType: string, size: number) {
+async function streamUploadToS3(key, filePath, mimeType, size) {
   const cmd = new PutObjectCommand({
     Bucket: S3_BUCKET,
     Key: key,
@@ -277,7 +277,7 @@ try {
     console.log('🔥 Firebase Admin SDK инициализирован через service-account-key.json');
   }
 } catch (e) {
-  console.error('⚠️ Не удалось инициализировать Firebase Admin SDK:', (e as Error).message);
+  console.error('⚠️ Не удалось инициализировать Firebase Admin SDK:', e.message);
   console.error('   Для push-уведомлений задайте FIREBASE_SERVICE_ACCOUNT_B64 или FIREBASE_PROJECT_ID/FIREBASE_CLIENT_EMAIL/FIREBASE_PRIVATE_KEY.');
   firebaseCredential = null;
 }
@@ -326,7 +326,7 @@ const AV_SCAN_ENABLED = process.env.AV_SCAN_ENABLED === "1";
 const CLAMSCAN_PATH = process.env.CLAMSCAN_PATH || "clamscan";
 const AV_MAX_FILE_MB = Number(process.env.AV_MAX_FILE_MB) || 100; // не сканируем файлы больше 100 МБ
 
-function scanFileForViruses(filePath: string): Promise<{ clean: boolean; threat?: string }> {
+function scanFileForViruses(filePath) {
   return new Promise((resolve) => {
     if (!AV_SCAN_ENABLED) {
       resolve({ clean: true });
@@ -486,6 +486,23 @@ db.pragma("temp_store = MEMORY"); // временные таблицы в пам
 for (const suffix of ["", "-wal", "-shm"]) {
   try { if (fs.existsSync(DB_FILE + suffix)) fs.chmodSync(DB_FILE + suffix, 0o600); } catch { /* не критично */ }
 }
+/* Кеш prepared statements: подготовка стейтмента на каждый вызов (auth, notify,
+   delivered) блокирует event loop. Стейтменты привязаны к соединению db —
+   при переоткрытии БД (recovery) кеш сбрасывается по ссылке на соединение. */
+const stmtCache = new Map();
+let stmtCacheDb = null;
+function prep(sql) {
+  if (stmtCacheDb !== db) {
+    stmtCache.clear();
+    stmtCacheDb = db;
+  }
+  let stmt = stmtCache.get(sql);
+  if (!stmt) {
+    stmt = db.prepare(sql);
+    stmtCache.set(sql, stmt);
+  }
+  return stmt;
+}
 db.exec(`
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
     pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
@@ -502,7 +519,7 @@ db.exec(`
     joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
   CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
-    reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
+    reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, scheduled_ts INTEGER);
   CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS reactions(message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
@@ -702,6 +719,7 @@ for (const sql of [
   "ALTER TABLE messages ADD COLUMN send_at INTEGER",
   "ALTER TABLE messages ADD COLUMN ttl INTEGER DEFAULT 0",
   "ALTER TABLE messages ADD COLUMN updated_at INTEGER DEFAULT 0",
+  "ALTER TABLE messages ADD COLUMN scheduled_ts INTEGER",
 ]) {
   try { db.exec(sql); } catch { /* колонка уже есть */ }
 }
@@ -715,8 +733,16 @@ try {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, device_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_messages_file_ref ON messages(file_ref) WHERE file_ref IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_messages_scheduled ON messages(scheduled_ts) WHERE scheduled_ts IS NOT NULL;
   `);
 } catch (e) { console.warn("⚠️ Отложенные индексы не созданы:", e.message); }
+
+/* Бэкфилл scheduled_ts из extra.scheduledAt для уже существующих сообщений:
+   иначе планировщик (запрос по колонке) не увидит старые отложенные.
+   CASE с json_valid защищает от падения на невалидном JSON в extra. */
+try {
+  db.exec("UPDATE messages SET scheduled_ts=CAST(json_extract(CASE WHEN json_valid(extra) THEN extra ELSE '{}' END,'$.scheduledAt') AS INTEGER) WHERE scheduled_ts IS NULL AND extra LIKE '%scheduledAt%'");
+} catch (e) { console.warn("⚠️ Бэкфилл scheduled_ts не выполнен:", e.message); }
 
 /* Триггеры для отслеживания времени последнего изменения (нужны для инкрементальной синхронизации). */
 db.exec(`
@@ -1088,7 +1114,7 @@ function hashPassword(password, saltHex) {
 }
 /* Проверка пароля с ленивой миграцией: старые хеши (pbkdf2$<hex>, 120k) принимаются,
    при успешном входе вызывающий код перехеширует на актуальное число итераций. */
-function verifyPassword(password: string, saltHex: string, stored: string): { ok: boolean; needsRehash: boolean } {
+function verifyPassword(password, saltHex, stored) {
   const parts = String(stored || "").split("$");
   let iter = 120000;
   let expected = "";
@@ -1254,7 +1280,7 @@ function base64UrlEncode(obj) {
   const str = Buffer.from(json, "utf8").toString("base64");
   return str.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function generateJWT(userId, jti?: string) {
+function generateJWT(userId, jti) {
   const nowSec = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode({ alg: "HS256", typ: "JWT" });
   const payload = base64UrlEncode({ sub: userId, ...(jti ? { jti } : {}), iat: nowSec, exp: nowSec + Math.floor(JWT_EXPIRES_IN / 1000) });
@@ -1262,7 +1288,7 @@ function generateJWT(userId, jti?: string) {
   return `${header}.${payload}.${sig}`;
 }
 /* Constant-time сравнение строк (подписи/хеши): защита от timing-атак. */
-function timingSafeEqualStr(a: string, b: string): boolean {
+function timingSafeEqualStr(a, b) {
   const ba = Buffer.from(String(a));
   const bb = Buffer.from(String(b));
   if (ba.length !== bb.length) return false;
@@ -1292,9 +1318,9 @@ function authenticateToken(token) {
   const payload = verifyJWTPayload(token);
   if (!payload || !payload.sub) return null;
   if (!payload.jti) return null;
-  const sess = db.prepare("SELECT user_id FROM sessions WHERE token=? AND user_id=?").get(payload.jti, payload.sub);
+  const sess = prep("SELECT user_id FROM sessions WHERE token=? AND user_id=?").get(payload.jti, payload.sub);
   if (!sess) return null; /* сессия отозвана (logout / revoke / смена пароля / бан) */
-  const u = db.prepare("SELECT banned_until FROM users WHERE id=?").get(payload.sub);
+  const u = prep("SELECT banned_until FROM users WHERE id=?").get(payload.sub);
   if (u && Number(u.banned_until || 0) > now()) return null;
   return payload.sub;
 }
@@ -1470,7 +1496,7 @@ function initShardSchemas() {
   const shardSchema = `
     CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
       kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
-      reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
+      reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, scheduled_ts INTEGER);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_chat ON messages(chat_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_sender ON messages(sender_id);
     CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
@@ -1489,10 +1515,26 @@ function initShardSchemas() {
   `;
   for (const shardDb of getAllShardDbs()) {
     try { shardDb.exec(shardSchema); } catch { /* схема уже есть */ }
+    /* Миграция шардов задним числом: колонка + индекс ПОСЛЕ неё + бэкфилл
+       (CREATE TABLE IF NOT EXISTS не добавляет колонки существующим шардам). */
+    try { shardDb.exec("ALTER TABLE messages ADD COLUMN scheduled_ts INTEGER"); } catch { /* колонка уже есть */ }
+    try {
+      shardDb.exec("CREATE INDEX IF NOT EXISTS idx_shard_messages_scheduled ON messages(scheduled_ts) WHERE scheduled_ts IS NOT NULL");
+      shardDb.exec("UPDATE messages SET scheduled_ts=CAST(json_extract(CASE WHEN json_valid(extra) THEN extra ELSE '{}' END,'$.scheduledAt') AS INTEGER) WHERE scheduled_ts IS NULL AND extra LIKE '%scheduledAt%'");
+    } catch { /* индекс/бэкфилл не критичны: планировщик упадёт в LIKE-фолбэк */ }
   }
 }
 
 initShardSchemas();
+
+/* scheduled_ts для планировщика: достаём из extra.scheduledAt (epoch ms или null). */
+function scheduledTsOf(extra) {
+  try {
+    const o = typeof extra === "string" ? JSON.parse(extra || "{}") : extra;
+    const v = Number(o?.scheduledAt);
+    return Number.isFinite(v) && v > 0 ? v : null;
+  } catch { return null; }
+}
 
 function applyOp(op) {
   try {
@@ -1517,13 +1559,13 @@ function applyOp(op) {
          эффективного чтения истории. Активность пользователя — на шарде пользователя. */
       const shardDb = SHARD_COUNT <= 1 ? db : getShardDbForChat(r.chat_id);
       const userShardDb = SHARD_COUNT <= 1 ? db : getShardDb(r.sender_id);
-      shardDb.prepare(`INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      shardDb.prepare(`INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,scheduled_ts)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET text=excluded.text, file_name=excluded.file_name, file_mime=excluded.file_mime,
         file_data=COALESCE(excluded.file_data,messages.file_data), file_ref=COALESCE(excluded.file_ref,messages.file_ref),
-        reply_to=excluded.reply_to, edited=excluded.edited, forwarded_from=excluded.forwarded_from, extra=excluded.extra`)
+        reply_to=excluded.reply_to, edited=excluded.edited, forwarded_from=excluded.forwarded_from, extra=excluded.extra, scheduled_ts=excluded.scheduled_ts`)
         .run(r.id, r.chat_id, r.sender_id, r.kind ?? "text", r.text ?? "", r.file_name ?? null, r.file_mime ?? null,
-          r.file_data ?? null, r.file_ref ?? null, r.created_at ?? now(), r.reply_to ?? null, r.edited ?? 0, r.forwarded_from ?? null, r.extra ?? null);
+          r.file_data ?? null, r.file_ref ?? null, r.created_at ?? now(), r.reply_to ?? null, r.edited ?? 0, r.forwarded_from ?? null, r.extra ?? null, scheduledTsOf(r.extra ?? null));
       /* Инкрементальный подсчёт активности пользователя для daily stats (в шард пользователя) */
       try {
         const msgDate = new Date((r.created_at ?? now())).toISOString().split('T')[0];
@@ -1551,8 +1593,9 @@ function applyOp(op) {
     }
     case "msg.update":
       db.prepare(`UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime),
-        file_data=COALESCE(?,file_data), file_ref=COALESCE(?,file_ref), extra=COALESCE(?,extra), edited=1 WHERE id=?`)
-        .run(op.text ?? null, op.fileName ?? null, op.fileMime ?? null, op.fileData ?? null, op.fileRef ?? null, op.extra ?? null, op.id);
+        file_data=COALESCE(?,file_data), file_ref=COALESCE(?,file_ref), extra=COALESCE(?,extra),
+        scheduled_ts=CASE WHEN ? IS NULL THEN scheduled_ts ELSE ? END, edited=1 WHERE id=?`)
+        .run(op.text ?? null, op.fileName ?? null, op.fileMime ?? null, op.fileData ?? null, op.fileRef ?? null, op.extra ?? null, op.extra ?? null, scheduledTsOf(op.extra ?? null), op.id);
       break;
     case "react.set":
       db.prepare(`INSERT INTO reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)
@@ -1812,6 +1855,7 @@ function initializeDatabase() {
     "ALTER TABLE messages ADD COLUMN send_at INTEGER",
     "ALTER TABLE messages ADD COLUMN ttl INTEGER DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN updated_at INTEGER DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN scheduled_ts INTEGER",
   ];
   for (const sql of migrations) {
     try { db.exec(sql); } catch { /* колонка уже есть */ }
@@ -1967,7 +2011,7 @@ function initShardSchemas() {
   const shardSchema = `
     CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
       kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
-      reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
+      reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, scheduled_ts INTEGER);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_chat ON messages(chat_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_sender ON messages(sender_id);
     CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
@@ -1986,6 +2030,13 @@ function initShardSchemas() {
   `;
   for (const shardDb of getAllShardDbs()) {
     try { shardDb.exec(shardSchema); } catch { /* схема уже есть */ }
+    /* Миграция шардов задним числом: колонка + индекс ПОСЛЕ неё + бэкфилл
+       (CREATE TABLE IF NOT EXISTS не добавляет колонки существующим шардам). */
+    try { shardDb.exec("ALTER TABLE messages ADD COLUMN scheduled_ts INTEGER"); } catch { /* колонка уже есть */ }
+    try {
+      shardDb.exec("CREATE INDEX IF NOT EXISTS idx_shard_messages_scheduled ON messages(scheduled_ts) WHERE scheduled_ts IS NOT NULL");
+      shardDb.exec("UPDATE messages SET scheduled_ts=CAST(json_extract(CASE WHEN json_valid(extra) THEN extra ELSE '{}' END,'$.scheduledAt') AS INTEGER) WHERE scheduled_ts IS NULL AND extra LIKE '%scheduledAt%'");
+    } catch { /* индекс/бэкфилл не критичны: планировщик упадёт в LIKE-фолбэк */ }
   }
 }
 
@@ -2444,7 +2495,7 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
   
   for (const recipientId of recipientIds) {
     // Проверяем, не заглушил ли пользователь уведомления для этого чата
-    const muted = db.prepare("SELECT 1 FROM muted_chats WHERE user_id = ? AND chat_id = ?").get(recipientId, chatId);
+    const muted = prep("SELECT 1 FROM muted_chats WHERE user_id = ? AND chat_id = ?").get(recipientId, chatId);
     if (muted) {
       console.log(`🔕 [notifyNewMessage] Пользователь ${recipientId} заглушил чат ${chatId}, пропускаем`);
       continue;
@@ -2456,7 +2507,7 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
     let notifOn = true;
     let previewOn = true;
     try {
-      const st = db.prepare("SELECT notifications, prefs FROM settings WHERE user_id = ?").get(recipientId);
+      const st = prep("SELECT notifications, prefs FROM settings WHERE user_id = ?").get(recipientId);
       if (st) {
         notifOn = Number(st.notifications) !== 0;
         if (st.prefs) {
@@ -2490,7 +2541,7 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
     };
 
     // Получаем подписки пользователя
-    const subs = db.prepare("SELECT * FROM push_subscriptions WHERE user_id = ?").all(recipientId);
+    const subs = prep("SELECT * FROM push_subscriptions WHERE user_id = ?").all(recipientId);
     console.log(`🔔 [notifyNewMessage] У пользователя ${recipientId} найдено ${subs.length} push-подписок`);
     if (subs.length === 0) {
       console.log(`⚠️ [notifyNewMessage] У пользователя ${recipientId} нет активных push-подписок`);
@@ -2568,7 +2619,7 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
           console.warn(`⚠️ [notifyNewMessage] Неизвестный тип подписки у пользователя ${recipientId}: platform=${sub.platform}, hasToken=${!!sub.token}, hasEndpoint=${!!sub.endpoint}`);
         }
         
-        db.prepare("UPDATE push_subscriptions SET last_used = ? WHERE id = ?").run(now(), sub.id);
+        prep("UPDATE push_subscriptions SET last_used = ? WHERE id = ?").run(now(), sub.id);
       } catch (error) {
         console.error(`❌ [notifyNewMessage] Ошибка отправки push пользователю ${recipientId}:`, error.message);
         console.error(`❌ [notifyNewMessage] Stack:`, error.stack);
@@ -2577,7 +2628,7 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
           /NotRegistered/i.test(String(error.message || ''));
         if (error.statusCode === 410 || error.statusCode === 404 || isNotRegistered) {
           console.log(`🗑️ [notifyNewMessage] Подписка недействительна, удаляем её`);
-          db.prepare("DELETE FROM push_subscriptions WHERE id = ?").run(sub.id);
+          prep("DELETE FROM push_subscriptions WHERE id = ?").run(sub.id);
         }
       }
     }
@@ -3000,7 +3051,7 @@ if (FILE_ENCRYPTION_ENABLED) {
 }
 
 /* Шифрует файл: возвращает зашифрованные данные (IV prefix + ciphertext) и IV base64. */
-function encryptFileData(inputBuffer: Buffer): { encrypted: Buffer; iv: string } {
+function encryptFileData(inputBuffer) {
   if (!FILE_ENCRYPTION_ENABLED) throw new Error("Шифрование файлов не включено");
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, iv);
@@ -3010,7 +3061,7 @@ function encryptFileData(inputBuffer: Buffer): { encrypted: Buffer; iv: string }
 }
 
 /* Расшифровывает файл: вход — зашифрованные данные (IV prefix + tag + ciphertext). */
-function decryptFileData(encryptedBuffer: Buffer): Buffer {
+function decryptFileData(encryptedBuffer) {
   if (!FILE_ENCRYPTION_ENABLED) throw new Error("Шифрование файлов не включено");
   const iv = encryptedBuffer.subarray(0, 12);
   const tag = encryptedBuffer.subarray(12, 28);
@@ -3022,7 +3073,7 @@ function decryptFileData(encryptedBuffer: Buffer): Buffer {
 
 /* Потоковое шифрование файла на диск (для больших файлов — без загрузки в память).
    Формат совместим с буферным: IV(12) + tag(16, дописывается seek-back) + ciphertext. */
-async function encryptFileStreaming(srcPath: string, destPath: string): Promise<string> {
+async function encryptFileStreaming(srcPath, destPath) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, iv);
   const ws = fs.createWriteStream(destPath);
@@ -3037,14 +3088,14 @@ async function encryptFileStreaming(srcPath: string, destPath: string): Promise<
 
 /* Поток расшифровки для S3: первые 28 байт (IV+tag) отделяются из потока и
    передаются в decipher, остальное идёт через него. */
-function createS3DecryptStream(): Transform {
+function createS3DecryptStream() {
   let header = Buffer.alloc(0);
-  let decipher: ReturnType<typeof crypto.createDecipheriv> | null = null;
+  let decipher = null;
   return new Transform({
-    transform(this: Transform, chunk: Buffer, _enc: BufferEncoding, cb: (err?: Error | null) => void) {
+    transform(chunk, _enc, cb) {
       try {
         if (!decipher) {
-          header = Buffer.concat([header, chunk as Buffer]);
+          header = Buffer.concat([header, chunk]);
           if (header.length < 28) return cb();
           const iv = header.subarray(0, 12);
           const tag = header.subarray(12, 28);
@@ -3055,16 +3106,16 @@ function createS3DecryptStream(): Transform {
           if (out.length) this.push(out);
           return cb();
         }
-        const out = decipher.update(chunk as Buffer);
+        const out = decipher.update(chunk);
         if (out.length) this.push(out);
         cb();
-      } catch (e) { cb(e as Error); }
+      } catch (e) { cb(e); }
     },
-    flush(this: Transform, cb: (err?: Error | null) => void) {
+    flush(cb) {
       try {
         if (decipher) { const out = decipher.final(); if (out.length) this.push(out); }
         cb();
-      } catch (e) { cb(e as Error); }
+      } catch (e) { cb(e); }
     },
   });
 }
@@ -3925,7 +3976,7 @@ app.delete("/api/blocked-users/:userId", (req, res) => {
 
 /* ================= ПРЕВЬЮ ССЫЛОК ================= */
 /* Проверка IP на принадлежность к приватным/служебным диапазонам (защита от SSRF). */
-function isPrivateIp(ip: string): boolean {
+function isPrivateIp(ip) {
   const addr = String(ip || "").trim().toLowerCase();
   if (!addr) return true;
   if (addr === "::1" || addr === "::") return true;
@@ -3952,17 +4003,17 @@ function isPrivateIp(ip: string): boolean {
 }
 /* Безопасный fetch публичного URL: только http/https, DNS-резолв с запретом
    приватных адресов, таймаут 5c, лимит тела 1 МБ, редиректы вручную с перепроверкой. */
-async function fetchPublicUrl(rawUrl: string): Promise<string> {
+async function fetchPublicUrl(rawUrl) {
   let current = rawUrl;
   for (let hop = 0; hop <= 5; hop++) {
-    let u: URL;
+    let u;
     try { u = new URL(current); } catch { throw new Error("bad url"); }
     if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("bad protocol");
     if (u.username || u.password) throw new Error("credentials in url forbidden");
     if (u.port && u.port !== "80" && u.port !== "443") throw new Error("bad port");
     const host = u.hostname;
     const isIpLiteral = /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":");
-    let ips: string[] = [];
+    let ips = [];
     if (isIpLiteral) ips = [host];
     else ips = (await dns.promises.lookup(host, { all: true })).map((r) => r.address);
     if (!ips.length || ips.some(isPrivateIp)) throw new Error("blocked address");
@@ -3972,7 +4023,7 @@ async function fetchPublicUrl(rawUrl: string): Promise<string> {
     const pinnedIp = ips[0];
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 5000);
-    let resp: import("http").IncomingMessage;
+    let resp;
     try {
       resp = await new Promise((resolve, reject) => {
         const lib = u.protocol === "https:" ? https : http;
@@ -3980,7 +4031,7 @@ async function fetchPublicUrl(rawUrl: string): Promise<string> {
           method: "GET",
           headers: { "User-Agent": "MAXandra/1.0 link-preview", Host: u.host },
           servername: u.hostname,
-          lookup: (_h: string, _o: unknown, cb: (e: unknown, addr?: string, fam?: number) => void) => cb(null, pinnedIp, pinnedIp.includes(":") ? 6 : 4),
+          lookup: (_h, _o, cb) => cb(null, pinnedIp, pinnedIp.includes(":") ? 6 : 4),
           signal: ctrl.signal,
         }, resolve);
         req.on("error", reject);
@@ -3996,12 +4047,12 @@ async function fetchPublicUrl(rawUrl: string): Promise<string> {
       continue;
     }
     if (status < 200 || status >= 300) { resp.resume(); throw new Error(`upstream ${status}`); }
-    const chunks: Buffer[] = [];
+    const chunks = [];
     let total = 0;
     for await (const chunk of resp) {
-      total += (chunk as Buffer).length;
+      total += chunk.length;
       if (total > 1024 * 1024) break;
-      chunks.push(chunk as Buffer);
+      chunks.push(chunk);
     }
     return Buffer.concat(chunks).toString("utf8");
   }
@@ -4138,7 +4189,7 @@ app.post("/api/upload/finish", async (req, res) => {
     const target = path.join(UPLOADS_DIR, id);
     /* Потоковое сохранение: файл НЕ читаем в память целиком (иначе файлы в гигабайты
        уронили бы сервер OOM-ом). Без шифрования и S3 — простой rename с диска. */
-    let ivStored: string | null = null;
+    let ivStored = null;
     let storedInS3 = false;
     if (FILE_ENCRYPTION_ENABLED) {
       const encPath = target + ".enc-tmp";
@@ -4155,7 +4206,7 @@ app.post("/api/upload/finish", async (req, res) => {
           storedInS3 = true;
           fs.rmSync(encPath, { force: true });
         } catch (s3err) {
-          console.warn("S3 недоступен при сохранении файла, локальный fallback:", (s3err as Error).message);
+          console.warn("S3 недоступен при сохранении файла, локальный fallback:", s3err.message);
           fs.renameSync(encPath, target);
         }
       } else {
@@ -4168,7 +4219,7 @@ app.post("/api/upload/finish", async (req, res) => {
         storedInS3 = true;
         fs.rmSync(part, { force: true });
       } catch (s3err) {
-        console.warn("S3 недоступен при сохранении файла, локальный fallback:", (s3err as Error).message);
+        console.warn("S3 недоступен при сохранении файла, локальный fallback:", s3err.message);
         fs.renameSync(part, target);
       }
     } else {
@@ -4248,8 +4299,8 @@ app.get("/api/file/:id", async (req, res) => {
      чтобы браузер не выполнил HTML/JS в контексте сайта. */
   /* Потоковая отдача: файл не читается в память целиком (важно для гигабайтных файлов). */
   const encrypted = !!(meta.encrypted && FILE_ENCRYPTION_ENABLED && meta.iv);
-  let sourceStream: any = null;
-  let plainLength: number | null = typeof meta.size === "number" ? meta.size : null;
+  let sourceStream = null;
+  let plainLength = typeof meta.size === "number" ? meta.size : null;
   /* Range-запросы (перемотка аудио/видео, iOS-требования): поддерживаем для
      НЕзашифрованных файлов (локально и S3). Для зашифрованных потоковая
      AES-GCM расшифровка идёт только последовательно — отдаём целиком (200),
@@ -4676,11 +4727,11 @@ app.get("/api/admin/users", requireAdmin, (req, res) => {
     }
 
     const cols = `id, name, username, avatar, status, created_at, last_seen, is_admin, banned_until, email, email_verified, locked_until, failed_logins, terms_accepted, privacy_accepted`;
-    let total: number;
-    let users: any[];
+    let total;
+    let users;
     if (needle) {
       const filtered = db.prepare(`SELECT ${cols} FROM users ${where}`).all(...params)
-        .filter((u: any) => String(u.name || "").toLowerCase().includes(needle) || String(u.username || "").toLowerCase().includes(needle) || String(u.id || "").toLowerCase().includes(needle));
+        .filter((u) => String(u.name || "").toLowerCase().includes(needle) || String(u.username || "").toLowerCase().includes(needle) || String(u.id || "").toLowerCase().includes(needle));
       total = filtered.length;
       users = filtered.slice(offset, offset + limit).map(adminUserPayload);
     } else {
@@ -5998,10 +6049,17 @@ function sendToUsers(userIds, msg, except) {
   const ids = userIds instanceof Set ? userIds : new Set(userIds);
   if (!ids.size) return;
   const payload = JSON.stringify(msg);
-  wss.clients.forEach((c) => {
-    if (c === except || c.readyState !== 1 || !c.userId) return;
-    if (ids.has(c.userId)) c.send(payload);
-  });
+  /* Идём по карте presence (userId -> сокеты этого инстанса) вместо скана
+     всех wss.clients: раньше каждый broadcast обходил всех онлайн-клиентов.
+     Сокета нет в карте (офлайн/чужой инстанс) — просто пропускаем. */
+  for (const uid of ids) {
+    const sockets = localPresence.get(uid);
+    if (!sockets) continue;
+    for (const c of sockets) {
+      if (c === except || c.readyState !== 1) continue;
+      c.send(payload);
+    }
+  }
 }
 function broadcastAudience(audience, msg, except) {
   if (audience === null) broadcast(msg, except);
@@ -6258,7 +6316,7 @@ app.post("/api/sync", async (req, res) => {
         opRow.id = me;
         if (op.row == null) op.id = me;
         for (const k of ["pass_hash", "salt", "is_admin", "banned_until", "locked_until", "failed_logins", "totp_secret", "totp_enabled", "email_verified", "reset_token", "reset_expires", "verification_token", "verification_expires"]) {
-          delete (opRow as any)[k];
+          delete opRow[k];
         }
         break;
       }
@@ -6317,7 +6375,7 @@ app.post("/api/sync", async (req, res) => {
           }
         } else {
           opRow.created_by = me;
-          const mine = members.find((m: any) => m && String(m.user_id ?? m.id) === me);
+          const mine = members.find((m) => m && String(m.user_id ?? m.id) === me);
           if (!mine) return res.status(403).json({ error: "creator must be a member" });
           for (const m of members) {
             if (!m) continue;
@@ -6407,8 +6465,8 @@ app.post("/api/sync", async (req, res) => {
            блока msg.upsert и никогда не срабатывали). */
         if (r.kind === 'text' && r.text) {
           const mentionRegex = /@([a-z0-9_.-]{4,24})/gi;
-          const mentionedUsernames = new Set<string>();
-          let match: RegExpExecArray | null;
+          const mentionedUsernames = new Set();
+          let match;
           while ((match = mentionRegex.exec(r.text)) !== null) {
             mentionedUsernames.add(match[1].toLowerCase());
           }
@@ -6487,7 +6545,17 @@ if (fs.existsSync(path.join(DIST_DIR, "index.html"))) {
     return res.sendFile(path.join(DIST_DIR, "index.html"));
   });
 
-  app.use(express.static(DIST_DIR));
+  app.use(express.static(DIST_DIR, {
+    setHeaders(res, filePath) {
+      const p = filePath.replace(/\\/g, "/");
+      if (p.includes("/assets/")) {
+        /* Хэшированные ассеты Vite: вечный кеш, без ревалидаций на повторных визитах. */
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      } else if (p.endsWith("/index.html")) {
+        res.setHeader("Cache-Control", "no-cache");
+      }
+    },
+  }));
   app.use((req, res, next) => {
     if (req.method === "GET" && !req.path.startsWith("/api")) {
       return res.sendFile(path.join(DIST_DIR, "index.html"));
@@ -6507,6 +6575,8 @@ const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 2 * 1024 * 10
    Локальный Map нужен для быстрого доступа к сокетам пользователя (disconnectUser).
    Redis SET хранит множество онлайн-пользователей глобально. */
 const localPresence = new Map(); /* userId -> Set<ws> */
+const presenceLastWrite = new Map(); /* userId -> ms последней записи last_seen по heartbeat (троттлинг 30 с) */
+const typingThrottle = new Map(); /* `${userId}\n${chatId}` -> ms последнего кадра typing (троттлинг 800 мс) */
 const PRESENCE_TTL = 60; /* sekundy */
 
 async function setUserOnline(userId, ws) {
@@ -6677,20 +6747,27 @@ wss.on("connection", (ws, req) => {
   } catch (e) {
     console.error(`⚠️ Не удалось обновить last_seen:`, e.message);
   }
-  
+  presenceLastWrite.set(userId, now()); /* heartbeat в первые 30 с повторно в БД не пишем */
+
   sendPresenceAll();
 
   ws.on("message", (raw) => {
     let d;
     try { d = JSON.parse(raw); } catch { return; }
     if (d.t === "presence") {
-      try {
-        dbSafe(() => {
-          db.prepare("UPDATE users SET last_seen=? WHERE id=?").run(now(), userId);
-        }, "presence_update");
-      } catch (e) {
-        console.error(`⚠️ Не удалось обновить presence:`, e.message);
-        return;
+      /* Троттлинг записи last_seen: не чаще раза в 30 с на пользователя —
+         heartbeat приходит каждые ~8 с, а запись в БД одна и та же. */
+      const hbAt = now();
+      if (hbAt - (presenceLastWrite.get(userId) || 0) >= 30000) {
+        presenceLastWrite.set(userId, hbAt);
+        try {
+          dbSafe(() => {
+            db.prepare("UPDATE users SET last_seen=? WHERE id=?").run(now(), userId);
+          }, "presence_update");
+        } catch (e) {
+          console.error(`⚠️ Не удалось обновить presence:`, e.message);
+          return;
+        }
       }
       /* Рассылку presence-all делает таймер (раз в 15 с) и события
          connect/disconnect. Сердцебиение лишь обновляет last_seen — иначе
@@ -6700,6 +6777,19 @@ wss.on("connection", (ws, req) => {
     if (d.t === "typing") {
       const chatId = String(d.chatId || "");
       if (!chatId) return;
+      /* Серверный троттлинг: не чаще 1 кадра на (user, chat) за 800 мс —
+         до запросов участников/имени в БД, лишние кадры отрезаем сразу. */
+      const typingKey = `${userId}\n${chatId}`;
+      const typingAt = Date.now();
+      if (typingAt - (typingThrottle.get(typingKey) || 0) < 800) return;
+      typingThrottle.set(typingKey, typingAt);
+      if (typingThrottle.size > 10000) {
+        let trimmed = 0;
+        for (const k of typingThrottle.keys()) {
+          typingThrottle.delete(k);
+          if (++trimmed >= 5000) break;
+        }
+      }
       /* «Печатает…» — только участникам этого чата (а не всем подряд):
          и приватность, и меньше лишнего трафика. */
       let recipients = [];
@@ -6738,21 +6828,27 @@ wss.on("connection", (ws, req) => {
       );
       if (!ids.length) return;
       const at = now();
-      const bySender = new Map();
-      for (const messageId of ids) {
-        const m = db.prepare(
+      /* Пакетно в одной транзакции и с кешированными стейтментами:
+         раньше до 500×(prepare+SELECT+prepare+INSERT) на один кадр. */
+      const runDelivered = db.transaction(() => {
+        const bySender = new Map();
+        const selStmt = prep(
           `SELECT m.id, m.sender_id FROM messages m
            JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
            WHERE m.id=?`
-        ).get(userId, messageId);
-        if (!m) continue;
-        const ins = db.prepare(
-          "INSERT OR IGNORE INTO message_deliveries(message_id,user_id,delivered_at) VALUES(?,?,?)"
-        ).run(messageId, userId, at);
-        if (!ins.changes) continue;
-        if (!bySender.has(m.sender_id)) bySender.set(m.sender_id, []);
-        bySender.get(m.sender_id).push({ message_id: messageId, user_id: userId, delivered_at: at });
-      }
+        );
+        const insStmt = prep("INSERT OR IGNORE INTO message_deliveries(message_id,user_id,delivered_at) VALUES(?,?,?)");
+        for (const messageId of ids) {
+          const m = selStmt.get(userId, messageId);
+          if (!m) continue;
+          const ins = insStmt.run(messageId, userId, at);
+          if (!ins.changes) continue;
+          if (!bySender.has(m.sender_id)) bySender.set(m.sender_id, []);
+          bySender.get(m.sender_id).push({ message_id: messageId, user_id: userId, delivered_at: at });
+        }
+        return bySender;
+      });
+      const bySender = runDelivered();
       for (const [senderId, rows] of bySender) {
         sendToUsers([senderId], { t: "db", src: null, op: { kind: "delivery.add", rows }, info: null });
       }
@@ -6848,11 +6944,11 @@ const cleanupTimer = setInterval(() => {
   /* Для чатов с auto_delete_timer > 0 удаляем сообщения старше таймера (в сек).
      Удаляем также связанные реакции, прочтения, доставку и голоса опросов. */
   try {
-    const timedChats = db.prepare("SELECT id, auto_delete_timer FROM chats WHERE auto_delete_timer > 0").all() as Array<{ id: string; auto_delete_timer: number }>;
+    const timedChats = db.prepare("SELECT id, auto_delete_timer FROM chats WHERE auto_delete_timer > 0").all();
     const nowTs = now();
     for (const ch of timedChats) {
       const cutoff = nowTs - ch.auto_delete_timer * 1000;
-      const oldMessages = db.prepare("SELECT id FROM messages WHERE chat_id=? AND created_at < ?").all(ch.id, cutoff) as Array<{ id: string }>;
+      const oldMessages = db.prepare("SELECT id FROM messages WHERE chat_id=? AND created_at < ?").all(ch.id, cutoff);
       for (const m of oldMessages) {
         db.prepare("DELETE FROM message_reads WHERE message_id=?").run(m.id);
         db.prepare("DELETE FROM message_deliveries WHERE message_id=?").run(m.id);
@@ -6879,9 +6975,18 @@ const scheduledPollerTimer = setInterval(() => {
     /* Собираем сообщения со всех шардов (включая основную БД) */
     const allDbs = getAllShardDbs();
     for (const sdb of allDbs) {
-      const rows = sdb.prepare(
-        "SELECT id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra FROM messages WHERE extra IS NOT NULL AND extra LIKE '%scheduledAt%' AND extra NOT LIKE '%delivered%'"
-      ).all();
+      let rows;
+      try {
+        /* Запрос по колонке+индексу вместо LIKE-скана extra по всей таблице. */
+        rows = sdb.prepare(
+          "SELECT id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra FROM messages WHERE scheduled_ts IS NOT NULL AND scheduled_ts<=? AND extra NOT LIKE '%delivered%'"
+        ).all(t);
+      } catch {
+        /* Фолбэк для шарда без колонки scheduled_ts (непромигрированная БД) */
+        rows = sdb.prepare(
+          "SELECT id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra FROM messages WHERE extra IS NOT NULL AND extra LIKE '%scheduledAt%' AND extra NOT LIKE '%delivered%'"
+        ).all();
+      }
       for (const r of rows) {
         const ex = parseExtraSafe(r.extra);
         if (!ex.scheduledAt || ex.delivered || ex.scheduledAt > t) continue;

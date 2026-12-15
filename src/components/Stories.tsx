@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { compressImage, fileToDataURL, formatDayLabel, formatTime } from "../lib/utils";
-import { Avatar, GlassButton, IconBookmark, IconCamera, IconClose, IconPlus, IconTrash, Spinner } from "./ui";
+import { Avatar, GlassButton, IconBookmark, IconCamera, IconClose, IconPlus, IconTrash, MODAL_BACKDROP, Spinner } from "./ui";
 
 /** Горизонтальная лента историй над списком чатов. */
 export function StoriesBar() {
@@ -102,7 +102,7 @@ function StoryPublisher({ onClose }: { onClose: () => void }) {
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.22, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "rgba(3,9,17,0.55)", backdropFilter: "blur(10px)" }} onClick={onClose}>
+      style={MODAL_BACKDROP} onClick={onClose}>
       <motion.div initial={{ opacity: 0, y: 26, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.96 }}
         transition={{ type: "spring", stiffness: 380, damping: 32 }} onClick={(e) => e.stopPropagation()}
         className="glass-deep rounded-[26px] w-full max-w-[420px] max-h-[85dvh] overflow-y-auto scroll-slim p-6">
@@ -246,7 +246,7 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.22, ease: "easeOut" }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      className="fixed inset-0 z-[70] flex items-center justify-center" style={{ background: "rgba(2,6,12,0.92)", backdropFilter: "blur(14px)" }}>
+      className="fixed inset-0 z-[70] flex items-center justify-center" style={MODAL_BACKDROP}>
       <div className="relative h-full w-full max-w-[440px] flex flex-col">
         {/* прогресс-бары */}
         <div className="absolute top-3 left-3 right-3 z-20 flex gap-1">

@@ -1,7 +1,7 @@
 import { motion } from "framer-motion";
 import { useApp } from "../state/store";
 import { plural } from "../lib/utils";
-import { Avatar, IconClose, IconMegaphone, IconUsers, Spinner } from "./ui";
+import { Avatar, IconClose, IconMegaphone, IconUsers, MODAL_BACKDROP, Spinner } from "./ui";
 
 /**
  * Превью канала/группы перед вступлением.
@@ -22,7 +22,7 @@ export default function InvitePreviewModal() {
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.22, ease: "easeOut" }}
       className="fixed inset-0 z-[75] flex items-center justify-center p-4"
-      style={{ background: "rgba(3,9,17,0.62)", backdropFilter: "blur(12px)" }}
+      style={MODAL_BACKDROP}
       onClick={closeInvitePreview}
     >
       <motion.div

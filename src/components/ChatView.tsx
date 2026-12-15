@@ -9,7 +9,7 @@ import {
   Avatar, GlassButton, IconAttach, IconBack, IconCamera, IconCheck, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
   IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconPhone, IconPin, IconPoll, IconReply, IconSearch,
   IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconWarning, IconLogout, MenuRow, Spinner,
-  ErrorBoundary,
+  ErrorBoundary, MODAL_BACKDROP,
 } from "./ui";
 import { Bubble, DangerConfirm, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
 import { NotificationBell } from "./NotificationBell";
@@ -1363,7 +1363,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         {videoRecording && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: 0.22, ease: "easeOut" }}
-            className="fixed inset-0 z-[65] flex items-center justify-center p-4" style={{ background: "rgba(2,6,12,0.8)", backdropFilter: "blur(10px)" }}>
+            className="fixed inset-0 z-[65] flex items-center justify-center p-4" style={MODAL_BACKDROP}>
             <div className="text-center">
               <video ref={vidPreviewRef} autoPlay muted playsInline
                 className="w-[260px] h-[260px] rounded-full object-cover mx-auto border-4"
@@ -1386,7 +1386,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         {videoProcessing && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: 0.22, ease: "easeOut" }}
-            className="fixed inset-0 z-[66] flex items-center justify-center p-4" style={{ background: "rgba(2,6,12,0.7)", backdropFilter: "blur(8px)" }}>
+            className="fixed inset-0 z-[66] flex items-center justify-center p-4" style={MODAL_BACKDROP}>
             <motion.div initial={{ scale: 0.92 }} animate={{ scale: 1 }} className="glass-deep rounded-[24px] p-6 w-full max-w-[300px] text-center">
               <Spinner size={30} className="text-[var(--acc)] mx-auto" />
               <div className="font-display font-bold text-[15px] text-[var(--tx)] mt-3">Готовим видео…</div>
@@ -1429,7 +1429,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: 0.22, ease: "easeOut" }}
             className="fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"
-            style={{ background: "rgba(2,6,12,0.85)", backdropFilter: "blur(16px)" }} onClick={() => setLightbox(null)}>
+            style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
             <motion.img initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
               transition={{ type: "spring", stiffness: 300, damping: 26 }} src={lightbox} alt="" className="max-w-full max-h-full rounded-2xl shadow-2xl" />
           </motion.div>
@@ -1846,7 +1846,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: 0.22, ease: "easeOut" }}
             className="fixed inset-0 z-[80] flex items-center justify-center p-6 cursor-zoom-out"
-            style={{ background: "rgba(2,6,12,0.88)", backdropFilter: "blur(16px)" }} onClick={() => setLightboxSrc(null)}>
+            style={MODAL_BACKDROP} onClick={() => setLightboxSrc(null)}>
             {lightboxSrc.kind === "video" ? (
               <video src={lightboxSrc.src} controls autoPlay playsInline className="max-w-full max-h-[80dvh] rounded-2xl shadow-2xl" />
             ) : lightboxSrc.kind === "image" ? (

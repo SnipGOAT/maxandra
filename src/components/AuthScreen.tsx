@@ -2,7 +2,7 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useApp } from "../state/store";
 import * as db from "../lib/db";
-import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, Spinner, Toggle } from "./ui";
+import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, MODAL_BACKDROP, Spinner, Toggle } from "./ui";
 import type { ThemeId } from "../lib/db";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import SupportChat from "./SupportChat";
@@ -434,7 +434,7 @@ export default function AuthScreen() {
         {resetOpen && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             className="fixed inset-0 z-[80] flex items-center justify-center p-6"
-            style={{ background: "rgba(2,6,12,0.7)", backdropFilter: "blur(10px)" }} onClick={() => setResetOpen(false)}>
+            style={MODAL_BACKDROP} onClick={() => setResetOpen(false)}>
             <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.94, opacity: 0 }}
               transition={{ type: "spring", stiffness: 360, damping: 30 }}
               className="glass-deep rounded-[26px] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
@@ -516,7 +516,7 @@ export default function AuthScreen() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-[80] flex items-center justify-center p-6"
-          style={{ background: "rgba(2,6,12,0.7)", backdropFilter: "blur(10px)" }}
+          style={MODAL_BACKDROP}
           onClick={() => { setTotpCode(""); }}
         >
           <motion.div

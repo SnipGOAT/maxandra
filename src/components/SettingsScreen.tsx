@@ -9,7 +9,7 @@ import { formatDayLabel, formatTime } from "../lib/utils";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
-import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack } from "./ui";
+import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, MODAL_BACKDROP } from "./ui";
 import StickersScreen from "./StickersScreen";
 import SecretChatsScreen from "./SecretChatsScreen";
 import ChatFoldersScreen from "./ChatFoldersScreen";
@@ -831,7 +831,7 @@ function SettingsScreenInner() {
         {phoneModalOpen && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             className="fixed inset-0 z-[80] flex items-center justify-center p-6"
-            style={{ background: "rgba(2,6,12,0.7)", backdropFilter: "blur(10px)" }} onClick={() => setPhoneModalOpen(false)}>
+            style={MODAL_BACKDROP} onClick={() => setPhoneModalOpen(false)}>
             <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.94, opacity: 0 }}
               transition={{ type: "spring", stiffness: 360, damping: 30 }}
               className="glass-deep rounded-[26px] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>

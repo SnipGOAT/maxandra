@@ -3,6 +3,9 @@ import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { gradientFor, initialsOf } from "../lib/utils";
 
+/** Статичная тёмная подложка полноэкранных оверлеев (без живого backdrop-filter — дешевле на телефонах). */
+export const MODAL_BACKDROP: { background: string } = { background: "rgba(2,6,12,0.82)" };
+
 /* ================= ИКОНКИ ================= */
 interface IconProps extends SVGProps<SVGSVGElement> { size?: number; sw?: number }
 function base({ size = 22, sw = 1.8, ...rest }: IconProps) {
@@ -451,7 +454,7 @@ export function ConfirmModal({ title, text, confirmLabel, onCancel, onConfirm }:
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
       className="fixed inset-0 z-[80] flex items-center justify-center p-4"
-      style={{ background: "rgba(3,9,17,0.6)", backdropFilter: "blur(8px)" }} onClick={onCancel}>
+      style={MODAL_BACKDROP} onClick={onCancel}>
       <motion.div initial={{ scale: 0.92, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 10 }}
         transition={{ type: "spring", stiffness: 380, damping: 30 }} onClick={(e) => e.stopPropagation()}
         className="glass-deep rounded-[24px] p-6 w-full max-w-[360px]">

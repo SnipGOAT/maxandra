@@ -19,13 +19,12 @@ export default defineConfig({
       },
       output: {
         // Service Worker должен быть в корне dist/, а не в assets/
-        entryFileNames: '[name].js',
+        entryFileNames: '[name]-[hash].js',
         chunkFileNames: 'assets/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash].[ext]',
         manualChunks: {
-          'vendor-router': ['react-router-dom'],
+          'vendor-react': ['react', 'react-dom'],
           'vendor-motion': ['framer-motion'],
-          'vendor-dnd': ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
           'vendor-sql': ['sql.js'],
           'vendor-ffmpeg': ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
         }

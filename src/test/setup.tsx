@@ -22,19 +22,9 @@ vi.mock('framer-motion', () => ({
   useSpring: () => vi.fn(),
 }));
 
-// Mock react-router-dom
-vi.mock('react-router-dom', () => ({
-  useNavigate: () => vi.fn(),
-  useLocation: () => ({ pathname: '/', search: '', hash: '' }),
-  useParams: () => ({}),
-  Link: ({ children, to, ...props }: any) => <a href={to} {...props}>{children}</a>,
-  NavLink: ({ children, to, ...props }: any) => <a href={to} {...props}>{children}</a>,
-  Outlet: () => null,
-  Routes: ({ children }: any) => <>{children}</>,
-  Route: ({ children }: any) => <>{children}</>,
-  BrowserRouter: ({ children }: any) => <>{children}</>,
-  MemoryRouter: ({ children }: any) => <>{children}</>,
-}));
+// react-router-dom больше не нужен: приложение использует свой History API-роутер
+// (src/lib/router.ts: navigate/useRoute/parseRoute), который в тестах работает
+// нативно через window.history (happy-dom) — мокать его не требуется.
 
 // Mock localStorage/sessionStorage
 const createStorageMock = () => {

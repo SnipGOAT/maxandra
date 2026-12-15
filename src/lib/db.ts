@@ -4,8 +4,7 @@
  * Режимы: облачный (сервер — авторитетная копия, снапшот + WebSocket) и
  * автономный (localStorage + BroadcastChannel между окнами).
  */
-import initSqlJs from "sql.js";
-import type { Database, SqlValue } from "sql.js";
+import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
 import { b64decode, b64encode, uid, sanitizeDisplayName } from "./utils";
 import { onlyVisibleReads, groupAllRead } from "./realtime";
@@ -140,7 +139,7 @@ export interface ActiveSessionRow {
 }
 
 /* ======================= ЯДРО ======================= */
-let SQL: Awaited<ReturnType<typeof initSqlJs>> | null = null;
+let SQL: SqlJsStatic | null = null;
 let db: Database | null = null;
 let version = 0;
 let serverMode = false;
@@ -358,6 +357,7 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
     onRefetch: (msgId) => { void refetchMessage(msgId); },
     onModeChange: (isSrv) => { serverMode = isSrv; },
   });
+  const { default: initSqlJs } = await import("sql.js");
   SQL = await initSqlJs({ locateFile: () => wasmUrl });
   if (server) {
     serverMode = true;

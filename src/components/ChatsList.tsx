@@ -8,7 +8,7 @@ import { formatListTime, plural, isVibrationEnabled } from "../lib/utils";
 import { typingPreviewMany } from "../lib/realtime";
 import {
   Avatar, ConfirmModal, EmptyState, GlassButton, IconArchive, IconBellOff, IconBookmark, IconChats, IconCheck, IconChecks,
-  IconClose, IconMegaphone, IconPin, IconPlus, IconSearch, IconTrash, IconUsers, MenuRow, Spinner,
+  IconClose, IconMegaphone, IconPin, IconPlus, IconSearch, IconTrash, IconUsers, MenuRow, MODAL_BACKDROP, Spinner,
 } from "./ui";
 import { NotificationBell } from "./NotificationBell";
 import { StoriesBar } from "./Stories";
@@ -380,7 +380,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.22, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "rgba(3,9,17,0.55)", backdropFilter: "blur(10px)" }} onClick={onClose}>
+      style={MODAL_BACKDROP} onClick={onClose}>
       <motion.div initial={{ opacity: 0, y: 26, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.96, pointerEvents: "none" }}
         transition={{ type: "spring", stiffness: 380, damping: 32 }} onClick={(e) => e.stopPropagation()}
         className="glass-deep rounded-[26px] w-full max-w-[440px] max-h-[85dvh] flex flex-col overflow-hidden">

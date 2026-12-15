@@ -5,7 +5,7 @@ import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel, formatLastSeen, formatTime } from "../lib/utils";
 import { StoryViewer } from "./Stories";
 import * as net from "../lib/net";
-import { Avatar, GlassButton, IconBan, IconBookmark, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconShield, IconUsers, IconVideo, IconWarning, Spinner } from "./ui";
+import { Avatar, GlassButton, IconBan, IconBookmark, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconShield, IconUsers, IconVideo, IconWarning, MODAL_BACKDROP, Spinner } from "./ui";
 import { ReportModal } from "./ReportModal";
 
 type PTab = "media" | "files" | "stories";
@@ -65,7 +65,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.22, ease: "easeOut" }}
       className="fixed inset-0 z-[70] flex items-stretch justify-end"
-      style={{ background: "rgba(3,9,17,0.55)", backdropFilter: "blur(8px)" }} onClick={onClose}>
+      style={MODAL_BACKDROP} onClick={onClose}>
       <motion.div initial={{ x: "6%", opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: "5%", opacity: 0, pointerEvents: "none" }}
         transition={{ type: "spring", stiffness: 340, damping: 34 }} onClick={(e) => e.stopPropagation()}
         className="glass-deep h-full w-full sm:w-[430px] sm:rounded-l-[28px] flex flex-col overflow-hidden">
@@ -338,7 +338,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
         {lightbox && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             className="fixed inset-0 z-[80] flex items-center justify-center p-6 cursor-zoom-out"
-            style={{ background: "rgba(2,6,12,0.88)", backdropFilter: "blur(16px)" }} onClick={() => setLightbox(null)}>
+            style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
             <motion.div initial={{ scale: 0.88, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.92, opacity: 0 }}
               transition={{ type: "spring", stiffness: 300, damping: 26 }} className="max-w-full max-h-full">
               {lightbox.kind === "video" ? (

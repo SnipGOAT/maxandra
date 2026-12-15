@@ -8,7 +8,7 @@ import { globalPlayer } from "../lib/globalPlayer";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
 import {
   GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
-  IconMicOff, IconPin, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, MenuRow, Spinner,
+  IconMicOff, IconPin, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, MenuRow, MODAL_BACKDROP, Spinner,
 } from "./ui";
 
 const REACTION_EMOJIS = ["❤️", "👍", "🔥", "😂", "😮", "😢"];
@@ -100,7 +100,7 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.2, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "rgba(3,9,17,0.6)", backdropFilter: "blur(10px)" }} onClick={onClose}>
+      style={MODAL_BACKDROP} onClick={onClose}>
       <motion.div initial={{ scale: 0.92, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 14, opacity: 0, pointerEvents: "none" }}
         transition={{ type: "spring", stiffness: 360, damping: 30 }} onClick={(e) => e.stopPropagation()}
         className="glass-deep rounded-[26px] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
@@ -1010,7 +1010,7 @@ export function DangerConfirm({ open, title, text, confirmLabel, onCancel, onCon
       {open && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           className="fixed inset-0 z-[80] flex items-center justify-center p-4"
-          style={{ background: "rgba(3,9,17,0.6)", backdropFilter: "blur(8px)" }} onClick={onCancel}>
+          style={MODAL_BACKDROP} onClick={onCancel}>
           <motion.div initial={{ scale: 0.92, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 10 }}
             transition={{ type: "spring", stiffness: 380, damping: 30 }} onClick={(e) => e.stopPropagation()}
             className="glass-deep rounded-[24px] p-6 w-full max-w-[360px]">

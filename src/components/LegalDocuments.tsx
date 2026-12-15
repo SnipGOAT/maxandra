@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { GlassButton, IconFileText, IconCheck, IconBack, Toggle } from "./ui";
+import { GlassButton, IconFileText, IconCheck, IconBack, Toggle, MODAL_BACKDROP } from "./ui";
 import { ModalShell } from "./ChatParts";
 import { useApp } from "../state/store";
 
@@ -207,7 +207,7 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
       initial={false}
       animate={{ opacity: open ? 1 : 0, scale: open ? 1 : 0.95 }}
       className={`fixed inset-0 z-[100] flex items-center justify-center p-4 ${open ? "" : "pointer-events-none"}`}
-      style={{ background: open ? "rgba(2,6,12,0.85)" : "transparent", backdropFilter: open ? "blur(12px)" : "none" }}
+      style={{ background: open ? MODAL_BACKDROP.background : "transparent" }}
       onClick={onClose}
       transition={{ duration: 0.2 }}
     >

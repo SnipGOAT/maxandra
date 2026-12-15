@@ -6,7 +6,7 @@ import { formatBytes, formatDayLabel } from "../lib/utils";
 import { StoryViewer } from "./Stories";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import {
-  Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconImage, IconLogout, IconVideo, Spinner,
+  Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconImage, IconLogout, IconVideo, MODAL_BACKDROP, Spinner,
 } from "./ui";
 
 /** Страница профиля: карточка аккаунта, «Мой контент» и выход. Настройки мессенджера — на отдельной странице. */
@@ -202,7 +202,7 @@ export default function ProfileScreen() {
         {lightbox && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             className="fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"
-            style={{ background: "rgba(2,6,12,0.85)", backdropFilter: "blur(16px)" }} onClick={() => setLightbox(null)}>
+            style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
             <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightbox} alt="" className="max-w-full max-h-full rounded-2xl shadow-2xl" />
           </motion.div>
         )}
