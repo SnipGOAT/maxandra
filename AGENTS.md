@@ -857,3 +857,9 @@ MCP-серверы установлены **одноразово глобаль�
 - Emulator measurements (SwiftShader software GL — absolute frame times NOT representative of real GPU phones): Chrome rAF during programmatic scroll avg 19.8ms (~50fps emulator ceiling), longtasks after login only 2 (max 125ms), decorations present, 23 blurred panel elements, glass blur(6px) computed. Capacitor APK (assembleDebug after ANDROID_HOME set; cap sync android) launches and renders onboarding with garland two-canvas + permission dialogs; gfxinfo 50th percentile 113ms reflects SwiftShader rendering of glass+canvas at 1080x2400 — emulator ceiling, not app-bound evidence. Real-device check remains user's phone.
 - Verified: node --check, typecheck 0 (server-only change), full blackbox 25/25 after CSP/CSRF fixes, docker healthy, emulator Chrome login+chat open+scroll OK, Capacitor smoke OK.
 - Published (established cycle): pushed server fixes, deleted v2.0.0 release+tag, recreated single v2.0.0.
+
+## 2026-12-15 (part 67): emulator-fixed build republished as single v2.0.0; emulator shut down
+
+- Release run 49534397507: ALL SEVEN jobs SUCCESS first try. Assets verified (14). latest.json = 2.0.0 (3 platforms); windows setup.exe signature crypto-VALID; API releases/latest = v2.0.0.
+- Public check: Amvera HTTPS response still carries upgrade-insecure-requests in CSP (req.secure via TRUST_PROXY) — prod behavior unchanged; plain-HTTP origins no longer break.
+- Emulator (pixel6 AVD) killed via adb emu kill after testing; AVD persists in ~/.android/avd for reuse (headless start: emulator -avd pixel6 -no-window -no-audio -gpu swiftshader_indirect; attach adb from %LOCALAPPDATA%\Android\Sdk\platform-tools).
