@@ -842,3 +842,9 @@ MCP-серверы установлены **одноразово глобаль�
 - Framer height animations (search-in-chat, pinned bar, archive, auth register block): on data-perf=low only opacity fade, no height layout animation; desktop unchanged.
 - Verified: typecheck 0, vitest 72/72, docker healthy, full blackbox 25/25, mobile lab (canvas frozen for JS metrics due SwiftShader artifact): tChats ~1.70s, open chat 427ms, decorations present=true, blurredEls=30 (panels), glassBlur blur(6px), waveAnim paused/static. Screenshots: mobile garland visible through frosted glass header, light theme clean.
 - Published (per established cycle): pushed main, deleted v2.0.0 release+tag, recreated single v2.0.0 at current HEAD.
+
+## 2026-12-15 (part 65): mobile round-2 release republished as single v2.0.0; public already serving it
+
+- Release run 49527965986: ALL SEVEN jobs SUCCESS first try. Assets verified via API (14). Published latest.json = 2.0.0, 3 platforms; windows setup.exe signature crypto-VALID. API releases/latest = v2.0.0.
+- Public Amvera already serves the new build (entry /main-XfqFIyFe.js) — auto-deploy on push confirmed again. On the phone: glass blur 6px on panels, garland+snow animated at 10fps two-canvas, waves static, canvas frozen while scrolling feed.
+- Honest lab caveat (part 64): headless SwiftShader cannot measure real-GPU canvas+backdrop cost (unfrozen canvas starves main thread >60s in lab vs 438ms frozen) — field check on the user's phone is the deciding test. If the phone still stutters, next lever is reducing canvas fps/cap further or sql.js Web Worker (not done: risk).
