@@ -543,7 +543,10 @@ async function initUpload(name: string, mime: string, size: number): Promise<str
   return ((await initRes.json()) as { id: string }).id;
 }
 
-async function uploadFile(name: string, mime: string, fileData: string, onProgress?: (frac: number) => void): Promise<string> {
+/** Одиночная загрузка файла (dataURL) кусками — тот же пайплайн, что у вложений
+ *  сообщений (pushHeavy). Экспортирована для миниатюр фото: thumb грузится
+ *  отдельным файлом, в сообщение пишется только его id. */
+export async function uploadFile(name: string, mime: string, fileData: string, onProgress?: (frac: number) => void): Promise<string> {
   const b64 = dataUrlB64(fileData);
   const size = b64ExactBytes(b64);
   const upId = await initUpload(name, mime, size);

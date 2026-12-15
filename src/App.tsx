@@ -1,5 +1,5 @@
-import { Component, lazy, Suspense, useEffect, useMemo, useState } from "react";
-import type { ErrorInfo, ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, ErrorInfo, ReactNode } from "react";
 import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import * as db from "./lib/db";
 import * as net from "./lib/net";
@@ -22,6 +22,7 @@ import { CookieConsentBanner } from "./components/LegalDocuments";
 import GlobalSearch from "./components/GlobalSearch";
 import AppUpdatePrompt from "./components/AppUpdatePrompt";
 import GlobalPlayerBar from "./components/GlobalPlayerBar";
+import { getWaveSprite } from "./lib/liquidSprites";
 import { NewYearDecorations } from "./components/NewYearDecorations";
 import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
@@ -483,12 +484,33 @@ function MobileTabBtn({ t, label, children }: { t: Tab; label: string; children:
 }
 
 function LiquidBackground() {
+  const { effectiveTheme } = useApp();
+  const bgRef = useRef<HTMLDivElement>(null);
+  const [sprites, setSprites] = useState<Array<string | null>>([null, null, null, null]);
+
+  /* Волны — запечённые спрайты (liquidSprites.ts): цвета берём из CSS-переменных
+     темы (--wave-a..d заданы на .app-root в index.css), центры — те же, что были
+     в старых CSS-градиентах волн. Перегенерация при смене effectiveTheme
+     (кеш в liquidSprites отдаёт прежние темы мгновенно). До первого layout-эффекта
+     и при недоступном canvas волны показывают CSS-фолбэк из .wave-a..d; размеры,
+     позиции и drift-анимации волн не меняются — анимируется только transform. */
+  useLayoutEffect(() => {
+    const themed = bgRef.current?.closest(".app-root") ?? document.documentElement;
+    const styles = getComputedStyle(themed);
+    const centers: Array<[number, number]> = [[0.4, 0.4], [0.55, 0.45], [0.5, 0.5], [0.5, 0.5]];
+    setSprites(["--wave-a", "--wave-b", "--wave-c", "--wave-d"].map((name, i) =>
+      getWaveSprite(styles.getPropertyValue(name), centers[i][0], centers[i][1])));
+  }, [effectiveTheme]);
+
+  const spriteStyle = (url: string | null): CSSProperties | undefined =>
+    url ? { backgroundImage: `url("${url}")`, backgroundSize: "100% 100%", backgroundRepeat: "no-repeat" } : undefined;
+
   return (
-    <div className="liquid-bg" aria-hidden>
-      <div className="wave wave-a" />
-      <div className="wave wave-b" />
-      <div className="wave wave-c" />
-      <div className="wave wave-d" />
+    <div className="liquid-bg" aria-hidden ref={bgRef}>
+      <div className="wave wave-a" style={spriteStyle(sprites[0])} />
+      <div className="wave wave-b" style={spriteStyle(sprites[1])} />
+      <div className="wave wave-c" style={spriteStyle(sprites[2])} />
+      <div className="wave wave-d" style={spriteStyle(sprites[3])} />
       <div className="sheen" />
     </div>
   );

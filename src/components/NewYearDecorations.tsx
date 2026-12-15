@@ -56,6 +56,10 @@ function canvasPixelScale(w: number, h: number): number {
 }
 
 const SNOWFLAKE_TYPES = 6;
+/* Спрайты снежинок запекаются при размере REF (canvas 2*HALF, центр в HALF);
+   флейк любого размера рисуется масштабированием спрайта на size/REF. */
+const SNOW_SPRITE_REF_SIZE = 8;
+const SNOW_SPRITE_HALF = 10;
 const DESKTOP_SNOWFLAKE_COUNT = 70;
 const MOBILE_SNOWFLAKE_COUNT = 40;
 const LOW_PERF_SNOWFLAKE_COUNT = 25;
@@ -169,7 +173,12 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
      без этой зависимости в deps, поэтому state-замыкание было устаревшим
      (перетаскивание гирлянды мышью не доходило до физики). */
   const garlandInteractionRef = useRef<{ x: number; y: number; active: boolean } | null>(null);
-  const snowflakeVerticesRef = useRef<number[][][]>([]);
+  /* Спрайты снежинок по типам (ленивый кеш): drawImage вместо пути из ~60 вершин */
+  const snowSpriteRef = useRef<(HTMLCanvasElement | null)[]>([]);
+  /* Статичный слой гирлянды (провод/иголки/сокеты) в offscreen canvas:
+     запекается при инициализации/resize; в lively перепекается, только если
+     точки ушли >2px от запечённых (провод следует за физикой) */
+  const staticGarlandRef = useRef<{ canvas: HTMLCanvasElement; points: { x: number; y: number }[]; width: number; height: number; dpr: number } | null>(null);
   /* Кеш спрайтов свечения лампочек по цвету: shadowBlur каждый кадр — самая
      дорогая операция канваса; спрайт рисуется drawImage в разы дешевле. */
   const glowSpriteRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
@@ -385,11 +394,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     const newBulbs = createBulbs(width, newGarland);
     const newGarlandNeedles = createGarlandNeedles(width, newGarland);
 
-    // Pre-generate snowflake vertices
-    snowflakeVerticesRef.current = newSnowflakes.map(flake => 
-      generateSnowflakeVertices(flake.type, flake.size)
-    );
-
     setSnowflakes(newSnowflakes);
     setGarlandPoints(newGarland);
     setBulbs(newBulbs);
@@ -437,7 +441,11 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   // Render loop for canvas - combines physics + drawing in single RAF
   useEffect(() => {
     if (prefersReducedMotion || settings.prefs.bgMotion === "off") return;
-    
+    /* Perf-гейт стора (dataset.perf): на слабом железе украшения не запускаются
+       вообще — надёжнее эвристики isLowPerformance, которая остаётся фолбэком,
+       пока dataset.perf не выставлен. Сплеш-экран не трогаем. */
+    if (!splashOnly && document.documentElement.dataset.perf === "low") return;
+
     const canvas = canvasRef.current;
     if (!canvas) return;
     
@@ -460,11 +468,97 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     }
     
     let lastFrameTime = 0;
-    /* Кеш градиентов снежинок по размеру: createRadialGradient на каждую
-       снежинку каждый кадр — лишняя работа; градиент в локальных координатах
-       переиспользуется между transform-ами. */
-    const flakeGradCache = new Map<string, CanvasGradient>();
     const currentInterval = () => (perfTierRef.current === 2 ? 100 : perfTierRef.current === 1 ? 66 : 1000 / 30);
+
+    /* Статичный слой гирлянды: фоновая «хвоя», иголки, провод и сокеты.
+       Рисование 1:1 как раньше, но в offscreen canvas: в calm/сплеше точки
+       статичны (слой запекается один раз), в lively перепекается только когда
+       физика уводит точки дальше порога от запечённых позиций. */
+    const paintStaticGarland = (octx: CanvasRenderingContext2D, points: GarlandPoint[]) => {
+      // Draw needles (behind wire)
+      octx.save();
+      octx.strokeStyle = "#2d4a2d";
+      octx.lineWidth = 10;
+      octx.lineCap = "round";
+      octx.globalAlpha = 0.5;
+      /* ctx.filter blur на каждый кадр очень дорог — убран (альфа даёт мягкость) */
+
+      octx.beginPath();
+      octx.moveTo(points[0].x, points[0].y + 3);
+      for (let i = 1; i < points.length; i++) {
+        const prev = points[i - 1];
+        const curr = points[i];
+        const cpX = (prev.x + curr.x) / 2;
+        octx.quadraticCurveTo(cpX, prev.y + 3, curr.x, curr.y + 3);
+      }
+      octx.stroke();
+      octx.restore();
+
+      // Draw pine needles under wire (pine branch) - static pre-computed needles
+      octx.save();
+      octx.strokeStyle = "#2d7a3d";
+      octx.lineCap = "round";
+      octx.lineWidth = 2;
+      octx.globalAlpha = 0.9;
+
+      /* Один объединённый path на все иголки (~377 линий) — раньше строился каждый кадр */
+      octx.beginPath();
+      for (const needle of garlandNeedlesRef.current) {
+        octx.moveTo(needle.x, needle.y);
+        octx.lineTo(
+          needle.x + Math.cos(needle.angle) * needle.length,
+          needle.y + Math.sin(needle.angle) * needle.length
+        );
+      }
+      octx.stroke();
+      octx.restore();
+
+      // Draw wire
+      octx.save();
+      const wireGradient = octx.createLinearGradient(0, points[0].y, width, points[points.length - 1].y);
+      wireGradient.addColorStop(0, "#1a3a1a");
+      wireGradient.addColorStop(0.5, "#2d4a2d");
+      wireGradient.addColorStop(1, "#1a3a1a");
+      octx.strokeStyle = wireGradient;
+      octx.lineWidth = 4;
+      octx.lineCap = "round";
+      /* Тень провода убрана: shadowBlur на полноширинном пути каждый кадр —
+         одна из самых дорогих операций канваса, визуально почти незаметна. */
+
+      octx.beginPath();
+      octx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) {
+        const prev = points[i - 1];
+        const curr = points[i];
+        const cpX = (prev.x + curr.x) / 2;
+        octx.quadraticCurveTo(cpX, prev.y, curr.x, curr.y);
+      }
+      octx.stroke();
+      octx.restore();
+
+      // Draw sockets
+      for (let i = 0; i < points.length - 1; i += 2) {
+        const point = points[i];
+        octx.save();
+        octx.beginPath();
+        octx.roundRect(point.x - 5, point.y - 3, 10, 8, 2);
+        const socketGrad = octx.createLinearGradient(point.x - 5, point.y - 3, point.x + 5, point.y + 5);
+        socketGrad.addColorStop(0, "#0d1a0d");
+        socketGrad.addColorStop(1, "#1a2a1a");
+        octx.fillStyle = socketGrad;
+        octx.fill();
+        octx.strokeStyle = "#3a4a3a";
+        octx.lineWidth = 1;
+        octx.stroke();
+
+        // Socket hole
+        octx.beginPath();
+        octx.arc(point.x, point.y + 1, 2.5, 0, Math.PI * 2);
+        octx.fillStyle = "#051005";
+        octx.fill();
+        octx.restore();
+      }
+    };
 
     const render = (timestamp: number) => {
       if (width === 0 || height === 0) {
@@ -649,92 +743,33 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       ctx.save();
       ctx.scale(dpr, dpr);
       
-      // Draw garland wire and needles (background layer)
+      // Draw garland wire and needles (background layer) — статичный offscreen-слой:
+      // провод/иголки/сокеты запекаются один раз и перепекаются только при resize
+      // или когда физика (lively) увела точки дальше порога от запечённых;
+      // на кадр — один drawImage вместо ~400 stroke-операций и градиентов сокетов.
       if (showGarlandRef.current && garlandPointsRef.current.length > 1) {
-        // Draw needles (behind wire)
-        ctx.save();
-        ctx.strokeStyle = "#2d4a2d";
-        ctx.lineWidth = 10;
-        ctx.lineCap = "round";
-        ctx.globalAlpha = 0.5;
-        /* ctx.filter blur на каждый кадр очень дорог — убран (альфа даёт мягкость) */
-        
-        ctx.beginPath();
-        ctx.moveTo(garlandPointsRef.current[0].x, garlandPointsRef.current[0].y + 3);
-        for (let i = 1; i < garlandPointsRef.current.length; i++) {
-          const prev = garlandPointsRef.current[i - 1];
-          const curr = garlandPointsRef.current[i];
-          const cpX = (prev.x + curr.x) / 2;
-          ctx.quadraticCurveTo(cpX, prev.y + 3, curr.x, curr.y + 3);
+        const points = garlandPointsRef.current;
+        let st = staticGarlandRef.current;
+        const moved = !!st && st.points.length === points.length && points.some((p, i) => Math.abs(p.x - st!.points[i].x) > 2 || Math.abs(p.y - st!.points[i].y) > 2);
+        if (!st || st.width !== width || st.height !== height || st.dpr !== dpr || st.points.length !== points.length || moved) {
+          if (!st) st = { canvas: document.createElement("canvas"), points: [], width: 0, height: 0, dpr: 0 };
+          st.canvas.width = width * dpr;
+          st.canvas.height = height * dpr;
+          const octx = st.canvas.getContext("2d");
+          if (octx) {
+            octx.save();
+            octx.scale(dpr, dpr);
+            paintStaticGarland(octx, points);
+            octx.restore();
+          }
+          st.points = points.map(p => ({ x: p.x, y: p.y }));
+          st.width = width;
+          st.height = height;
+          st.dpr = dpr;
+          staticGarlandRef.current = st;
         }
-        ctx.stroke();
-        ctx.restore();
-        
-        // Draw pine needles under wire (pine branch) - static pre-computed needles
-        ctx.save();
-        ctx.strokeStyle = "#2d7a3d";
-        ctx.lineCap = "round";
-        ctx.lineWidth = 2;
-        ctx.globalAlpha = 0.9;
-        
-        /* Один объединённый path на все иголки вместо stroke на каждую (~377/кадр) */
-        ctx.beginPath();
-        for (const needle of garlandNeedlesRef.current) {
-          ctx.moveTo(needle.x, needle.y);
-          ctx.lineTo(
-            needle.x + Math.cos(needle.angle) * needle.length,
-            needle.y + Math.sin(needle.angle) * needle.length
-          );
-        }
-        ctx.stroke();
-        ctx.restore();
-        
-        // Draw wire
-        ctx.save();
-        const wireGradient = ctx.createLinearGradient(0, garlandPointsRef.current[0].y, width, garlandPointsRef.current[garlandPointsRef.current.length - 1].y);
-        wireGradient.addColorStop(0, "#1a3a1a");
-        wireGradient.addColorStop(0.5, "#2d4a2d");
-        wireGradient.addColorStop(1, "#1a3a1a");
-        ctx.strokeStyle = wireGradient;
-        ctx.lineWidth = 4;
-        ctx.lineCap = "round";
-        /* Тень провода убрана: shadowBlur на полноширинном пути каждый кадр —
-           одна из самых дорогих операций канваса, визуально почти незаметна. */
-        
-        ctx.beginPath();
-        ctx.moveTo(garlandPointsRef.current[0].x, garlandPointsRef.current[0].y);
-        for (let i = 1; i < garlandPointsRef.current.length; i++) {
-          const prev = garlandPointsRef.current[i - 1];
-          const curr = garlandPointsRef.current[i];
-          const cpX = (prev.x + curr.x) / 2;
-          ctx.quadraticCurveTo(cpX, prev.y, curr.x, curr.y);
-        }
-        ctx.stroke();
-        ctx.restore();
-        
-        // Draw sockets
-        for (let i = 0; i < garlandPointsRef.current.length - 1; i += 2) {
-          const point = garlandPointsRef.current[i];
-          ctx.save();
-          ctx.beginPath();
-          ctx.roundRect(point.x - 5, point.y - 3, 10, 8, 2);
-          const socketGrad = ctx.createLinearGradient(point.x - 5, point.y - 3, point.x + 5, point.y + 5);
-          socketGrad.addColorStop(0, "#0d1a0d");
-          socketGrad.addColorStop(1, "#1a2a1a");
-          ctx.fillStyle = socketGrad;
-          ctx.fill();
-          ctx.strokeStyle = "#3a4a3a";
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          
-          // Socket hole
-          ctx.beginPath();
-          ctx.arc(point.x, point.y + 1, 2.5, 0, Math.PI * 2);
-          ctx.fillStyle = "#051005";
-          ctx.fill();
-          ctx.restore();
-        }
-        
+        ctx.drawImage(st.canvas, 0, 0, width, height);
+
         // Draw bulbs
         for (const bulb of bulbsRef.current) {
           drawBulb(ctx, bulb);
@@ -747,43 +782,20 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       const flakeLimit = Math.ceil(snowflakesRef.current.length * (calm ? 0.4 : perfTierRef.current === 2 ? 0.5 : 1));
       for (let i = 0; i < flakeLimit; i++) {
         const flake = snowflakesRef.current[i];
-        const vertices = snowflakeVerticesRef.current[i];
-        if (!vertices) continue;
-        
+        const sprite = getSnowSprite(flake.type);
+        if (!sprite) continue;
+
         ctx.save();
         ctx.translate(flake.x, flake.y);
         ctx.rotate(flake.angle);
         ctx.globalAlpha = Math.min(flake.opacity * 1.2, 0.95);
-        
-        // Без shadowBlur: он очень дорогой на холсте (70 снежинок × каждый кадр).
-        // Свечение уже даёт радиальный градиент заливки ниже.
-        
-        ctx.beginPath();
-        ctx.moveTo(vertices[0][0], vertices[0][1]);
-        for (let j = 1; j < vertices.length; j++) {
-          ctx.lineTo(vertices[j][0], vertices[j][1]);
-        }
-        ctx.closePath();
-        
-        // Gradient fill for snowflake (кеш по размеру: градиент в локальных
-        // координатах переиспользуется после translate/rotate)
-        const gKey = String(Math.round(flake.size));
-        let gradient = flakeGradCache.get(gKey);
-        if (!gradient) {
-          gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.max(1, parseFloat(gKey)));
-          gradient.addColorStop(0, "rgba(255, 255, 255, 0.95)");
-          gradient.addColorStop(0.5, "rgba(220, 240, 255, 0.8)");
-          gradient.addColorStop(1, "rgba(180, 220, 255, 0.6)");
-          flakeGradCache.set(gKey, gradient);
-        }
-        ctx.fillStyle = gradient;
-        ctx.fill();
-        
-        // Subtle stroke
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.5)";
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-        
+
+        /* Снежинка спрайтом (без shadowBlur, как и раньше): путь из ~60 вершин
+           и градиент запечены один раз на тип; размер — масштабом drawImage. */
+        const k = flake.size / SNOW_SPRITE_REF_SIZE;
+        const half = SNOW_SPRITE_HALF * k;
+        ctx.drawImage(sprite, -half, -half, half * 2, half * 2);
+
         ctx.restore();
       }
       
@@ -797,6 +809,39 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       cancelAnimationFrame(animationFrameRef.current);
     };
   }, [windowSize, splashOnly, prefersReducedMotion, isLowPerformance, settings.prefs.bgMotion]);
+
+  /* Спрайт снежинки по типу (ленивый кеш): геометрия пути и радиальный градиент
+     запекаются один раз при размере REF_SIZE; на кадр — только rotate + drawImage
+     с масштабом size/REF_SIZE. Радиус градиента в спрайте = REF_SIZE, после
+     масштаба даёт ровно size, как прежний покадровый градиент. */
+  const getSnowSprite = (type: number): HTMLCanvasElement | null => {
+    const cached = snowSpriteRef.current[type];
+    if (cached) return cached;
+    const s = document.createElement("canvas");
+    const dim = SNOW_SPRITE_HALF * 2;
+    s.width = dim;
+    s.height = dim;
+    const c = s.getContext("2d");
+    if (!c) return null;
+    const verts = generateSnowflakeVertices(type, SNOW_SPRITE_REF_SIZE);
+    c.translate(SNOW_SPRITE_HALF, SNOW_SPRITE_HALF);
+    c.beginPath();
+    c.moveTo(verts[0][0], verts[0][1]);
+    for (let j = 1; j < verts.length; j++) c.lineTo(verts[j][0], verts[j][1]);
+    c.closePath();
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, SNOW_SPRITE_REF_SIZE);
+    g.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+    g.addColorStop(0.5, "rgba(220, 240, 255, 0.8)");
+    g.addColorStop(1, "rgba(180, 220, 255, 0.6)");
+    c.fillStyle = g;
+    c.fill();
+    /* lineWidth чуть больше прежних 0.8 — компенсирует даунскейл спрайта */
+    c.strokeStyle = "rgba(255, 255, 255, 0.5)";
+    c.lineWidth = 1.2;
+    c.stroke();
+    snowSpriteRef.current[type] = s;
+    return s;
+  };
 
   /* Спрайт свечения по цвету (кеш): drawImage вместо shadowBlur на каждую
      лампочку каждый кадр — shadowBlur программно растеризуется и очень дорог
@@ -971,6 +1016,13 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   }
 
   if (prefersReducedMotion || settings.prefs.bgMotion === "off") {
+    return null;
+  }
+
+  /* Perf-гейт стора: dataset.perf="low" полностью отключает украшения;
+     сплеш-экран — исключение. Пока dataset.perf не выставлен, остаётся
+     эвристика isLowPerformance (число снежинок / стартовый perf-tier). */
+  if (!splashOnly && document.documentElement.dataset.perf === "low") {
     return null;
   }
 

@@ -128,11 +128,9 @@ html[data-perf="low"] * { -webkit-backdrop-filter: none !important; backdrop-fil
   border: 1px solid var(--g-border);
   box-shadow: inset 0 1px 0 var(--g-hi);
 }
-/* На телефонах волны живого фона — тот же класс проблем: blur(18px) на
-   четырёх гигантских кругах при анимации transform заставляет GPU
-   перерастеризовывать края каждый кадр. Режем blur и прячем две волны. */
+/* На телефонах волны живого фона — запечённые спрайты без filter (см. .wave
+   ниже): ради производительности просто прячем две волны из четырёх. */
 @media (max-width: 768px) {
-  .wave { filter: blur(8px); }
   .wave-c, .wave-d { display: none; }
 }
 .hairline { border: 1px solid var(--g-border); }
@@ -149,9 +147,11 @@ html[data-perf="low"] * { -webkit-backdrop-filter: none !important; backdrop-fil
 .wave {
   position: absolute; border-radius: 50%;
   --wave-op: 0.6;
-  /* blur 18px вместо 32px: мягкий край волны сохраняется, нагрузка на GPU заметно ниже */
-  filter: blur(18px); opacity: var(--wave-op);
-  mix-blend-mode: screen;
+  /* Волны — запечённые спрайты (src/lib/liquidSprites.ts): мягкость края и
+     прозрачность зашиты в градиент спрайта, поэтому filter/mix-blend-mode
+     не нужны, и каждый кадр drift-анимации стоит только transform.
+     Background в .wave-a..d ниже — CSS-фолбэк до инлайна спрайта. */
+  opacity: var(--wave-op);
   will-change: transform;
   animation-fill-mode: both;
 }
@@ -186,12 +186,12 @@ html[data-perf="low"] * { -webkit-backdrop-filter: none !important; backdrop-fil
   50% { transform: translate3d(3vmax,-2vmax,0) scale(1.05); }
   100% { transform: translate3d(-2vmax,-1vmax,0) scale(0.97); }
 }
+/* Статичный мягкий диагональный блик без анимации: вращающийся слой на 160%
+   экрана перерастеризовывал фон под стеклом каждый кадр (фаза A1). */
 .sheen {
-  position: absolute; inset: -30%; pointer-events: none;
-  background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.03) 40%, rgba(255,255,255,0) 80%);
-  animation: sheen-rot calc(52s * var(--wave-speed, 1)) linear infinite;
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(115deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.03) 40%, rgba(255,255,255,0) 80%);
 }
-@keyframes sheen-rot { to { transform: rotate(360deg); } }
 
 /* ============ ЛОГО / ТЕКСТ ============ */
 .logo-shimmer {
@@ -362,12 +362,10 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
 
 /* ============ МОБИЛЬНАЯ ОПТИМИЗАЦИЯ ============
    На телефонах blur и blend-режимы — самые тяжёлые операции.
-   Уменьшаем радиус размытия, убираем лишние слои волн и блик,
-   чтобы интерфейс оставался плавным даже со включёнными эффектами. */
+   Волны — запечённые спрайты без filter/blend (см. .wave): здесь просто
+   приглушаем их по opacity; две волны и блик прячем ниже полностью. */
 @media (max-width: 768px) {
-  /* Раньше здесь блюр наоборот УВЕЛИЧИВАЛСЯ относительно десктопа (12/18px) вопреки
-     комментарию. Теперь мобильные значения строго меньше десктопных. */
-  .wave { filter: blur(14px); mix-blend-mode: normal; opacity: calc(var(--wave-op) * 0.6); }
+  .wave { opacity: calc(var(--wave-op) * 0.6); }
   .wave-c, .wave-d { display: none; }
   .sheen { display: none; }
   .glass { -webkit-backdrop-filter: blur(5px) saturate(110%); backdrop-filter: blur(5px) saturate(110%); }

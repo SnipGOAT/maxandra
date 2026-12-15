@@ -42,7 +42,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [attachOpen, setAttachOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [videoModal, setVideoModal] = useState<{ src: string; name: string; poster: string | null } | null>(null);
-  const [pendingImage, setPendingImage] = useState<{ b64: string; name: string; mime?: string; thumb?: string } | null>(null);
+  const [pendingImage, setPendingImage] = useState<{ b64: string; name: string; mime?: string; thumbFileId?: string } | null>(null);
   const [caption, setCaption] = useState("");
   const [sendingFile, setSendingFile] = useState(false);
   const [fileProgress, setFileProgress] = useState(0);
@@ -389,12 +389,28 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (!forwardMsg) return;
     const fromName = memberById.get(forwardMsg.sender_id)?.name ?? "…";
     const tmeta = db.getChatMeta(targetChatId, user.id);
+    /* extra при пересылке копируется выборочно: poll — целиком; для фото
+       переносим thumbFileId (+size), чтобы у пересланного фото миниатюра
+       не терялась (legacy dataURL-thumb при этом не возим — только id).
+       Учтите: сервер индексирует доступ к файлу только по file_ref, поэтому
+       у нового получателя thumb может дать 403 — пузырь тогда покажет
+       основной файл (onError-фолбэк в ChatParts). */
+    let forwardedExtra: string | null = null;
+    if (forwardMsg.kind === "poll") {
+      forwardedExtra = forwardMsg.extra;
+    } else if (forwardMsg.kind === "image") {
+      const ex = db.parseExtra(forwardMsg);
+      const o: { thumbFileId?: string; size?: number } = {};
+      if (typeof ex.thumbFileId === "string" && ex.thumbFileId) o.thumbFileId = ex.thumbFileId;
+      if (typeof ex.size === "number") o.size = ex.size;
+      forwardedExtra = Object.keys(o).length ? JSON.stringify(o) : null;
+    }
     db.sendMessage({
       chatId: targetChatId, senderId: user.id, senderName: user.name, kind: forwardMsg.kind, text: forwardMsg.text,
       fileName: forwardMsg.file_name ?? undefined, fileMime: forwardMsg.file_mime ?? undefined,
       fileData: forwardMsg.file_data ?? undefined, fileRef: forwardMsg.file_ref ?? undefined,
       forwardedFrom: db.isSavedChat(tmeta) ? null : fromName,
-      extra: forwardMsg.kind === "poll" ? forwardMsg.extra : null,
+      extra: forwardedExtra,
     });
     pushToast("success", db.isSavedChat(tmeta) ? "Сохранено в «Избранное»" : "Сообщение переслано");
     setForwardMsg(null);
@@ -582,10 +598,23 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       }
       const imgB64 = await compressImage(f, 1920, 0.85);
       /* Миниатюра для ленты: пузырь декодирует 480px вместо 1920px
-         (память/трафик в разы меньше; полный файл — по открытию) */
+         (память/трафик в разы меньше; полный файл — по открытию).
+         Грузится отдельным файлом тем же upload-пайплайном, что и основной
+         (net.uploadFile) — в extra сообщения пишется только её id
+         (thumbFileId), dataURL в БД/снапшот больше не возим. Не удалось
+         загрузить (локальный режим/сеть) — просто без миниатюры: dataURL
+         в extra НЕ пишем, пузырь покажет основной файл. Грузим только для
+         нового сообщения, не для замены вложения при редактировании. */
       const thumb = await compressImage(f, 480, 0.7).catch(() => undefined);
+      let thumbFileId: string | undefined;
+      if (thumb && !editReplaceRef.current && net.isServer()) {
+        try {
+          const thumbName = `${f.name.replace(/\.[^.]+$/, "") || "photo"}-thumb.jpg`;
+          thumbFileId = await net.uploadFile(thumbName, "image/jpeg", thumb);
+        } catch { thumbFileId = undefined; }
+      }
       if (editReplaceRef.current) setEditReplace({ kind: "image", b64: imgB64, name: f.name, mime: "image/jpeg" });
-      else setPendingImage({ b64: imgB64, name: f.name, thumb });
+      else setPendingImage({ b64: imgB64, name: f.name, thumbFileId });
     } catch (e) {
       /* HEIC и прочие canvas-неподдерживаемые форматы — отправляем файлом */
       if (/heic|heif/i.test(f.type) || /heic|heif/i.test(f.name)) {
@@ -625,7 +654,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
   const sendImage = () => {
     if (!pendingImage) return;
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: pendingImage.mime || "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null, extra: pendingImage.thumb ? JSON.stringify({ thumb: pendingImage.thumb, size: Math.round((pendingImage.b64.length * 3) / 4) }) : undefined });
+    /* В extra — только id миниатюры отдельным файлом (thumbFileId), без base64 */
+    const extraObj: { thumbFileId?: string; size: number } = { size: Math.round((pendingImage.b64.length * 3) / 4) };
+    if (pendingImage.thumbFileId) extraObj.thumbFileId = pendingImage.thumbFileId;
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: pendingImage.mime || "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null, extra: JSON.stringify(extraObj) });
     setPendingImage(null); setCaption(""); clearComposer();
     db.setDraft(user.id, chatId, "");
   };

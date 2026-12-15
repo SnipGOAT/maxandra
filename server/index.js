@@ -2960,8 +2960,8 @@ app.get("/api/file-token", (req, res) => {
     try {
       allowed = !!db.prepare(
         `SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-         WHERE m.file_ref=? AND cm.user_id=? LIMIT 1`
-      ).get(fileRef, me);
+         WHERE (m.file_ref=? OR (m.extra LIKE ? AND m.sender_id=?)) AND cm.user_id=? LIMIT 1`
+      ).get(fileRef, `%"thumbFileId":"${fileRef}"%`, String(meta.owner || ""), me);
     } catch { allowed = false; }
   }
   if (!allowed) return res.status(403).json({ error: "forbidden" });
@@ -4287,10 +4287,11 @@ app.get("/api/file/:id", async (req, res) => {
   let allowed = String(meta.owner || "") === me;
   if (!allowed) {
     try {
+      /* Миниатюра (отдельный файл, id в extra.thumbFileId) — доступ участнику того же чата */
       allowed = !!db.prepare(
         `SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-         WHERE m.file_ref=? AND cm.user_id=? LIMIT 1`
-      ).get(id, me);
+         WHERE (m.file_ref=? OR (m.extra LIKE ? AND m.sender_id=?)) AND cm.user_id=? LIMIT 1`
+      ).get(id, `%"thumbFileId":"${id}"%`, String(meta.owner || ""), me);
     } catch { allowed = false; }
   }
   if (!allowed) return res.status(403).json({ error: "forbidden" });

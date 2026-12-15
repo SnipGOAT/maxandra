@@ -1463,7 +1463,7 @@ export function countMessages(chatId: string): number {
   const row = get<{ n: number }>("SELECT COUNT(*) n FROM messages WHERE chat_id=?", [chatId]);
   return row?.n ?? 0;
 }
-export interface ExtraData { scheduledAt?: number; delivered?: number; dur?: number; poster?: string | null; size?: number; thumb?: string | null; poll?: { question: string; options: Array<{ id: string; text: string }> } }
+export interface ExtraData { scheduledAt?: number; delivered?: number; dur?: number; poster?: string | null; size?: number; thumb?: string | null; thumbFileId?: string | null; poll?: { question: string; options: Array<{ id: string; text: string }> } }
 export function parseExtra(m: MessageRow): ExtraData {
   if (!m.extra) return {};
   try { return JSON.parse(m.extra) as ExtraData; } catch { return {}; }
@@ -2346,7 +2346,16 @@ function applyRemoteOp(op: SyncOpLike): void {
 let pendingSnapshot: net.Snapshot | null = null;
 
 function importSnapshot(s: net.Snapshot): void {
-  if (!db) { pendingSnapshot = s; return; }
+  if (!db) {
+    /* Гонка холодного старта: инкрементальный (почти пустой) снапшот прилетает
+       следом за полным и НЕ должен затирать его в очереди — иначе после
+       импорта БД остаётся пустой (виден только «Избранное») до перезагрузки.
+       Полный снапшот всегда приоритетнее инкрементального. */
+    const inc = (s as { incremental?: boolean }).incremental === true;
+    const prevInc = pendingSnapshot ? (pendingSnapshot as { incremental?: boolean }).incremental === true : false;
+    if (!pendingSnapshot || prevInc || !inc) pendingSnapshot = s;
+    return;
+  }
   try {
     /* Сохраняем локальные сообщения, которые ещё не подтвердил сервер
        («Отправляется…»/«Не отправлено»): снапшот их не содержит, а без этого

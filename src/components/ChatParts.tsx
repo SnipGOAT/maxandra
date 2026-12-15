@@ -595,11 +595,23 @@ function BubbleInner(p: BubbleProps) {
   const { m, mine, showSender, senderName, read, delivered, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onSwipeReply, onContextMenu, onDelete, onSenderClick, onOpenVideoModal, autoLoadMedia, vibration } = p;
   /* Ручная загрузка фото по касанию (когда автоскачивание выключено настройкой/сетью) */
   const [mediaUnlocked, setMediaUnlocked] = useState(false);
+  /* Миниатюра фото: приоритет — thumbFileId (отдельный файл на сервере),
+     затем legacy dataURL (extra.thumb у старых сообщений), затем основной файл.
+     Сервер индексирует доступ к файлу только по file_ref, поэтому thumbFileId
+     может дать 403 (пересылка другому пользователю) — onError у <img> ниже
+     откатывает превью на основной файл (thumbFailed). */
+  const bubbleExtra = db.parseExtra(m);
+  const thumbFileId = typeof bubbleExtra.thumbFileId === "string" && bubbleExtra.thumbFileId ? bubbleExtra.thumbFileId : null;
+  const [thumbFailed, setThumbFailed] = useState(false);
+  useEffect(() => { setThumbFailed(false); }, [m.id, thumbFileId]);
   const [c1] = gradientFor(m.sender_id);
   const grouped = new Map<string, number>();
   reactions.forEach((r) => grouped.set(r.emoji, (grouped.get(r.emoji) ?? 0) + 1));
   const myReaction = reactions.find((r) => r.user_id === meId)?.emoji ?? null;
   const attUrl = db.attachmentUrl(m); // файл на сервере (file_ref) или инлайн (file_data)
+  const thumbUrl = thumbFileId ? db.attachmentUrl({ file_ref: thumbFileId }) : null;
+  const legacyThumb = typeof bubbleExtra.thumb === "string" && bubbleExtra.thumb.startsWith("data:") ? bubbleExtra.thumb : null;
+  const previewSrc = thumbFailed ? attUrl : (thumbUrl ?? legacyThumb ?? attUrl);
   const hasAtt = !!(m.file_data || m.file_ref);
   const fileBytes = m.file_data ? Math.round(((m.file_data.length - m.file_data.indexOf(",") - 1) * 3) / 4) : 0;
   const fileSize = Number(db.parseExtra(m).size) || fileBytes;
@@ -738,9 +750,11 @@ function BubbleInner(p: BubbleProps) {
               файл временно недоступен (показывается заглушка). */}
           {m.kind === "image" && (
             attUrl && (autoLoadMedia || mediaUnlocked || mine) ? (
-              /* Миниатюра (480px из extra) для ленты: полноразмерный битмап
-                 1920px в памяти не держим; полный файл открывается по клику */
-              <img src={(() => { const th = db.parseExtra(m).thumb; return typeof th === "string" && th.startsWith("data:") ? th : attUrl; })()} alt={m.text || "Фото"} loading="lazy" decoding="async" onClick={(e) => { e.stopPropagation(); onImage(); }}
+              /* Миниатюра (480px, отдельным файлом thumbFileId; legacy — dataURL
+                 из extra) для ленты: полноразмерный битмап 1920px в памяти не
+                 держим; полный файл открывается по клику. onError: миниатюра
+                 недоступна (403 после пересылки) — показываем основной файл. */
+              <img src={previewSrc ?? attUrl} alt={m.text || "Фото"} loading="lazy" decoding="async" onError={() => { if (!thumbFailed && (thumbUrl || legacyThumb)) setThumbFailed(true); }} onClick={(e) => { e.stopPropagation(); onImage(); }}
                 className="rounded-xl max-h-[280px] w-auto max-w-full object-contain cursor-zoom-in mb-1 border border-[rgba(255,255,255,0.14)]" />
             ) : attUrl ? (
               /* Автоскачивание выключено настройкой или сеть «дорогая» (мобильная/экономия):
