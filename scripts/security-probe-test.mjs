@@ -33,8 +33,10 @@ async function api(path, body, token, method = "POST") {
   return { status: res.status, json, text, headers: res.headers };
 }
 const GET = (p, t) => api(p, undefined, t, "GET");
+let regSeq = 40;
 const reg = async (name, un) => {
-  const r = await api("/api/auth/register", { name, username: un, password: "StrongPass!123", email: "", termsAccepted: true, privacyAccepted: true });
+  const phone = `+7999${String(Date.now()).slice(-6)}${String(regSeq++).padStart(2, "0")}`;
+  const r = await api("/api/auth/register", { name, username: un, password: "StrongPass!123", email: "", phone, termsAccepted: true, privacyAccepted: true });
   return { token: r.json?.token, id: r.json?.user?.id, status: r.status };
 };
 
@@ -52,7 +54,7 @@ const reg = async (name, un) => {
   }
   const sqli = await api("/api/auth/login", { username: "' OR 1=1 --", password: "x" });
   ok("SQLi login generic 401", sqli.status === 401, `status=${sqli.status} err=${sqli.json?.error}`);
-  const shortPw = await api("/api/auth/register", { name: "Short", username: `short_${uniq}`, password: "123", email: "", termsAccepted: true, privacyAccepted: true });
+  const shortPw = await api("/api/auth/register", { name: "Short", username: `short_${uniq}`, password: "123", email: "", phone: "+79990000001", termsAccepted: true, privacyAccepted: true });
   ok("short password rejected", shortPw.status >= 400, `status=${shortPw.status}`);
 }
 

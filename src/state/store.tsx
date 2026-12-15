@@ -497,6 +497,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
        значение с documentElement пузыри не увидят (свой cascaded --font-scale: 1
        на .app-root перекрывает наследование). */
     ((document.querySelector(".app-root") as HTMLElement | null) ?? root).style.setProperty("--font-scale", String(p.fontScale ?? 1));
+    /* Слабому железу — облегчённое стекло (blur 3px вместо 8-10px): backdrop-filter
+       на больших площадях при прокрутке — главный потребитель GPU. */
+    try {
+      const cores = navigator.hardwareConcurrency || 8;
+      const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
+      root.dataset.perf = cores <= 4 || mem <= 4 ? "low" : "full";
+    } catch { /* noop */ }
     // Glass intensity: 0-100 -> 0-1
     root.style.setProperty("--glass-intensity", String(settings.glass / 100));
     // Also set data attribute for CSS selectors

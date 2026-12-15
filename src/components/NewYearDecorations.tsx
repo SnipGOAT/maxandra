@@ -46,6 +46,15 @@ interface GarlandNeedle {
   length: number;
 }
 
+/* Масштаб канваса: DPR≤2 и суммарно ≤ ~3.5 мегапикселей backing store */
+function canvasPixelScale(w: number, h: number): number {
+  const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
+  if (w <= 0 || h <= 0) return dpr;
+  const maxPx = 3_500_000;
+  const byArea = Math.sqrt(maxPx / (w * h));
+  return Math.min(dpr, byArea);
+}
+
 const SNOWFLAKE_TYPES = 6;
 const DESKTOP_SNOWFLAKE_COUNT = 70;
 const MOBILE_SNOWFLAKE_COUNT = 40;
@@ -165,8 +174,15 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
      дорогая операция канваса; спрайт рисуется drawImage в разы дешевле. */
   const glowSpriteRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   /* Адаптивное качество: EMA интервала кадров → tier 0/1/2 (30/15/10 fps).
-     На слабом железе анимация сама сбавляет обороты вместо лагов. */
-  const perfTierRef = useRef(0);
+     На слабом железе анимация сама сбавляет обороты вместо лагов; стартовая
+     ступень — сразу 1 при малом числе ядер / объёме памяти устройства. */
+  const perfTierRef = useRef((() => {
+    try {
+      const cores = navigator.hardwareConcurrency || 8;
+      const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
+      return cores <= 4 || mem <= 4 ? 1 : 0;
+    } catch { return 0; }
+  })());
   const frameGapEmaRef = useRef(33);
   
   // Refs for render loop (avoid React batching delays)
@@ -204,8 +220,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         setShowGarland(decorationsEnabled);
       }
       if (canvasRef.current) {
-        /* Кап DPR: на Retina-телефонах DPR 3 = канва в 9 раз больше CSS-точек */
-        const dprCap = Math.min(window.devicePixelRatio || 1, 2);
+        /* Кап DPR + кап суммарных пикселей канваса (~3.5Мп): на 4K-мониторах
+           DPR 2 даёт backing store 8K+ — растеризация каждого кадра резко
+           дорожает; декорации от этого визуально не страдают. */
+        const dprCap = canvasPixelScale(w, h);
         canvasRef.current.width = w * dprCap;
         canvasRef.current.height = h * dprCap;
         canvasRef.current.style.width = w + "px";
@@ -419,7 +437,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     const ctx = canvas.getContext("2d", { alpha: true, desynchronized: true });
     if (!ctx) return;
     
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = canvasPixelScale(windowSize.width, windowSize.height);
     const { width, height } = windowSize;
     const calm = settings.prefs.bgMotion === "calm";
 

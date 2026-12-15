@@ -64,8 +64,8 @@ const fakeSub = (u) => ({
 const A = { name: "Notif A", username: `na_${uniq}`.slice(0, 24) };
 const B = { name: "Notif B", username: `nb_${uniq}`.slice(0, 24) };
 
-const regA = (await api("/api/auth/register", { ...A, password: "pass1234", email: "", termsAccepted: true, privacyAccepted: true })).json;
-const regB = (await api("/api/auth/register", { ...B, password: "pass1234", email: "", termsAccepted: true, privacyAccepted: true })).json;
+const regA = (await api("/api/auth/register", { ...A, password: "pass1234", email: "", phone: `+7999${String(Date.now()).slice(-6)}21`, termsAccepted: true, privacyAccepted: true })).json;
+const regB = (await api("/api/auth/register", { ...B, password: "pass1234", email: "", phone: `+7999${String(Date.now()).slice(-6)}22`, termsAccepted: true, privacyAccepted: true })).json;
 ok("регистрация A и B", !!regA?.token && !!regB?.token, JSON.stringify({ a: regA?.error, b: regB?.error }));
 if (!regA?.token || !regB?.token) process.exit(1);
 const AID = regA.user.id;

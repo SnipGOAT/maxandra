@@ -68,8 +68,8 @@ const waitFor = (sock, pred, timeoutMs = 4000) => new Promise((resolve) => {
 
 (async () => {
   // 1. Регистрация
-  const u1 = { name: "Call Test 1", username: `calltest1_${uniq}`.slice(0, 24), password: "testpass1", email: "", termsAccepted: true, privacyAccepted: true };
-  const u2 = { name: "Call Test 2", username: `calltest2_${uniq}`.slice(0, 24), password: "testpass2", email: "", termsAccepted: true, privacyAccepted: true };
+  const u1 = { name: "Call Test 1", username: `calltest1_${uniq}`.slice(0, 24), password: "testpass1", email: "", phone: `+7999${String(Date.now()).slice(-6)}11`, termsAccepted: true, privacyAccepted: true };
+  const u2 = { name: "Call Test 2", username: `calltest2_${uniq}`.slice(0, 24), password: "testpass2", email: "", phone: `+7999${String(Date.now()).slice(-6)}12`, termsAccepted: true, privacyAccepted: true };
   const r1 = await api("/api/auth/register", u1);
   const r2 = await api("/api/auth/register", u2);
   ok("регистрация пользователя A", r1.status === 200 && !!r1.json?.token, `status=${r1.status}`);
@@ -117,7 +117,7 @@ const waitFor = (sock, pred, timeoutMs = 4000) => new Promise((resolve) => {
   ok("reject(busy) доставлен", !!gotReject);
 
   // 4. Офлайн-получатель: сигнал уходит в никуда
-  const r3 = await api("/api/auth/register", { name: "Call Offline", username: `calloff_${uniq}`.slice(0, 24), password: "testpass3", email: "", termsAccepted: true, privacyAccepted: true });
+  const r3 = await api("/api/auth/register", { name: "Call Offline", username: `calloff_${uniq}`.slice(0, 24), password: "testpass3", email: "", phone: `+7999${String(Date.now()).slice(-6)}13`, termsAccepted: true, privacyAccepted: true });
   send(sA, { t: "call", to: r3.json.user.id, callId: "offline-call", data: { type: "offer", sdp: "v=0", callType: "video" } });
   await new Promise((r) => setTimeout(r, 600));
   ok("офлайн-сигнал не ломает соединение", sA.ws.readyState === 1, "сокет A жив; push офлайн НЕ отправляется (ожидаемо — баг)");

@@ -111,6 +111,11 @@ html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="
 .no-glass .glass-soft, html[data-glass="0"] .glass-soft { background: color-mix(in srgb, var(--bg-1) 90%, transparent); }
 .no-glass .glass-deep, html[data-glass="0"] .glass-deep { background: color-mix(in srgb, var(--bg-1) 97%, transparent); }
 .no-glass .glass::after, html[data-glass="0"] .glass::after { display: none; }
+/* Слабое железо: blur срезан почти до нуля — backdrop-filter на больших
+   площадях при скролле дороже всего остального интерфейса */
+html[data-perf="low"] .glass { -webkit-backdrop-filter: blur(3px) saturate(110%); backdrop-filter: blur(3px) saturate(110%); }
+html[data-perf="low"] .glass-soft { -webkit-backdrop-filter: blur(3px) saturate(110%); backdrop-filter: blur(3px) saturate(110%); }
+html[data-perf="low"] .glass-deep { -webkit-backdrop-filter: blur(4px) saturate(115%); backdrop-filter: blur(4px) saturate(115%); }
 .hairline { border: 1px solid var(--g-border); }
 .hi-top { box-shadow: inset 0 1px 0 var(--g-hi); }
 

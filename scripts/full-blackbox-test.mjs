@@ -63,7 +63,7 @@ const waitFor = (sock, pred, timeoutMs = 5000) => new Promise((resolve) => {
 });
 
 // ---------- 1. AUTH ----------
-const A = { name: "FullTest A", username: `fta_${uniq}`.slice(0, 24), password: "StrongPass!123", email: "", termsAccepted: true, privacyAccepted: true };
+const A = { name: "FullTest A", username: `fta_${uniq}`.slice(0, 24), password: "StrongPass!123", email: "", phone: `+7999${String(Date.now()).slice(-6)}01`, termsAccepted: true, privacyAccepted: true };
 const rA = await api("/api/auth/register", A);
 ok("регистрация A", rA.status === 200 && !!rA.json?.token, `status=${rA.status}`);
 if (!rA.json?.token) process.exit(1);
@@ -82,7 +82,7 @@ const badLogin = await api("/api/auth/login", { username: A.username, password: 
 ok("неверный пароль отклонён", badLogin.status === 401, `status=${badLogin.status}`);
 
 // ---------- 2. CONTACTS ----------
-const B = { name: "FullTest B", username: `ftb_${uniq}`.slice(0, 24), password: "StrongPass!123", email: "", termsAccepted: true, privacyAccepted: true };
+const B = { name: "FullTest B", username: `ftb_${uniq}`.slice(0, 24), password: "StrongPass!123", email: "", phone: `+7999${String(Date.now()).slice(-6)}02`, termsAccepted: true, privacyAccepted: true };
 const rB = await api("/api/auth/register", B);
 ok("регистрация B", rB.status === 200 && !!rB.json?.token, `status=${rB.status}`);
 if (!rB.json?.token) process.exit(1);
@@ -161,7 +161,7 @@ const react = await api("/api/sync", { op: { kind: "react.set", message_id: msgI
 ok("реакция поставлена", react.status === 200, JSON.stringify(react.json));
 
 // ---------- 8. SECURITY: stranger cannot touch others' chat ----------
-const outsider = { name: "Outsider", username: `out_${uniq}`.slice(0, 24), password: "StrongPass!123", email: "", termsAccepted: true, privacyAccepted: true };
+const outsider = { name: "Outsider", username: `out_${uniq}`.slice(0, 24), password: "StrongPass!123", email: "", phone: `+7999${String(Date.now()).slice(-6)}03`, termsAccepted: true, privacyAccepted: true };
 const rO = await api("/api/auth/register", outsider);
 const OTOK = rO.json?.token, OID = rO.json?.user.id;
 ok("регистрация постороннего", rO.status === 200 && !!OTOK, `status=${rO.status}`);

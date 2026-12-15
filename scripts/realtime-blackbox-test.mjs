@@ -67,9 +67,9 @@ async function reconnect(sock, token) {
 }
 
 const uname = (p) => `${p}_${uniq}`.slice(0, 24);
-const regA = (await api("/api/auth/register", { name: "RT A", username: uname("rta"), password: "pass1234", email: "", termsAccepted: true, privacyAccepted: true })).json;
-const regB = (await api("/api/auth/register", { name: "RT B", username: uname("rtb"), password: "pass1234", email: "", termsAccepted: true, privacyAccepted: true })).json;
-const regC = (await api("/api/auth/register", { name: "RT C", username: uname("rtc"), password: "pass1234", email: "", termsAccepted: true, privacyAccepted: true })).json;
+const regA = (await api("/api/auth/register", { name: "RT A", username: uname("rta"), password: "pass1234", email: "", phone: `+7999${String(Date.now()).slice(-6)}31`, termsAccepted: true, privacyAccepted: true })).json;
+const regB = (await api("/api/auth/register", { name: "RT B", username: uname("rtb"), password: "pass1234", email: "", phone: `+7999${String(Date.now()).slice(-6)}32`, termsAccepted: true, privacyAccepted: true })).json;
+const regC = (await api("/api/auth/register", { name: "RT C", username: uname("rtc"), password: "pass1234", email: "", phone: `+7999${String(Date.now()).slice(-6)}33`, termsAccepted: true, privacyAccepted: true })).json;
 ok("регистрация A, B, C", !!regA?.token && !!regB?.token && !!regC?.token);
 if (!regA?.token || !regB?.token || !regC?.token) process.exit(1);
 const [AID, BID, CID] = [regA.user.id, regB.user.id, regC.user.id];
