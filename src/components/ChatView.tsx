@@ -20,6 +20,9 @@ interface MenuState { msg: db.MessageRow; x: number; y: number }
 
 function ChatViewInner({ chatId }: { chatId: string }) {
   const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications } = useApp();
+  /* Слабому железу — без layout-анимации высоты (height 0<->auto заставляет браузер
+     каждый кадр пересчитывать layout): блоки поиска/закрепа просто появляются (opacity). */
+  const isLowPerf = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
 
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<db.MessageRow | null>(null);
@@ -846,7 +849,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       {/* поиск по чату */}
       <AnimatePresence>
         {searchOpen && (
-          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="shrink-0 relative">
+          <motion.div initial={isLowPerf ? { opacity: 0 } : { height: 0, opacity: 0 }} animate={isLowPerf ? { opacity: 1 } : { height: "auto", opacity: 1 }} exit={isLowPerf ? { opacity: 0 } : { height: 0, opacity: 0 }} className="shrink-0 relative">
             <div className="overflow-hidden">
             <div className="mx-3 sm:mx-6 mb-1.5 relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={15} /></span>
@@ -875,7 +878,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       {/* ======= Закреплённые ======= */}
       <AnimatePresence>
         {pinnedCur && (
-          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="relative z-10 overflow-hidden shrink-0">
+          <motion.div initial={isLowPerf ? { opacity: 0 } : { height: 0, opacity: 0 }} animate={isLowPerf ? { opacity: 1 } : { height: "auto", opacity: 1 }} exit={isLowPerf ? { opacity: 0 } : { height: 0, opacity: 0 }} className="relative z-10 overflow-hidden shrink-0">
             <div className="mx-3 sm:mx-6 mb-1.5 glass rounded-2xl px-3.5 py-2 flex items-center gap-2.5">
               <span className="text-[var(--acc)] shrink-0"><IconPin size={16} /></span>
               <button className="flex-1 min-w-0 text-left cursor-pointer" onClick={() => scrollToMessage(pinnedCur.message_id)}>

@@ -369,7 +369,7 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
     if (pendingSnapshot) {
       const s = pendingSnapshot;
       pendingSnapshot = null;
-      importSnapshot(s);
+      await importSnapshot(s);
     } else if (net.getToken()) {
       await net.waitForSnapshot(8000);
     }
@@ -2345,7 +2345,11 @@ function applyRemoteOp(op: SyncOpLike): void {
    чаты/сообщения не появлялись до следующего логина/переподключения. */
 let pendingSnapshot: net.Snapshot | null = null;
 
-function importSnapshot(s: net.Snapshot): void {
+/* Импорты сериализуются цепочкой: чанки с уступками потоку не должны
+   перемешиваться между двумя снапшотами подряд. */
+let importChain: Promise<void> = Promise.resolve();
+
+function importSnapshot(s: net.Snapshot): Promise<void> {
   if (!db) {
     /* Гонка холодного старта: инкрементальный (почти пустой) снапшот прилетает
        следом за полным и НЕ должен затирать его в очереди — иначе после
@@ -2354,8 +2358,19 @@ function importSnapshot(s: net.Snapshot): void {
     const inc = (s as { incremental?: boolean }).incremental === true;
     const prevInc = pendingSnapshot ? (pendingSnapshot as { incremental?: boolean }).incremental === true : false;
     if (!pendingSnapshot || prevInc || !inc) pendingSnapshot = s;
-    return;
+    return importChain;
   }
+  importChain = importChain.then(() => importSnapshotInner(s)).catch(() => { /* уже залогировано внутри */ });
+  return importChain;
+}
+
+/* Уступка главному потоку между чанками импорта: раньше весь снапшот
+   импортировался одним синхронным куском (на телефоне с троттлингом —
+   long task ~700 мс, интерфейс «замерзал» при входе/реконнекте). */
+const yieldToMain = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+async function importSnapshotInner(s: net.Snapshot): Promise<void> {
+  if (!db) return;
   try {
     /* Сохраняем локальные сообщения, которые ещё не подтвердил сервер
        («Отправляется…»/«Не отправлено»): снапшот их не содержит, а без этого
@@ -2409,10 +2424,25 @@ function importSnapshot(s: net.Snapshot): void {
     /* is_admin обязан пережить импорт снапшота: иначе после перезагрузки
        администратор теряет доступ к админ-центру (кнопка исчезает, /admin
        отвечает «Доступ запрещён»). */
-    for (const u of s.users) ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin)]);
+    /* Крупные секции — чанками с уступкой потоку (см. yieldToMain выше):
+       wipe уже сделан, транзакция открыта, emit() — только после COMMIT,
+       поэтому UI не видит полуимпортированное состояние. */
+    for (let i = 0; i < s.users.length; i += 200) {
+      for (let j = i; j < Math.min(i + 200, s.users.length); j++) {
+        const u = s.users[j];
+        ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin)]);
+      }
+      if (i + 200 < s.users.length) await yieldToMain();
+    }
     for (const c of s.chats) ins.chat.run([str(c.id), str(c.type), str(c.title), str(c.avatar), str(c.description) ?? "", str(c.privacy) ?? "public", str(c.invite_link), str(c.created_by), num(c.created_at), num(c.auto_delete_timer)]);
     for (const m of s.members) ins.member.run([str(m.chat_id), str(m.user_id), str(m.role) ?? "member", num(m.joined_at)]);
-    for (const m of s.messages) ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl)]);
+    for (let i = 0; i < s.messages.length; i += 150) {
+      for (let j = i; j < Math.min(i + 150, s.messages.length); j++) {
+        const m = s.messages[j];
+        ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl)]);
+      }
+      if (i + 150 < s.messages.length) await yieldToMain();
+    }
     for (const r of s.reads) ins.read.run([str(r.message_id), str(r.user_id), num(r.read_at)]);
     for (const r of s.deliveries ?? []) ins.delivery.run([str(r.message_id), str(r.user_id), num(r.delivered_at)]);
     for (const r of s.reactions) ins.react.run([str(r.message_id), str(r.user_id), str(r.emoji), num(r.created_at)]);

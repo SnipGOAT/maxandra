@@ -213,16 +213,21 @@ html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="
 .no-glass .glass-soft, html[data-glass="0"] .glass-soft { background: color-mix(in srgb, var(--bg-1) 90%, transparent); }
 .no-glass .glass-deep, html[data-glass="0"] .glass-deep { background: color-mix(in srgb, var(--bg-1) 97%, transparent); }
 .no-glass .glass::after, html[data-glass="0"] .glass::after { display: none; }
-/* Слабое железо: blur срезан почти до нуля — backdrop-filter на больших
-   площадях при скролле дороже всего остального интерфейса */
-html[data-perf="low"] .glass { -webkit-backdrop-filter: blur(3px) saturate(110%); backdrop-filter: blur(3px) saturate(110%); }
-html[data-perf="low"] .glass-soft { -webkit-backdrop-filter: blur(3px) saturate(110%); backdrop-filter: blur(3px) saturate(110%); }
-html[data-perf="low"] .glass-deep { -webkit-backdrop-filter: blur(4px) saturate(115%); backdrop-filter: blur(4px) saturate(115%); }
-/* Слабое железо (фаза A4 плана): backdrop-filter полностью выключен, включая
-   инлайн-стили модалок (правило * с !important перекрывает inline).
-   Панели выглядят как плоское полупрозрачное стекло (заливки data-glass="0") —
-   на слабых телефонах это главный выигрыш; на сильном железе стекло живое. */
-html[data-perf="low"] * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+/* Слабое железо/телефоны (пересмотр после flat-режима): стекло ЖИВОЕ, но
+   радиус блюра снижен. Массовые элементы списков уже на .glass-flat без блюра
+   (фаза A3), модалки — на статичных подложках (A2), поэтому блюр платят только
+   фиксированные панели (шапка, навигация, композер) небольшой площади.
+   Полное отключение блюра на телефонах выглядело пустым интерфейсом и при
+   этом не чинило лаги (они были в JS/import) — возвращаем умеренное стекло. */
+html[data-perf="low"] .glass { -webkit-backdrop-filter: blur(6px) saturate(112%); backdrop-filter: blur(6px) saturate(112%); }
+html[data-perf="low"] .glass-soft { -webkit-backdrop-filter: blur(5px) saturate(110%); backdrop-filter: blur(5px) saturate(110%); }
+html[data-perf="low"] .glass-deep { -webkit-backdrop-filter: blur(7px) saturate(115%); backdrop-filter: blur(7px) saturate(115%); }
+/* На слабом железе пятна-волны статичны (видимы, но не дрейфуют): анимированная
+   подложка заставляла браузер переразмывать backdrop панелей каждый кадр.
+   Анимация снега/гирлянды на канве при этом сохраняется. */
+html[data-perf="low"] .wave { animation: none; }
+/* Перелив логотипа анимирует background-position по тексту — на слабом железе пауза */
+html[data-perf="low"] .logo-shimmer, html[data-perf="low"] .animate-shimmer { animation: none; }
 /* Плоская полупрозрачная панель без блюра — для строк/чипсов в скроллящихся списках
    (фаза A3): визуально близко к стеклу, не платит за пересэмплирование фона. */
 .glass-flat {

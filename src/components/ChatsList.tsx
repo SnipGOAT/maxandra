@@ -18,6 +18,8 @@ type Folder = "all" | "direct" | "group" | "channel";
 export default function ChatsList() {
   const { user, tick, chatId, presence, typing, unreadNotificationsCount, notifications } = useAppState();
   const { openChat, pushToast, setTab, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications } = useAppActions();
+  /* Слабому железу — без layout-анимации высоты архива (height 0<->auto): только opacity. */
+  const isLowPerf = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState<Folder>("all");
   const [showNew, setShowNew] = useState(false);
@@ -167,7 +169,7 @@ export default function ChatsList() {
             </button>
             <AnimatePresence>
               {archiveOpen && (
-                <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+                <motion.div initial={isLowPerf ? { opacity: 0 } : { opacity: 0, height: 0 }} animate={isLowPerf ? { opacity: 1 } : { opacity: 1, height: "auto" }} exit={isLowPerf ? { opacity: 0 } : { opacity: 0, height: 0 }} className="overflow-hidden">
                   {archived.map((c) => (
                     <ChatRow key={c.id} c={c} meId={user.id} active={chatId === c.id} dimmed index={0}
                       online={c.type === "direct" && !!c.other && presence[c.other.id] !== undefined && !hiddenSeen.has(c.other.id)}

@@ -25,6 +25,8 @@ const FEATURES = [
 
 export default function AuthScreen() {
   const { login, register, verifyTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
+  /* Слабому железу — без layout-анимации высоты блока регистрации (height 0<->auto): только opacity. */
+  const isLowPerf = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
   /* Стартовый шаг/режим могут предвыбрать с страницы подтверждения email
      (флаги в sessionStorage, читаются один раз и сразу очищаются) */
   const [step, setStep] = useState(() => {
@@ -317,7 +319,7 @@ export default function AuthScreen() {
                 <div className="space-y-3.5">
                   <AnimatePresence initial={false}>
                     {mode === "register" && (
-                      <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+                      <motion.div initial={isLowPerf ? { opacity: 0 } : { opacity: 0, height: 0 }} animate={isLowPerf ? { opacity: 1 } : { opacity: 1, height: "auto" }} exit={isLowPerf ? { opacity: 0 } : { opacity: 0, height: 0 }} className="overflow-hidden">
                         <input className="field" placeholder="Имя и фамилия" value={name} maxLength={40}
                           onChange={(e) => setName(e.target.value)} autoComplete="name" />
                         <input className="field" placeholder="Логин" value={username} maxLength={24}

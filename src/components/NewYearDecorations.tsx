@@ -46,11 +46,14 @@ interface GarlandNeedle {
   length: number;
 }
 
-/* Масштаб канваса: DPR≤2 и суммарно ≤ ~3.5 мегапикселей backing store */
+/* Масштаб канваса: DPR≤2 и суммарно ≤ ~3.5 мегапикселей backing store,
+   на слабом железе (data-perf=low) — ≤2 мегапикселей: украшения остаются,
+   но канва дешевле. */
 function canvasPixelScale(w: number, h: number): number {
   const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
   if (w <= 0 || h <= 0) return dpr;
-  const maxPx = 3_500_000;
+  const isLow = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
+  const maxPx = isLow ? 2_000_000 : 3_500_000;
   const byArea = Math.sqrt(maxPx / (w * h));
   return Math.min(dpr, byArea);
 }
@@ -163,6 +166,8 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   const [garlandInteraction, setGarlandInteraction] = useState<{ x: number; y: number; active: boolean } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  /* Видимая статичная канва двухканвасного режима слабого железа (A5-продолжение) */
+  const staticCanvasRef = useRef<HTMLCanvasElement>(null);
   const animationFrameRef = useRef<number>(0);
   const lastTimeRef = useRef<number>(0);
   const lastInitWidthRef = useRef(0);
@@ -190,7 +195,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       const cores = navigator.hardwareConcurrency || 8;
       const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
       const coarseSmall = window.matchMedia("(pointer: coarse)").matches && window.innerWidth < 900;
-      return cores <= 4 || mem <= 4 || coarseSmall ? 1 : 0;
+      /* Телефоны сразу на tier 2 (10 fps): анимация видна, но кадр канвы
+         втрое реже провоцирует переразмытие backdrop панелей. */
+      if (coarseSmall) return 2;
+      return cores <= 4 || mem <= 4 ? 1 : 0;
     } catch { return 0; }
   })());
   const frameGapEmaRef = useRef(33);
@@ -441,10 +449,9 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   // Render loop for canvas - combines physics + drawing in single RAF
   useEffect(() => {
     if (prefersReducedMotion || settings.prefs.bgMotion === "off") return;
-    /* Perf-гейт стора (dataset.perf): на слабом железе украшения не запускаются
-       вообще — надёжнее эвристики isLowPerformance, которая остаётся фолбэком,
-       пока dataset.perf не выставлен. Сплеш-экран не трогаем. */
-    if (!splashOnly && document.documentElement.dataset.perf === "low") return;
+    /* Украшения работают и на слабом железе: там их удешевляют стартовый
+       perf-tier (15 fps), кап канваса 2 Мп и заморозка кадров при скролле
+       (data-bg-frozen) — см. canvasPixelScale и render(). */
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -455,6 +462,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     const dpr = canvasPixelScale(windowSize.width, windowSize.height);
     const { width, height } = windowSize;
     const calm = settings.prefs.bgMotion === "calm";
+    /* Двухканвасный режим: статика гирлянды — отдельная видимая канва под основной;
+       на кадр не делается полноэкранный drawImage (на слабом железе с софтверным
+       растеризатором это главный пожиратель главного потока). */
+    const twoCanvas = isLowPerformance && !splashOnly;
 
     /* Канва могла быть пересоздана (переключение «Выкл» → «Живая» восстанавливает
        элемент с дефолтным размером 300×150): размер выставляем здесь, при старте
@@ -577,6 +588,13 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         if (ema > 55 && perfTierRef.current < 2) perfTierRef.current += 1;
       }
       if (timestamp - lastFrameTime < currentInterval()) {
+        animationFrameRef.current = requestAnimationFrame(render);
+        return;
+      }
+      /* Заморозка при скролле ленты/модалке (data-bg-frozen ставит ChatView/ModalShell):
+         кадры пропускаем, чтобы канва не инвалидировала backdrop панелей во время жеста */
+      if (document.documentElement.dataset.bgFrozen === "1") {
+        lastFrameTime = timestamp;
         animationFrameRef.current = requestAnimationFrame(render);
         return;
       }
@@ -753,22 +771,24 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         const moved = !!st && st.points.length === points.length && points.some((p, i) => Math.abs(p.x - st!.points[i].x) > 2 || Math.abs(p.y - st!.points[i].y) > 2);
         if (!st || st.width !== width || st.height !== height || st.dpr !== dpr || st.points.length !== points.length || moved) {
           if (!st) st = { canvas: document.createElement("canvas"), points: [], width: 0, height: 0, dpr: 0 };
-          st.canvas.width = width * dpr;
-          st.canvas.height = height * dpr;
-          const octx = st.canvas.getContext("2d");
+          const target = twoCanvas && staticCanvasRef.current ? staticCanvasRef.current : st.canvas;
+          target.width = width * dpr;
+          target.height = height * dpr;
+          const octx = target.getContext("2d");
           if (octx) {
             octx.save();
             octx.scale(dpr, dpr);
             paintStaticGarland(octx, points);
             octx.restore();
           }
+          st.canvas = target;
           st.points = points.map(p => ({ x: p.x, y: p.y }));
           st.width = width;
           st.height = height;
           st.dpr = dpr;
           staticGarlandRef.current = st;
         }
-        ctx.drawImage(st.canvas, 0, 0, width, height);
+        if (!twoCanvas) ctx.drawImage(st.canvas, 0, 0, width, height);
 
         // Draw bulbs
         for (const bulb of bulbsRef.current) {
@@ -1019,12 +1039,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     return null;
   }
 
-  /* Perf-гейт стора: dataset.perf="low" полностью отключает украшения;
-     сплеш-экран — исключение. Пока dataset.perf не выставлен, остаётся
-     эвристика isLowPerformance (число снежинок / стартовый perf-tier). */
-  if (!splashOnly && document.documentElement.dataset.perf === "low") {
-    return null;
-  }
+  /* На слабом железе украшения НЕ отключаются (раньше гейт возвращал null —
+     пользователь жаловался на пропавшие анимации): их удешевляют малый кап
+     канваса, стартовый tier 15 fps, меньше снежинок (isLowPerformance)
+     и заморозка кадров при скролле в render(). */
 
     return (
     <div className="new-year-decorations" aria-hidden="true" style={{ 
@@ -1035,6 +1053,20 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       inset: 0,
       overflow: 'hidden'
     }}>
+      {isLowPerformance && !splashOnly && (
+        <canvas
+          ref={staticCanvasRef}
+          className="ny-canvas"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: style?.zIndex ?? 0,
+            pointerEvents: 'none',
+            display: 'block'
+          }}
+          aria-hidden="true"
+        />
+      )}
       <canvas
         ref={canvasRef}
         className="ny-canvas"

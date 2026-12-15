@@ -9,17 +9,19 @@ import { initPushNotifications } from "./lib/push";
 import AuthScreen from "./components/AuthScreen";
 import ChatsList from "./components/ChatsList";
 import ChatView from "./components/ChatView";
-import FriendsScreen from "./components/FriendsScreen";
-import ProfileScreen from "./components/ProfileScreen";
-import UserProfileScreen from "./components/UserProfileScreen";
-import InvitePreviewModal from "./components/InvitePreview";
-import SettingsScreen from "./components/SettingsScreen";
+/* Тяжёлые экраны, не нужные для первого экрана после входа, — лениво
+   (паттерн AdminApp ниже): не попадают в стартовый main.js, грузятся по требованию. */
+const FriendsScreen = lazy(() => import("./components/FriendsScreen"));
+const ProfileScreen = lazy(() => import("./components/ProfileScreen"));
+const UserProfileScreen = lazy(() => import("./components/UserProfileScreen"));
+const InvitePreviewModal = lazy(() => import("./components/InvitePreview"));
+const SettingsScreen = lazy(() => import("./components/SettingsScreen"));
+const GlobalSearch = lazy(() => import("./components/GlobalSearch"));
 /* Админка — лениво: тяжёлый раздел не попадает в стартовый бандл обычных пользователей. */
 const AdminApp = lazy(() => import("./components/admin/AdminApp").then((m) => ({ default: m.AdminApp })));
 import { navigate, useRoute } from "./lib/router";
 import VerifyEmailScreen from "./components/VerifyEmailScreen";
 import { CookieConsentBanner } from "./components/LegalDocuments";
-import GlobalSearch from "./components/GlobalSearch";
 import AppUpdatePrompt from "./components/AppUpdatePrompt";
 import GlobalPlayerBar from "./components/GlobalPlayerBar";
 import { getWaveSprite } from "./lib/liquidSprites";
@@ -207,17 +209,23 @@ function Root() {
                 <Shell />
               </FadeScreen>
             )}
-            <AnimatePresence>
-              {user && profileUserId && (
-                <UserProfileScreen key="user-profile" userId={profileUserId} onClose={closeUserProfile} />
-              )}
-            </AnimatePresence>
-            <AnimatePresence>
-              {user && invitePreview && <InvitePreviewModal key="invite-preview" />}
-            </AnimatePresence>
+            <Suspense fallback={<div className="fixed inset-0 z-[80] flex items-center justify-center"><Spinner size={28} /></div>}>
+              <AnimatePresence>
+                {user && profileUserId && (
+                  <UserProfileScreen key="user-profile" userId={profileUserId} onClose={closeUserProfile} />
+                )}
+              </AnimatePresence>
+            </Suspense>
+            <Suspense fallback={null}>
+              <AnimatePresence>
+                {user && invitePreview && <InvitePreviewModal key="invite-preview" />}
+              </AnimatePresence>
+            </Suspense>
             <Toasts />
             <GlobalPlayerBar />
-            <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+            <Suspense fallback={null}>
+              <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+            </Suspense>
             {/* Cookie Consent Banner — показывается только если пользователь не дал согласия */}
             <CookieConsentBanner />
             {/* Автообновление нативного приложения (на вебе компонент сам ничего не делает) */}
@@ -383,9 +391,25 @@ function Shell() {
       {/* список чатов */}
       <aside className={`${adminOpen ? "hidden" : chatOpen ? "hidden md:flex" : "flex"} w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col border-r border-[var(--g-border)]`}>
         {tab === "chats" && <ChatsList />}
-        {tab === "friends" && <FriendsScreen />}
-        {tab === "settings" && <div className="h-full overflow-hidden"><SettingsScreen /></div>}
-        {tab === "profile" && <div className="h-full overflow-hidden"><ProfileScreen /></div>}
+        {tab === "friends" && (
+          <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
+            <FriendsScreen />
+          </Suspense>
+        )}
+        {tab === "settings" && (
+          <div className="h-full overflow-hidden">
+            <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
+              <SettingsScreen />
+            </Suspense>
+          </div>
+        )}
+        {tab === "profile" && (
+          <div className="h-full overflow-hidden">
+            <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
+              <ProfileScreen />
+            </Suspense>
+          </div>
+        )}
       </aside>
 
       {/* диалог */}
