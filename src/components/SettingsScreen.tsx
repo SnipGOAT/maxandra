@@ -523,8 +523,8 @@ function SettingsScreenInner() {
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2.25a10 10 0 1 0 10 10 10 10 0 0 0-10-10z" /></svg>}
-            title="Прозрачные панели"
-            sub="Полупрозрачность без размытия. На слабых устройствах всегда плоский режим — ради скорости"
+            title="Эффект стекла"
+            sub="Прозрачность и размытие панелей"
             last={true}
           >
             <Toggle checked={settings.glass === 100} onChange={(v) => updateSettings({ ...settings, glass: v ? 100 : 0 })} />

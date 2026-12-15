@@ -74,20 +74,15 @@
 /* ============ СТЕКЛО ============ */
 .glass {
   background: var(--g-bg);
-  /* ВРЕМЕННЫЙ ПЛОСКИЙ РЕЖИМ (2.2.0): backdrop-filter полностью убран —
-     размытие фона заставляет GPU перерастеризовывать подложку под каждой
-     панелью при скролле/анимациях, на телефонах это главный источник лагов.
-     Чтобы вернуть стекло: backdrop-filter: blur(8px) saturate(120%) здесь,
-     в .glass-soft/.glass-deep и в мобильных правилах ниже. */
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  /* blur уменьшен (12→8px) ради производительности: backdrop-filter — самый дорогой эффект.
+     will-change убран: он на каждом стеклянном элементе создавал отдельный слой. */
+  -webkit-backdrop-filter: blur(8px) saturate(120%);
+  backdrop-filter: blur(8px) saturate(120%);
   border: 1px solid var(--g-border);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22), inset 0 1px 0 var(--g-hi);
+  box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
   position: relative;
 }
 .glass::after {
-  /* Плоский режим: блик с mix-blend-mode отключён (blend на больших площадях дорог) */
-  display: none;
   content: "";
   position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   background: linear-gradient(135deg, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0) 40%, rgba(255,255,255,0) 70%, rgba(255,255,255,0.12) 100%);
@@ -96,37 +91,43 @@
 .theme-light .glass::after { mix-blend-mode: overlay; }
 .glass-soft {
   background: var(--g-bg-soft);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  -webkit-backdrop-filter: blur(7px) saturate(115%);
+  backdrop-filter: blur(7px) saturate(115%);
   border: 1px solid var(--g-border);
   box-shadow: inset 0 1px 0 var(--g-hi);
 }
 .glass-deep {
   background: var(--g-bg-deep);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  backdrop-filter: blur(10px) saturate(120%);
   border: 1px solid var(--g-border);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22), inset 0 1px 0 var(--g-hi);
+  box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
 }
 .no-glass .glass, .no-glass .glass-soft, .no-glass .glass-deep,
 html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="0"] .glass-deep {
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-/* ПЛОСКИЙ РЕЖИМ (временно, 2.2.0): ни один элемент не использует backdrop-filter,
-   включая инлайн-стили модалок/лайтбоксов. Вернуть стекло — удалить этот блок
-   и blur-значения в .glass* выше. */
-* { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .no-glass .glass, html[data-glass="0"] .glass { background: color-mix(in srgb, var(--bg-1) 94%, transparent); }
 .no-glass .glass-soft, html[data-glass="0"] .glass-soft { background: color-mix(in srgb, var(--bg-1) 90%, transparent); }
 .no-glass .glass-deep, html[data-glass="0"] .glass-deep { background: color-mix(in srgb, var(--bg-1) 97%, transparent); }
 .no-glass .glass::after, html[data-glass="0"] .glass::after { display: none; }
 /* Слабое железо: blur срезан почти до нуля — backdrop-filter на больших
    площадях при скролле дороже всего остального интерфейса */
-html[data-perf="low"] .glass { -webkit-backdrop-filter: none; backdrop-filter: none; }
-html[data-perf="low"] .glass-soft { -webkit-backdrop-filter: none; backdrop-filter: none; }
-html[data-perf="low"] .glass-deep { -webkit-backdrop-filter: none; backdrop-filter: none; }
-/* Слабое железо/телефоны: канва украшений (30 fps на весь экран) не рендерится вовсе */
-html[data-perf="low"] .new-year-decorations { display: none; }
+html[data-perf="low"] .glass { -webkit-backdrop-filter: blur(3px) saturate(110%); backdrop-filter: blur(3px) saturate(110%); }
+html[data-perf="low"] .glass-soft { -webkit-backdrop-filter: blur(3px) saturate(110%); backdrop-filter: blur(3px) saturate(110%); }
+html[data-perf="low"] .glass-deep { -webkit-backdrop-filter: blur(4px) saturate(115%); backdrop-filter: blur(4px) saturate(115%); }
+/* Слабое железо (фаза A4 плана): backdrop-filter полностью выключен, включая
+   инлайн-стили модалок (правило * с !important перекрывает inline).
+   Панели выглядят как плоское полупрозрачное стекло (заливки data-glass="0") —
+   на слабых телефонах это главный выигрыш; на сильном железе стекло живое. */
+html[data-perf="low"] * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+/* Плоская полупрозрачная панель без блюра — для строк/чипсов в скроллящихся списках
+   (фаза A3): визуально близко к стеклу, не платит за пересэмплирование фона. */
+.glass-flat {
+  background: color-mix(in srgb, var(--bg-1) 90%, transparent);
+  border: 1px solid var(--g-border);
+  box-shadow: inset 0 1px 0 var(--g-hi);
+}
 /* На телефонах волны живого фона — тот же класс проблем: blur(18px) на
    четырёх гигантских кругах при анимации transform заставляет GPU
    перерастеризовывать края каждый кадр. Режем blur и прячем две волны. */
@@ -166,11 +167,6 @@ html[data-perf="low"] .new-year-decorations { display: none; }
 .wave-d { width: 34vmax; height: 34vmax; right: 6vmax; bottom: -8vmax;
   background: radial-gradient(circle at 50% 50%, var(--wave-d) 0%, transparent 55%);
   animation: drift-a calc(32s * var(--wave-speed, 1)) ease-in-out infinite alternate-reverse; }
-/* ВРЕМЕННЫЙ ПЛОСКИЙ РЕЖИМ: анимированные волны (blur 18px + transform на
-   4 гигантских слоях) и блик отключены — они пересчитывались каждый кадр
-   и стоили GPU больше, чем весь остальной интерфейс. Статичные градиенты
-   .liquid-bg остаются (дешёвые, без анимации). Вернуть: убрать display:none. */
-.wave, .sheen { display: none; }
 [data-motion="calm"] { --wave-speed: 2.2; }
 [data-motion="lively"] { --wave-speed: 0.95; }
 [data-motion="off"] .wave, [data-motion="off"] .sheen { animation-play-state: paused; }
@@ -374,5 +370,7 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
   .wave { filter: blur(14px); mix-blend-mode: normal; opacity: calc(var(--wave-op) * 0.6); }
   .wave-c, .wave-d { display: none; }
   .sheen { display: none; }
-  /* Плоский режим: backdrop-filter не используем ни на одном размере экрана */
+  .glass { -webkit-backdrop-filter: blur(5px) saturate(110%); backdrop-filter: blur(5px) saturate(110%); }
+  .glass-soft { -webkit-backdrop-filter: blur(4px) saturate(108%); backdrop-filter: blur(4px) saturate(108%); }
+  .glass-deep { -webkit-backdrop-filter: blur(7px) saturate(112%); backdrop-filter: blur(7px) saturate(112%); }
 }
