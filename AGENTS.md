@@ -733,3 +733,9 @@ MCP-серверы установлены **одноразово глобаль�
 - Cookie banner text bug fixed: «не используемрекламные» — JSX newline collapsed the space after </strong>; explicit {' '} added.
 - Known remaining (hypotheses, not measured here): snapshot import longtask on cold login at 4x (~270ms max task includes import+first render), backdrop-blur repaint over animated waves on visible tabs (traces in part 48). No further code changes without measurement.
 - Release: versions bumped 2.1.0, tag v2.1.0. USER ACTION: redeploy on Amvera (new Docker build picks up production bundle; existing /data volume untouched).
+
+## 2026-12-15 (part 52): v2.1.0 released (mobile production bundle + decorations fixes)
+
+- Tag v2.1.0 at 0297183. Release run 49488902496: ALL SEVEN jobs SUCCESS first try. Assets verified via API (14 incl latest.json + sigs + app.tar.gz). Unauthenticated latest.json = 2.1.0, 3 platforms; windows setup.exe signature crypto-VALID. API releases/latest = v2.1.0; 2.0.9 installs will be offered 2.1.0 via updater.
+- Post-fix re-measure (same mobile lab, CPU 4x): longtasks fluctuate 737-869ms total / max 273-294ms across runs (before: 1006ms / 341ms) — improvement real but noisy; prod bundle 552,783B served locally (gzip 143,947B) vs 811,079B dev bundle before. Full blackbox 25/25 after rebuild; typecheck 0, vitest 72/72.
+- USER ACTION: redeploy on Amvera so the public URL gets the production bundle (Dockerfile NODE_ENV=production). Until redeploy, phones still load the old dev bundle from the previous build.
