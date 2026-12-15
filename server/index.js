@@ -2161,6 +2161,22 @@ app.use(helmet({
     }
   }
 }));
+/* upgrade-insecure-requests от helmet: на чисто-HTTP хостах (LAN, эмулятор
+   10.0.2.2, dev) браузер апгрейдит ВСЕ подресурсы в HTTPS → ERR_SSL_PROTOCOL_ERROR
+   и белая страница (найдено тестом на Android-эмуляторе). Директиву оставляем
+   только для реально-secure запросов (прод за TLS-терминацией Amvera). */
+app.use((req, res, next) => {
+  if (!req.secure) {
+    const csp = res.getHeader("Content-Security-Policy");
+    if (typeof csp === "string" && csp.includes("upgrade-insecure-requests")) {
+      res.setHeader(
+        "Content-Security-Policy",
+        csp.replace(/;?\s*upgrade-insecure-requests/g, "").replace(/;\s*$/, "")
+      );
+    }
+  }
+  next();
+});
 /* Без CORS_ORIGIN — запрет кросс-ориджинного доступа (раньше cors() по умолчанию отдавал *).
    Тот же origin работает без CORS; для Capacitor/внешнего API задайте CORS_ORIGIN явно. */
 app.use(cors({ origin: process.env.CORS_ORIGIN || false }));
@@ -2216,8 +2232,12 @@ function parseCookies(req) {
   }
   return cookies;
 }
-function setCsrfCookie(res, token) {
-  const secure = process.env.NODE_ENV === "production";
+function setCsrfCookie(req, res, token) {
+  /* Secure — только для реальных HTTPS-запросов: при NODE_ENV=production
+     Secure на чисто-HTTP хостах (LAN/10.0.2.2 эмулятора) браузер не хранит
+     cookie → все POST падают с CSRF mismatch (найдено на Android-эмуляторе).
+     Прод за TLS-терминацией: req.secure=true при TRUST_PROXY. */
+  const secure = !!req.secure;
   res.setHeader("Set-Cookie", `csrf_token=${token}; Path=/; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}; Max-Age=${7 * 24 * 3600}`);
 }
 function csrfProtection(req, res, next) {
@@ -2235,7 +2255,7 @@ app.use("/api/", csrfProtection);
 /* Эндпоинт получения CSRF-токена (для SPA после загрузки). */
 app.get("/api/csrf-token", (req, res) => {
   const token = generateCsrfToken();
-  setCsrfCookie(res, token);
+  setCsrfCookie(req, res, token);
   res.json({ csrfToken: token });
 });
 
@@ -3208,7 +3228,7 @@ app.post("/api/auth/register", async (req, res) => {
     sendMail({ to: mail, subject: `${APP_NAME}: подтверждение email`, html: emailVerificationHtml(n, verifyUrl), text: verifyUrl });
   }
   const csrfToken = generateCsrfToken();
-  setCsrfCookie(res, csrfToken);
+  setCsrfCookie(req, res, csrfToken);
   res.json({ user: pub(row, true), token, email_verification_required: needsEmailVerify });
 });
 app.post("/api/auth/login", async (req, res) => {
@@ -3282,7 +3302,7 @@ app.post("/api/auth/login", async (req, res) => {
     return res.json({ totp_required: true, totp_token: signTotpLoginToken(row.id), user: pub(row, true) });
   }
   const csrfToken = generateCsrfToken();
-  setCsrfCookie(res, csrfToken);
+  setCsrfCookie(req, res, csrfToken);
   res.json({ user: pub(row, true), token: issueToken(row.id, req) });
 });
 
@@ -3334,7 +3354,7 @@ app.post("/api/auth/totp/verify", (req, res) => {
   } catch { /* игнорируем ошибки подсчёта статистики */ }
   const fakeReq = { headers: {}, body: { deviceId: "" } };
   const csrfToken = generateCsrfToken();
-  setCsrfCookie(res, csrfToken);
+  setCsrfCookie(req, res, csrfToken);
   res.json({ user: pub(row, true), token: issueToken(row.id, fakeReq) });
 });
 
