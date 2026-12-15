@@ -3137,7 +3137,7 @@ app.post("/api/auth/register", async (req, res) => {
   if (needsEmailVerify) {
     const vt = crypto.randomBytes(24).toString("hex");
     db.prepare("UPDATE users SET verification_token=? , verification_expires=? WHERE id=?").run(vt, now() + 24 * 3600000, row.id);
-    const verifyUrl = `${baseUrl(req)}/api/auth/verify-email?token=${vt}`;
+    const verifyUrl = `${baseUrl(req)}/verify-email?token=${vt}`;
     sendMail({ to: mail, subject: `${APP_NAME}: подтверждение email`, html: emailVerificationHtml(n, verifyUrl), text: verifyUrl });
   }
   const csrfToken = generateCsrfToken();
@@ -3292,22 +3292,38 @@ app.post("/api/auth/request-verification", async (req, res) => {
   if (row.email && Number(row.email_verified) !== 1) {
     const vt = crypto.randomBytes(24).toString("hex");
     db.prepare("UPDATE users SET verification_token=? , verification_expires=? WHERE id=?").run(vt, now() + 24 * 3600000, row.id);
-    sendMail({ to: row.email, subject: `${APP_NAME}: подтверждение email`, html: emailVerificationHtml(row.name, `${baseUrl(req)}/api/auth/verify-email?token=${vt}`), text: `${baseUrl(req)}/api/auth/verify-email?token=${vt}` });
+    sendMail({ to: row.email, subject: `${APP_NAME}: подтверждение email`, html: emailVerificationHtml(row.name, `${baseUrl(req)}/verify-email?token=${vt}`), text: `${baseUrl(req)}/verify-email?token=${vt}` });
   }
   res.json({ ok: true });
 });
 
-app.get("/api/auth/verify-email", (req, res) => {
-  const token = String(req.query.token || "");
-  if (!token) return res.status(400).json({ error: "missing token" });
+/* Общая верификация email по токену (используется страницей подтверждения и GET-совместимостью) */
+function verifyEmailByToken(token) {
+  if (!token) return { ok: false, status: 400, error: "missing token", code: "invalid" };
   const row = db.prepare("SELECT * FROM users WHERE verification_token=?").get(token);
-  if (!row) return res.status(400).json({ error: "Недействительная ссылка" });
+  if (!row) return { ok: false, status: 400, error: "Недействительная ссылка", code: "invalid" };
   if (!row.verification_expires || row.verification_expires < now()) {
     db.prepare("UPDATE users SET verification_token=NULL, verification_expires=NULL WHERE id=?").run(row.id);
-    return res.status(400).json({ error: "Ссылка истекла" });
+    return { ok: false, status: 400, error: "Ссылка истекла", code: "expired" };
   }
   db.prepare("UPDATE users SET email_verified=1, verification_token=NULL, verification_expires=NULL WHERE id=?").run(row.id);
+  return { ok: true };
+}
+
+/* Подтверждение со страницы /verify-email (SPA шлёт токен из адресной строки) */
+app.post("/api/auth/verify-email", (req, res) => {
+  const token = String((req.body || {}).token || "");
+  const r = verifyEmailByToken(token);
+  if (!r.ok) return res.status(r.status).json({ error: r.error, code: r.code });
   res.json({ ok: true });
+});
+
+/* Совместимость со ссылками из ранее отправленных писем: подтверждаем и редиректим на страницу результата */
+app.get("/api/auth/verify-email", (req, res) => {
+  const token = String(req.query.token || "");
+  const r = verifyEmailByToken(token);
+  const status = r.ok ? "success" : (r.code === "expired" ? "expired" : "invalid");
+  res.redirect(302, `${baseUrl(req)}/verify-email?status=${status}`);
 });
 
 /* ================= TOTP (2FA) ================= */

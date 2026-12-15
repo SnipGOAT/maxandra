@@ -25,10 +25,24 @@ const FEATURES = [
 
 export default function AuthScreen() {
   const { login, register, verifyTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
-  const [step, setStep] = useState(0); // 0 — приветствие, 1 — оформление, 2 — вход
+  /* Стартовый шаг/режим могут предвыбрать с страницы подтверждения email
+     (флаги в sessionStorage, читаются один раз и сразу очищаются) */
+  const [step, setStep] = useState(() => {
+    try {
+      const v = sessionStorage.getItem("maxandra.authStep");
+      if (v) { sessionStorage.removeItem("maxandra.authStep"); const n = parseInt(v, 10); return Number.isFinite(n) ? n : 0; }
+    } catch { /* noop */ }
+    return 0;
+  }); // 0 — приветствие, 1 — оформление, 2 — вход
   const [supportOpen, setSupportOpen] = useState(false);
   const [dir, setDir] = useState(1);
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register">(() => {
+    try {
+      const v = sessionStorage.getItem("maxandra.authMode");
+      if (v) { sessionStorage.removeItem("maxandra.authMode"); return v === "register" ? "register" : "login"; }
+    } catch { /* noop */ }
+    return "login";
+  });
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");

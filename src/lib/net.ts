@@ -991,9 +991,15 @@ export function authResetPasswordToken(token: string, newPassword: string): Prom
 export function authRequestVerification(username: string): Promise<void> {
   return apiJson("/api/auth/request-verification", { method: "POST", body: JSON.stringify({ username }) }).then(() => undefined);
 }
-/* Подтверждение email по ссылке из письма. */
-export function authVerifyEmail(token: string): Promise<void> {
-  return apiJson("/api/auth/verify-email", { method: "GET" }).then(() => undefined);
+/* Подтверждение email по ссылке из письма (страница /verify-email). */
+export function authVerifyEmail(token: string): Promise<{ ok: boolean; code?: string; error?: string }> {
+  return apiJson<{ ok: boolean; code?: string; error?: string }>("/api/auth/verify-email", { method: "POST", body: JSON.stringify({ token }) })
+    .then(() => ({ ok: true }))
+    .catch((e: unknown) => {
+      const msg = e instanceof Error ? e.message : "invalid";
+      /* apiJson бросает только текст ошибки — код восстанавливаем по нему */
+      return { ok: false, code: msg.includes("истекла") ? "expired" : "invalid", error: msg };
+    });
 }
 
 /* ---------- Номер телефона на аккаунте (только для поиска контактов) ----------

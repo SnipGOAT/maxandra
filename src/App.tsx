@@ -16,7 +16,8 @@ import InvitePreviewModal from "./components/InvitePreview";
 import SettingsScreen from "./components/SettingsScreen";
 /* Админка — лениво: тяжёлый раздел не попадает в стартовый бандл обычных пользователей. */
 const AdminApp = lazy(() => import("./components/admin/AdminApp").then((m) => ({ default: m.AdminApp })));
-import { navigate } from "./lib/router";
+import { navigate, useRoute } from "./lib/router";
+import VerifyEmailScreen from "./components/VerifyEmailScreen";
 import { CookieConsentBanner } from "./components/LegalDocuments";
 import GlobalSearch from "./components/GlobalSearch";
 import AppUpdatePrompt from "./components/AppUpdatePrompt";
@@ -36,6 +37,8 @@ export default function App() {
 
 function Root() {
   const { booted, user, settings, effectiveTheme, profileUserId, closeUserProfile, invitePreview, closeInvitePreview, tab, setTab, openChat, chatId } = useApp();
+  const route = useRoute();
+  const isVerifyEmail = route.name === "verifyEmail";
   const [searchOpen, setSearchOpen] = useState(false);
 
   /* ---------- Горячие клавиши (глобальные) ---------- */
@@ -190,6 +193,10 @@ function Root() {
             <TitleManager />
             {!booted ? (
               <Splash key="splash" />
+            ) : isVerifyEmail ? (
+              <FadeScreen key="verify-email" className="overflow-y-auto scroll-slim">
+                <VerifyEmailScreen />
+              </FadeScreen>
             ) : !user ? (
               <FadeScreen key="auth" className="overflow-y-auto scroll-slim">
                 <AuthScreen />

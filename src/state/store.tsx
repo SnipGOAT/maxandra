@@ -934,6 +934,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setProfileUserId(r.userId); break; // лежащая в основе страница сохраняется
         case "channelLink":
           void resolveInviteLink(r.code); break;
+        case "verifyEmail":
+          break; // страница подтверждения рендерится из маршрута в App, таб не трогаем
       }
       /* вернулись со ссылки (кнопкой «назад» браузера) — закрываем превью приглашения */
       if (r.name !== "channelLink") setInvitePreview(null);
