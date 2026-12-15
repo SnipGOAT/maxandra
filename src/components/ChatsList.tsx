@@ -119,7 +119,7 @@ export default function ChatsList() {
             className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-bold transition-all cursor-pointer border ${
               folder === f.id
                 ? "text-[var(--acc-ink)] border-transparent [text-shadow:0_1px_2px_rgba(0,0,0,0.15)]"
-                : "glass-soft text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}
+                : "glass-flat text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}
             style={folder === f.id ? { background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.3)" } : undefined}>
             {f.label}{f.count > 0 && <span className="ml-1.5 opacity-70">{f.count}</span>}
           </button>
@@ -265,8 +265,8 @@ function ChatRow({ c, meId, active, online, typists, index, onOpen, onMenu, dimm
       }}
       onPointerMove={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; moved.current = true; } }}
       onPointerUp={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; } }}
-      className={`w-full text-left rounded-2xl px-3 py-3 flex items-center gap-3 transition-all duration-200 cursor-pointer select-none touch-none ${
-        active ? "glass" : "hover:bg-[rgba(255,255,255,0.06)]"} ${dimmed ? "opacity-70" : ""}`}>
+      className={`cv-row w-full text-left rounded-2xl px-3 py-3 flex items-center gap-3 transition-all duration-200 cursor-pointer select-none touch-none ${
+        active ? "glass-flat" : "hover:bg-[rgba(255,255,255,0.06)]"} ${dimmed ? "opacity-70" : ""}`}>
       {saved ? (
         <span className="w-[50px] h-[50px] rounded-full flex items-center justify-center text-white shrink-0"
           style={{ background: "var(--acc-grad)", border: "1.5px solid rgba(255,255,255,0.35)", boxShadow: "0 4px 14px rgba(0,0,0,0.3)" }}>

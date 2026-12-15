@@ -882,7 +882,7 @@ function ensureAdminUser() {
     const existing = db.prepare("SELECT id, is_admin FROM users WHERE username=?").get(adminUsername.toLowerCase());
     const nowTs = now();
     const salt = crypto.randomBytes(16).toString("hex");
-    const passHash = hashPassword(adminPassword, salt);
+    const passHash = hashPasswordSyncForBoot(adminPassword, salt);
     const legalVersion = "1.0.0";
 
     if (existing) {
@@ -1109,19 +1109,35 @@ const pub = (u, self = false) => ({
   is_admin: u.is_admin ?? 0,
   ...(self ? { phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 } : {}),
 });
-function hashPassword(password, saltHex) {
+/* Асинхронный PBKDF2 (B7): crypto.pbkdf2 не блокирует event loop на 600k итерациях,
+   в отличие от pbkdf2Sync на логине/регистрации. Формат хранения не меняется. */
+function pbkdf2Async(password, saltHex, iter) {
+  return new Promise((resolve, reject) => {
+    crypto.pbkdf2(String(password), Buffer.from(saltHex, "hex"), iter, 64, "sha256", (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey.toString("hex"));
+    });
+  });
+}
+async function hashPassword(password, saltHex) {
+  return `pbkdf2$${PBKDF2_ITER}$` + await pbkdf2Async(password, saltHex, PBKDF2_ITER);
+}
+/* Sync-вариант ТОЛЬКО для синхронного boot-контекста (ensureAdminUser при старте):
+   там await недоступен, блокировка на старте приемлема. В рантайме использовать
+   async hashPassword. */
+function hashPasswordSyncForBoot(password, saltHex) {
   return `pbkdf2$${PBKDF2_ITER}$` + crypto.pbkdf2Sync(password, Buffer.from(saltHex, "hex"), PBKDF2_ITER, 64, "sha256").toString("hex");
 }
 /* Проверка пароля с ленивой миграцией: старые хеши (pbkdf2$<hex>, 120k) принимаются,
    при успешном входе вызывающий код перехеширует на актуальное число итераций. */
-function verifyPassword(password, saltHex, stored) {
+async function verifyPassword(password, saltHex, stored) {
   const parts = String(stored || "").split("$");
   let iter = 120000;
   let expected = "";
   if (parts[0] === "pbkdf2" && parts.length === 3) { iter = Number(parts[1]) || 120000; expected = parts[2]; }
   else if (parts[0] === "pbkdf2" && parts.length === 2) { expected = parts[1]; }
   else return { ok: false, needsRehash: false };
-  const got = crypto.pbkdf2Sync(String(password), Buffer.from(saltHex, "hex"), iter, 64, "sha256").toString("hex");
+  const got = await pbkdf2Async(String(password), saltHex, iter);
   const ok = timingSafeEqualStr(got, expected);
   return { ok, needsRehash: ok && iter < PBKDF2_ITER };
 }
@@ -3169,7 +3185,7 @@ app.post("/api/auth/register", async (req, res) => {
   const nowTs = now();
   const emailVerified = process.env.NODE_ENV === "production" && mail ? 0 : 1;
   const legalVersion = "1.0.0";
-  const row = { id: crypto.randomUUID(), name: n, username: u, pass_hash: hashPassword(password, salt), salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, email: mail || null, email_verified: emailVerified, terms_accepted: 1, privacy_accepted: 1, legal_version: legalVersion, legal_accepted_at: nowTs, phone: ph, phone_verified: 0 };
+  const row = { id: crypto.randomUUID(), name: n, username: u, pass_hash: await hashPassword(password, salt), salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, email: mail || null, email_verified: emailVerified, terms_accepted: 1, privacy_accepted: 1, legal_version: legalVersion, legal_accepted_at: nowTs, phone: ph, phone_verified: 0 };
   try {
     db.prepare(`INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,phone,phone_verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(row.id, row.name, row.username, row.pass_hash, row.salt, row.avatar, row.status, row.created_at, row.last_seen, row.email, row.email_verified, row.terms_accepted, row.privacy_accepted, row.legal_version, row.legal_accepted_at, ph, 0);
@@ -3204,12 +3220,12 @@ app.post("/api/auth/login", async (req, res) => {
   /* Анти-enumeration: для несуществующего пользователя делаем такую же дорогую
      проверку пароля и отдаём ту же ошибку, что и при неверном пароле. */
   if (!row) {
-    verifyPassword(String(password), "00000000000000000000000000000000", `pbkdf2$${PBKDF2_ITER}$${"0".repeat(128)}`);
+    await verifyPassword(String(password), "00000000000000000000000000000000", `pbkdf2$${PBKDF2_ITER}$${"0".repeat(128)}`);
     return res.status(401).json({ error: "Неверный логин или пароль" });
   }
   /* Пароль проверяем ДО статусов блокировки/бана: иначе любой мог узнать,
      заблокирован ли чужой аккаунт, не зная пароля (оракул перечисления). */
-  const pwCheck = verifyPassword(String(password), row.salt, row.pass_hash);
+  const pwCheck = await verifyPassword(String(password), row.salt, row.pass_hash);
   if (!pwCheck.ok) {
     /* Увеличиваем счётчик неудачных попыток и блокируем после 5 раз */
     const fails = Number(row.failed_logins || 0) + 1;
@@ -3233,7 +3249,7 @@ app.post("/api/auth/login", async (req, res) => {
   /* Успешный вход — сбрасываем счётчик неудачных попыток и блокировку;
      старый хеш (120k) лениво перехешируем на актуальные 600k итераций. */
   if (pwCheck.needsRehash) {
-    try { db.prepare("UPDATE users SET pass_hash=? WHERE id=?").run(hashPassword(String(password), row.salt), row.id); } catch { /* не критично */ }
+    try { db.prepare("UPDATE users SET pass_hash=? WHERE id=?").run(await hashPassword(String(password), row.salt), row.id); } catch { /* не критично */ }
   }
   db.prepare("UPDATE users SET last_seen=?, failed_logins=0, locked_until=0 WHERE id=?").run(now(), row.id);
   /* Инкрементальный подсчёт активности при входе */
@@ -3402,13 +3418,13 @@ app.post("/api/auth/totp/enable", (req, res) => {
 });
 /* Выключить 2FA. Требует пароль (reauth): одного украденного JWT недостаточно,
    чтобы снять второй фактор защиты. */
-app.post("/api/auth/totp/disable", (req, res) => {
+app.post("/api/auth/totp/disable", async (req, res) => {
   const userId = auth(req);
   if (!userId) return res.status(401).json({ error: "unauthorized" });
   const password = String((req.body || {}).password || "");
   if (!password) return res.status(400).json({ error: "Требуется пароль для отключения 2FA" });
   const row = db.prepare("SELECT pass_hash, salt FROM users WHERE id=?").get(userId);
-  if (!row || !verifyPassword(password, row.salt, row.pass_hash).ok) {
+  if (!row || !(await verifyPassword(password, row.salt, row.pass_hash)).ok) {
     return res.status(403).json({ error: "Неверный пароль" });
   }
   db.prepare("UPDATE users SET totp_secret=NULL, totp_enabled=0 WHERE id=?").run(userId);
@@ -3463,7 +3479,7 @@ app.get("/api/auth/export", (req, res) => {
 
 /* Самоудаление аккаунта: требует подтверждение паролем, удаляет пользователя
    со всеми данными (тот же каскад, что у админского удаления), отключает сессии. */
-app.post("/api/auth/delete-account", (req, res) => {
+app.post("/api/auth/delete-account", async (req, res) => {
   const userId = auth(req);
   if (!userId) return res.status(401).json({ error: "unauthorized" });
   const password = String((req.body || {}).password || "");
@@ -3476,7 +3492,7 @@ app.post("/api/auth/delete-account", (req, res) => {
       const admins = db.prepare("SELECT COUNT(*) AS n FROM users WHERE is_admin=1").get().n;
       if (admins <= 1) return res.status(400).json({ error: "Нельзя удалить единственного администратора" });
     }
-    if (!verifyPassword(password, user.salt, user.pass_hash).ok) {
+    if (!(await verifyPassword(password, user.salt, user.pass_hash)).ok) {
       return res.status(403).json({ error: "Неверный пароль" });
     }
     const chats = db.prepare("SELECT m.chat_id, c.type FROM chat_members m JOIN chats c ON c.id=m.chat_id WHERE m.user_id=?").all(userId);
@@ -3530,7 +3546,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
     return res.status(400).json({ error: "Ссылка сброса истекла" });
   }
   const salt = crypto.randomBytes(16).toString("hex");
-  db.prepare("UPDATE users SET pass_hash=?, salt=?, reset_token=NULL, reset_expires=NULL WHERE id=?").run(hashPassword(newPassword, salt), salt, row.id);
+  db.prepare("UPDATE users SET pass_hash=?, salt=?, reset_token=NULL, reset_expires=NULL WHERE id=?").run(await hashPassword(newPassword, salt), salt, row.id);
   db.prepare("DELETE FROM sessions WHERE user_id=?").run(row.id);
   res.json({ ok: true });
 });
@@ -4093,6 +4109,28 @@ const UPLOADS_TMP = path.join(UPLOADS_DIR, "tmp");
 fs.mkdirSync(UPLOADS_TMP, { recursive: true });
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024; // 10 ГБ
 
+/* In-memory учёт параллельных загрузок (B4): раньше каждый init читал все *.meta
+   из tmp. Теперь счётчик по пользователю + карта uploadId→owner, чтобы release
+   срабатывал ровно один раз на загрузку (повторные finish/cleanup не уводят
+   счётчик в минус). Загрузки, пережившие рестарт сервера, в счётчик не попадают
+   (их .meta/.part подберёт таймер чистки через 30 мин) — это осознанный компромисс. */
+const activeUploadsByUser = new Map(); /* userId -> число активных загрузок */
+const activeUploadOwners = new Map(); /* uploadId -> userId */
+function trackActiveUpload(id, userId) {
+  activeUploadOwners.set(id, userId);
+  activeUploadsByUser.set(userId, (activeUploadsByUser.get(userId) || 0) + 1);
+}
+function releaseActiveUpload(id, expectedUserId) {
+  const owner = activeUploadOwners.get(id);
+  if (!owner) return false;
+  if (expectedUserId && owner !== expectedUserId) return false;
+  activeUploadOwners.delete(id);
+  const n = (activeUploadsByUser.get(owner) || 0) - 1;
+  if (n <= 0) activeUploadsByUser.delete(owner);
+  else activeUploadsByUser.set(owner, n);
+  return true;
+}
+
 app.post("/api/upload/init", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
@@ -4107,26 +4145,18 @@ app.post("/api/upload/init", (req, res) => {
   if (dangerousExtension(name)) {
     return res.status(400).json({ error: "Загрузка файлов с таким расширением запрещена" });
   }
-  /* Лимит параллельных незавершённых загрузок на пользователя (защита от заполнения диска). */
-  try {
-    let activeUploads = 0;
-    for (const f of fs.readdirSync(UPLOADS_TMP)) {
-      if (!f.endsWith(".meta")) continue;
-      try {
-        const m = JSON.parse(fs.readFileSync(path.join(UPLOADS_TMP, f), "utf8"));
-        if (m && m.owner === me) activeUploads++;
-      } catch { /* битый meta пропускаем */ }
-    }
-    if (activeUploads >= 5) return res.status(429).json({ error: "Слишком много параллельных загрузок" });
-  } catch { /* проверка не критична */ }
+  /* Лимит параллельных незавершённых загрузок на пользователя (защита от заполнения диска).
+     B4: счётчик в памяти, без чтения всех *.meta на каждый init. */
+  if ((activeUploadsByUser.get(me) || 0) >= 5) return res.status(429).json({ error: "Слишком много параллельных загрузок" });
   const id = crypto.randomUUID();
   fs.writeFileSync(path.join(UPLOADS_TMP, id + ".meta"), JSON.stringify({
     name: String(name).slice(0, 255), mime: String(mime).slice(0, 127), size: sz, owner: me,
   }));
+  trackActiveUpload(id, me);
   res.json({ id });
 });
 
-app.post("/api/upload/chunk", express.raw({ type: "application/octet-stream", limit: "2mb" }), (req, res) => {
+app.post("/api/upload/chunk", express.raw({ type: "application/octet-stream", limit: "2mb" }), async (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const id = String(req.headers["x-upload-id"] || "");
@@ -4138,13 +4168,14 @@ app.post("/api/upload/chunk", express.raw({ type: "application/octet-stream", li
   if (meta.owner !== me) return res.status(403).json({ error: "forbidden" });
   const part = path.join(UPLOADS_TMP, id + ".part");
   try {
-    fs.appendFileSync(part, req.body); // дописываем кусок — файл не грузится в память целиком
+    await fs.promises.appendFile(part, req.body); // B4: асинхронная дописка — файл не грузится в память целиком и не блокирует loop
     const gotNow = fs.statSync(part).size;
     /* Кап против заполнения диска: суммарный размер не должен превышать лимит и заявленный размер. */
     const declared = Number(meta.size) || 0;
     if (gotNow > MAX_UPLOAD_BYTES || (declared > 0 && gotNow > declared)) {
       fs.rmSync(part, { force: true });
       fs.rmSync(metaPath, { force: true });
+      releaseActiveUpload(id, me);
       return res.status(413).json({ error: "Превышен максимальный размер файла" });
     }
     res.json({ ok: true, got: gotNow });
@@ -4170,6 +4201,7 @@ app.post("/api/upload/finish", async (req, res) => {
     if (meta.size > 0 && got !== meta.size) {
       fs.rm(part, { force: true }, () => {});
       fs.rm(metaPath, { force: true }, () => {});
+      releaseActiveUpload(id, me);
       return res.status(400).json({ error: `Файл получен не полностью (${got} из ${meta.size} байт)` });
     }
     /* --- антивирусное сканирование перед сохранением --- */
@@ -4178,6 +4210,7 @@ app.post("/api/upload/finish", async (req, res) => {
       const quarantinePath = path.join(UPLOADS_QUARANTINE_DIR, id);
       try { fs.renameSync(part, quarantinePath); } catch { fs.rm(part, { force: true }, () => {}); }
       fs.rm(metaPath, { force: true }, () => {});
+      releaseActiveUpload(id, me);
       logSecurityEvent({
         type: "malicious_file",
         userId: me,
@@ -4226,6 +4259,7 @@ app.post("/api/upload/finish", async (req, res) => {
       fs.renameSync(part, target);
     }
     fs.rmSync(metaPath, { force: true });
+    releaseActiveUpload(id, me);
     fs.writeFileSync(target + ".meta", JSON.stringify({ name: meta.name, mime: meta.mime, owner: me, encrypted: !!ivStored, iv: ivStored, s3: storedInS3, size: got }));
     res.json({ id, name: meta.name, mime: meta.mime, size: got });
   } catch (e) {
@@ -4251,6 +4285,7 @@ app.post("/api/upload/cleanup", (req, res) => {
     if (fs.existsSync(part)) {
       fs.rm(part, { force: true }, () => {});
     }
+    releaseActiveUpload(id, me);
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: "internal error" });
@@ -5863,10 +5898,13 @@ app.get("/api/snapshot", (req, res) => {
     members: db.prepare(`SELECT * FROM chat_members WHERE chat_id IN (${myChats})${incMembers}`)
       .all(...memberArgs),
     /* Полный снапшот: не тащим ВСЮ историю — последние 500 сообщений на чат
-       (окно ленты клиента; старая история догружается точечно). Инкрементальный
-       режим без капа — там объём ограничен since_ts. */
+       (окно ленты клиента; старая история догружается точечно). B6: тот же кап
+       500/чат и в инкременте — среди строк новее since_ts (при длинном офлайне
+       объём не взрывается; недоставленные старые приедут полным снапшотом при
+       следующем логине). Порядок плейсхолдеров: myChats (?) затем created_at > ?
+       совпадает с messageArgs [me, sinceTs]. */
     messages: db.prepare(isIncremental
-      ? `SELECT m.* FROM messages m WHERE m.chat_id IN (${myChats})${incMessages}`
+      ? `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND created_at > ?) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
       : `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats})) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
     ).all(...messageArgs),
     reads: db.prepare(
@@ -6002,7 +6040,12 @@ setInterval(() => {
     for (const f of fs.readdirSync(UPLOADS_TMP)) {
       if (!f.endsWith(".part") && !f.endsWith(".meta")) continue;
       const p = path.join(UPLOADS_TMP, f);
-      if (fs.statSync(p).mtimeMs < t) fs.unlinkSync(p);
+      if (fs.statSync(p).mtimeMs < t) {
+        fs.unlinkSync(p);
+        /* B4: файл удалён таймером — освободить слот параллельной загрузки, если числился */
+        const uploadId = f.slice(0, 36);
+        if (/^[0-9a-f-]{36}$/.test(uploadId)) releaseActiveUpload(uploadId);
+      }
     }
   } catch { /* игнорируем */ }
 }, 5 * 60 * 1000);
@@ -6549,7 +6592,11 @@ if (fs.existsSync(path.join(DIST_DIR, "index.html"))) {
   app.use(express.static(DIST_DIR, {
     setHeaders(res, filePath) {
       const p = filePath.replace(/\\/g, "/");
-      if (p.includes("/assets/")) {
+      const distNorm = DIST_DIR.replace(/\\/g, "/");
+      const base = p.split("/").pop() || "";
+      /* Entry в корне dist теперь с хэшем (main-<hash>.js): вечный кеш, как у /assets/*. */
+      const isRootEntry = p === `${distNorm}/${base}` && /^main-[^/]+\.js$/.test(base);
+      if (p.includes("/assets/") || isRootEntry) {
         /* Хэшированные ассеты Vite: вечный кеш, без ревалидаций на повторных визитах. */
         res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       } else if (p.endsWith("/index.html")) {

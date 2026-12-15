@@ -71,7 +71,7 @@ export default function BlockedUsersScreen({ onClose, userId }: { onClose: () =>
             {filtered.map((b) => (
               <div
                 key={b.blocked_user_id}
-                className="glass p-3 rounded-xl flex items-center justify-between border border-[var(--g-border)]"
+                className="glass-flat p-3 rounded-xl flex items-center justify-between border border-[var(--g-border)]"
               >
                 <div className="flex items-center gap-3 flex-1">
                   <div className="w-9 h-9 rounded-full bg-[var(--g-panel)] flex items-center justify-center">

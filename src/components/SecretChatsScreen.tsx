@@ -72,7 +72,7 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
             {chats.map((chat) => (
               <div
                 key={chat.id}
-                className="glass p-3 rounded-xl flex items-center gap-3 border border-[var(--g-border)]"
+                className="glass-flat p-3 rounded-xl flex items-center gap-3 border border-[var(--g-border)]"
               >
                 <div className="w-10 h-10 rounded-lg bg-red/10 flex items-center justify-center shrink-0">
                   <IconShield size={16} className="text-red/70" />

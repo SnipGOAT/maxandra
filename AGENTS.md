@@ -795,3 +795,16 @@ MCP-серверы установлены **одноразово глобаль�
 - A10: store.tsx split into StateCtx (tick-driven) + ActionsCtx (stable useMemo by callback deps only) with useAppState/useAppActions hooks and memoized useApp() compat merge. ChatsList migrated by main agent after subagent rate-limit interruption (subagent had only changed the import; usages at lines 19/317 fixed manually: state fields vs actions split). NotificationBell takes props — no migration needed. Provider renders nested contexts.
 - Verified: typecheck 0, vitest 72/72, build OK (main 555KB), docker healthy, fonts served 200 font/woff2, full blackbox 25/25, mobile lab inApp=true hasBob=true, screenshot clean.
 - Batch 3b launched: A3 .glass-flat migration in list rows/chips (ChatsList, Settings rows, Stickers, Blocked, Secret) + A6 content-visibility on chat rows/bubbles + A4 freeze waves while scrolling/open modal (html[data-bg-frozen]). Batch 4 next: B4 async chunk append, B6 snapshot caps, B7 PBKDF2 pool decision, entry immutable header. All local commits, no push.
+
+## 2026-12-15 (part 60): PERFORMANCE_PLAN batches 3b+4 verified (A3/A6/A4-freeze, B4/B6/B7); phases A+B complete locally; Flutter SDK absent — pilot decision pending
+
+- A3: list rows/chips/tiles migrated glass->glass-flat (ChatsList rows+folder chips, SettingsRow icon chip + session rows, Stickers tiles, Blocked/Secret rows); big panels keep live glass.
+- A6: .cv-row/.cv-bubble content-visibility:auto applied to chat rows (motion.button root, transform-only anim) and message roots (ChatParts BubbleInner, SupportChat).
+- A4-freeze: html[data-bg-frozen=1] pauses .wave/.sheen; ChatView feed onScroll sets it (150ms idle clear); ModalShell stack (in ChatParts.tsx) freezes while any modal open.
+- B4: chunk append async (fs.promises.appendFile); upload concurrency via in-memory activeUploadsByUser/activeUploadOwners maps with release on finish success/size-mismatch/antivirus/cleanup/stale-timer (once per upload; deliberate non-release on retryable errors and pre-restart leftovers).
+- B6: incremental snapshot messages capped ROW_NUMBER <=500/chat among since_ts rows (verified on temp DB: 600->500).
+- B7: PBKDF2 async (crypto.pbkdf2) for register/login(+dummy+rehash)/totp-disable/delete-account/reset; hashPasswordSyncForBoot only for ensureAdminUser; storage format unchanged.
+- A11 entry: root main-<hash>.js now immutable cached (verified live header).
+- Verified by main agent: typecheck 0, vitest 72/72, node --check 0, docker healthy, full blackbox 25/25, security-probe 26/26 (150MB roundtrip on async chunk path), realtime 20/20 (PBKDF2 async paths), mobile lab inApp=true, 0 blurred els low-perf, decorations absent mobile, screenshots clean.
+- PHASE C GATE: `flutter`/`dart` NOT installed on this machine (checked). Pilot C1 (Flutter design system + auth + chats/chat against current protocol) requires installing Flutter SDK (~GBs) + Android toolchain; iOS build impossible on Windows (needs macOS/Xcode or CI macos runner). Awaiting user decision: install SDK and start pilot, first publish restored-glass 2.2.1, or pause after A+B.
+- All batch commits LOCAL ONLY (no push per user instruction). GitHub still has flat v2.2.0 as latest release until user approves publishing.

@@ -40,7 +40,7 @@ function SettingRow({ icon, title, sub, children, last = false }: {
 }) {
   return (
     <div className={`flex items-center gap-3.5 px-4 py-3.5 ${last ? "" : "border-b border-[var(--g-border)]"}`}>
-      <span className="glass-soft rounded-xl p-2.5 text-[var(--acc)] shrink-0">{icon}</span>
+      <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0">{icon}</span>
       <span className="flex-1 min-w-0">
         <span className="block font-bold text-[14px] text-[var(--tx)]">{title}</span>
         <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">{sub}</span>
@@ -86,9 +86,9 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
       {loading ? <div className="flex h-40 items-center justify-center"><Spinner /></div> : (
         <div className="space-y-2 p-2">
           {sessions.map((s) => (
-            <div key={s.id} className="flex items-center justify-between glass rounded-xl p-3">
+            <div key={s.id} className="flex items-center justify-between glass-flat rounded-xl p-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="glass-soft rounded-xl p-2 text-[var(--acc)] shrink-0"><IconFileText size={18} /></div>
+                <div className="glass-flat rounded-xl p-2 text-[var(--acc)] shrink-0"><IconFileText size={18} /></div>
                 <div className="min-w-0">
                   <div className="font-bold text-[14px] text-[var(--tx)] truncate">
                     {s.device || "Неизвестное устройство"}

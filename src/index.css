@@ -230,6 +230,11 @@ html[data-perf="low"] * { -webkit-backdrop-filter: none !important; backdrop-fil
   border: 1px solid var(--g-border);
   box-shadow: inset 0 1px 0 var(--g-hi);
 }
+/* content-visibility для длинных скроллящихся списков (фаза A6):
+   внеэкранные строки/пузыри не рендерятся; размер запоминается после
+   первого рендера («auto» в contain-intrinsic-size), цифры — стартовые оценки. */
+.cv-row { content-visibility: auto; contain-intrinsic-size: auto 68px; }
+.cv-bubble { content-visibility: auto; contain-intrinsic-size: auto 52px; }
 /* На телефонах волны живого фона — запечённые спрайты без filter (см. .wave
    ниже): ради производительности просто прячем две волны из четырёх. */
 @media (max-width: 768px) {
@@ -272,6 +277,9 @@ html[data-perf="low"] * { -webkit-backdrop-filter: none !important; backdrop-fil
 [data-motion="calm"] { --wave-speed: 2.2; }
 [data-motion="lively"] { --wave-speed: 0.95; }
 [data-motion="off"] .wave, [data-motion="off"] .sheen { animation-play-state: paused; }
+/* Заморозка живого фона (фаза A4): на время скролла ленты и при открытой
+   модалке волны не анимируются — стекло под ними не перерастеризовывается. */
+html[data-bg-frozen="1"] .wave, html[data-bg-frozen="1"] .sheen { animation-play-state: paused; }
 [data-motion="off"] .wave { opacity: calc(var(--wave-op) * 0.65); }
 @keyframes drift-a {
   0% { transform: translate3d(0,0,0) scale(1); }

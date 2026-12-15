@@ -82,6 +82,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const renderedChatRef = useRef<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  /* Заморозка живого фона на время скролла ленты (фаза A4): таймер перезапускается
+     на каждом событии скролла, атрибут снимается через 150 мс после последнего. */
+  const bgFreezeTimerRef = useRef<number | null>(null);
   /* Стрелки быстрого перехода в начало/конец чата (видимость — от позиции скролла) */
   const [showJumpTop, setShowJumpTop] = useState(false);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
@@ -243,6 +246,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const handleFeedScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    /* Заморозка фона: волны останавливаются, пока идёт скролл ленты */
+    document.documentElement.dataset.bgFrozen = "1";
+    if (bgFreezeTimerRef.current) window.clearTimeout(bgFreezeTimerRef.current);
+    bgFreezeTimerRef.current = window.setTimeout(() => {
+      delete document.documentElement.dataset.bgFrozen;
+      bgFreezeTimerRef.current = null;
+    }, 150);
     /* Стрелки быстрой навигации: в начало/конец чата */
     setShowJumpTop(el.scrollTop > 350);
     setShowJumpBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 350);

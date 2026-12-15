@@ -84,6 +84,9 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
   useEffect(() => {
     const token = Symbol("modal");
     modalStack.push(token);
+    /* Заморозка живого фона, пока открыта хотя бы одна модалка (фаза A4);
+       атрибут снимается в cleanup, когда стек опустеет */
+    document.documentElement.dataset.bgFrozen = "1";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && modalStack[modalStack.length - 1] === token) onClose();
     };
@@ -92,6 +95,7 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
       window.removeEventListener("keydown", onKey);
       const i = modalStack.indexOf(token);
       if (i >= 0) modalStack.splice(i, 1);
+      if (modalStack.length === 0) delete document.documentElement.dataset.bgFrozen;
     };
   }, [onClose]);
   return (
@@ -683,7 +687,7 @@ function BubbleInner(p: BubbleProps) {
     <motion.div
       initial={{ opacity: 0, y: 14, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 0.26, ease: "easeOut" }}
-      className={`flex w-full min-w-0 ${mine ? "justify-end" : "justify-start"} group`}
+      className={`cv-bubble flex w-full min-w-0 ${mine ? "justify-end" : "justify-start"} group`}
       onContextMenu={onContextMenu}
       onPointerDown={(e) => {
         if (e.pointerType === "mouse") return;

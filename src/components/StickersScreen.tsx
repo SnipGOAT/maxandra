@@ -108,7 +108,7 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
               <div
                 key={pack.id}
                 onClick={() => setSelectedPack(pack.id)}
-                className="glass p-3 rounded-xl cursor-pointer hover:border-[var(--acc)] transition-colors border border-transparent"
+                className="glass-flat p-3 rounded-xl cursor-pointer hover:border-[var(--acc)] transition-colors border border-transparent"
               >
                 <div className="flex items-center gap-2 mb-2">
                   <div className="w-8 h-8 rounded-full bg-[var(--acc)] flex items-center justify-center">
@@ -121,7 +121,7 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                 </div>
                 <button
                   onClick={(e) => { e.stopPropagation(); togglePack(pack.id); }}
-                  className="absolute top-2 right-2 glass p-1.5 rounded hover:bg-red/10"
+                  className="absolute top-2 right-2 glass-flat p-1.5 rounded hover:bg-red/10"
                 >
                   {isInstalled(pack.id) ? "✕" : "+"}
                 </button>
@@ -150,7 +150,7 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                   tabIndex={0}
                   onClick={() => void sendSticker(sticker)}
                   onKeyDown={(e) => { if (e.key === "Enter") void sendSticker(sticker); }}
-                  className="relative glass p-2 rounded-lg cursor-pointer hover:bg-[var(--g-hover)] border border-transparent hover:border-[var(--acc)]"
+                  className="relative glass-flat p-2 rounded-lg cursor-pointer hover:bg-[var(--g-hover)] border border-transparent hover:border-[var(--acc)]"
                 >
                   <div className="w-10 h-10 rounded-lg bg-[var(--g-panel)] flex items-center justify-center overflow-hidden">
                     <span className="text-[24px]">{sticker.emoji}</span>
@@ -158,7 +158,7 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                   <button
                     onClick={(e) => { e.stopPropagation(); void toggleFavorite(sticker.id); }}
                     aria-label={isFavorite(sticker.id) ? "Убрать из избранного" : "В избранное"}
-                    className="absolute -top-1 -right-1 glass p-1 rounded-full hover:bg-red/10"
+                    className="absolute -top-1 -right-1 glass-flat p-1 rounded-full hover:bg-red/10"
                   >
                     {isFavorite(sticker.id) ? "★" : "☆"}
                   </button>
