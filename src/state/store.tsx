@@ -65,7 +65,12 @@ export interface InvitePreview {
   privacy: "public" | "private";
 }
 
-interface AppCtx {
+/* Контекст разрезан на данные (StateCtx) и действия (ActionsCtx): мутации БД
+   растят tick и меняют StateCtx, но ActionsCtx остаётся стабильным, поэтому
+   потребители только действий не ре-рендерятся от каждого emit() в БД.
+   useApp() сохранён как совместимый мерж обоих контекстов для остальных
+   компонентов, не мигрированных на новые хуки. */
+export interface AppState {
   booted: boolean;
   cloud: boolean;
   user: SessionUser | null;
@@ -85,14 +90,20 @@ interface AppCtx {
   profileUserId: string | null;
   invitePreview: InvitePreview | null;
   joiningInvite: boolean;
-  acceptInvite: () => Promise<void>;
-  closeInvitePreview: () => void;
-  
-  // Notifications
+  isAdmin: boolean;
+  // Notifications (данные)
   notifications: Notification[];
   unreadNotificationsCount: number;
   notificationsLoaded: boolean;
-  
+  // Audio Player State (данные)
+  currentTrack: AudioTrack | null;
+  isPlaying: boolean;
+  playlist: AudioTrack[];
+}
+
+export interface AppActions {
+  acceptInvite: () => Promise<void>;
+  closeInvitePreview: () => void;
   setTab: (t: Tab) => void;
   openChat: (id: string, opts?: { highlight?: string }) => void;
   closeChat: () => void;
@@ -111,30 +122,47 @@ interface AppCtx {
   sendTyping: (chatId: string) => void;
   /** Снимает отметку «печатает…» для пользователя (например, когда пришло его сообщение). */
   clearTyping: (chatId: string, userId: string) => void;
-  isAdmin: boolean;
-  
   // Notification actions
   loadNotifications: () => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   deleteNotification: (id: string) => Promise<void>;
   clearAllNotifications: () => Promise<void>;
-  
-  // Audio Player State
-  currentTrack: AudioTrack | null;
-  isPlaying: boolean;
+  // Audio Player actions
   playTrack: (track: AudioTrack, playlist: AudioTrack[]) => void;
   togglePlay: () => void;
   nextTrack: () => void;
   prevTrack: () => void;
-  playlist: AudioTrack[];
 }
 
-const Ctx = createContext<AppCtx | null>(null);
-export function useApp(): AppCtx {
-  const v = useContext(Ctx);
-  if (!v) throw new Error("useApp вне провайдера");
+export type AppCtx = AppState & AppActions;
+
+const StateCtx = createContext<AppState | null>(null);
+const ActionsCtx = createContext<AppActions | null>(null);
+
+export function useAppState(): AppState {
+  const v = useContext(StateCtx);
+  if (!v) throw new Error("useAppState вне провайдера");
   return v;
+}
+
+export function useAppActions(): AppActions {
+  const v = useContext(ActionsCtx);
+  if (!v) throw new Error("useAppActions вне провайдера");
+  return v;
+}
+
+export function useApp(): AppCtx {
+  const state = useContext(StateCtx);
+  const actions = useContext(ActionsCtx);
+  /* Мерж мемоизирован: новая ссылка — только если изменился один из контекстов,
+     чтобы потребители useApp() не ре-рендерились от пересборки объекта на каждый рендер. */
+  const merged = useMemo<AppCtx | null>(
+    () => (state && actions ? { ...state, ...actions } : null),
+    [state, actions],
+  );
+  if (!merged) throw new Error("useApp вне провайдера");
+  return merged;
 }
 
 function systemPrefersDark(): boolean {
@@ -970,31 +998,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const value = useMemo<AppCtx>(
+  /* Данные: новая ссылка при любом изменении состояния (включая tick от БД).
+     Действия: deps — только сами колбэки. Никакой зависимости от tick/presence/
+     typing/notifications: объект действий не меняется от мутаций БД, поэтому
+     потребители useAppActions() не ре-рендерятся от чужих тиков. Немногие
+     колбэки с собственными deps (togglePlay от isPlaying, next/prevTrack от
+     currentTrack/playlist, mark* от user, verifyTotp от pendingTotp*,
+     acceptInvite от invitePreview/joiningInvite) меняют объект только при
+     изменении своих зависимостей — семантика колбэков не тронута. */
+  const stateValue = useMemo<AppState>(
     () => ({
       booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
-      invitePreview, joiningInvite, acceptInvite, closeInvitePreview,
-      setTab: setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, verifyTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
-      currentTrack, isPlaying, playTrack, togglePlay, nextTrack, prevTrack, playlist,
-      isAdmin: user?.is_admin === 1,
-      // Notifications
+      invitePreview, joiningInvite, isAdmin: user?.is_admin === 1,
+      currentTrack, isPlaying, playlist,
       notifications, unreadNotificationsCount, notificationsLoaded,
-      loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
     }),
     [booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
-      invitePreview, joiningInvite, acceptInvite, closeInvitePreview,
-      openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
+      invitePreview, joiningInvite,
+      currentTrack, isPlaying, playlist,
+      notifications, unreadNotificationsCount, notificationsLoaded]
+  );
+
+  const actionsValue = useMemo<AppActions>(
+    () => ({
+      acceptInvite, closeInvitePreview,
+      setTab: setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
       login, register, verifyTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
-      currentTrack, isPlaying, playTrack, togglePlay, nextTrack, prevTrack, playlist,
-      notifications, unreadNotificationsCount, notificationsLoaded,
-      loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications]
+      loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
+      playTrack, togglePlay, nextTrack, prevTrack,
+    }),
+    [acceptInvite, closeInvitePreview,
+      setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
+      login, register, verifyTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
+      playTrack, togglePlay, nextTrack, prevTrack]
   );
 
   return (
-    <Ctx.Provider value={value}>
-      {children}
-      <CallUI />
-    </Ctx.Provider>
+    <ActionsCtx.Provider value={actionsValue}>
+      <StateCtx.Provider value={stateValue}>
+        {children}
+        <CallUI />
+      </StateCtx.Provider>
+    </ActionsCtx.Provider>
   );
 }

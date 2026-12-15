@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
-import { useApp } from "../state/store";
+import { useAppState, useAppActions } from "../state/store";
 import type { TypingInfo } from "../state/store";
 import { formatListTime, plural, isVibrationEnabled } from "../lib/utils";
 import { typingPreviewMany } from "../lib/realtime";
@@ -16,7 +16,8 @@ import { StoriesBar } from "./Stories";
 type Folder = "all" | "direct" | "group" | "channel";
 
 export default function ChatsList() {
-  const { user, tick, chatId, openChat, presence, typing, pushToast, setTab, unreadNotificationsCount, notifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications } = useApp();
+  const { user, tick, chatId, presence, typing, unreadNotificationsCount, notifications } = useAppState();
+  const { openChat, pushToast, setTab, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications } = useAppActions();
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState<Folder>("all");
   const [showNew, setShowNew] = useState(false);
@@ -314,7 +315,8 @@ function ChatRow({ c, meId, active, online, typists, index, onOpen, onMenu, dimm
 
 /* ================= НОВЫЙ ЧАТ / ГРУППА / КАНАЛ ================= */
 function NewChatModal({ onClose }: { onClose: () => void }) {
-  const { user, tick, openChat, pushToast } = useApp();
+  const { user, tick } = useAppState();
+  const { openChat, pushToast } = useAppActions();
   const [mode, setMode] = useState<"direct" | "group" | "channel">("direct");
   const [query, setQuery] = useState("");
   const [title, setTitle] = useState("");
