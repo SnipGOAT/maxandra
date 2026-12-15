@@ -861,7 +861,7 @@ function cachedSettings(): SettingsRow | null {
     if (!raw) return null;
     const j = JSON.parse(raw) as { theme?: ThemeId; prefs?: Partial<Prefs> };
     return {
-      theme: j.theme ?? "midnight", sound: true, notifications: true, glass: 1, calls_seen: 0,
+      theme: j.theme ?? "midnight", sound: true, notifications: true, glass: 0, calls_seen: 0,
       prefs: { ...DEFAULT_PREFS, ...(j.prefs ?? {}) },
     };
   } catch { return null; }
@@ -895,9 +895,9 @@ export function getSettings(userId: string): SettingsRow {
   }
   const rawTheme = (r?.theme as string | undefined) ?? cached?.theme ?? "midnight";
   const theme: ThemeId = ["light", "emerald", "sunset", "amethyst", "auto"].includes(rawTheme) ? (rawTheme as ThemeId) : "midnight";
-  // glass: 0-100 (0 = no glass, 100 = max glass). Default 100 for backward compat.
-  const rawGlass = r ? Number(r.glass) : (cached?.glass ?? 100);
-  const glass = isNaN(rawGlass) ? 100 : Math.max(0, Math.min(100, rawGlass));
+  // glass: 0-100 (0 = no glass, 100 = max glass). Плоский режим по умолчанию (2.2.0).
+  const rawGlass = r ? Number(r.glass) : (cached?.glass ?? 0);
+  const glass = isNaN(rawGlass) ? 0 : Math.max(0, Math.min(100, rawGlass));
   return {
     theme,
     sound: r ? Number(r.sound) === 1 : true,

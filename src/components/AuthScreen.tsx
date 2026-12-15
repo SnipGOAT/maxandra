@@ -271,7 +271,7 @@ export default function AuthScreen() {
                   <div className="flex-1 min-w-0">
                     <div className="font-bold text-[14.5px] text-[var(--tx)]">Liquid Glass</div>
                     <div className="text-[12px] text-[var(--tx-dim)] mt-0.5 leading-snug">
-                      Почувствуйте современность мессенджера. Если у вас слабое устройство — отключите данную функцию.
+                      Прозрачные панели без размытия фона — интерфейс остаётся быстрым даже на слабых устройствах.
                     </div>
                   </div>
                   <div className="flex items-center gap-4 w-[140px]">

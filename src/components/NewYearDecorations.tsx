@@ -153,7 +153,17 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   const [windowSize, setWindowSize] = useState({ width: 0, height: 0 });
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
-  const [isLowPerformance, setIsLowPerformance] = useState(false);
+  /* Стартовое значение синхронно: на слабом железе/телефоне украшения не
+     рендерятся и цикл анимации не стартует вовсе (плоский режим 2.2.0) —
+     раньше канва пряталась CSS, а JS-цикл продолжал рисовать в невидимый холст. */
+  const [isLowPerformance, setIsLowPerformance] = useState(() => {
+    try {
+      const cores = navigator.hardwareConcurrency || 8;
+      const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
+      const coarseSmall = window.matchMedia("(pointer: coarse)").matches && window.innerWidth < 900;
+      return cores <= 4 || mem <= 4 || coarseSmall || window.innerWidth < 768;
+    } catch { return false; }
+  });
   const [showGarland, setShowGarland] = useState(false);
   const [decorationsEnabled, setDecorationsEnabled] = useState(true);
   const [garlandInteraction, setGarlandInteraction] = useState<{ x: number; y: number; active: boolean } | null>(null);
@@ -437,6 +447,8 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   // Render loop for canvas - combines physics + drawing in single RAF
   useEffect(() => {
     if (prefersReducedMotion || settings.prefs.bgMotion === "off") return;
+    /* Плоский режим: на слабом железе/телефонах цикл не запускаем (сплеш не трогаем) */
+    if (isLowPerformance && !splashOnly) return;
     
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -970,7 +982,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     return "#" + (0x1000000 + (R << 16) + (G << 8) + B).toString(16).slice(1);
   }
 
-  if (prefersReducedMotion || settings.prefs.bgMotion === "off") {
+  if (prefersReducedMotion || settings.prefs.bgMotion === "off" || (isLowPerformance && !splashOnly)) {
     return null;
   }
 

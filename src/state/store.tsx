@@ -29,7 +29,8 @@ export interface Notification {
 }
 
 const DEFAULT_SETTINGS: Settings = {
-  theme: "midnight", sound: true, notifications: true, glass: 100, calls_seen: 0, prefs: { ...db.DEFAULT_PREFS },
+  /* Плоский режим по умолчанию (2.2.0): стекло выключено ради производительности */
+  theme: "midnight", sound: true, notifications: true, glass: 0, calls_seen: 0, prefs: { ...db.DEFAULT_PREFS },
 };
 
 /* Пред-настройки оформления: применяются и сохраняются ещё до входа/регистрации. */
@@ -505,16 +506,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       /* Телефоны часто сообщают 8 ядер и 8 ГБ, но их GPU всё равно слаб для
          backdrop-blur больших площадей — coarse-pointer + узкий экран = low */
       const coarseSmall = window.matchMedia("(pointer: coarse)").matches && window.innerWidth < 900;
-      root.dataset.perf = cores <= 4 || mem <= 4 || coarseSmall ? "low" : "full";
-    } catch { /* noop */ }
+      const isLow = cores <= 4 || mem <= 4 || coarseSmall;
+      root.dataset.perf = isLow ? "low" : "full";
+      /* Плоский режим: на слабом железе/телефонах стекло форсится в выкл
+         независимо от сохранённой настройки пользователя */
+      root.dataset.glass = settings.glass === 0 || isLow ? "0" : "1";
+    } catch {
+      root.dataset.glass = settings.glass === 0 ? "0" : "1";
+    }
     // Glass intensity: 0-100 -> 0-1
     root.style.setProperty("--glass-intensity", String(settings.glass / 100));
-    // Also set data attribute for CSS selectors
-    if (settings.glass === 0) {
-      root.dataset.glass = "0";
-    } else {
-      root.dataset.glass = "1";
-    }
   }, [settings.prefs, settings.glass]);
 
   /* ---------- действия ---------- */
