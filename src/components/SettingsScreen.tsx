@@ -532,29 +532,28 @@ function SettingsScreenInner() {
         </Section>
 
         <Section title="Чаты">
-          <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 18 9 6h1l5 12M6 14h7M15 18l3.5-8h1L23 18M16.5 15.5h5" /></svg>}
-            title="Размер шрифта"
-            sub="Масштаб текста в сообщениях"
-            last={false}
-          >
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-3 min-w-0">
-                <span className="text-[12px] text-[var(--tx-faint)]">Мелкий</span>
-                <input type="range" min="0.8" max="1.4" step="0.05"
-                  value={fontDraft ?? prefs.fontScale ?? 1}
-                  onChange={(e) => onFontChange(parseFloat(e.target.value))}
-                  onPointerUp={(e) => { if (fontDraft !== null) flushFontDraft(parseFloat((e.target as HTMLInputElement).value)); }}
-                  onBlur={() => { if (fontDraft !== null) flushFontDraft(fontDraft); }}
-                  className="flex-1 min-w-[110px] accent-[var(--acc)]" />
-                <span className="text-[12px] text-[var(--tx-faint)]">Крупный</span>
-              </div>
-              {/* Живая превью-строка: масштаб виден сразу, без ухода в чат */}
-              <p className="text-[var(--tx-dim)] leading-snug mt-1.5" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
-                Пример текста сообщения
-              </p>
+          {/* Вертикальная строка: заголовок сверху, слайдер и превью ниже на всю ширину —
+              в горизонтальной компоновке SettingRow на узкой панели текст налезал на слайдер */}
+          <div className="px-4 py-3.5 border-b border-[var(--g-border)]">
+            <div className="flex items-center gap-3.5">
+              <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0"><svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 18 9 6h1l5 12M6 14h7M15 18l3.5-8h1L23 18M16.5 15.5h5" /></svg></span>
+              <span className="font-bold text-[14px] text-[var(--tx)]">Размер шрифта</span>
             </div>
-          </SettingRow>
+            <div className="flex flex-wrap items-center gap-3 min-w-0 mt-2.5">
+              <span className="text-[12px] text-[var(--tx-faint)]">Мелкий</span>
+              <input type="range" min="0.8" max="1.4" step="0.05"
+                value={fontDraft ?? prefs.fontScale ?? 1}
+                onChange={(e) => onFontChange(parseFloat(e.target.value))}
+                onPointerUp={(e) => { if (fontDraft !== null) flushFontDraft(parseFloat((e.target as HTMLInputElement).value)); }}
+                onBlur={() => { if (fontDraft !== null) flushFontDraft(fontDraft); }}
+                className="flex-1 min-w-[110px] accent-[var(--acc)]" />
+              <span className="text-[12px] text-[var(--tx-faint)]">Крупный</span>
+            </div>
+            {/* Живая превью-строка: масштаб виден сразу, без ухода в чат */}
+            <p className="text-[var(--tx-dim)] leading-snug mt-1.5" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
+              Пример текста сообщения
+            </p>
+          </div>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>}
             title="Уведомления"
