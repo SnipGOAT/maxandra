@@ -27,10 +27,7 @@ export default defineConfig({
           'vendor-motion': ['framer-motion'],
           'vendor-dnd': ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
           'vendor-sql': ['sql.js'],
-          'vendor-utils': ['date-fns', 'uuid', 'canvas-confetti'],
-          'vendor-webpush': ['web-push'],
           'vendor-ffmpeg': ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
-          'vendor-supabase': ['@supabase/supabase-js'],
         }
       }
     },
