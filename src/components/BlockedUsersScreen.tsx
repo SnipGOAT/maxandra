@@ -78,8 +78,12 @@ export default function BlockedUsersScreen({ onClose, userId }: { onClose: () =>
                     <IconBan size={16} className="text-[var(--tx-dim)]" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-[13px] font-medium text-[var(--tx)] truncate">{b.blocked_user_id}</div>
-                    <div className="text-[11px] text-[var(--tx-dim)]">Заблокирован</div>
+                    <div className="text-[13px] font-medium text-[var(--tx)] truncate" title={String(b.blocked_user_id)}>
+                      {db.getContactName(b.blocked_user_id) || b.name || b.username || b.blocked_user_id}
+                    </div>
+                    <div className="text-[11px] text-[var(--tx-dim)]">
+                      {b.username ? ("@" + b.username) : " "} Заблокирован
+                    </div>
                   </div>
                 </div>
                 <button

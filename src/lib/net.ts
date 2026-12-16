@@ -785,45 +785,25 @@ export async function fileUrl(fileRef: string): Promise<string> {
   }
   if (!base) { try { base = window.location.origin; } catch { return ""; } }
 
-  // Сначала пробуем получить file access token
+  // Только file access token. Без кэша возвращаем "" (отрендеряется placeholder,
+  // а после загрузки токена через async fileUrl компонент перерисуется на真实 URL).
   const fileToken = await getFileToken(fileRef);
-  if (fileToken) {
-    return base + "/api/file/" + encodeURIComponent(fileRef) + "?file_token=" + encodeURIComponent(fileToken) + "&inline=1";
-  }
-
-  // Fallback: основной JWT (для обратной совместимости, если сервер старый)
-  let tok = token;
-  if (!tok) { try { tok = localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY); } catch { tok = null; } }
-  if (!tok) return "";
-  return base + "/api/file/" + encodeURIComponent(fileRef) + "?token=" + encodeURIComponent(tok) + "&inline=1";
+  if (!fileToken) return "";
+  return base + "/api/file/" + encodeURIComponent(fileRef) + "?file_token=" + encodeURIComponent(fileToken) + "&inline=1";
 }
 
 /** Синхронная версия для немедленного рендера.
- *  Приоритет: кэшированный file access token (15 мин) → основной JWT (fallback). */
+ *  Только кэшированный file access token — основной JWT в URL файлов не светится.
+ *  При пустом кэше возвращает "" (placeholder до асинхронной загрузки токена). */
 export function fileUrlSync(fileRef: string): string {
-  // Сначала проверяем кэш file access token (не блокируем)
   const cached = fileTokenCache.get(fileRef);
-  const now = Date.now();
-  if (cached && cached.expires > now) {
-    let base = apiBase;
-    if (!base) {
-      try { base = localStorage.getItem("maxandra.api")?.replace(/\/$/, "") ?? ""; } catch { base = ""; }
-    }
-    if (!base) { try { base = window.location.origin; } catch { return ""; } }
-    return base + "/api/file/" + encodeURIComponent(fileRef) + "?file_token=" + encodeURIComponent(cached.token) + "&inline=1";
-  }
-
-  // Fallback: основной JWT (для обратной совместимости / если токен ещё не загружен)
-  let tok = token;
-  if (!tok) { try { tok = localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY); } catch { tok = null; } }
-  if (!tok) return "";
+  if (!cached || cached.expires <= Date.now()) return "";
   let base = apiBase;
   if (!base) {
     try { base = localStorage.getItem("maxandra.api")?.replace(/\/$/, "") ?? ""; } catch { base = ""; }
   }
   if (!base) { try { base = window.location.origin; } catch { return ""; } }
-  // ВНИМАНИЕ: использует основной JWT — только как fallback
-  return base + "/api/file/" + encodeURIComponent(fileRef) + "?token=" + encodeURIComponent(tok) + "&inline=1";
+  return base + "/api/file/" + encodeURIComponent(fileRef) + "?file_token=" + encodeURIComponent(cached.token) + "&inline=1";
 }
 
 /* ---------- поиск людей ---------- */
@@ -1084,12 +1064,12 @@ export function apiNotificationsClear(): Promise<boolean> {
 
 /* ================= TOTP (2FA) ================= */
 /* Настроить 2FA (сгенерировать секрет + QR-код). Требует аутентификации. */
-export function authTOTPSetup(): Promise<{ secret: string; qrUrl: string }> {
-  return apiJson("/api/auth/totp/setup", { method: "POST" });
+export function authTOTPSetup(password?: string): Promise<{ secret: string; qrUrl: string }> {
+  return apiJson("/api/auth/totp/setup", { method: "POST", body: JSON.stringify(password ? { password } : {}) });
 }
-/* Включить 2FA после проверки кода. Требует аутентификации. */
-export function authTOTPEnable(secret: string, code: string): Promise<void> {
-  return apiJson("/api/auth/totp/enable", { method: "POST", body: JSON.stringify({ secret, code }) }).then(() => undefined);
+/* Включить/перевыпустить 2FA после проверки пароля и кода. */
+export function authTOTPEnable(secret: string, code: string, password: string): Promise<void> {
+  return apiJson("/api/auth/totp/enable", { method: "POST", body: JSON.stringify({ secret, code, password }) }).then(() => undefined);
 }
 /* Выключить 2FA. Требует аутентификации. */
 export function authTOTPDisable(password: string): Promise<void> {

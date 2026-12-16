@@ -50,7 +50,10 @@ jobs:
 
       - run: npm ci
       - run: npm test
-      - run: npm run build
+      - name: Build web (VITE_API_URL для клиентских вызовов API)
+        env:
+          VITE_API_URL: ${{ secrets.VITE_API_URL || 'https://maxandra-snipgoat.mia0.amvera.tech' }}
+        run: npm run build
 
       - name: Pack web dist
         run: |
@@ -130,7 +133,10 @@ jobs:
           echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
 
       - run: npm ci
-      - run: npm run build
+      - name: Build web (VITE_API_URL для Capacitor WebView)
+        env:
+          VITE_API_URL: ${{ secrets.VITE_API_URL || 'https://maxandra-snipgoat.mia0.amvera.tech' }}
+        run: npm run build
       - run: npx cap sync android
 
       - name: Set version from tag
@@ -223,7 +229,10 @@ jobs:
           echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
 
       - run: npm ci
-      - run: npm run build
+      - name: Build web (VITE_API_URL для Capacitor WebView)
+        env:
+          VITE_API_URL: ${{ secrets.VITE_API_URL || 'https://maxandra-snipgoat.mia0.amvera.tech' }}
+        run: npm run build
       - run: npx cap sync ios
 
       - name: Set version from tag
@@ -358,10 +367,11 @@ jobs:
             node -e "const fs=require('fs');const p='src-tauri/tauri.conf.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.bundle.createUpdaterArtifacts=false;fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')"
           fi
 
-      - name: Build Tauri bundles
+      - name: Build Tauri bundles (VITE_API_URL для встроенного веб-клиента)
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VITE_API_URL: ${{ secrets.VITE_API_URL || 'https://maxandra-snipgoat.mia0.amvera.tech' }}
         run: npx tauri build --bundles ${{ matrix.bundles }}
 
       - name: Collect installer + updater artifacts
@@ -402,6 +412,7 @@ jobs:
   updater-json:
     name: Updater latest.json
     needs: tauri
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

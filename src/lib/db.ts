@@ -131,7 +131,14 @@ export interface LinkPreviewRow {
   site_name: string | null; fetched_at: number;
 }
 
-export interface BlockedUserRow { user_id: string; blocked_user_id: string; blocked_at: number }
+export interface BlockedUserRow {
+  user_id: string;
+  blocked_user_id: string;
+  blocked_at: number;
+  name?: string | null;
+  username?: string | null;
+  avatar?: string | null;
+}
 
 export interface ActiveSessionRow {
   id: string; user_id: string; device: string | null; app: string | null; ip: string | null;
@@ -584,7 +591,8 @@ export async function resetPasswordRequest(username: string): Promise<void> {
 /** Подтверждение сброса пароля по сбросному токену из письма. */
 export async function resetPasswordConfirm(token: string, newPassword: string): Promise<void> {
   if (!serverMode) throw new Error("Восстановление пароля доступно только при подключении к серверу");
-  if (newPassword.length < 6) throw new Error("Пароль: минимум 6 символов");
+  if (newPassword.length < 8) throw new Error("Пароль: минимум 8 символов");
+  if (newPassword.length > 256) throw new Error("Пароль слишком длинный");
   await net.authResetPasswordToken(token, newPassword);
 }
 
@@ -2112,12 +2120,13 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
     }
     case "msg.update": {
       const id = str(g(o, "id")) ?? "";
-      const result = d.run(
-        `UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime), file_data=COALESCE(?,fileData), file_ref=COALESCE(?,file_ref), edited=1 WHERE id=?`,
-        [str(o.text), str(o.fileName), str(o.fileMime), str(o.fileData), str(o.fileRef), str(o.id)]
-      ) as unknown as { changes: number };
-      // If no rows were updated, the message doesn't exist locally yet — request a refetch
-      if (result.changes === 0) {
+      /* d.run в sql.js возвращает void; через prepare().run() получаем объект с .changes,
+         чтобы узнать, затронуто ли локальное сообщение (и при 0 — запросить refetch). */
+      const info = d.prepare(
+        `UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime),
+         file_data=COALESCE(?,file_data), file_ref=COALESCE(?,file_ref), edited=1 WHERE id=?`,
+      ).run([str(o.text), str(o.fileName), str(o.fileMime), str(o.fileData), str(o.fileRef), str(o.id)]) as unknown as { changes?: number };
+      if (info && typeof info.changes === "number" && info.changes === 0) {
         console.warn("[db] msg.update affected 0 rows, scheduling refetch for", id);
         setTimeout(() => { void net.fetchMessage(id); }, 0);
       }
@@ -2309,8 +2318,18 @@ function scheduleChatResync(): void {
   }, 1200);
 }
 
+/* Во время импорта снапшота (BEGIN … COMMIT с уступками потока) удалённые WS-операции
+   не применяются сразу, иначе они либо перезапишутся snapshot-данными (INSERT OR REPLACE
+   поверх свежего состояния), либо откатятся при ROLLBACK. Ставим их в очередь и
+   воспроизводим сразу после завершения импорта. */
+let importing = false;
+const deferredOps: SyncOpLike[] = [];
 function applyRemoteOp(op: SyncOpLike): void {
   if (!db) return;
+  if (importing) {
+    deferredOps.push(op);
+    return;
+  }
   try {
     applyOpLocal(op, db);
     /* Новый чат/участник может ссылаться на пользователя, которого ещё нет в
@@ -2371,6 +2390,7 @@ const yieldToMain = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 async function importSnapshotInner(s: net.Snapshot): Promise<void> {
   if (!db) return;
+  importing = true;
   try {
     /* Сохраняем локальные сообщения, которые ещё не подтвердил сервер
        («Отправляется…»/«Не отправлено»): снапшот их не содержит, а без этого
@@ -2464,9 +2484,17 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     db.run("COMMIT");
     if (currentUser) ackIncomingDeliveries(currentUser);
     emit();
+    /* Воспроизводим WS-операции, пришедшие во время импорта (были в очереди,
+       чтобы не перезаписаться снапшотом). */
+    const queue = deferredOps.splice(0, deferredOps.length);
+    for (const op of queue) {
+      try { applyRemoteOp(op); } catch { /* оп уже применён или не валиден — пропускаем */ }
+    }
   } catch (e) {
     try { db.run("ROLLBACK"); } catch { /* транзакции может не быть */ }
     console.warn("[db] snapshot import failed:", e);
+  } finally {
+    importing = false;
   }
 }
 

@@ -21,6 +21,7 @@ const GlobalSearch = lazy(() => import("./components/GlobalSearch"));
 const AdminApp = lazy(() => import("./components/admin/AdminApp").then((m) => ({ default: m.AdminApp })));
 import { navigate, useRoute } from "./lib/router";
 import VerifyEmailScreen from "./components/VerifyEmailScreen";
+import ResetPasswordScreen from "./components/ResetPasswordScreen";
 import { CookieConsentBanner } from "./components/LegalDocuments";
 import AppUpdatePrompt from "./components/AppUpdatePrompt";
 import GlobalPlayerBar from "./components/GlobalPlayerBar";
@@ -42,7 +43,28 @@ function Root() {
   const { booted, user, settings, effectiveTheme, profileUserId, closeUserProfile, invitePreview, closeInvitePreview, tab, setTab, openChat, chatId } = useApp();
   const route = useRoute();
   const isVerifyEmail = route.name === "verifyEmail";
+  const isResetPassword = route.name === "resetPassword";
   const [searchOpen, setSearchOpen] = useState(false);
+
+  /* Приглашение по ссылке /?ref=<username>: читаем параметр при загрузке,
+     убираем из адресной строки, и — если уже вошли — открываем диалог с тем,
+     кто пригласил; иначе запоминаем, чтобы открыть после входа/регистрации. */
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const ref = params.get("ref");
+      if (!ref || !/^[a-z0-9_.-]{3,32}$/i.test(ref)) return;
+      /* Убираем ?ref= из URL, чтобы не срабатывать повторно. */
+      params.delete("ref");
+      const newUrl = window.location.pathname + (params.toString() ? "?" + params.toString() : "");
+      window.history.replaceState({}, "", newUrl || window.location.pathname);
+      if (user) {
+        void navigate("/" + ref);
+      } else {
+        localStorage.setItem("maxandra.inviteRef", ref);
+      }
+    } catch { /* noop */ }
+  }, [user, navigate]);
 
   /* ---------- Горячие клавиши (глобальные) ---------- */
   /* Ctrl+K — глобальный поиск (люди, чаты, группы, каналы, сообщения).
@@ -199,6 +221,10 @@ function Root() {
             ) : isVerifyEmail ? (
               <FadeScreen key="verify-email" className="overflow-y-auto scroll-slim">
                 <VerifyEmailScreen />
+              </FadeScreen>
+            ) : isResetPassword ? (
+              <FadeScreen key="reset-password" className="overflow-y-auto scroll-slim">
+                <ResetPasswordScreen />
               </FadeScreen>
             ) : !user ? (
               <FadeScreen key="auth" className="overflow-y-auto scroll-slim">

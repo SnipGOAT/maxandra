@@ -33,6 +33,7 @@ export type Route =
   | { name: "blockedUsers" }
   | { name: "activeSessions" }
   | { name: "verifyEmail" }
+  | { name: "resetPassword"; token: string }
   // Admin routes
   | { name: "adminDashboard" }
   | { name: "adminUsers" }
@@ -114,6 +115,7 @@ export function parseRoute(path: string): Route {
   if (head === "blocked-users") return { name: "blockedUsers" };
   if (head === "active-sessions") return { name: "activeSessions" };
   if (head === "verify-email") return { name: "verifyEmail" };
+  if (head === "reset-password") return { name: "resetPassword", token: "" };
   if (head === "c" && seg[1]) return { name: "channelLink", code: decodeURIComponent(seg[1]) };
   /* поддержка «короткой» формы ссылки: /+slug */
   if (/^\+[a-z0-9_]+$/i.test(head)) return { name: "channelLink", code: decodeURIComponent(head) };

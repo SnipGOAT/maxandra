@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useApp } from "../state/store";
 import * as db from "../lib/db";
+import { navigate } from "../lib/router";
 import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, MODAL_BACKDROP, Spinner, Toggle } from "./ui";
 import type { ThemeId } from "../lib/db";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
@@ -105,6 +106,12 @@ export default function AuthScreen() {
       if (pendingSupport) {
         localStorage.removeItem("pendingSupportChat");
         setSupportOpen(true);
+      }
+      // Переход по приглашению /?ref=<username>: открываем диалог с пригласившим.
+      const inviteRef = localStorage.getItem("maxandra.inviteRef");
+      if (inviteRef) {
+        localStorage.removeItem("maxandra.inviteRef");
+        void navigate("/" + inviteRef);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Что-то пошло не так");
@@ -481,11 +488,11 @@ export default function AuthScreen() {
               ) : (
                 <>
                   <div className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
-                    Введите код из письма и новый пароль (минимум 6 символов).
+                    Введите код из письма и новый пароль (минимум 8 символов).
                   </div>
                   <input className="field mb-3" placeholder="Код подтверждения (токен)" value={resetToken} maxLength={128}
                     onChange={(e) => setResetToken(e.target.value)} autoComplete="off" />
-                  <input className="field mb-3" placeholder="Новый пароль (минимум 6 символов)" type="password"
+                  <input className="field mb-3" placeholder="Новый пароль (минимум 8 символов)" type="password"
                     value={resetPass} onChange={(e) => setResetPass(e.target.value)}
                     autoComplete="new-password"
                     onKeyDown={(e) => e.key === "Enter" && void doReset()} />

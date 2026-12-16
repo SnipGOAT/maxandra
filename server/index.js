@@ -704,6 +704,7 @@ for (const sql of [
   "ALTER TABLE users ADD COLUMN locked_until INTEGER DEFAULT 0",
   "ALTER TABLE users ADD COLUMN totp_secret TEXT",
   "ALTER TABLE users ADD COLUMN totp_enabled INTEGER DEFAULT 0",
+  "ALTER TABLE users ADD COLUMN totp_last_counter INTEGER DEFAULT 0",
   "ALTER TABLE users ADD COLUMN terms_accepted INTEGER DEFAULT 0",
   "ALTER TABLE users ADD COLUMN privacy_accepted INTEGER DEFAULT 0",
   "ALTER TABLE users ADD COLUMN legal_version TEXT DEFAULT ''",
@@ -1193,21 +1194,30 @@ function computeTOTP(secretBase32, timeStep = 30, digits = 6) {
   const code = (binary % Math.pow(10, digits)).toString().padStart(digits, "0");
   return code;
 }
-function verifyTOTP(secretBase32, code, window = 1) {
+/* Возвращает счётчик (тайм-слот 30 с), для которого код совпал, либо null.
+   Счётчик нужен для защиты от повторного использования одного и того же кода. */
+function verifyTOTPWithCounter(secretBase32, code, window = 1) {
+  const str = String(code || "").trim();
+  if (!/^\d{6}$/.test(str)) return null;
+  const key = base32Decode(secretBase32);
   for (let i = -window; i <= window; i++) {
     const adjustedTime = Math.floor((Date.now() + i * 30000) / 1000 / 30);
-    const key = base32Decode(secretBase32);
     const counterBuf = totpCounterBuf(adjustedTime);
     const hmac = crypto.createHmac("sha1", key).update(Buffer.from(counterBuf)).digest();
     const offset = hmac[hmac.length - 1] & 0x0f;
     const binary = ((hmac[offset] & 0x7f) << 24) | ((hmac[offset + 1] & 0xff) << 16) | ((hmac[offset + 2] & 0xff) << 8) | (hmac[offset + 3] & 0xff);
     const validCode = (binary % 1000000).toString().padStart(6, "0");
-    if (validCode === code) return true;
+    if (validCode === str) return adjustedTime;
   }
-  return false;
+  return null;
+}
+function verifyTOTP(secretBase32, code, window = 1) {
+  return verifyTOTPWithCounter(secretBase32, code, window) !== null;
 }
 function auth(req) {
-  const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "") || req.query.token;
+  /* JWT принимается ТОЛЬКО из заголовка Authorization: query-токен (?token=)
+     утекал в логи/историю/Referer и больше не поддерживается. */
+  const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!token) return null;
   try {
     /* ЮWT: подпись + активная сессия (jti) + пользователь не забанен. */
@@ -1318,7 +1328,8 @@ function verifyJWTPayload(token) {
     const expectedSig = crypto.createHmac("sha256", JWT_SECRET).update(`${headerB64}.${payloadB64}`).digest("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     if (!timingSafeEqualStr(sigB64, expectedSig)) return null;
     const payload = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
-    if (payload.exp && Math.floor(Date.now() / 1000) > payload.exp) return null;
+    /* exp обязателен: токен без срока жизни не принимаем (defense-in-depth). */
+    if (!payload.exp || Math.floor(Date.now() / 1000) > Number(payload.exp)) return null;
     return payload;
   } catch { return null; }
 }
@@ -1552,6 +1563,230 @@ function scheduledTsOf(extra) {
   } catch { return null; }
 }
 
+/* ================= ОБЩИЕ ПРОВЕРКИ БЛОКИРОВОК / ДРУЖБЫ / ОТЛОЖЕННЫХ ================= */
+function isBlockedBetween(a, b) {
+  if (!a || !b || a === b) return false;
+  try {
+    return !!db.prepare(
+      "SELECT 1 FROM blocked_users WHERE (user_id=? AND blocked_user_id=?) OR (user_id=? AND blocked_user_id=?) LIMIT 1"
+    ).get(a, b, b, a);
+  } catch { return false; }
+}
+/** Взаимные друзья (в friends две строки — заявка и принятие). */
+function mutualFriendIds(userId) {
+  if (!userId) return [];
+  try {
+    return db.prepare(
+      `SELECT f.friend_id FROM friends f
+       WHERE f.user_id=? AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=f.friend_id AND f2.friend_id=?)
+       UNION
+       SELECT f.user_id FROM friends f
+       WHERE f.friend_id=? AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=f.user_id)`
+    ).all(userId, userId, userId, userId).map((r) => r.friend_id || r.user_id);
+  } catch { return []; }
+}
+/** Будущее отложенное сообщение: видно только отправителю (и его устройствам). */
+function isFutureScheduledRow(row) {
+  const ts = scheduledTsOf(row && row.extra);
+  return !!ts && ts > now();
+}
+
+/* ================= КАНОНИЗАЦИЯ SYNC-ОПЕРАЦИИ ================= */
+/* Авторизация в /api/sync и applyOp раньше читали поля с разным приоритетом
+   (op[k] vs op.row[k], id vs chat_id). Злоумышленник мог прислать конфликтующие
+   значения: проверка прав смотрела на свой чат, а применение — на чужой.
+   Здесь все алиасы сводятся к одному значению; любой конфликт = отказ. */
+function normalizeSyncOp(op) {
+  if (!op || typeof op !== "object") return "bad op";
+  const row = op.row && typeof op.row === "object" ? op.row : null;
+  const valsOf = (keys) => {
+    const out = [];
+    for (const k of keys) {
+      if (op[k] !== undefined && op[k] !== null) out.push(op[k]);
+      if (row && row[k] !== undefined && row[k] !== null) out.push(row[k]);
+    }
+    return out;
+  };
+  const resolve = (keys, required = true) => {
+    const vals = valsOf(keys);
+    if (!vals.length) return required ? { err: "missing " + keys[0] } : { v: undefined };
+    const v = String(vals[0]);
+    if (!v) return required ? { err: "missing " + keys[0] } : { v: undefined };
+    for (const x of vals) if (String(x) !== v) return { err: "conflicting fields" };
+    return { v };
+  };
+  const put = (keys, v) => {
+    for (const k of keys) { op[k] = v; if (row) row[k] = v; }
+  };
+  const field = (keys) => {
+    const vals = [];
+    for (const k of keys) {
+      if (op[k] !== undefined) vals.push(op[k]);
+      if (row && row[k] !== undefined) vals.push(row[k]);
+    }
+    if (!vals.length) return { present: false };
+    const first = vals[0];
+    if (first !== null && typeof first === "object") return { err: "bad " + keys[0] };
+    for (const x of vals) {
+      if ((x === null) !== (first === null)) return { err: "conflicting fields" };
+      if (x !== null && String(x) !== String(first)) return { err: "conflicting fields" };
+    }
+    return { present: true, v: first };
+  };
+  const setField = (keys, v) => {
+    for (const k of keys) { op[k] = v; if (row && (k in row || k === keys[0])) row[k] = v; }
+  };
+  const kind = String(op.kind || "");
+  switch (kind) {
+    case "msg.upsert": {
+      const id = resolve(["id"]); if (id.err) return id.err;
+      const cid = resolve(["chat_id"]); if (cid.err) return cid.err;
+      put(["id"], id.v); put(["chat_id"], cid.v);
+      break;
+    }
+    case "msg.update":
+    case "msg.delete": {
+      const id = resolve(["id"]); if (id.err) return id.err;
+      put(["id"], id.v);
+      break;
+    }
+    case "react.set": case "react.del": case "vote.set": case "vote.del": {
+      const mid = resolve(["message_id"]); if (mid.err) return mid.err;
+      put(["message_id"], mid.v);
+      break;
+    }
+    case "read.add":
+      if (op.rows !== undefined && !Array.isArray(op.rows)) return "bad rows";
+      break;
+    case "chat.rename": {
+      const cid = resolve(["id", "chat_id"]); if (cid.err) return cid.err;
+      put(["id", "chat_id"], cid.v);
+      const title = field(["title"]); if (title.err) return title.err;
+      if (!title.present || typeof title.v !== "string" || !title.v.trim() || title.v.length > 200) return "bad title";
+      setField(["title"], title.v);
+      break;
+    }
+    case "chat.meta": {
+      const cid = resolve(["chat_id", "id"]); if (cid.err) return cid.err;
+      put(["chat_id", "id"], cid.v);
+      for (const [keys, max] of [[["title"], 200], [["description"], 4000], [["avatar"], 800], [["privacy"], 20], [["inviteLink", "invite_link"], 200]]) {
+        const f = field(keys); if (f.err) return f.err;
+        if (!f.present) continue;
+        if (f.v !== null && (typeof f.v !== "string" || f.v.length > max)) return "bad " + keys[0];
+        if (keys[0] === "title" || keys[0] === "avatar" || keys[0] === "description" || keys[0] === "privacy") {
+          op[keys[0]] = f.v; if (row) row[keys[0]] = f.v;
+        } else {
+          op.inviteLink = f.v; op.invite_link = f.v;
+          if (row) { row.inviteLink = f.v; row.invite_link = f.v; }
+        }
+      }
+      const ad = field(["autoDeleteTimer", "auto_delete_timer"]); if (ad.err) return ad.err;
+      if (ad.present) {
+        const n = Number(ad.v);
+        if (!Number.isFinite(n) || n < 0 || n > 31536000) return "bad autoDeleteTimer";
+        op.autoDeleteTimer = n; op.auto_delete_timer = n;
+        if (row) { row.autoDeleteTimer = n; row.auto_delete_timer = n; }
+      }
+      break;
+    }
+    case "chat.auto_delete": {
+      const cid = resolve(["chat_id", "id"]); if (cid.err) return cid.err;
+      put(["chat_id", "id"], cid.v);
+      const t = field(["auto_delete_timer", "autoDeleteTimer"]); if (t.err) return t.err;
+      const n = Number(t.present ? t.v : 0);
+      if (!Number.isFinite(n) || n < 0 || n > 31536000) return "bad timer";
+      setField(["auto_delete_timer", "autoDeleteTimer"], n);
+      break;
+    }
+    case "chat.delete": {
+      const cid = resolve(["chat_id", "id"]); if (cid.err) return cid.err;
+      put(["chat_id", "id"], cid.v);
+      break;
+    }
+    case "member.add": case "member.role": case "member.remove": {
+      const cid = resolve(["chat_id"]); if (cid.err) return cid.err;
+      const uid = resolve(["user_id"]); if (uid.err) return uid.err;
+      put(["chat_id"], cid.v); put(["user_id"], uid.v);
+      break;
+    }
+    case "pinmsg.add": {
+      const id = resolve(["id"], false); if (id.err) return id.err;
+      const cid = resolve(["chat_id"]); if (cid.err) return cid.err;
+      const mid = resolve(["message_id"]); if (mid.err) return mid.err;
+      if (id.v) put(["id"], id.v);
+      put(["chat_id"], cid.v); put(["message_id"], mid.v);
+      break;
+    }
+    case "pinmsg.del": {
+      const cid = resolve(["chat_id"]); if (cid.err) return cid.err;
+      const mid = resolve(["message_id"]); if (mid.err) return mid.err;
+      put(["chat_id"], cid.v); put(["message_id"], mid.v);
+      break;
+    }
+    case "pin.set": case "pin.del": case "archive.set": case "archive.del":
+    case "mute.set": case "mute.del": case "draft.set": case "draft.del": {
+      const cid = resolve(["chat_id"]); if (cid.err) return cid.err;
+      put(["chat_id"], cid.v);
+      break;
+    }
+    case "friend.add": case "friend.del": {
+      /* friend_id и user_id — разные значения (кто добавляет / кого добавляют),
+         поэтому resolve с проверкой на равенство не подходит: берём friend_id,
+         а при отсутствии — user_id. */
+      const fid = g(op, "friend_id") ?? g(op, "user_id");
+      if (fid == null || String(fid) === "") return { err: "missing friend_id" };
+      op.friend_id = String(fid); if (op.row) op.row.friend_id = String(fid);
+      break;
+    }
+    case "story.update": case "story.del": {
+      const id = resolve(["id"]); if (id.err) return id.err;
+      put(["id"], id.v);
+      break;
+    }
+    case "storyview.add": {
+      const sid = resolve(["story_id"]); if (sid.err) return sid.err;
+      put(["story_id"], sid.v);
+      break;
+    }
+    case "chat.upsert": {
+      const id = resolve(["id"]); if (id.err) return id.err;
+      put(["id"], id.v);
+      const members = Array.isArray(op.members) ? op.members : (op.members = []);
+      for (const m of members) {
+        if (!m || typeof m !== "object") return "bad member";
+        if (m.chat_id != null && String(m.chat_id) !== id.v) return "conflicting member chat_id";
+        m.chat_id = id.v;
+        const muid = m.user_id ?? m.id;
+        if (!muid) return "bad member";
+        m.user_id = String(muid);
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  return null;
+}
+
+function validateProfileFields(r, me) {
+  if (r.name !== undefined && r.name !== null) {
+    if (typeof r.name !== "string" || r.name.trim().length < 1 || r.name.length > 64) return { error: "bad name" };
+  }
+  if (r.username !== undefined && r.username !== null) {
+    if (typeof r.username !== "string" || !/^[a-z0-9_.-]{4,24}$/i.test(r.username.trim())) return { error: "bad username" };
+    const lower = r.username.trim().toLowerCase();
+    if (db.prepare("SELECT 1 FROM users WHERE LOWER(username)=? AND id<>?").get(lower, me)) return { error: "username taken", status: 409 };
+    r.username = lower;
+  }
+  if (r.status !== undefined && r.status !== null) {
+    if (typeof r.status !== "string" || r.status.length > 140) return { error: "bad status" };
+  }
+  if (r.avatar !== undefined && r.avatar !== null) {
+    if (typeof r.avatar !== "string" || r.avatar.length > 800) return { error: "bad avatar" };
+  }
+  return null;
+}
+
 function applyOp(op) {
   try {
     switch (op.kind) {
@@ -1643,8 +1878,9 @@ function applyOp(op) {
       db.prepare("INSERT OR IGNORE INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
         .run(r.id, r.type, r.title ?? null, r.avatar ?? null, r.description ?? "", r.privacy ?? "public", r.invite_link ?? null, r.created_by ?? null, r.created_at ?? now());
       for (const m of members) {
+        /* chat_id участника всегда равен id чата операции (никаких «подсадок» в чужой чат). */
         db.prepare("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)")
-          .run(m.chat_id ?? r.id, m.user_id ?? m.id, m.role ?? "member", m.joined_at ?? now());
+          .run(r.id, m.user_id ?? m.id, m.role ?? "member", m.joined_at ?? now());
       }
       break;
     }
@@ -1856,6 +2092,7 @@ function initializeDatabase() {
     "ALTER TABLE users ADD COLUMN locked_until INTEGER DEFAULT 0",
     "ALTER TABLE users ADD COLUMN totp_secret TEXT",
     "ALTER TABLE users ADD COLUMN totp_enabled INTEGER DEFAULT 0",
+  "ALTER TABLE users ADD COLUMN totp_last_counter INTEGER DEFAULT 0",
     "ALTER TABLE users ADD COLUMN terms_accepted INTEGER DEFAULT 0",
     "ALTER TABLE users ADD COLUMN privacy_accepted INTEGER DEFAULT 0",
     "ALTER TABLE users ADD COLUMN legal_version TEXT DEFAULT ''",
@@ -2179,7 +2416,20 @@ app.use((req, res, next) => {
 });
 /* Без CORS_ORIGIN — запрет кросс-ориджинного доступа (раньше cors() по умолчанию отдавал *).
    Тот же origin работает без CORS; для Capacitor/внешнего API задайте CORS_ORIGIN явно. */
-app.use(cors({ origin: process.env.CORS_ORIGIN || false }));
+/* CORS_ORIGIN может быть списком через запятую. Нативные оболочки (Capacitor/Tauri)
+   всегда в белом списке — их WebView-источники фиксированы и не являются сайтами. */
+const CORS_ALLOWED = new Set([
+  ...String(process.env.CORS_ORIGIN || "").split(",").map((s) => s.trim()).filter(Boolean),
+  "capacitor://localhost", "https://localhost", "http://localhost", "ionic://localhost",
+  "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost",
+]);
+app.use(cors({
+  origin(origin, cb) {
+    if (!origin) return cb(null, true);
+    return cb(null, CORS_ALLOWED.has(origin));
+  },
+  credentials: true,
+}));
 
 /* Rate limiting for auth endpoints */
 const authLimiter = rateLimit({
@@ -2955,10 +3205,10 @@ app.delete("/api/notifications", (req, res) => {
 const FILE_TOKEN_SECRET = process.env.FILE_TOKEN_SECRET || crypto.randomBytes(32).toString("hex");
 const FILE_TOKEN_EXPIRES_MS = 15 * 60 * 1000; // 15 минут
 
-function generateFileToken(userId, fileRef) {
+function generateFileToken(userId, fileRef, sessionJti) {
   const now = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode({ alg: "HS256", typ: "JWT" });
-  const payload = base64UrlEncode({ sub: userId, fileRef, iat: now, exp: now + Math.floor(FILE_TOKEN_EXPIRES_MS / 1000) });
+  const payload = base64UrlEncode({ sub: userId, fileRef, sid: sessionJti || "", iat: now, exp: now + Math.floor(FILE_TOKEN_EXPIRES_MS / 1000) });
   const sig = crypto.createHmac("sha256", FILE_TOKEN_SECRET).update(`${header}.${payload}`).digest("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return `${header}.${payload}.${sig}`;
 }
@@ -2971,8 +3221,8 @@ function verifyFileToken(token) {
     const expectedSig = crypto.createHmac("sha256", FILE_TOKEN_SECRET).update(`${headerB64}.${payloadB64}`).digest("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     if (!timingSafeEqualStr(sigB64, expectedSig)) return null;
     const payload = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
-    if (payload.exp && Math.floor(Date.now() / 1000) > payload.exp) return null;
-    return { userId: payload.sub, fileRef: payload.fileRef };
+    if (!payload.exp || Math.floor(Date.now() / 1000) > payload.exp) return null;
+    return { userId: payload.sub, fileRef: payload.fileRef, sid: payload.sid || "" };
   } catch { return null; }
 }
 
@@ -3002,9 +3252,12 @@ app.get("/api/file-token", (req, res) => {
   }
   if (!allowed) return res.status(403).json({ error: "forbidden" });
 
-  /* Кэш по (пользователь+файл): токен выпускается под sub запрашивающего,
-     чужой bearer из кэша по fileRef не выдаём. */
-  const cacheKey = `${me}:${fileRef}`;
+  /* Файл-токен привязан к текущей сессии (sid = jti JWT): после логаута, отзыва
+     сессии или бана ранее выданный токен перестаёт работать. */
+  const sid = jwtJtiOf(req);
+  if (!sid) return res.status(401).json({ error: "unauthorized" });
+  /* Кэш по (пользователь+сессия+файл): токен выпускается под sub/sid запрашивающего. */
+  const cacheKey = `${me}:${sid}:${fileRef}`;
   const cached = fileTokenCache.get(cacheKey);
   const now = Date.now();
   if (cached && cached.expires > now) {
@@ -3012,7 +3265,7 @@ app.get("/api/file-token", (req, res) => {
   }
 
   /* Генерируем новый токен */
-  const token = generateFileToken(me, fileRef);
+  const token = generateFileToken(me, fileRef, sid);
   const expires = now + FILE_TOKEN_EXPIRES_MS;
   fileTokenCache.set(cacheKey, { token, expires });
 
@@ -3246,19 +3499,25 @@ app.post("/api/auth/login", async (req, res) => {
   /* Пароль проверяем ДО статусов блокировки/бана: иначе любой мог узнать,
      заблокирован ли чужой аккаунт, не зная пароля (оракул перечисления). */
   const pwCheck = await verifyPassword(String(password), row.salt, row.pass_hash);
+  const nowTs = now();
+  const prevLockedUntil = Number(row.locked_until || 0);
   if (!pwCheck.ok) {
-    /* Увеличиваем счётчик неудачных попыток и блокируем после 5 раз */
-    const fails = Number(row.failed_logins || 0) + 1;
+    /* Пока действует блокировка — НЕ увеличиваем счётчик и НЕ продлеваем
+       locked_until: иначе злоумышленник мог держать чужой аккаунт заблокированным
+       вечно, просто продолжая слать неверные пароли. */
+    if (prevLockedUntil > nowTs) return res.status(401).json({ error: "Неверный логин или пароль" });
+    /* Истёкшая блокировка сбрасывает счётчик; после 5 неудач — блок на 15 минут. */
+    const fails = (prevLockedUntil > 0 ? 0 : Number(row.failed_logins || 0)) + 1;
     if (fails >= 5) {
-      db.prepare("UPDATE users SET failed_logins=?, locked_until=? WHERE id=?").run(fails, now() + 15 * 60000, row.id);
+      db.prepare("UPDATE users SET failed_logins=0, locked_until=? WHERE id=?").run(nowTs + 15 * 60000, row.id);
       return res.status(401).json({ error: "Неверный логин или пароль" });
     }
     db.prepare("UPDATE users SET failed_logins=? WHERE id=?").run(fails, row.id);
     return res.status(401).json({ error: "Неверный логин или пароль" });
   }
   /* Пароль верный — теперь можно показать специальные статусы. */
-  const lockedUntil = Number(row.locked_until || 0);
-  if (lockedUntil > now()) {
+  const lockedUntil = prevLockedUntil;
+  if (lockedUntil > nowTs) {
     const mins = Math.ceil((lockedUntil - now()) / 60000);
     return res.status(423).json({ error: `Аккаунт временно заблокирован на ${mins} мин. из-за неудачных попыток входа` });
   }
@@ -3310,27 +3569,31 @@ app.post("/api/auth/login", async (req, res) => {
    живёт 5 минут, подменяемый userId из тела не принимается (sub — из токена). */
 function signTotpLoginToken(userId) {
   /* base64UrlEncode принимает ОБЪЕКТ (внутри JSON.stringify) — строку не передаём */
-  const payloadB64 = base64UrlEncode({ sub: userId, purpose: "totp-login", exp: Math.floor(Date.now() / 1000) + 300 });
+  const payloadB64 = base64UrlEncode({ sub: userId, purpose: "totp-login", jti: crypto.randomBytes(12).toString("hex"), exp: Math.floor(Date.now() / 1000) + 300 });
   const sig = crypto.createHmac("sha256", JWT_SECRET).update(payloadB64).digest("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return `${payloadB64}.${sig}`;
 }
+/* Использованные промежуточные токены 2FA (одноразовые): jti -> exp (сек). */
+const usedTotpLoginTokens = new Map();
 function verifyTotpLoginToken(token, userId) {
   try {
     const parts = String(token || "").split(".");
-    if (parts.length !== 2) return false;
+    if (parts.length !== 2) return null;
     const [payloadB64, sigB64] = parts;
     const expectedSig = crypto.createHmac("sha256", JWT_SECRET).update(payloadB64).digest("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    if (!timingSafeEqualStr(sigB64, expectedSig)) return false;
+    if (!timingSafeEqualStr(sigB64, expectedSig)) return null;
     const payload = JSON.parse(Buffer.from(payloadB64, "base64").toString("utf8"));
-    return payload.purpose === "totp-login" && payload.sub === userId && Math.floor(Date.now() / 1000) < Number(payload.exp || 0);
-  } catch { return false; }
+    const ok = payload.purpose === "totp-login" && payload.sub === userId && payload.jti && Math.floor(Date.now() / 1000) < Number(payload.exp || 0);
+    return ok ? payload : null;
+  } catch { return null; }
 }
 
 /* Подтвердить TOTP код и получить токен сессии (для 2FA).
    Защита от перебора: блокировка после 5 неверных кодов на 1 час. */
 app.post("/api/auth/totp/verify", (req, res) => {
   const { userId = "", code = "", totpToken = "" } = req.body || {};
-  if (!userId || !verifyTotpLoginToken(totpToken, String(userId))) {
+  const tokPayload = userId ? verifyTotpLoginToken(totpToken, String(userId)) : null;
+  if (!tokPayload || usedTotpLoginTokens.has(tokPayload.jti)) {
     return res.status(401).json({ error: "Сессия входа истекла. Войдите снова." });
   }
   const lock = totpLockStatus(userId);
@@ -3340,8 +3603,20 @@ app.post("/api/auth/totp/verify", (req, res) => {
   if (Number(row.totp_enabled || 0) !== 1 || !row.totp_secret) {
     return res.status(400).json({ error: "2FA не включён" });
   }
-  if (!verifyTOTP(row.totp_secret, code)) { totpFail(userId); return res.status(401).json({ error: "Неверный код" }); }
+  const matchedCounter = verifyTOTPWithCounter(row.totp_secret, code);
+  if (matchedCounter === null) { totpFail(userId); return res.status(401).json({ error: "Неверный код" }); }
+  /* Одноразовость: тот же код (тот же тайм-слот) больше не принимается. */
+  if (matchedCounter <= Number(row.totp_last_counter || 0)) {
+    return res.status(401).json({ error: "Код уже использован. Введите новый код" });
+  }
   totpOk(userId);
+  /* Помечаем промежуточный токен использованным; подчищаем истёкшие. */
+  const nowSec = Math.floor(Date.now() / 1000);
+  usedTotpLoginTokens.set(tokPayload.jti, Number(tokPayload.exp) || nowSec + 300);
+  if (usedTotpLoginTokens.size > 5000) {
+    for (const [k, exp] of usedTotpLoginTokens) if (exp < nowSec) usedTotpLoginTokens.delete(k);
+  }
+  db.prepare("UPDATE users SET totp_last_counter=? WHERE id=?").run(matchedCounter, userId);
   /* Инкрементальный подсчёт активности при входе через 2FA */
   try {
     const today = new Date(now()).toISOString().split('T')[0];
@@ -3415,25 +3690,39 @@ app.get("/api/auth/verify-email", (req, res) => {
 
 /* ================= TOTP (2FA) ================= */
 /* Настройка 2FA: генерирует секрет и возвращает URL для QR-кода. Требует аутентификации. */
-app.post("/api/auth/totp/setup", (req, res) => {
+app.post("/api/auth/totp/setup", async (req, res) => {
   const userId = auth(req);
   if (!userId) return res.status(401).json({ error: "unauthorized" });
-  const row = db.prepare("SELECT username FROM users WHERE id=?").get(userId);
+  const row = db.prepare("SELECT username, totp_enabled, pass_hash, salt FROM users WHERE id=?").get(userId);
   if (!row) return res.status(404).json({ error: "Пользователь не найден" });
+  /* Перевыпуск секрета поверх уже включённой 2FA — только с подтверждением пароля. */
+  if (Number(row.totp_enabled || 0) === 1) {
+    const password = String((req.body || {}).password || "");
+    if (!password || !(await verifyPassword(password, row.salt, row.pass_hash)).ok) {
+      return res.status(403).json({ error: "Неверный пароль" });
+    }
+  }
   const secret = generateTOTPSecret();
   const issuer = encodeURIComponent("MAXandra");
   const account = encodeURIComponent(`${row.username} (MAXandra)`);
   const qrUrl = `otpauth://totp/${account}?secret=${secret}&issuer=${issuer}`;
   res.json({ secret, qrUrl });
 });
-/* Подтвердить и включить 2FA: проверяет код, затем сохраняет секрет. */
-app.post("/api/auth/totp/enable", (req, res) => {
+/* Подтвердить и включить 2FA: проверяет пароль и код, затем сохраняет секрет.
+   Пароль обязателен: одного украденного JWT недостаточно, чтобы включить/переписать 2FA. */
+app.post("/api/auth/totp/enable", async (req, res) => {
   const userId = auth(req);
   if (!userId) return res.status(401).json({ error: "unauthorized" });
-  const { secret, code } = req.body || {};
+  const { secret, code, password = "" } = req.body || {};
   if (!secret || !code) return res.status(400).json({ error: "Требуются secret и code" });
-  if (!verifyTOTP(secret, code)) return res.status(400).json({ error: "Неверный код" });
-  db.prepare("UPDATE users SET totp_secret=?, totp_enabled=1 WHERE id=?").run(secret, userId);
+  const row = db.prepare("SELECT pass_hash, salt FROM users WHERE id=?").get(userId);
+  if (!row) return res.status(404).json({ error: "Пользователь не найден" });
+  if (!password || !(await verifyPassword(String(password), row.salt, row.pass_hash)).ok) {
+    return res.status(403).json({ error: "Неверный пароль" });
+  }
+  const matched = verifyTOTPWithCounter(secret, code);
+  if (matched === null) return res.status(400).json({ error: "Неверный код" });
+  db.prepare("UPDATE users SET totp_secret=?, totp_enabled=1, totp_last_counter=? WHERE id=?").run(secret, matched, userId);
   res.json({ ok: true });
 });
 /* Выключить 2FA. Требует пароль (reauth): одного украденного JWT недостаточно,
@@ -3447,7 +3736,7 @@ app.post("/api/auth/totp/disable", async (req, res) => {
   if (!row || !(await verifyPassword(password, row.salt, row.pass_hash)).ok) {
     return res.status(403).json({ error: "Неверный пароль" });
   }
-  db.prepare("UPDATE users SET totp_secret=NULL, totp_enabled=0 WHERE id=?").run(userId);
+  db.prepare("UPDATE users SET totp_secret=NULL, totp_enabled=0, totp_last_counter=0 WHERE id=?").run(userId);
   res.json({ ok: true });
 });
 /* Статус 2FA для текущего пользователя. */
@@ -3546,28 +3835,41 @@ app.post("/api/auth/forgot-password", async (req, res) => {
   const row = db.prepare("SELECT * FROM users WHERE username=?").get(u);
   if (row && row.email) {
     const rt = crypto.randomBytes(24).toString("hex");
-    db.prepare("UPDATE users SET reset_token=? , reset_expires=? WHERE id=?").run(rt, now() + 3600000, row.id);
-    const resetUrl = `${baseUrl(req)}/api/auth/reset-password?token=${rt}`;
+    /* В БД храним только SHA-256 токена: утечка дампа не даёт готовых ссылок сброса. */
+    const rtHash = crypto.createHash("sha256").update(rt).digest("hex");
+    db.prepare("UPDATE users SET reset_token=? , reset_expires=? WHERE id=?").run(rtHash, now() + 3600000, row.id);
+    const resetUrl = `${baseUrl(req)}/reset-password?token=${rt}`;
     sendMail({ to: row.email, subject: `${APP_NAME}: сброс пароля`, html: passwordResetHtml(row.name, resetUrl), text: resetUrl });
   }
   res.json({ ok: true });
 });
 
-/* Сброс пароля по токену из ссылки (SMTP). Новый пароль → все сессии завершаются. */
+/* Совместимость со старыми письмами: GET-ссылка теперь ведёт на SPA-страницу сброса. */
+app.get("/api/auth/reset-password", (req, res) => {
+  const token = String(req.query.token || "");
+  res.redirect(302, `${baseUrl(req)}/reset-password?token=${encodeURIComponent(token)}`);
+});
+
+/* Сброс пароля по токену из ссылки (SMTP). Новый пароль → все сессии завершаются,
+   сброс блокировки входа и 2FA (письмо — единственный канал восстановления). */
 app.post("/api/auth/reset-password", async (req, res) => {
-  const token = String((req.body || {}).token || req.query.token || "");
+  const token = String((req.body || {}).token || "");
   const newPassword = String((req.body || {}).newPassword || "");
-  if (!token) return res.status(400).json({ error: "Пароль: минимум 6 символов" });
+  if (!token) return res.status(400).json({ error: "Требуется токен сброса" });
   if (newPassword.length < 8) return res.status(400).json({ error: "Пароль: минимум 8 символов" });
-  const row = db.prepare("SELECT * FROM users WHERE reset_token=?").get(token);
+  if (newPassword.length > 256) return res.status(400).json({ error: "Пароль слишком длинный" });
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const row = db.prepare("SELECT * FROM users WHERE reset_token=?").get(tokenHash);
   if (!row) return res.status(400).json({ error: "Недействительный токен сброса" });
   if (!row.reset_expires || row.reset_expires < now()) {
     db.prepare("UPDATE users SET reset_token=NULL, reset_expires=NULL WHERE id=?").run(row.id);
     return res.status(400).json({ error: "Ссылка сброса истекла" });
   }
   const salt = crypto.randomBytes(16).toString("hex");
-  db.prepare("UPDATE users SET pass_hash=?, salt=?, reset_token=NULL, reset_expires=NULL WHERE id=?").run(await hashPassword(newPassword, salt), salt, row.id);
+  db.prepare("UPDATE users SET pass_hash=?, salt=?, reset_token=NULL, reset_expires=NULL, failed_logins=0, locked_until=0, totp_secret=NULL, totp_enabled=0, totp_last_counter=0 WHERE id=?")
+    .run(await hashPassword(newPassword, salt), salt, row.id);
   db.prepare("DELETE FROM sessions WHERE user_id=?").run(row.id);
+  db.prepare("DELETE FROM ws_tokens WHERE user_id=?").run(row.id);
   res.json({ ok: true });
 });
 
@@ -3612,6 +3914,8 @@ const wsCallHits = new Map();
 function hasCallRelation(a, b) {
   if (!a || !b || a === b) return false;
   try {
+    /* Заблокированный не может звонить/слать push о звонке. */
+    if (isBlockedBetween(a, b)) return false;
     const direct = db.prepare(`
       SELECT 1 FROM chat_members x
       JOIN chat_members y ON y.chat_id = x.chat_id
@@ -3619,7 +3923,10 @@ function hasCallRelation(a, b) {
       WHERE x.user_id = ? AND y.user_id = ? AND c.type = 'direct' LIMIT 1
     `).get(a, b);
     if (direct) return true;
-    const friend = db.prepare("SELECT 1 FROM friends WHERE (user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?) LIMIT 1").get(a, b, b, a);
+    /* Только взаимная дружба: односторонняя заявка не даёт права звонить. */
+    const friend = db.prepare(
+      "SELECT 1 FROM friends f1 JOIN friends f2 ON f2.user_id=f1.friend_id AND f2.friend_id=f1.user_id WHERE f1.user_id=? AND f1.friend_id=? LIMIT 1"
+    ).get(a, b);
     return !!friend;
   } catch { return false; }
 }
@@ -3706,7 +4013,7 @@ function issueToken(userId, req) {
 
 /* --- управление сессиями --- */
 function currentToken(req) {
-  return String((req.headers.authorization || "").replace(/^Bearer\s+/i, "") || req.query.token || "");
+  return String((req.headers.authorization || "").replace(/^Bearer\s+/i, "") || "");
 }
 
 /** Находит запись текущей сессии в БД по device_id/ua текущего запроса. */
@@ -3724,7 +4031,7 @@ function getCurrentSession(req, userId) {
     промахивался мимо сессий с device_id (клиентский логаут deviceId не шлёт),
     из-за чего токен оставался действителен после «логаута». */
 function jwtJtiOf(req) {
-  const raw = String((req.headers.authorization || "").replace(/^Bearer\s+/i, "") || req.query.token || "");
+  const raw = String((req.headers.authorization || "").replace(/^Bearer\s+/i, "") || "");
   if (!raw) return "";
   const p = verifyJWTPayload(raw);
   return p && p.jti ? String(p.jti) : "";
@@ -3993,20 +4300,30 @@ app.delete("/api/chat-folders/:folderId/chats/:chatId", (req, res) => {
 app.get("/api/blocked-users", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
-  const rows = db.prepare("SELECT * FROM blocked_users WHERE user_id=? ORDER BY blocked_at DESC").all(me);
+  /* Имя/логин заблокированного — для отображения в списке вместо raw UUID.
+     LEFT JOIN: запись останется, даже если аккаунт заблокированного удалён. */
+  const rows = db.prepare(
+    `SELECT bu.blocked_user_id, bu.blocked_at, u.name, u.username, u.avatar
+     FROM blocked_users bu
+     LEFT JOIN users u ON u.id = bu.blocked_user_id
+     WHERE bu.user_id=? ORDER BY bu.blocked_at DESC`
+  ).all(me);
   res.json({ blocked: rows });
 });
 app.post("/api/blocked-users/:userId", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   if (req.params.userId === me) return res.status(400).json({ error: "нельзя заблокировать себя" });
+  if (!db.prepare("SELECT 1 FROM users WHERE id=?").get(req.params.userId)) return res.status(404).json({ error: "user not found" });
   db.prepare("INSERT OR IGNORE INTO blocked_users(user_id,blocked_user_id,blocked_at) VALUES(?,?,?)").run(me, req.params.userId, Date.now());
+  try { presenceContactsCache.clear(); } catch { /* ещё не инициализирован */ }
   res.json({ ok: true });
 });
 app.delete("/api/blocked-users/:userId", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   db.prepare("DELETE FROM blocked_users WHERE user_id=? AND blocked_user_id=?").run(me, req.params.userId);
+  try { presenceContactsCache.clear(); } catch { /* ещё не инициализирован */ }
   res.json({ ok: true });
 });
 
@@ -4128,6 +4445,21 @@ app.post("/api/link-preview", async (req, res) => {
 const UPLOADS_TMP = path.join(UPLOADS_DIR, "tmp");
 fs.mkdirSync(UPLOADS_TMP, { recursive: true });
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024; // 10 ГБ
+/* Общая квота диска на пользователя (по метаданным сохранённых файлов). */
+const USER_STORAGE_QUOTA_BYTES = Math.max(1, Number(process.env.USER_STORAGE_QUOTA_MB || 20480)) * 1024 * 1024;
+function userStorageUsed(userId) {
+  let total = 0;
+  try {
+    for (const f of fs.readdirSync(UPLOADS_DIR)) {
+      if (!f.endsWith(".meta")) continue;
+      try {
+        const m = JSON.parse(fs.readFileSync(path.join(UPLOADS_DIR, f), "utf8"));
+        if (String(m.owner || "") === userId) total += Number(m.size) || 0;
+      } catch { /* битый meta пропускаем */ }
+    }
+  } catch { /* каталога ещё нет */ }
+  return total;
+}
 
 /* In-memory учёт параллельных загрузок (B4): раньше каждый init читал все *.meta
    из tmp. Теперь счётчик по пользователю + карта uploadId→owner, чтобы release
@@ -4156,11 +4488,16 @@ app.post("/api/upload/init", (req, res) => {
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const { name = "file", mime = "application/octet-stream", size = 0 } = req.body || {};
   const sz = Number(size) || 0;
-  if (!Number.isFinite(sz) || sz < 0) {
+  /* Нулевой/отрицательный размер раньше проходил и позволял заливать файлы в обход
+     лимитов (size=0 + произвольные чанки). */
+  if (!Number.isFinite(sz) || sz <= 0) {
     return res.status(400).json({ error: "Некорректный размер файла" });
   }
   if (sz > MAX_UPLOAD_BYTES) {
     return res.status(413).json({ error: "Файл слишком большой (максимум 10 ГБ)" });
+  }
+  if (userStorageUsed(me) + sz > USER_STORAGE_QUOTA_BYTES) {
+    return res.status(413).json({ error: "Исчерпана квота хранилища пользователя" });
   }
   if (dangerousExtension(name)) {
     return res.status(400).json({ error: "Загрузка файлов с таким расширением запрещена" });
@@ -4218,11 +4555,17 @@ app.post("/api/upload/finish", async (req, res) => {
     if (meta.owner !== me) return res.status(403).json({ error: "forbidden" });
     const got = fs.statSync(part).size;
     /* проверка целостности: полученный размер должен совпасть с заявленным */
-    if (meta.size > 0 && got !== meta.size) {
+    if (!got || got !== meta.size) {
       fs.rm(part, { force: true }, () => {});
       fs.rm(metaPath, { force: true }, () => {});
       releaseActiveUpload(id, me);
       return res.status(400).json({ error: `Файл получен не полностью (${got} из ${meta.size} байт)` });
+    }
+    if (userStorageUsed(me) + got > USER_STORAGE_QUOTA_BYTES) {
+      fs.rm(part, { force: true }, () => {});
+      fs.rm(metaPath, { force: true }, () => {});
+      releaseActiveUpload(id, me);
+      return res.status(413).json({ error: "Исчерпана квота хранилища пользователя" });
     }
     /* --- антивирусное сканирование перед сохранением --- */
     const scanResult = await scanFileForViruses(part);
@@ -4284,6 +4627,9 @@ app.post("/api/upload/finish", async (req, res) => {
     res.json({ id, name: meta.name, mime: meta.mime, size: got });
   } catch (e) {
     console.error("Upload finish error:", e);
+    /* B4: слот параллельной загрузки освобождаем и при исключении, иначе
+       пользователь навсегда упирался в лимит 5 незавершённых загрузок. */
+    releaseActiveUpload(id, me);
     res.status(500).json({ error: "Не удалось завершить загрузку файла" });
   }
 });
@@ -4327,8 +4673,11 @@ app.get("/api/file/:id", async (req, res) => {
   const fileToken = String(req.query.file_token || "");
   if (fileToken) {
     const verified = verifyFileToken(fileToken);
-    if (verified && verified.fileRef === id) {
-      me = verified.userId;
+    if (verified && verified.fileRef === id && verified.sid) {
+      /* Токен действителен только пока жива выдавшая его сессия и пользователь не забанен. */
+      const sess = db.prepare("SELECT 1 FROM sessions WHERE token=? AND user_id=?").get(verified.sid, verified.userId);
+      const u = sess ? db.prepare("SELECT banned_until FROM users WHERE id=?").get(verified.userId) : null;
+      if (sess && !(u && Number(u.banned_until || 0) > now())) me = verified.userId;
     }
   }
   if (!me) {
@@ -4920,62 +5269,69 @@ app.post("/api/admin/broadcast", requireAdmin, (req, res) => {
 /* Обращение в поддержку: создаёт (или находит) прямой чат пользователя с
    администратором. Делается на сервере, потому что локально созданный чат в
    облачном режиме не синхронизировался и «Поддержка» ничего не открывала. */
+/* Единый канал поддержки: реальный личный чат пользователя с администратором.
+   Админ-панель («Поддержка») читает именно такие чаты, поэтому отдельная мёртвая
+   таблица support_messages больше не используется — сообщения пользователя
+   реально доходят до админа и видны в истории SupportChat. */
+function findSupportAdminId() {
+  const a = db.prepare("SELECT id FROM users WHERE is_admin=1 ORDER BY created_at LIMIT 1").get();
+  return a ? a.id : null;
+}
+function findSupportChatId(me, adminId) {
+  return db.prepare(
+    `SELECT c.id FROM chats c
+      JOIN chat_members m1 ON m1.chat_id=c.id AND m1.user_id=?
+      JOIN chat_members m2 ON m2.chat_id=c.id AND m2.user_id=?
+     WHERE c.type='direct' LIMIT 1`
+  ).get(me, adminId)?.id || null;
+}
+function ensureSupportChatId(me) {
+  const adminId = findSupportAdminId();
+  if (!adminId) return { error: "no admin", status: 404 };
+  if (adminId === me) return { error: "self", status: 400 };
+  const existing = findSupportChatId(me, adminId);
+  if (existing) return { chatId: existing, adminId };
+  const id = crypto.randomUUID();
+  const ts = now();
+  db.prepare("INSERT INTO chats(id,type,created_at,created_by) VALUES(?,?,?,?)").run(id, "direct", ts, me);
+  db.prepare("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)").run(id, me, "member", ts);
+  db.prepare("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)").run(id, adminId, "member", ts);
+  return { chatId: id, adminId, created: true };
+}
+
 app.post("/api/support/start", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   try {
-    /* Запрет создания ЛС с админом для обычных пользователей — поддержка через отдельную форму. */
-    const isAdmin = db.prepare("SELECT is_admin FROM users WHERE id=?").get(me);
-    if (!isAdmin || isAdmin.is_admin !== 1) {
-      return res.status(403).json({ error: "forbidden: support DM not available for regular users" });
+    const r = ensureSupportChatId(me);
+    if (r.error) return res.status(r.status).json({ error: r.error });
+    if (r.created) {
+      /* Точечный ресайз только участникам нового диалога (раньше — всем сокетам). */
+      sendToUsers([me, r.adminId], { t: "resync", src: null });
     }
-    let adminId = null;
-    if (req.body && req.body.adminId) {
-      const asked = db.prepare("SELECT id FROM users WHERE id=? AND is_admin=1").get(String(req.body.adminId));
-      if (asked) adminId = asked.id;
-    }
-    if (!adminId) {
-      const a = db.prepare("SELECT id FROM users WHERE is_admin=1 ORDER BY created_at LIMIT 1").get();
-      adminId = a ? a.id : null;
-    }
-    if (!adminId) return res.status(404).json({ error: "no admin" });
-    if (adminId === me) {
-      /* Сам админ нажал «Поддержка» — открываем «Избранное», чтобы не создать
-         диалог с самим собой. */
-      return res.status(400).json({ error: "self" });
-    }
-    const existing = db.prepare(
-      `SELECT c.id FROM chats c
-        JOIN chat_members m1 ON m1.chat_id=c.id AND m1.user_id=?
-        JOIN chat_members m2 ON m2.chat_id=c.id AND m2.user_id=?
-       WHERE c.type='direct' LIMIT 1`
-    ).get(me, adminId);
-    if (existing) return res.json({ chatId: existing.id });
-    const id = crypto.randomUUID();
-    const ts = now();
-    db.prepare("INSERT INTO chats(id,type,created_at,created_by) VALUES(?,?,?,?)").run(id, "direct", ts, me);
-    db.prepare("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)").run(id, me, "member", ts);
-    db.prepare("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)").run(id, adminId, "member", ts);
-    broadcast({ t: "resync", src: null });
-    res.json({ chatId: id });
+    res.json({ chatId: r.chatId });
   } catch (e) {
     console.error("support/start error:", e);
     res.status(500).json({ error: "internal error" });
   }
 });
 
-/* Отправить сообщение в поддержку (для обычных пользователей — через отдельную форму, не ЛС). */
+/* Отправить сообщение в поддержку — реальное сообщение в чат с администратором. */
 app.post("/api/support/message", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   try {
     const { message } = req.body || {};
-    if (!message || !String(message).trim()) return res.status(400).json({ error: "empty message" });
-    const admin = db.prepare("SELECT id FROM users WHERE is_admin=1 ORDER BY created_at LIMIT 1").get();
-    if (!admin) return res.status(404).json({ error: "no admin" });
+    const text = String(message ?? "").trim();
+    if (!text) return res.status(400).json({ error: "empty message" });
+    if (text.length > 4000) return res.status(413).json({ error: "message too long" });
+    const r = ensureSupportChatId(me);
+    if (r.error) return res.status(r.status).json({ error: r.error });
     const id = crypto.randomUUID();
     const ts = now();
-    db.prepare("INSERT INTO support_messages(id,ticket_id,user_id,sender_id,message,created_at,read) VALUES(?,?,?,?,?,?,0)").run(id, null, me, me, String(message).trim(), ts);
+    const op = { kind: "msg.upsert", row: { id, chat_id: r.chatId, sender_id: me, kind: "text", text, created_at: ts } };
+    applyOp(op);
+    broadcastAudience(audienceFor(op), { t: "db", src: null, op, info: null });
     res.json({ id, created_at: ts });
   } catch (e) {
     console.error("support/message error:", e);
@@ -4983,13 +5339,17 @@ app.post("/api/support/message", (req, res) => {
   }
 });
 
-/* Получить историю сообщений поддержки пользователя. */
+/* Получить историю сообщений поддержки пользователя (из реального чата с админом). */
 app.get("/api/support/messages", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   try {
-    const rows = db.prepare("SELECT id,message,created_at,sender_id FROM support_messages WHERE user_id=? ORDER BY created_at ASC").all(me);
-    res.json({ messages: rows });
+    const adminId = findSupportAdminId();
+    const chatId = adminId && adminId !== me ? findSupportChatId(me, adminId) : null;
+    const messages = chatId
+      ? db.prepare("SELECT id, text AS message, created_at, sender_id FROM messages WHERE chat_id=? ORDER BY created_at ASC LIMIT 300").all(chatId)
+      : [];
+    res.json({ messages });
   } catch (e) {
     console.error("support/messages error:", e);
     res.status(500).json({ error: "internal error" });
@@ -5843,7 +6203,10 @@ app.get("/api/snapshot", (req, res) => {
   } catch { /* игнорируем */ }
 
   const myChats = "SELECT chat_id FROM chat_members WHERE user_id=?";
-  const myMessages = `SELECT m.id FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id WHERE cm.user_id=?`;
+  /* Будущие отложенные сообщения видны только отправителю (серверное сокрытие,
+     а не только визуальное скрытие в интерфейсе получателя). */
+  const notFutureScheduled = "(m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)";
+  const myMessages = `SELECT m.id FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id WHERE cm.user_id=? AND ${notFutureScheduled}`;
   const myMemberRows = db.prepare(`SELECT * FROM chat_members WHERE chat_id IN (${myChats})`).all(me);
   const friendRows = db.prepare("SELECT * FROM friends WHERE user_id=? OR friend_id=?").all(me, me);
   const storyRows = db.prepare(
@@ -5894,12 +6257,13 @@ app.get("/api/snapshot", (req, res) => {
   const userArgs = visibleIds.length ? [...visibleIds, ...(isIncremental ? [sinceTs] : [])] : [];
   const chatArgs = isIncremental ? [me, sinceTs] : [me];
   const memberArgs = isIncremental ? [me, sinceTs] : [me];
-  const messageArgs = isIncremental ? [me, sinceTs] : [me];
-  const readsArgs = isIncremental ? [me, sinceTs] : [me];
-  const reactionsArgs = isIncremental ? [me, sinceTs] : [me];
+  const snapNow = now();
+  const messageArgs = isIncremental ? [me, sinceTs, me, snapNow] : [me, me, snapNow];
+  const readsArgs = isIncremental ? [me, me, snapNow, sinceTs] : [me, me, snapNow];
+  const reactionsArgs = isIncremental ? [me, me, snapNow, sinceTs] : [me, me, snapNow];
   const pinnedArgs = isIncremental ? [me, sinceTs] : [me];
   const draftArgs = isIncremental ? [me, sinceTs] : [me];
-  const votesArgs = isIncremental ? [me, sinceTs] : [me];
+  const votesArgs = isIncremental ? [me, me, snapNow, sinceTs] : [me, me, snapNow];
   const pinnedMsgArgs = isIncremental ? [me, sinceTs] : [me];
   const archivedArgs = isIncremental ? [me, sinceTs] : [me];
   const mutedArgs = isIncremental ? [me, sinceTs] : [me];
@@ -5908,7 +6272,7 @@ app.get("/api/snapshot", (req, res) => {
   const storyViewsArgs = isIncremental ? [me, sinceTs] : [me];
   const deliveriesArgs = isIncremental ? [me, sinceTs] : [me];
   /* Те же последние 500 сообщений на чат — скоуп для reads/reactions/votes в полном снапшоте */
-  const cappedMessageIds = `SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats})) WHERE rn <= 500`;
+  const cappedMessageIds = `SELECT id FROM (SELECT id, sender_id, scheduled_ts, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats})) WHERE rn <= 500 AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)`;
 
   res.json({
     users: db.prepare(`SELECT u.* FROM users u WHERE u.id IN (${visibleIds.map(() => "?").join(",")})${incUsers}`)
@@ -5924,8 +6288,8 @@ app.get("/api/snapshot", (req, res) => {
        следующем логине). Порядок плейсхолдеров: myChats (?) затем created_at > ?
        совпадает с messageArgs [me, sinceTs]. */
     messages: db.prepare(isIncremental
-      ? `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND created_at > ?) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
-      : `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats})) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
+      ? `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND created_at > ? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
+      : `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
     ).all(...messageArgs),
     reads: db.prepare(
       `SELECT r.* FROM message_reads r WHERE r.message_id IN (${isIncremental ? myMessages : cappedMessageIds})${incReads}`
@@ -5977,6 +6341,7 @@ app.get("/api/message/:id", (req, res) => {
      WHERE m.id=? AND cm.user_id=?`
   ).get(req.params.id, me);
   if (!m) return res.status(404).json({ error: "not found" });
+  if (String(m.sender_id) !== me && isFutureScheduledRow(m)) return res.status(404).json({ error: "not found" });
   res.json({ message: m });
 });
 
@@ -5990,10 +6355,10 @@ app.get("/api/message/:id/replies", (req, res) => {
     const replies = db.prepare(
       `SELECT m.* FROM messages m
        JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
-       WHERE m.reply_to=?
+       WHERE m.reply_to=? AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
        ORDER BY m.created_at ASC, m.rowid ASC
        LIMIT ? OFFSET ?`
-    ).all(me, req.params.id, limit, offset);
+    ).all(me, req.params.id, me, now(), limit, offset);
     res.json({ replies, limit, offset });
   } catch (e) {
     res.status(500).json({ error: "internal error" });
@@ -6013,6 +6378,7 @@ app.post("/api/message/:id/translate", async (req, res) => {
        WHERE m.id=? AND cm.user_id=?`
     ).get(req.params.id, me);
     if (!m) return res.status(404).json({ error: "сообщение не найдено" });
+    if (String(m.sender_id) !== me && isFutureScheduledRow(m)) return res.status(404).json({ error: "сообщение не найдено" });
     if (!m.text) return res.status(400).json({ error: "сообщение не содержит текста" });
 
     const ex = parseExtraSafe(m.extra);
@@ -6189,12 +6555,16 @@ app.post("/api/sync", async (req, res) => {
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const { op, info = null, src = null } = req.body || {};
   if (!op || !op.kind) return res.status(400).json({ error: "bad op" });
+  /* Канонизируем все алиасы идентификаторов до любых проверок: авторизация,
+     applyOp и audienceFor обязаны видеть одни и те же цели операции. */
+  const normErr = normalizeSyncOp(op);
+  if (normErr) return res.status(400).json({ error: normErr });
+  const opRow = op.row && typeof op.row === "object" ? op.row : op;
   let audience = null;
   try {
     /* Замороженный администратором чат не принимает новые сообщения. */
     if (op.kind === "msg.upsert") {
-      const row = op.row && typeof op.row === "object" ? op.row : op;
-      const flag = db.prepare("SELECT frozen FROM chat_flags WHERE chat_id=?").get(row.chat_id);
+      const flag = db.prepare("SELECT frozen FROM chat_flags WHERE chat_id=?").get(opRow.chat_id);
       if (flag && flag.frozen === 1) {
         return res.status(423).json({ error: "Чат заморожен администратором: отправка сообщений запрещена" });
       }
@@ -6205,7 +6575,6 @@ app.post("/api/sync", async (req, res) => {
      * идентификаторы принудительно заменяем на текущего пользователя, а для
      * сообщений проверяем членство в чате. Иначе любой мог бы поставить
      * галочку прочтения другому человеку или записать сообщение в чужой чат. */
-    const opRow = op.row && typeof op.row === "object" ? op.row : op;
     const memberOf = (chatId) => !!chatId && chatMembersOf(chatId).includes(me);
     /* Роль текущего пользователя в чате и проверка «менеджер» (owner/admin).
        Раньше сервер проверял только членство: любой участник мог повышать себя,
@@ -6232,52 +6601,89 @@ app.post("/api/sync", async (req, res) => {
         return res.status(400).json({ error: "delivery acks are accepted via websocket only" });
       case "msg.upsert":
       case "pinmsg.add":
-        if (!memberOf(opRow.chat_id ?? opRow.id)) return res.status(403).json({ error: "not a member" });
-        if (op.kind === "msg.upsert") {
-          /* В каналах публиковать могут только owner/admin (раньше сервер это не проверял —
-             любой подписчик мог постить в канал прямым запросом). */
+        if (op.kind === "pinmsg.add") {
+          if (!memberOf(opRow.chat_id)) return res.status(403).json({ error: "not a member" });
+          if (messageChatOf(opRow.message_id) !== String(opRow.chat_id)) {
+            return res.status(400).json({ error: "message is not in this chat" });
+          }
+          opRow.pinned_by = me;
+          op.pinned_by = me;
+          break;
+        }
+        if (!memberOf(opRow.chat_id)) return res.status(403).json({ error: "not a member" });
+        {
+          /* В каналах публиковать могут только owner/admin. */
           const cht = chatTypeOf(opRow.chat_id);
           if (cht && cht.type === "channel" && !isManagerOf(opRow.chat_id)) {
             return res.status(403).json({ error: "only channel admins can post" });
           }
-          /* Перезапись существующего сообщения разрешена только его автору:
-             иначе участник чата мог бы изменить чужой текст/вложение. */
+          /* Перезапись существующего сообщения разрешена только его автору. */
           const prev = db.prepare("SELECT sender_id, chat_id FROM messages WHERE id=?").get(opRow.id);
           if (prev) {
             if (String(prev.sender_id) !== me) return res.status(403).json({ error: "not your message" });
             if (String(prev.chat_id) !== String(opRow.chat_id)) return res.status(400).json({ error: "chat mismatch" });
+          } else if (cht && cht.type === "direct") {
+            /* Заблокированный пользователь не может писать в личный чат. */
+            const other = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?").get(opRow.chat_id, me);
+            if (other && isBlockedBetween(me, other.user_id)) return res.status(403).json({ error: "blocked" });
           }
-          /* Кап длины текста: защита от 40-МБ спама в БД одним сообщением. */
           if (typeof opRow.text === "string" && opRow.text.length > 1000000) {
             return res.status(413).json({ error: "Сообщение слишком длинное" });
           }
+          if (opRow.text != null && typeof opRow.text !== "string") return res.status(400).json({ error: "bad text" });
+          if (opRow.extra != null && (typeof opRow.extra !== "string" || opRow.extra.length > 100000)) {
+            return res.status(413).json({ error: "extra too large" });
+          }
+          if (opRow.file_data != null && (typeof opRow.file_data !== "string" || opRow.file_data.length > 16000000)) {
+            return res.status(413).json({ error: "file_data too large" });
+          }
+          if (opRow.file_name != null && (typeof opRow.file_name !== "string" || opRow.file_name.length > 255)) {
+            return res.status(400).json({ error: "bad file_name" });
+          }
+          if (opRow.file_mime != null && (typeof opRow.file_mime !== "string" || opRow.file_mime.length > 128)) {
+            return res.status(400).json({ error: "bad file_mime" });
+          }
           /* Подсадка чужого file_ref: файл должен принадлежать отправителю или
-             уже быть расшарен в чате, участником которого он является
-             (иначе по известному UUID файл уезжал в чужой приватный чат). */
+             уже быть расшарен в чате, участником которого он является. */
           if (opRow.file_ref && !canAttachFileRef(String(opRow.file_ref), me)) {
             return res.status(403).json({ error: "file_ref forbidden" });
           }
           opRow.sender_id = me;
-        } else {
-          /* Закреплять можно только сообщение из этого же чата. */
-          if (messageChatOf(opRow.message_id) !== String(opRow.chat_id ?? opRow.id)) {
-            return res.status(400).json({ error: "message is not in this chat" });
-          }
-          opRow.pinned_by = me;
+          op.sender_id = me;
         }
         break;
       case "msg.update":
       case "msg.delete": {
         const mid = op.id ?? opRow.id;
-        if (!requireMessageAccess(mid)) return res.status(403).json({ error: "not a member" });
-        const prev = db.prepare("SELECT sender_id FROM messages WHERE id=?").get(mid);
-        if (prev && String(prev.sender_id) !== me) {
-          /* Удаление чужих — только модерация: менеджер группы/канала.
-             Редактирование — всегда только своё. */
-          const mChat = messageChatOf(mid);
-          const mType = mChat ? chatTypeOf(mChat)?.type : null;
-          const canModerate = op.kind === "msg.delete" && !!mChat && (mType === "group" || mType === "channel") && isManagerOf(mChat);
+        const prev = db.prepare("SELECT sender_id, chat_id FROM messages WHERE id=?").get(mid);
+        if (!prev) return res.status(403).json({ error: "not a member" });
+        const mChat = String(prev.chat_id);
+        if (!memberOf(mChat)) return res.status(403).json({ error: "not a member" });
+        if (String(prev.sender_id) !== me) {
+          const mType = chatTypeOf(mChat)?.type;
+          const canModerate = op.kind === "msg.delete" && (mType === "group" || mType === "channel") && isManagerOf(mChat);
           if (!canModerate) return res.status(403).json({ error: "not your message" });
+        }
+        if (op.kind === "msg.update") {
+          /* Редактирование: те же капы и защита file_ref, что и при отправке
+             (раньше msg.update принимал мегабайты text/extra без проверок и
+             позволял подсадить чужой file_ref). */
+          if (op.text != null && (typeof op.text !== "string" || op.text.length > 1000000)) {
+            return res.status(413).json({ error: "Сообщение слишком длинное" });
+          }
+          if (op.fileName != null && (typeof op.fileName !== "string" || op.fileName.length > 255)) return res.status(400).json({ error: "bad fileName" });
+          if (op.fileMime != null && (typeof op.fileMime !== "string" || op.fileMime.length > 128)) return res.status(400).json({ error: "bad fileMime" });
+          if (op.fileData != null && (typeof op.fileData !== "string" || op.fileData.length > 16000000)) {
+            return res.status(413).json({ error: "fileData too large" });
+          }
+          if (op.extra != null && (typeof op.extra !== "string" || op.extra.length > 100000)) {
+            return res.status(413).json({ error: "extra too large" });
+          }
+          const fr = op.fileRef ?? op.file_ref ?? null;
+          if (fr != null) {
+            if (typeof fr !== "string" || !canAttachFileRef(fr, me)) return res.status(403).json({ error: "file_ref forbidden" });
+            op.fileRef = fr;
+          }
         }
         break;
       }
@@ -6287,15 +6693,31 @@ app.post("/api/sync", async (req, res) => {
         }
         break;
       case "react.set":
-      case "react.del":
-      case "vote.set":
-      case "vote.del":
+      case "react.del": {
         if (!requireMessageAccess(opRow.message_id)) return res.status(403).json({ error: "not a member" });
-        opRow.user_id = me;
+        if (op.kind === "react.set") {
+          const emoji = opRow.emoji;
+          if (typeof emoji !== "string" || !emoji.trim() || emoji.length > 32) return res.status(400).json({ error: "bad emoji" });
+          opRow.emoji = emoji; op.emoji = emoji;
+        }
+        opRow.user_id = me; op.user_id = me;
         break;
+      }
+      case "vote.set":
+      case "vote.del": {
+        if (!requireMessageAccess(opRow.message_id)) return res.status(403).json({ error: "not a member" });
+        if (op.kind === "vote.set") {
+          const oid = opRow.option_id;
+          if (typeof oid !== "string" || !oid || oid.length > 128) return res.status(400).json({ error: "bad option" });
+          opRow.option_id = oid; op.option_id = oid;
+        }
+        opRow.user_id = me; op.user_id = me;
+        break;
+      }
       case "read.add": {
         const rows = Array.isArray(op.rows) ? op.rows : [];
-        const filtered = rows.filter((r) => r && requireMessageAccess(r.message_id));
+        if (rows.length > 2000) return res.status(413).json({ error: "too many rows" });
+        const filtered = rows.filter((r) => r && typeof r.message_id === "string" && requireMessageAccess(r.message_id)).slice(0, 1000);
         if (!filtered.length) return res.json({ ok: true, skipped: true });
         op.rows = filtered.map((r) => ({ ...r, user_id: me }));
         break;
@@ -6309,10 +6731,17 @@ app.post("/api/sync", async (req, res) => {
       case "draft.set":
       case "draft.del":
         if (!memberOf(opRow.chat_id ?? op.chat_id)) return res.status(403).json({ error: "not a member" });
-        opRow.user_id = me;
+        if (op.kind === "draft.set") {
+          const dt = opRow.text;
+          if (dt != null && (typeof dt !== "string" || dt.length > 100000)) return res.status(413).json({ error: "draft too large" });
+        }
+        opRow.user_id = me; op.user_id = me;
         break;
       case "settings.upsert":
-        opRow.user_id = me;
+        if (opRow.prefs != null && (typeof opRow.prefs !== "string" || opRow.prefs.length > 20000)) {
+          return res.status(413).json({ error: "prefs too large" });
+        }
+        opRow.user_id = me; op.user_id = me;
         break;
       case "member.add": {
         const cid = opRow.chat_id ?? op.chat_id;
@@ -6378,21 +6807,34 @@ app.post("/api/sync", async (req, res) => {
         /* Профиль можно менять только свой; чувствительные поля вырезаем
            (иначе можно было бы создать фейкового пользователя с известным паролем). */
         opRow.id = me;
-        if (op.row == null) op.id = me;
-        for (const k of ["pass_hash", "salt", "is_admin", "banned_until", "locked_until", "failed_logins", "totp_secret", "totp_enabled", "email_verified", "reset_token", "reset_expires", "verification_token", "verification_expires"]) {
+        op.id = me;
+        for (const k of ["pass_hash", "salt", "is_admin", "banned_until", "locked_until", "failed_logins", "totp_secret", "totp_enabled", "totp_last_counter", "email_verified", "reset_token", "reset_expires", "verification_token", "verification_expires"]) {
           delete opRow[k];
+        }
+        {
+          const nameErr = validateProfileFields(opRow, me);
+          if (nameErr) return res.status(nameErr.status || 400).json({ error: nameErr.error });
         }
         break;
       }
-      case "user.patch":
+      case "user.patch": {
         opRow.id = me;
-        if (op.row == null) op.id = me;
+        op.id = me;
+        const err = validateProfileFields(opRow, me);
+        if (err) return res.status(err.status || 400).json({ error: err.error });
         break;
-      case "friend.add":
+      }
+      case "friend.add": {
+        /* Дружба — только от своего имени; заблокированный не может слать заявки. */
+        const fid = String(opRow.friend_id || "");
+        if (!fid || fid === me) return res.status(400).json({ error: "bad friend.add" });
+        if (!db.prepare("SELECT 1 FROM users WHERE id=?").get(fid)) return res.status(404).json({ error: "user not found" });
+        if (isBlockedBetween(me, fid)) return res.status(403).json({ error: "blocked" });
+        opRow.user_id = me; op.user_id = me;
+        break;
+      }
       case "friend.del":
-        /* Дружба — только от своего имени. */
-        opRow.user_id = me;
-        op.user_id = me;
+        opRow.user_id = me; op.user_id = me;
         break;
       case "story.add":
         opRow.user_id = me;
@@ -6415,23 +6857,33 @@ app.post("/api/sync", async (req, res) => {
           const priv = String(st.privacy || "public");
           if (priv === "private") return res.status(403).json({ error: "story is private" });
           if (priv === "friends") {
-            const fr = db.prepare("SELECT 1 FROM friends WHERE (user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?) LIMIT 1").get(ownerId, me, me, ownerId);
+            /* Только взаимная дружба (раньше хватало односторонней заявки). */
+            const fr = db.prepare(
+              "SELECT 1 FROM friends WHERE user_id=? AND friend_id=? AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=?) LIMIT 1"
+            ).get(ownerId, me, me, ownerId);
             if (!fr) return res.status(403).json({ error: "story is for friends" });
           }
         }
-        opRow.user_id = me;
+        opRow.user_id = me; op.user_id = me;
         break;
       }
       case "chat.upsert": {
         const cid = opRow.id;
         if (!cid) return res.status(400).json({ error: "bad chat.upsert" });
+        if (opRow.title != null && (typeof opRow.title !== "string" || opRow.title.length > 200)) return res.status(400).json({ error: "bad title" });
+        if (opRow.description != null && (typeof opRow.description !== "string" || opRow.description.length > 4000)) return res.status(400).json({ error: "bad description" });
+        if (opRow.avatar != null && (typeof opRow.avatar !== "string" || opRow.avatar.length > 800)) return res.status(400).json({ error: "bad avatar" });
+        if (opRow.privacy != null && !["public", "private"].includes(String(opRow.privacy))) return res.status(400).json({ error: "bad privacy" });
+        if (opRow.type != null && !["direct", "group", "channel"].includes(String(opRow.type))) return res.status(400).json({ error: "bad type" });
         const existing = db.prepare("SELECT id, type, created_by FROM chats WHERE id=?").get(cid);
         const members = Array.isArray(op.members) ? op.members : [];
+        if (members.length > 500) return res.status(413).json({ error: "too many members" });
         if (existing) {
           if (!isManagerOf(cid)) return res.status(403).json({ error: "only managers can update chat" });
           for (const m of members) {
             if (!m) continue;
             const mid = String(m.user_id ?? m.id ?? "");
+            if (!mid || !db.prepare("SELECT 1 FROM users WHERE id=?").get(mid)) return res.status(400).json({ error: "unknown member" });
             if (String(m.role || "") === "owner" && (mid !== me || roleOf(cid) !== "owner")) m.role = "member";
             /* Выдавать admin может только владелец (как в member.add) — иначе
                менеджер повышал себя/чужих через chat.upsert в обход правила. */
@@ -6444,6 +6896,7 @@ app.post("/api/sync", async (req, res) => {
           for (const m of members) {
             if (!m) continue;
             const mid = String(m.user_id ?? m.id ?? "");
+            if (!mid || !db.prepare("SELECT 1 FROM users WHERE id=?").get(mid)) return res.status(400).json({ error: "unknown member" });
             if (mid !== me && String(m.role || "") === "owner") m.role = "member";
           }
           mine.role = "owner";
@@ -6459,7 +6912,15 @@ app.post("/api/sync", async (req, res) => {
     const KNOWN_OPS = new Set(["user.upsert", "user.patch", "msg.upsert", "msg.delete", "msg.update", "react.set", "react.del", "read.add", "chat.upsert", "chat.rename", "chat.meta", "chat.auto_delete", "member.role", "chat.delete", "member.add", "member.remove", "pin.set", "pin.del", "draft.set", "draft.del", "vote.set", "vote.del", "pinmsg.add", "pinmsg.del", "archive.set", "archive.del", "mute.set", "mute.del", "friend.add", "friend.del", "story.add", "story.update", "story.del", "storyview.add", "settings.upsert", "delivery.add"]);
     if (!KNOWN_OPS.has(op.kind)) return res.status(400).json({ error: "unknown op" });
 
+    /* Новое ли сообщение и не отложено ли оно на будущее — считаем ДО applyOp:
+       редактирование (msg.upsert по существующему id) не должно повторно слать
+       пуши/уведомления, а будущее отложенное не должно утекать получателям. */
+    const msgUpsertIsNew = op.kind === "msg.upsert" ? !db.prepare("SELECT 1 FROM messages WHERE id=?").get(opRow.id) : false;
+    const futureScheduled = op.kind === "msg.upsert" && isFutureScheduledRow(opRow);
     audience = audienceFor(op);
+    /* Отложенное на будущее: рассылаем только отправителю (его устройствам),
+       получатели получат сообщение от планировщика в срок. */
+    if (futureScheduled) audience = [me];
     /* Отчёты о прочтении — приватность на сервере, а не только в интерфейсе:
        если читатель их отключил, операция уходит лишь на его другие устройства,
        чтобы счётчики непрочитанного синхронизировались. Собеседники не получают
@@ -6471,8 +6932,8 @@ app.post("/api/sync", async (req, res) => {
       presenceContactsCache.clear();
     }
     
-    // Если это новое сообщение — отправляем push-уведомления получателям
-    if (op.kind === "msg.upsert" && op.row) {
+    // Если это новое сообщение (не редактирование и не отложенное) — push-уведомления получателям
+    if (op.kind === "msg.upsert" && op.row && msgUpsertIsNew && !futureScheduled) {
       const r = op.row;
       const chatId = r.chat_id;
       const messageId = r.id;
@@ -6579,7 +7040,7 @@ app.post("/api/sync", async (req, res) => {
     }
   } catch (e) {
     console.error("[sync] apply failed:", op.kind, e.message);
-    return res.status(400).json({ error: String(e.message || e) });
+    return res.status(400).json({ error: "bad op" });
   }
   if (op.kind === "settings.upsert") {
     /* Полные настройки (тема, звук, подписки) — только владельцу и его другим
@@ -6604,10 +7065,9 @@ app.post("/api/sync", async (req, res) => {
 
 /* --- раздача фронтенда --- */
 if (fs.existsSync(path.join(DIST_DIR, "index.html"))) {
-  /* Защита /admin* на уровне сервера: только админы получают HTML админки */
-  app.get("/admin*", requireAdmin, (req, res) => {
-    return res.sendFile(path.join(DIST_DIR, "index.html"));
-  });
+  /* /admin* отдаётся как обычный SPA-маршрут (index.html): прямной переход/перезагрузка
+     больше не отдают 401 JSON. Доступ к API админки по-прежнему защищён requireAdmin
+     на каждом /api/admin/*, а экран админки скрыт клиентской проверкой is_admin===1. */
 
   app.use(express.static(DIST_DIR, {
     setHeaders(res, filePath) {
@@ -6724,9 +7184,11 @@ function presenceContactsOf(userId) {
   const hit = presenceContactsCache.get(userId);
   if (hit && t - hit.at < 60000) return hit.set;
   const set = new Set([userId]);
-  for (const id of directPartnersOf(userId)) set.add(id);
-  for (const id of friendsOf(userId)) set.add(id);
-  for (const id of friendsTo(userId)) set.add(id);
+  /* Только собеседники по личным чатам и ВЗАИМНЫЕ друзья; заблокированные
+     (в любую сторону) не видят онлайн-статус друг друга. */
+  for (const id of [...directPartnersOf(userId), ...mutualFriendIds(userId)]) {
+    if (id && id !== userId && !isBlockedBetween(userId, id)) set.add(id);
+  }
   presenceContactsCache.set(userId, { at: t, set });
   return set;
 }
@@ -7087,6 +7549,16 @@ const scheduledPollerTimer = setInterval(() => {
   }
 }, 30000);
 console.log("⏰ Серверный планировщик отложенных сообщений запущен (интервал 30с)");
+
+/* Глобальный обработчик ошибок Express: любая thrown-ошибка в обработчике
+   маршрута (включая sync/изменения БД) отвечает generic 500 вместо hangs,
+   а некорректное JSON-тело — 400 вместо молчаливого падения. */
+app.use((err, req, res, next) => {
+  if (err.type === "entity.too.large") return res.status(413).json({ error: "тело запроса слишком велико" });
+  if (err.status === 400 && err.body) return res.status(400).json({ error: "некорректный JSON" });
+  console.error("Unhandled request error:", err && err.stack ? err.stack.split("\n")[0] : String(err));
+  res.status(500).json({ error: "internal error" });
+});
 
 server.listen(PORT, () => {
   console.log(`✅ MAXandra Server: http://0.0.0.0:${PORT}`);

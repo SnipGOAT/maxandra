@@ -77,8 +77,11 @@ const waitFor = (sock, pred, timeoutMs = 4000) => new Promise((resolve) => {
   if (!r1.json?.token || !r2.json?.token) { process.exit(1); }
   const A = r1.json, B = r2.json;
   ok("ID пользователей различаются", A.user.id !== B.user.id);
-  /* Звонки теперь требуют отношений (дружба/личный чат) — добавляем A в друзья B */
+  /* Звонки теперь требуют ВЗАИМНЫХ отношений (дружба в обе стороны или личный чат) —
+     добавляем дружбу в обе стороны, иначе hasCallRelation вернёт false и звонок будет отвергнут. */
   await api("/api/sync", { op: { kind: "friend.add", row: { user_id: A.user.id, friend_id: B.user.id, created_at: Date.now() } } }, r1.json.token);
+  await api("/api/sync", { op: { kind: "friend.add", row: { user_id: B.user.id, friend_id: A.user.id, created_at: Date.now() } } }, r2.json.token);
+  await new Promise((r) => setTimeout(r, 400)); // дать дружбе примениться
 
   // 2. WebSocket
   const sA = await wsConnect(r1.json.token);

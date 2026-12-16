@@ -69,14 +69,16 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
   if (!open) return null;
   const revoke = async (id: string) => {
     try {
-      await net.apiRevokeSession(id);
+      const ok = await net.apiRevokeSession(id);
+      if (!ok) { pushToast("error", "Сессию не удалось отозвать (сервер отклонил)"); return; }
       pushToast("success", "Сессия отозвана");
       setSessions((s) => s.filter((x) => x.id !== id));
     } catch { pushToast("error", "Не удалось отозвать"); }
   };
   const revokeAll = async () => {
     try {
-      await net.apiRevokeOthers();
+      const ok = await net.apiRevokeOthers();
+      if (!ok) { pushToast("error", "Не удалось отозвать все сессии"); return; }
       pushToast("success", "Все сессии отозваны");
       setSessions([]);
     } catch { pushToast("error", "Не удалось отозвать все"); }
@@ -129,6 +131,8 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
      («Rendered more hooks…»). */
   const [disablePassword, setDisablePassword] = useState("");
   const [confirmingDisable, setConfirmingDisable] = useState(false);
+  /* Пароль обязателен при включении 2FA: одного украденного JWT недостаточно. */
+  const [enablePassword, setEnablePassword] = useState("");
 
   /* QR-код для аутентификатора из otpauth-URL сервера (секрет текстом остаётся ниже) */
   const qrSvg = useMemo(() => {
@@ -176,17 +180,19 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
 
   const confirmEnable = async () => {
     if (!secret) return;
+    if (!enablePassword) { setError("Введите пароль аккаунта"); return; }
     if (!/^\d{6}$/.test(code)) { setError("Введите 6-значный код из приложения"); return; }
     setBusy(true);
     setError(null);
     try {
-      await net.authTOTPEnable(secret, code);
+      await net.authTOTPEnable(secret, code, enablePassword);
       setEnabled(true);
       setSecret(null);
       setCode("");
+      setEnablePassword("");
       pushToast("success", "Двухфакторная аутентификация включена");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Неверный код");
+      setError(e instanceof Error ? e.message : "Неверный код или пароль");
     } finally {
       setBusy(false);
     }
@@ -265,6 +271,9 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
             <div className="glass-soft rounded-2xl p-3.5 mb-3 text-center">
               <span className="font-mono font-bold text-[15px] tracking-wider text-[var(--tx)] break-all">{secret}</span>
             </div>
+            <input className="field mb-3" type="password" placeholder="Пароль аккаунта" value={enablePassword}
+              onChange={(e) => setEnablePassword(e.target.value)}
+              autoComplete="current-password" autoFocus />
             <input className="field mb-3" placeholder="123456" value={code}
               onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
               autoComplete="one-time-code" autoFocus maxLength={6} inputMode="numeric" />

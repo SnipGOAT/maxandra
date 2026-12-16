@@ -35,17 +35,18 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
   const send = async () => {
     if (!input.trim() || sending) return;
     const text = input.trim();
-    setInput("");
     setSending(true);
     try {
       const res = await net.apiSupportSend(text);
       if (res) {
+        setInput("");
         setMessages((prev) => [...prev, { id: res.id, message: text, created_at: res.created_at, sender_id: user?.id ?? "" }]);
         scrollBottom();
       } else {
         pushToast("error", "Ошибка", "Не удалось отправить сообщение");
       }
     } catch {
+      /* Черновик не стираем: пользователь сможет повторить отправку. */
       pushToast("error", "Ошибка", "Не удалось отправить сообщение");
     } finally {
       setSending(false);

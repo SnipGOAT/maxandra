@@ -508,9 +508,14 @@ export function ErrorBoundary({ children, fallback, onError, name = "Section" }:
         try {
           const token = localStorage.getItem("maxandra.token");
           if (token) {
+            const m = document.cookie.match(/(?:^|; )csrf_token=([^;]+)/);
             fetch("/api/error-report", {
               method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+              headers: {
+                "Content-Type": "application/json",
+                ...(m ? { "X-CSRF-Token": m[1] } : {}),
+                Authorization: "Bearer " + token,
+              },
               body: JSON.stringify({
                 message: error.message,
                 stack: error.stack,
