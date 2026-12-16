@@ -11,6 +11,7 @@ build/
 .env.local
 .env.*.local
 server/data/
+data/
 server/service-account-key.json
 
 # Firebase configs (contain project identifiers — do not commit)

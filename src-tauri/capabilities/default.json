@@ -1,12 +1,21 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Основное окно: ядро, уведомления и автообновление приложения (Tauri updater + перезапуск)",
+  "description": "Основное окно: ядро, уведомления, автообновление и доступ к 플гинам (fs, dialog, http и др.)",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "notification:default",
     "updater:default",
-    "process:default"
+    "process:default",
+    "dialog:default",
+    "shell:default",
+    "fs:default",
+    "http:default",
+    "clipboard-manager:default",
+    "store:default",
+    "opener:default",
+    "deep-link:default",
+    "sql:default"
   ]
 }

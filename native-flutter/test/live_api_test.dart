@@ -5,8 +5,11 @@ import 'package:maxandra_native/store.dart';
 void main() {
   test('ApiClient: логин + снапшот + отправка sync против живого сервера',
       () async {
-    final api = ApiClient(baseUrl: 'http://localhost:8080');
-    final user = await api.login('alice_test1', 'AlicePass2026!');
+    final api = ApiClient(baseUrl: String.fromEnvironment('MAXANDRA_TEST_BASE_URL', defaultValue: 'http://localhost:8080'));
+    final user = await api.login(
+      String.fromEnvironment('MAXANDRA_TEST_USER', defaultValue: 'alice_test1'),
+      String.fromEnvironment('MAXANDRA_TEST_PASS', defaultValue: ''),
+    );
     expect(user.username, 'alice_test1');
     expect(api.token, isNotNull);
 

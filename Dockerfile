@@ -12,8 +12,8 @@ RUN test -f dist/index.html || (echo "dist/index.html не найден посл
 FROM node:22-alpine AS serverdeps
 RUN apk add --no-cache python3 make g++
 WORKDIR /build
-COPY server/package.json ./
-RUN npm install --omit=dev
+COPY server/package*.json ./
+RUN npm ci --omit=dev
 
 # ---------- Этап 3: финальный образ (без компиляторов — минимальный размер, быстрый пуш) ----------
 FROM node:22-alpine

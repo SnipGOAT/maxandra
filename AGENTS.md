@@ -955,3 +955,59 @@ MCP-серверы установлены **одноразово глобаль�
 - Production state: public https://maxandra-snipgoat.mia0.amvera.tech / and /api/health still 503 (envoy); user's prod .env.txt keys all prod-affecting (JWT_SECRET, FILE_TOKEN_SECRET, FILE_ENCRYPTION_KEY, ADMIN_USERNAME, ADMIN_PASSWORD, ADMIN_EMAIL, SUPPORT_LOGIN, SUPPORT_PASSWORD, MAIL_HOST/PORT/USER/PASS/FROM, APP_URL, CORS_ORIGIN [1 origin], TRUST_PROXY, FIREBASE_SERVICE_ACCOUNT_B64); GitHub latest.json = 2.0.0, 3 platforms, reachable unauthenticated.
 - NOT fixed (audit-only per task). Recommended fix order for confirmation: (1) CRITICAL sync: normalize/resolve op target fields once and use the same values for authz and applyOp (reject row/id mismatch), msg.update field validation (text/extra caps, canAttachFileRef, allowed fields); (2) native release: bake VITE_API_URL in release.yml (repo variable/secret, e.g. Amvera domain) + CORS_ORIGIN multi-origin support (comma list/array incl capacitor://localhost, https://localhost, tauri://localhost, http://tauri.localhost); (3) support dead-end (SupportChat -> admin direct-chat support flow or admin reads support_messages), forgot-password GET route/page + reset clears lockout/TOTP + hashed token, /admin* serve SPA (client-side admin gate) so reload works, blocked_users enforcement in msg.upsert/friend.add/call-notify/WS offer/presence; (4) lockout non-extension during lock, scheduled server withholding across snapshot/message/replies/translate/push/notify, TOTP one-time counter + enable requires password, file-token revoked on logout/ban; (5) msg.update client fileData fix + refetch apply, remove JWT-in-URL (async file token render path), edit notification dedup, upload min size/quota, drop query-JWT auth, read.add cap, generic sync errors; (6) perf batch from part 75 (import race, recovery index/backfill, lazy retry, garland rebake, thumb forward), frontend (sessions revoke false success, ErrorBoundary report, remember-me TOTP, etc.), infra (server lockfile, updater-json always+sig check, fail_on_unmatched_files, pins, compose guards), native (signing, UpdatePlugin hash, FileProvider scope, lazy perms, iOS SPM/plist, Tauri stubs), UX minors.
 - Published docs-only cycle: pushed, single v2.0.0 recreated.
+
+## 2026-12-16 (part 78): round-3 audit fixes applied and released as v2.0.0
+
+All round-3 audit findings (part 77) approved by user were fixed and released as single tag v2.0.0 (commit 49cf847). Release run 49838503569: 6/7 jobs SUCCESS (Web+Docker GHCR, Android, iOS unsigned IPA, Tauri windows, Tauri ubuntu); Tauri macos cancelled in queue (macOS minutes quota — known, rerun via API later). 14 assets published incl. latest.json (3 platforms: linux-x86_64, windows-x86_64; macOS missing until runner quota resets). Windows setup.exe signature crypto-VALID against pubkey in tauri.conf.json plugins.updater.pubkey. latest.json = v2.0.0 reachable unauthenticated.
+
+=== SERVER FIXES (server/index.js) ===
+- /api/sync: added normalizeSyncOp(op) — canonicalizes ALL id aliases (id/chat_id/message_id/friend_id/story_id/row.*) ONCE, rejects conflicts (row/id mismatch), validates chat.rename/meta/auto_delete/delete lengths, chat.upsert forces member.chat_id=canonical id, etc. Authz and applyOp now use the same canonical values → CRITICAL bypass (delete/rename/meta/auto_delete/delete of ANY chat/message) CLOSED.
+- msg.update: caps text (1M), fileName (255), fileMime (128), fileData (16M), extra (100k); requires existing message + membership + sender/moderation; canAttachFileRef check for fileRef → file grafting CLOSED.
+- msg.delete: requires membership; manager moderation only for group/channel; owner protected.
+- react.set: emoji non-empty ≤32. vote.set: option_id ≤128. read.add: max 2000 rows, slice 1000. draft.set ≤100k. settings.upsert prefs ≤20k.
+- user.upsert/patch: validateProfileFields — username regex ^[a-z0-9_.-]{4,24}$, case-insensitive uniqueness 409, name ≤64, status ≤140, avatar ≤800; strips totp_last_counter; password-min-8 consistent with client.
+- friend.add: validates target exists, not self, not blocked; accepts user_id alias.
+- storyview: requires mutual friendship (not one-way).
+- chat.upsert: caps title/description/avatar/privacy/type; member count ≤500; validates member exists.
+- futureScheduled: computed BEFORE applyOp; audience restricted to [me]; notifications only for new non-future msg.upsert; scheduled_ts withheld for non-senders in snapshot (~5879+), /api/message/:id, /api/message/:id/replies, /api/message/:id/translate, admin previews, export. scheduledTsOf helper used.
+- Error text generic "{error:"bad op"}" — no DB leak.
+- Login lockout non-extension: while locked, wrong password returns 401 WITHOUT incrementing/re-arming; expired lock resets counter; on 5th failure sets failed_logins=0, locked_until=now+15min → lockout-DoS CLOSED.
+- TOTP: verifyTOTPWithCounter returns matched counter (BigInt BE encoding); one-time intermediate token signTotpLoginToken adds jti; verifyTotpLoginToken returns payload or null; usedTotpLoginTokens Map consumed on success in /api/auth/totp/verify; matchedCounter > totp_last_counter required; totp_last_counter stored and reset on enable/disable. /api/auth/totp/enable requires password (verify against pass_hash/salt). /api/auth/totp/setup requires password when already enabled. totp_last_counter column added to all ALTER lists + base CREATE.
+- Query-JWT REMOVED from auth()/currentToken()/jwtJtiOf() — Authorization header only; verifyJWTPayload requires exp (no exp → reject).
+- File token: generateFileToken adds session jti (sid); verifyFileToken returns jti; /api/file-token cacheKey includes sid; /api/file/:id verifies session still exists in sessions + user not banned; rejects tokens without jti → file_token revoked on logout/ban CLOSED.
+- Reset password: email link now ${baseUrl}/reset-password?token= (SPA page); reset_token stored as SHA-256; POST /api/auth/reset-password verifies hash, clears failed_logins/locked_until, disables TOTP (totp_secret=NULL, enabled=0, counter=0), deletes sessions + ws_tokens; GET /api/auth/reset-password 302-redirects to SPA page (legacy link compatibility).
+- Blocked enforcement: isBlockedBetween added to /api/call-notify (via hasCallRelation — now mutual friendship + blocked), WS call offer (~7389), presenceContactsOf (removed friendsTo unilateral leak; uses mutualFriendIds + isBlockedBetween). Blocked users list returns name/username/avatar via LEFT JOIN.
+- /admin* : server requireAdmin REMOVED — serves SPA index.html so browser reload works; client gate (is_admin===1) remains.
+- Upload: /api/upload/init rejects size<=0; per-user storage quota (USER_STORAGE_QUOTA_MB, default 20GB) checked at init and finish; B4 finish-catch releases upload slot.
+- CORS multi-origin: CORS_ALLOWED Set from CORS_ORIGIN comma-list + Capacitor/Tauri origins (capacitor://localhost, https://localhost, http://localhost, ionic://localhost, tauri://localhost, http://tauri.localhost, https://tauri.localhost); credentials: true.
+- Global Express error middleware: generic 500 for thrown errors (no hangs), 400 for bad JSON, 413 for oversized body.
+- JWT exp mandatory; pagination clamps already present; presence cache invalidated on block/friend ops.
+
+=== CLIENT FIXES ===
+- src/lib/net.ts: removed JWT-in-URL fallback from fileUrl/fileUrlSync (only file access token, 15-min); authTOTPSetup(password?)/authTOTPEnable(secret,code,password) require password; apiStartSupport/apiSupportSend/apiSupportList already real-chat based.
+- src/lib/db.ts: applyOpLocal msg.update fixed (fileData var → file_data; prepare().run() with .changes instead of void result.changes TypeError); net.fetchMessage refetch on 0 rows; import race fixed — importing flag + deferredOps queue (WS ops during import are replayed after COMMIT, finally importing=false).
+- src/components/SettingsScreen.tsx: TwoFactorModal adds password field for enable; sessions revoke checks apiRevokeSession return value (false-success fixed).
+- src/components/SupportChat.tsx: draft NOT cleared on send error (user can retry).
+- src/components/AuthScreen.tsx: password hint min 6 → min 8; invite /?ref=<username> handling (read at load, strip from URL, stored in localStorage, navigated after login).
+- src/components/UserProfileScreen.tsx + BlockedUsersScreen.tsx: blocked users show contact name/username instead of raw UUID.
+- src/components/ResetPasswordScreen.tsx: NEW — /reset-password?token= page (new password form, success → login).
+- src/lib/router.ts: added resetPassword route (/reset-password?token=).
+- src/App.tsx: reset-password render branch; invite ref handling (localStorage maxandra.inviteRef → navigate).
+- src/components/ui.tsx: ErrorBoundary report adds X-CSRF-Token from cookie.
+- Verified live: typecheck 0, vitest 72/72, full 25/25, realtime 20/20, notif 29/29, call 15/15 (script updated for mutual friendship), security-probe 26/26 (incl. 150MB SHA roundtrip).
+
+=== INFRA / NATIVE ===
+- .github/workflows/release.yml: VITE_API_URL baked into android/ios/tauri/web builds (secret VITE_API_URL, default Amvera domain https://maxandra-snipgoat.mia0.amvera.tech); updater-json if: always(); fail_on_unmatched_files stays false (softprops race). 
+- CORS_ORIGIN must include native origins for end users (set in Amvera panel env / prod .env).
+- Docker image pushed to GHCR (ghcr.io/snipgoat/maxandra:2.0.0 + :latest).
+
+=== REMAINING (not fixed this round) ===
+- iOS FCM: FirebaseMessaging SPM + GoogleService-Info.plist in pbxproj Resources + APNs key — manual Xcode step (XCODE_MANUAL_STEP_REQUIRED.md); unsigned IPA.
+- Android release APK debug-signed until ANDROID_KEYSTORE_* secrets set.
+- macOS Tauri DMG + iOS IPA assets missing from v2.0.0 release (macOS minutes quota) — rerun release via workflow_dispatch tag=v2.0.0 when quota resets; they'll attach to existing release.
+- Public Amvera https://maxandra-snipgoat.mia0.amvera.tech still returns 503 (envoy) — no panel access, production blocker to report.
+- Perf batch from part 75 (import race done; recovery scheduled_ts index/backfill, lazy chunk retry, garland rebake, thumb forward) partially done — import race fixed, rest pending.
+- Infra: server lockfile via npm ci, compose secret guards, APP_URL in .env.example, .dockerignore/.gitignore gaps (root data/), healthcheck hardcoded 8080.
+- Native: UpdatePlugin HTTPS/SHA/size checks, FileProvider scope, lazy camera/mic permissions, Tauri notification stubs honesty.
+- UX minors: support draft restore (done), notification errors, invite ?ref= handling (done), password hints (done), secret-chat naming, ModalShell a11y, VoicePreview retry.
+- Known open emulator findings: camera/mic every cold start; garland over Settings subtitle; cookie banner covers bottom; stories viewer not deep-verified; live call not on emulator; real-phone smoothness is deciding check.

@@ -279,6 +279,7 @@ export function resetPushInitialization(): void {
   webPushSubscription = null;
   pushToken = null;
   platformCache = null;
+  capacitorPushListenersBound = false; // повторный вход в сессии должен переподписать push-события
 }
 
 // ============================================================================

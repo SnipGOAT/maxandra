@@ -2777,7 +2777,7 @@ async function sendPushNotification(userId, payload) {
 async function notifyNewMessage(chatId, messageId, recipientIds, senderName, preview) {
   console.log(`🔔 [notifyNewMessage] Начинаем отправку уведомлений для чата ${chatId}, сообщение ${messageId}`);
   console.log(`🔔 [notifyNewMessage] Получатели: ${recipientIds.join(', ')}`);
-  console.log(`🔔 [notifyNewMessage] Отправитель: ${senderName}, превью: ${preview}`);
+  console.log(`🔔 [notifyNewMessage] Payload для ${recipientIds[0] || "?"}: ${JSON.stringify({ body: preview || "Новое сообщение", chatId, messageId, senderName })}`);
   
   for (const recipientId of recipientIds) {
     // Проверяем, не заглушил ли пользователь уведомления для этого чата
@@ -2834,8 +2834,6 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
       continue;
     }
 
-    console.log(`🔔 [notifyNewMessage] Payload для ${recipientId}:`, JSON.stringify(payload));
-    
     // Отправляем push каждой подписке
     for (const sub of subs) {
       try {
@@ -2859,11 +2857,10 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
           
           console.log(`✅ [notifyNewMessage] Web Push успешно отправлен пользователю ${recipientId}`);
         } else if (isMobilePlatform && sub.token) {
-          console.log(`📱 [notifyNewMessage] Отправляем FCM Push пользователю ${recipientId} (platform=${sub.platform}, token=${sub.token.slice(0, 30)}...)`);
+          console.log(`📱 [notifyNewMessage] Отправляем FCM Push пользователю ${recipientId} (platform=${sub.platform})`);
           
           // Отправляем FCM уведомление
           if (admin) {
-            console.log(`📱 [notifyNewMessage] Формируем FCM сообщение для токена: ${sub.token.slice(0, 30)}...`);
             
             const message = {
               token: sub.token,
@@ -2894,6 +2891,7 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
               }
             };
             
+            console.log(`📱 [notifyNewMessage] FCM уведомление body: ${JSON.stringify({ body: notifBody })}`);
             console.log(`📱 [notifyNewMessage] Отправляем FCM сообщение:`, JSON.stringify(message, null, 2));
             
             const response = await admin.messaging().send(message);
@@ -2997,8 +2995,8 @@ app.post("/api/push/register", (req, res) => {
   console.log(`📝 [push/register] Получен запрос на регистрацию push-подписки:`);
   console.log(`   userId: ${userId}`);
   console.log(`   platform: ${detectedPlatform}`);
-  console.log(`   endpoint: ${endpoint ? endpoint.slice(0, 50) + '...' : 'N/A'}`);
-  console.log(`   token: ${token ? token.slice(0, 30) + '...' : 'N/A'}`);
+  console.log(`   endpoint: ${endpoint ? 'present' : 'N/A'}`);
+  console.log(`   token: ${token ? 'present' : 'N/A'}`);
   console.log(`   keys.p256dh: ${keys?.p256dh ? 'present' : 'missing'}`);
   console.log(`   keys.auth: ${keys?.auth ? 'present' : 'missing'}`);
   
@@ -3044,7 +3042,7 @@ app.post("/api/push/register", (req, res) => {
         VALUES(?, ?, ?, NULL, NULL, ?, ?, ?, ?)
       `).run(id, userId, deviceEndpoint, detectedPlatform, token, nowTs, nowTs);
       
-      console.log(`✅ [push/register] Push-подписка зарегистрирована для пользователя ${userId} (${detectedPlatform}), token=${token.slice(0, 20)}..., id=${id}`);
+      console.log(`✅ [push/register] Push-подписка зарегистрирована для пользователя ${userId} (${detectedPlatform}), id=${id}`);
     } else {
       // Веб: сначала удаляем старые записи с этим endpoint
       db.prepare(`DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?`).run(userId, endpoint);
@@ -3279,7 +3277,14 @@ app.get("/api/file-token", (req, res) => {
   res.json({ token, expiresIn: Math.floor(FILE_TOKEN_EXPIRES_MS / 1000) });
 });
 
-app.get("/api/health", (_req, res) => res.json({ ok: true, name: "maxandra", ts: now(), persistent: DATA_PERSISTENT }));
+app.get("/api/health", (_req, res) => {
+  let dbOk = false;
+  try {
+    db.prepare("SELECT 1").get();
+    dbOk = true;
+  } catch { /* БД не готова — ok: false */ }
+  res.json({ ok: dbOk, name: "maxandra", ts: now(), persistent: DATA_PERSISTENT });
+});
 app.get("/api/config", (_req, res) => res.json({
   typingTtlMs: 3200, // TTL для индикатора «печатает…» в мс
   presenceIntervalMs: 15000, // интервал presence-all broadcast
@@ -3337,6 +3342,19 @@ if (FILE_ENCRYPTION_ENABLED) {
   console.log("🔐 Шифрование файлов на диске: ВКЛЮЧЕНО (AES-256-GCM)");
 } else {
   console.warn("⚠️ FILE_ENCRYPTION_KEY не задан или некорректен — файлы хранятся в открытом виде. Сгенерируйте: node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"");
+}
+
+/* Защита продакшена: без заданных секретов при рестарте инвалидируются все JWT,
+   файловые токены и зашифрованные файлы становятся нерасшифруемыми. Отказываемся стартовать. */
+if (process.env.NODE_ENV === "production") {
+  const missing = [];
+  if (!process.env.JWT_SECRET) missing.push("JWT_SECRET");
+  if (!process.env.FILE_TOKEN_SECRET) missing.push("FILE_TOKEN_SECRET");
+  if (!process.env.FILE_ENCRYPTION_KEY) missing.push("FILE_ENCRYPTION_KEY");
+  if (missing.length) {
+    console.error(`❌ Продакшен без обязательных секретов: ${missing.join(", ")}. Установите их в .env и перезапустите.`);
+    process.exit(1);
+  }
 }
 
 /* Шифрует файл: возвращает зашифрованные данные (IV prefix + ciphertext) и IV base64. */
@@ -4538,6 +4556,7 @@ app.post("/api/upload/chunk", express.raw({ type: "application/octet-stream", li
     res.json({ ok: true, got: gotNow });
   } catch (e) {
     console.error("Upload chunk error:", e);
+    releaseActiveUpload(id, me);
     res.status(500).json({ error: "Ошибка загрузки фрагмента" });
   }
 });
@@ -5452,7 +5471,10 @@ function deleteMessageCascade(messageId) {
   if (msg && msg.file_ref && !db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(msg.file_ref)) {
     deleteFileRef(msg.file_ref);
   }
-  broadcast({ t: "db", src: null, op: { kind: "msg.delete", id: messageId }, info: null });
+  const msgRow = db.prepare("SELECT chat_id FROM messages WHERE id=?").get(messageId);
+  const audience = msgRow ? chatMembersOf(msgRow.chat_id) : [];
+  broadcastAudience(audience, { t: "db", src: null, op: { kind: "msg.delete", id: messageId }, info: null });
+
 }
 
 /** Чат поддержки: личный диалог, в котором есть администратор. */
@@ -5742,7 +5764,7 @@ app.post("/api/admin/chats/:id/delete", requireAdmin, (req, res) => {
     const chat = db.prepare("SELECT id, title, type FROM chats WHERE id=?").get(req.params.id);
     if (!chat) return res.status(404).json({ error: "chat not found" });
     deleteChatCascade(chat.id);
-    broadcast({ t: "db", src: null, op: { kind: "chat.delete", chat_id: chat.id }, info: null });
+    broadcastAudience(chatMembersOf(chat.id), { t: "db", src: null, op: { kind: "chat.delete", chat_id: chat.id }, info: null });
     logAdminAction(req.adminId, "delete_chat", chat.type || "chat", chat.id, { title: chat.title }, req);
     res.json({ success: true });
   } catch (e) {
@@ -5796,7 +5818,7 @@ app.post("/api/admin/chats/:id/members/:userId/remove", requireAdmin, (req, res)
   try {
     const changed = db.prepare("DELETE FROM chat_members WHERE chat_id=? AND user_id=?").run(req.params.id, req.params.userId).changes;
     if (!changed) return res.status(404).json({ error: "member not found" });
-    broadcast({ t: "db", src: null, op: { kind: "member.remove", chat_id: req.params.id, user_id: req.params.userId }, info: null });
+    broadcastAudience(chatMembersOf(req.params.id), { t: "db", src: null, op: { kind: "member.remove", chat_id: req.params.id, user_id: req.params.userId }, info: null });
     logAdminAction(req.adminId, "chat_member_remove", "chat", req.params.id, { user_id: req.params.userId }, req);
     res.json({ success: true });
   } catch (e) {
@@ -5971,7 +5993,7 @@ app.post("/api/admin/reports/:id/action", requireAdmin, (req, res) => {
       if (!chatId) return res.status(400).json({ error: "chat not found" });
       if (!db.prepare("SELECT 1 FROM chats WHERE id=?").get(chatId)) return res.status(404).json({ error: "chat not found" });
       deleteChatCascade(chatId);
-      broadcast({ t: "db", src: null, op: { kind: "chat.delete", chat_id: chatId }, info: null });
+      broadcastAudience(chatMembersOf(chatId), { t: "db", src: null, op: { kind: "chat.delete", chat_id: chatId }, info: null });
       logAdminAction(req.adminId, "delete_chat", "chat", chatId, { from_report: report.id }, req);
       resolution = `delete_chat:${chatId}`;
     } else if (action === "delete_message") {
