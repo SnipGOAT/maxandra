@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from
 import type { ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
+import * as net from "../lib/net";
 import * as router from "../lib/router";
 import { useApp } from "../state/store";
 import { globalPlayer } from "../lib/globalPlayer";
@@ -13,6 +14,40 @@ import {
 
 const REACTION_EMOJIS = ["❤️", "👍", "🔥", "😂", "😮", "😢"];
 export { REACTION_EMOJIS };
+
+/* ---------- превью ссылок (Open Graph с сервера, SSRF-защищённый /api/link-preview) ---------- */
+interface LinkPreviewData { title?: string | null; description?: string | null; image_url?: string | null; site_name?: string | null }
+const lpCache = new Map<string, LinkPreviewData | null>();
+const lpPending = new Map<string, Promise<void>>();
+function LinkPreview({ url }: { url: string }) {
+  const [p, setP] = useState<LinkPreviewData | null>(() => lpCache.get(url) ?? null);
+  useEffect(() => {
+    if (lpCache.has(url)) { setP(lpCache.get(url) ?? null); return; }
+    if (!net.isServer()) return;
+    let alive = true;
+    if (!lpPending.has(url)) {
+      lpPending.set(url, net.apiLinkPreview(url)
+        .then((r) => { lpCache.set(url, ((r && r.preview) as LinkPreviewData | null) ?? null); })
+        .catch(() => { lpCache.set(url, null); })
+        .finally(() => { lpPending.delete(url); }));
+    }
+    void lpPending.get(url)?.then(() => { if (alive) setP(lpCache.get(url) ?? null); });
+    return () => { alive = false; };
+  }, [url]);
+  if (!p || (!p.title && !p.description)) return null;
+  const img = p.image_url && /^https:\/\//i.test(p.image_url) ? p.image_url : null;
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+      className="block mt-1.5 rounded-xl overflow-hidden border border-[var(--g-border)] bg-[rgba(255,255,255,0.04)] max-w-[320px] no-underline">
+      {img && <img src={img} alt="" loading="lazy" decoding="async" className="w-full max-h-[140px] object-cover" />}
+      <div className="px-2.5 py-1.5 min-w-0">
+        {p.site_name && <div className="text-[10px] uppercase tracking-wide text-[var(--tx-faint)] truncate">{p.site_name}</div>}
+        {p.title && <div className="text-[12px] font-semibold text-[var(--tx)] truncate">{p.title}</div>}
+        {p.description && <div className="text-[11px] text-[var(--tx-dim)] truncate">{p.description}</div>}
+      </div>
+    </a>
+  );
+}
 
 /* ---------- ссылки в тексте ---------- */
 const URL_RE = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/g;
@@ -609,6 +644,10 @@ function BubbleInner(p: BubbleProps) {
   const thumbFileId = typeof bubbleExtra.thumbFileId === "string" && bubbleExtra.thumbFileId ? bubbleExtra.thumbFileId : null;
   const [thumbFailed, setThumbFailed] = useState(false);
   useEffect(() => { setThumbFailed(false); }, [m.id, thumbFileId]);
+  /* Bubble мемоизирован: при догрузке file-токена перерисовываемся, чтобы
+     подставить реальный URL вложения (иначе img навсегда оставался пустым). */
+  const [, setUrlTick] = useState(0);
+  useEffect(() => db.subscribeFileUrlReady(() => setUrlTick((v) => v + 1)), []);
   const [c1] = gradientFor(m.sender_id);
   const grouped = new Map<string, number>();
   reactions.forEach((r) => grouped.set(r.emoji, (grouped.get(r.emoji) ?? 0) + 1));
@@ -819,7 +858,13 @@ function BubbleInner(p: BubbleProps) {
             <div className="text-[64px] leading-none py-1 select-none" aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>
           )}
           {m.kind !== "sticker" && m.text && (
-            <div className="min-w-0 max-w-full leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>{renderLinked(m.text)}</div>
+            <div className="min-w-0 max-w-full leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
+              {renderLinked(m.text)}
+              {m.kind === "text" && (() => {
+                const mm = m.text.match(/https?:\/\/[^\s<>"']+/);
+                return mm ? <LinkPreview url={mm[0]} /> : null;
+              })()}
+            </div>
           )}
           <div className="flex items-center gap-1 justify-end mt-0.5">
             {pinned && <span className="text-[var(--acc)]"><IconPin size={11} sw={2.4} /></span>}

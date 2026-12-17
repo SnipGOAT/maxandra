@@ -666,7 +666,7 @@ function SettingsScreenInner() {
         <Section title="Управление">
           {([
             { view: "stickers" as const, icon: <IconSticker size={19} />, title: "Стикеры", sub: "Управление наборами стикеров" },
-            { view: "secret" as const, icon: <IconShield size={19} />, title: "Секретные чаты", sub: "Временные чаты с автоматическим удалением" },
+            { view: "secret" as const, icon: <IconShield size={19} />, title: "Чаты с автоудалением", sub: "Сообщения удаляются автоматически (не E2E)" },
             { view: "folders" as const, icon: <IconFolder size={19} />, title: "Папки чатов", sub: "Организация чатов по папкам" },
             { view: "scheduled" as const, icon: <IconClock size={19} />, title: "Отложенные сообщения", sub: "Запланированные сообщения по чатам" },
             { view: "blocked" as const, icon: <IconBan size={19} />, title: "Заблокированные пользователи", sub: "Список заблокированных аккаунтов" },

@@ -86,6 +86,16 @@ class ApiClient {
     return MaxUser.fromJson(user);
   }
 
+  /// POST /api/auth/logout — отзыв серверной сессии (иначе JWT жил бы до истечения).
+  Future<void> logout() async {
+    if (token == null || token!.isEmpty) return;
+    try {
+      await _postJson('/api/auth/logout', {});
+    } catch (_) {
+      /* сеть недоступна — локальный выход всё равно выполнится */
+    }
+  }
+
   Future<Snapshot> fetchSnapshot({int? sinceTs}) async {
     final path = sinceTs == null
         ? '/api/snapshot'

@@ -44,7 +44,7 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
         <button onClick={onClose} className="glass p-2 rounded-lg hover:bg-[var(--g-hover)]">
           <IconBack size={20} />
         </button>
-        <div className="flex-1"><div className="font-medium text-[var(--tx)]">Секретные чаты</div></div>
+        <div className="flex-1"><div className="font-medium text-[var(--tx)]">Чаты с автоудалением</div></div>
       </header>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -54,7 +54,7 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
             <span className="text-[13px] font-medium text-[var(--tx-dim)]">Чаты с таймером самоуничтожения</span>
           </div>
           <div className="text-[11px] text-[var(--tx-dim)] mt-1">
-            E2E-шифрование пока не реализовано: сообщения проходят через сервер как обычные. Не используйте этот раздел для действительно секретной переписки.
+            Это чаты с автоматическим удалением сообщений через час (сквозного E2E-шифрования нет — сообщения хранятся на сервере, как в обычных чатах).
           </div>
         </div>
 
@@ -64,8 +64,8 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
           </div>
         ) : chats.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
-            <div className="text-[13px] mb-2">Нет секретных чатов</div>
-            <div className="text-[11px] text-[var(--tx-dim)]">Создайте секретный чат в профиле пользователя</div>
+            <div className="text-[13px] mb-2">Нет чатов с автоудалением</div>
+            <div className="text-[11px] text-[var(--tx-dim)]">Создайте такой чат в профиле пользователя</div>
           </div>
         ) : (
           <div className="space-y-2">
@@ -82,7 +82,7 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
                   className="flex-1 min-w-0 text-left cursor-pointer"
                   title="Открыть переписку"
                 >
-                  <span className="block text-[13px] font-medium text-[var(--tx)]">Секретный чат</span>
+                  <span className="block text-[13px] font-medium text-[var(--tx)]">Чат с автоудалением</span>
                   <span className="text-[11px] text-[var(--tx-dim)] flex items-center gap-1">
                     <span>{chat.state}</span>
                     <span>·</span>

@@ -13,7 +13,8 @@ import {
 import { NotificationBell } from "./NotificationBell";
 import { StoriesBar } from "./Stories";
 
-type Folder = "all" | "direct" | "group" | "channel";
+type Folder = "all" | "direct" | "group" | "channel" | `custom:${string}`;
+interface CustomFolder { id: string; title: string; emoji: string; chat_ids: string[] }
 
 export default function ChatsList() {
   const { user, tick, chatId, presence, typing, unreadNotificationsCount, notifications } = useAppState();
@@ -22,6 +23,26 @@ export default function ChatsList() {
   const isLowPerf = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState<Folder>("all");
+  /* Пользовательские папки (сервер): вкладки в списке чатов + фильтр по chat_ids. */
+  const [customFolders, setCustomFolders] = useState<CustomFolder[]>([]);
+  useEffect(() => {
+    if (!user || !net.isServer()) return;
+    let alive = true;
+    const load = () => {
+      void net.apiChatFolders().then((res) => {
+        if (!alive) return;
+        const rows = (Array.isArray(res?.folders) ? res.folders : []) as Array<Record<string, unknown>>;
+        setCustomFolders(rows.map((f) => ({
+          id: String(f.id), title: String(f.title || "Папка"), emoji: String(f.emoji || "📁"),
+          chat_ids: Array.isArray(f.chat_ids) ? (f.chat_ids as string[]).map(String) : [],
+        })));
+      }).catch(() => { /* нет сети */ });
+    };
+    load();
+    const onChange = () => load();
+    window.addEventListener("maxandra:folders-changed", onChange);
+    return () => { alive = false; window.removeEventListener("maxandra:folders-changed", onChange); };
+  }, [user]);
   const [showNew, setShowNew] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [chatMenu, setChatMenu] = useState<{
@@ -47,7 +68,14 @@ export default function ChatsList() {
   const visible = chats.filter((c) => !c.archived);
   const archived = chats.filter((c) => c.archived);
   const q = query.trim().toLowerCase();
-  const inFolder = (c: db.ChatListItem) => (folder === "all" ? true : c.type === folder);
+  const inFolder = (c: db.ChatListItem) => {
+    if (folder === "all") return true;
+    if (folder.startsWith("custom:")) {
+      const id = folder.slice(7);
+      return !!customFolders.find((f) => f.id === id)?.chat_ids.includes(c.id);
+    }
+    return c.type === folder;
+  };
   const filtered = visible.filter((c) => {
     if (!inFolder(c)) return false;
     if (!q) return true;
@@ -61,6 +89,11 @@ export default function ChatsList() {
     { id: "direct", label: "Личные", count: visible.filter((c) => c.type === "direct").length },
     { id: "group", label: "Группы", count: visible.filter((c) => c.type === "group").length },
     { id: "channel", label: "Каналы", count: visible.filter((c) => c.type === "channel").length },
+    ...customFolders.map((f) => ({
+      id: `custom:${f.id}` as Folder,
+      label: `${f.emoji} ${f.title}`,
+      count: visible.filter((c) => f.chat_ids.includes(c.id)).length,
+    })),
   ];
 
   const openMenuFor = (c: db.ChatListItem, x: number, y: number) =>

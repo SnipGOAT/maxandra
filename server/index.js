@@ -4364,7 +4364,14 @@ app.get("/api/chat-folders", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const folders = db.prepare("SELECT * FROM chat_folders WHERE user_id=? ORDER BY created_at ASC").all(me);
-  res.json({ folders });
+  /* chat_ids в папках — клиенту для фильтра списка чатов и редактирования папок. */
+  const byFolder = {};
+  if (folders.length) {
+    const ids = folders.map((f) => f.id);
+    const rows = db.prepare(`SELECT folder_id, chat_id FROM chat_folder_chats WHERE folder_id IN (${ids.map(() => "?").join(",")})`).all(...ids);
+    for (const r of rows) (byFolder[r.folder_id] ||= []).push(r.chat_id);
+  }
+  res.json({ folders: folders.map((f) => ({ ...f, chat_ids: byFolder[f.id] || [] })) });
 });
 app.post("/api/chat-folders", (req, res) => {
   const me = auth(req);
@@ -7366,8 +7373,9 @@ async function sendPresenceAll(extraLastSeen = null) {
   /* Раньше список всех онлайн уходил каждому. Теперь — только контактам:
      чужие люди не должны видеть, что вы в сети, и тем более когда вы заходили. */
   const payloads = new Map();
-  const recipients = new Set();
-  wss.clients.forEach((c) => { if (c.readyState === 1 && c.userId) recipients.add(c.userId); });
+  /* Итерируем карту локального presence (userId → сокеты), а не всех wss.clients:
+     O(онлайн-пользователи) вместо O(все сокеты) на каждый 15-секундный тик. */
+  const recipients = [...localPresence.keys()];
   for (const uid of recipients) {
     if (payloads.has(uid)) continue;
     const contacts = presenceContactsOf(uid);
@@ -7375,11 +7383,13 @@ async function sendPresenceAll(extraLastSeen = null) {
     const visibleLastSeen = realtimeAudience.visibleLastSeenFor(lastSeen, contacts, hiddenSeen, extraLastSeen);
     payloads.set(uid, JSON.stringify({ t: "presence-all", online: visibleOnline, lastSeen: visibleLastSeen }));
   }
-  wss.clients.forEach((c) => {
-    if (c.readyState !== 1 || !c.userId) return;
-    const payload = payloads.get(c.userId);
-    if (payload) c.send(payload);
-  });
+  for (const uid of recipients) {
+    const payload = payloads.get(uid);
+    if (!payload) continue;
+    for (const c of getLocalSockets(uid)) {
+      if (c.readyState === 1) c.send(payload);
+    }
+  }
 }
 
 /** Принудительно закрывает все сокеты пользователя (бан/отзыв сессий). */

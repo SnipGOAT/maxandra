@@ -256,6 +256,9 @@ jobs:
             echo "$GOOGLE_SERVICE_INFO_PLIST_B64" | base64 -d > ios/App/App/GoogleService-Info.plist
           fi
 
+      - name: Add FirebaseMessaging SPM (+ fix Windows paths) when plist present
+        run: node scripts/patch-ios-spm.cjs
+
       - name: Build unsigned iOS app
         run: |
           set -x
@@ -274,6 +277,11 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY=""
           APP_PATH=$(find "$RUNNER_TEMP/DerivedData/Build/Products" "$HOME/Library/Developer/Xcode/DerivedData" -name "App.app" -type d 2>/dev/null | head -n 1)
           echo "APP_PATH=$APP_PATH"
+          # GoogleService-Info.plist должен быть внутри бандла (Resources): кладём в .app напрямую
+          if [ -f ios/App/App/GoogleService-Info.plist ] && [ -d "$APP_PATH" ]; then
+            cp ios/App/App/GoogleService-Info.plist "$APP_PATH/GoogleService-Info.plist"
+            echo "Bundled GoogleService-Info.plist into App.app"
+          fi
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -qr "maxandra-ios-${{ steps.ver.outputs.version }}-unsigned.ipa" Payload

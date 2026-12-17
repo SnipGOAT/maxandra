@@ -200,13 +200,13 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                         /* Реальная механика: личному чату выставляем автоудаление через час */
                         const cid = db.openDirectChat(user.id, person.id);
                         db.updateChatMeta(cid, { autoDeleteTimer: 3600 });
-                        pushToast("success", "Секретный чат создан", "Сообщения будут удаляться через час. Список — Настройки → Управление → Секретные чаты");
+                        pushToast("success", "Чат с автоудалением создан", "Сообщения будут удаляться через час. Список — Настройки → Управление → Чаты с автоудалением");
                       } catch (e) {
-                        pushToast("error", "Не удалось создать секретный чат", e instanceof Error ? e.message : undefined);
+                        pushToast("error", "Не удалось создать чат с автоудалением", e instanceof Error ? e.message : undefined);
                       }
                     }}
                     className="text-[12px] font-bold text-[var(--acc)] hover:underline cursor-pointer">
-                    <IconShield size={13} /> Секретный чат
+                    <IconShield size={13} /> Чат с автоудалением
                   </button>
                 </div>
               )}

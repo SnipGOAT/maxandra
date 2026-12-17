@@ -513,6 +513,13 @@ export function sanitizeInlineDataUrl(v: string | null | undefined): string | nu
 
 let fileUrlEmitTimer: number | null = null;
 const fileUrlPending = new Map<string, number>();
+/* Мемоизированные пузыри (Bubble memo) не перерисовываются от общего tick —
+   уведомляем их отдельно, когда file-токен догружен и URL готов. */
+const fileUrlReadyListeners = new Set<() => void>();
+export function subscribeFileUrlReady(fn: () => void): () => void {
+  fileUrlReadyListeners.add(fn);
+  return () => { fileUrlReadyListeners.delete(fn); };
+}
 
 /** URL вложения для <img>/<video>/<audio>/<a download>:
  *  file_ref (файл на сервере) имеет приоритет, иначе инлайн-data (локальный режим).
@@ -532,7 +539,11 @@ export function attachmentUrl(m: { file_ref?: string | null; file_data?: string 
           if (!url) return;
           fileUrlPending.delete(ref);
           if (fileUrlEmitTimer === null) {
-            fileUrlEmitTimer = window.setTimeout(() => { fileUrlEmitTimer = null; emit(); }, 40);
+            fileUrlEmitTimer = window.setTimeout(() => {
+              fileUrlEmitTimer = null;
+              emit();
+              for (const fn of fileUrlReadyListeners) { try { fn(); } catch { /* noop */ } }
+            }, 40);
           }
         }).catch(() => { /* повторим позже по cooldown */ });
       }
@@ -991,14 +1002,13 @@ function listChatsUncached(meId: string): ChatListItem[] {
   const chatIds = chats.map((c) => c.id);
   const placeholders = chatIds.map(() => "?").join(",");
 
-  /* 2. Последнее сообщение для каждого чата — один запрос с коррелированным подзапросом */
+  /* 2. Последнее сообщение каждого чата — оконная функция (раньше коррелированный
+        подзапрос MAX на каждую строку сообщений всех чатов). */
   const lastMessages = all<Record<string, unknown>>(
-    `SELECT m1.* FROM messages m1
-     WHERE m1.chat_id IN (${placeholders})
-       AND m1.created_at = (
-         SELECT MAX(m2.created_at) FROM messages m2 WHERE m2.chat_id = m1.chat_id
-       )
-     ORDER BY m1.rowid DESC`,
+    `SELECT * FROM (
+       SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.chat_id ORDER BY m.created_at DESC, m.rowid DESC) AS rn
+       FROM messages m WHERE m.chat_id IN (${placeholders})
+     ) WHERE rn = 1`,
     chatIds
   );
   const lastMsgMap = new Map<string, Record<string, unknown>>();
@@ -1080,14 +1090,12 @@ function listChatsUncached(meId: string): ChatListItem[] {
 
   /* 8. Статусы доставки и прочтения для моих последних сообщений — один запрос на каждый */
   const receiptOff = readReceiptsOffLocal();
-  const myLastMessages = all<{ message_id: string; chat_id: string }>(
-    `SELECT id AS message_id, chat_id FROM messages
-     WHERE chat_id IN (${placeholders}) AND sender_id = ?
-       AND created_at = (
-         SELECT MAX(m2.created_at) FROM messages m2 WHERE m2.chat_id = messages.chat_id
-       )`,
-    [...chatIds, meId]
-  );
+  /* Мои последние сообщения = последнее сообщение чата, если его отправил я
+     (берём из уже полученного lastMsgMap — без второго коррелированного подзапроса). */
+  const myLastMessages: Array<{ message_id: string; chat_id: string }> = [];
+  for (const [cid, m] of lastMsgMap) {
+    if (String(m.sender_id ?? "") === meId) myLastMessages.push({ message_id: String(m.id), chat_id: cid });
+  }
   const lastDeliveredSet = new Set<string>();
   const lastReadSet = new Set<string>();
   if (myLastMessages.length > 0) {

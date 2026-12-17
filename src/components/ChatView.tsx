@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
+import * as stickers from "../lib/stickers";
 import { useApp } from "../state/store";
 import { compressImage, fileToDataURL, formatDayLabel, formatDuration, formatTime, plural } from "../lib/utils";
 import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
@@ -94,9 +95,14 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const jumpToTop = () => {
     const el = scrollRef.current;
     if (!el) return;
-    setLoadedCount(totalMsgCount);
+    /* Не монтируем всю историю разом (тысячи Bubble → фриз): догружаем
+       следующую порцию старых сообщений; скролл к верху/повторное нажатие
+       продолжает углубляться в историю. */
+    if (loadedCount < totalMsgCount) {
+      preserveScrollRef.current = { h: el.scrollHeight, t: el.scrollTop };
+      setLoadedCount((c) => Math.min(totalMsgCount, c + initialLimit * 2));
+    }
     el.scrollTo({ top: 0 });
-    window.setTimeout(() => { scrollRef.current?.scrollTo({ top: 0 }); }, 450);
   };
   const jumpToBottom = () => {
     const el = scrollRef.current;
@@ -136,12 +142,24 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const deliveredSet = useMemo(() => (user ? db.deliveriesByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinnedMsgs = useMemo(() => db.pinnedMessagesForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const votes = useMemo(() => db.pollVotesForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const votesFor = useCallback((msgId: string) => votes.filter((v) => v.message_id === msgId), [votes]);
+  /* Группировка реакций/голосов по message_id один раз (O(n)) — раньше каждый
+     пузырь фильтровал весь массив на каждом рендере (O(n²) в длинных чатах). */
+  const reactionsByMsg = useMemo(() => {
+    const m = new Map<string, typeof reactions>();
+    for (const r of reactions) { const id = String(r.message_id); const arr = m.get(id); if (arr) arr.push(r); else m.set(id, [r]); }
+    return m;
+  }, [reactions]);
+  const votesByMsg = useMemo(() => {
+    const m = new Map<string, typeof votes>();
+    for (const v of votes) { const id = String(v.message_id); const arr = m.get(id); if (arr) arr.push(v); else m.set(id, [v]); }
+    return m;
+  }, [votes]);
+  const votesFor = useCallback((msgId: string) => votesByMsg.get(msgId) ?? [], [votesByMsg]);
   const pinnedIds = useMemo(() => new Set(pinnedMsgs.map((p) => p.message_id)), [pinnedMsgs]);
   const searchResults = useMemo(() => (searchQ.trim() ? db.searchInChat(chatId, searchQ) : []), [chatId, searchQ, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const msgById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
-  const reactionArr = useCallback((msgId: string) => reactions.filter((r) => r.message_id === msgId), [reactions]);
+  const reactionArr = useCallback((msgId: string) => reactionsByMsg.get(msgId) ?? [], [reactionsByMsg]);
 
   /* «Печатает…» только пока не истёк TTL записи (раньше висело вечно) */
   const typingRaw = typing[chatId];
@@ -303,15 +321,16 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       return false;
     };
     if (doScroll()) return;
-    /* Сообщение старше загруженного окна — расширяем окно до всей истории
-       и повторяем ретраями: один таймаут 500мс на большой истории не успевал
-       (рендер всех сообщений + декодирование медиа), и переход молча не работал. */
-    setLoadedCount(totalMsgCount);
+    /* Сообщение старше загруженного окна — наращиваем окно порциями по 250
+       (не всю историю одним рендером) и ретраим поиск DOM-элемента. */
+    let cur = Math.min(totalMsgCount, loadedCount + 250);
+    setLoadedCount(cur);
     let tries = 0;
     const iv = window.setInterval(() => {
       tries += 1;
-      if (doScroll() || tries >= 16) window.clearInterval(iv);
-    }, 250);
+      if (doScroll() || tries >= 24) { window.clearInterval(iv); return; }
+      if (cur < totalMsgCount) { cur = Math.min(totalMsgCount, cur + 250); setLoadedCount(cur); }
+    }, 200);
   };
   const clearComposer = () => { setReplyTo(null); setEditing(null); setEditReplace(null); editReplaceRef.current = false; };
   const sendLockRef = useRef(false);
@@ -337,32 +356,15 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     db.setDraft(user.id, chatId, "");
     if (taRef.current) taRef.current.style.height = "auto";
   };
-  /* Стикеры для пикера в чате: недавние + избранное + установленные паки (дедуп по id). */
-  const pickerStickers = useMemo<db.StickerRow[]>(() => {
+  /* Стикеры для пикера в чате: встроенные наборы эмодзи (src/lib/stickers.ts). */
+  const pickerEmojiStickers = useMemo<string[]>(() => {
     if (!user || pickerTab !== "stickers") return [];
-    const seen = new Set<string>();
-    const out: db.StickerRow[] = [];
-    const pushAll = (rows: db.StickerRow[]) => {
-      for (const s of rows) {
-        if (seen.has(s.id)) continue;
-        seen.add(s.id);
-        out.push(s);
-      }
-    };
-    try { pushAll(db.listRecentStickers(user.id)); } catch { /* noop */ }
-    try { pushAll(db.listFavoriteStickers(user.id)); } catch { /* noop */ }
-    try {
-      for (const pack of db.listInstalledStickerPacks(user.id)) {
-        pushAll(db.listStickersInPack(pack.id));
-        if (out.length >= 120) break;
-      }
-    } catch { /* noop */ }
-    return out.slice(0, 120);
+    return stickers.pickerStickers();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, pickerTab, emojiOpen, tick]);
-  const sendSticker = (sticker: db.StickerRow) => {
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "sticker", text: sticker.emoji || "✨", replyTo: replyTo?.id ?? null });
-    void net.apiAddRecentSticker(sticker.id).catch(() => {});
+  }, [user, pickerTab, emojiOpen]);
+  const sendSticker = (emoji: string) => {
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "sticker", text: emoji || "✨", replyTo: replyTo?.id ?? null });
+    stickers.addRecentSticker(emoji || "✨");
     setEmojiOpen(false);
     setReplyTo(null);
   };
@@ -1102,15 +1104,15 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     </div>
                   ) : (
                     <div className="grid grid-cols-6 gap-1.5 max-h-[240px] overflow-y-auto scroll-slim">
-                      {pickerStickers.length === 0 && (
+                      {pickerEmojiStickers.length === 0 && (
                         <div className="col-span-6 text-[12.5px] text-[var(--tx-dim)] py-3 text-center">
-                          Нет стикеров. Откройте раздел «Стикеры», чтобы установить пакеты.
+                          Нет установленных наборов. Включите их в разделе «Стикеры».
                         </div>
                       )}
-                      {pickerStickers.map((s) => (
-                        <button key={s.id} onClick={() => sendSticker(s)} aria-label={s.emoji}
+                      {pickerEmojiStickers.map((emoji) => (
+                        <button key={emoji} onClick={() => sendSticker(emoji)} aria-label={emoji}
                           className="text-[26px] rounded-xl py-1.5 hover:bg-[rgba(255,255,255,0.1)] transition-colors cursor-pointer">
-                          {s.emoji || "✨"}
+                          {emoji}
                         </button>
                       ))}
                     </div>

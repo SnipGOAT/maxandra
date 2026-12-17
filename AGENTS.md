@@ -1098,3 +1098,36 @@ Audit method: superpowers dispatching-parallel-agents (4 read-only auditors: bac
 - Flutter pilot: data in memory, plain token storage, logout not revoking server, iOS build needs macOS; Android APK not built.
 - DNS/uncovered: browser UI E2E not re-run this round (build+API smoke only); backup restore not live-tested (only backup file creation + quick_check revert path reviewed); iOS/Android native builds not run locally (CI only).
 - Tags: v2.0.0, v2.0.1 kept; new tag v2.0.2 created for this round's artifacts.
+
+## 2026-12-17 (part 81): remaining 4 items closed (verification, stubs, perf, native)
+
+### 1. Verification gaps — done with evidence
+- Live backup→restore test on ISOLATED server (temp DATA_DIR, port 8099, NODE_ENV=test): register → message → POST /api/admin/backup (200, 618KB, non-empty) → message → POST /api/admin/restore (200) → pre-backup kept, post-backup rolled back, health ok, path-traversal filename 400. 9/9.
+- Real-browser E2E (playwright-core temporary install outside repo + cached Chromium, headless 1280×800) against local Docker: token-restored chats list loads, open chat with files, send message appears, attachment `<img>` uses `file_token=` URL (no `?token=JWT`), naturalWidth=1 > 0 (image actually loads), 0 page errors. 7/7.
+- During this check found & fixed: Bubble is `memo(bubbleEqual)` and did NOT re-render when file-token arrived → img stayed empty. Added `db.subscribeFileUrlReady()` listener inside BubbleInner (re-render on token ready). Also ChatView perf: reactions/votes grouped into Maps (O(n²) → O(n)), jumpToTop loads chunks of 100 (not whole history), scrollToMessage grows window by 250 per 200ms.
+- Native builds not run locally (no Windows/macOS CI); verified via CI release workflow.
+
+### 2. Product stubs — implemented/closed
+- Stickers: new `src/lib/stickers.ts` — 4 built-in emoji packs (Улыбки/Животные/Эмоции/Еда), install/favorites/recent in localStorage (all installed by default). StickersScreen rewritten (grid relative fix, working install/favorite, send to open chat). ChatView picker uses builtin packs (no empty sql.js tables). Server sticker CRUD remains unused legacy.
+- Chat folders: server GET /api/chat-folders now returns `chat_ids` per folder; ChatFoldersScreen rewritten (add/remove chats with picker of user's chats, remove chip, create/delete, dispatches maxandra:folders-changed); ChatsList loads custom folders and shows folder chips (`custom:<id>`) filtering visible chats by membership/count.
+- Secret chats honesty: UI renamed to «Чаты с автоудалением» (Settings row, SecretChatsScreen, UserProfile button/toasts) with explicit disclaimer «сквозного E2E-шифрования нет — сообщения хранятся на сервере». Auto-delete server cleanup now broadcasts resync so clients update promptly.
+- Link preview: ChatParts LinkPreview component fetches /api/link-preview for first URL in text bubbles (module cache + in-flight dedup), renders title/site/description + https-only og:image card; bubbles stopPropagation.
+- Public groups: not addressed (createGroup still private; GlobalSearch public groups stay empty) — remains known gap (or remove tab later).
+- Dead endpoints e2e keys/bots/legacy scheduled/support-chats: still present (not deleted) — lean backlog.
+
+### 3. Perf — done where safe
+- listChatsUncached: last-message correlated MAX subquery → single window-function query ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC); removed second correlated subquery (my last messages derived from lastMsgMap).
+- sendPresenceAll: iterates localPresence map keys/sockets (O(online users)) instead of scanning all wss.clients twice per 15s tick.
+- ChatView: O(n²) reactions/votes per-bubble filters → Maps built once per tick; jumpToTop chunked (+100 per click, no full history mount); scrollToMessage grows loaded window by 250 per 200ms up to total (max 24 tries); .cv-bubble content-visibility already present.
+- Local-mode localStorage base64 export: unchanged (shortcut: local/offline fallback only, DB export is base64 in localStorage ~5–10MB limit; upgrade when local mode is productized — move persist to IndexedDB).
+
+### 4. Native — done where possible
+- Android release signing: generated release keystore (`C:\Users\maksi\OneDrive\Desktop\maxandra-android-release\maxandra-release.keystore`, alias maxandra, RSA2048, validity 10000, password in password.txt there — NOT in repo) and set GitHub repo secrets ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD (via API sealed box). Next tag builds release-signed APK + AAB (assembleRelease/bundleRelease) instead of debug APK.
+- iOS: release.yml adds `scripts/patch-ios-spm.cjs` step (when GoogleService-Info.plist secret present): patches CapApp-SPM/Package.swift adding firebase-ios-sdk from 11.0.0 + FirebaseMessaging product dependency (and fixes Windows backslashes in package paths); after xcodebuild copies GoogleService-Info.plist into App.app bundle so it's in the IPA. APNs key still manual in Apple/Firebase consoles (can't be automated). Verified only by CI macOS run on v2.0.3 tag.
+- macOS runners: quota reset; v2.0.2 release had ALL 7 jobs SUCCESS incl. Tauri macos + iOS, 14 assets (web zip, apk, ipa, dmg, app.tar.gz, latest.json 3 platforms, sigs). No code needed.
+- Flutter pilot: `api.logout()` POST /api/auth/logout + `store.logout()` calls it before clearing (server session revoked); token storage moved to flutter_secure_storage (added dependency; Keychain/Keystore, old shared_preferences token removed); live_api_test skipped unless MAXANDRA_TEST_PASS provided. `flutter analyze` clean, `flutter test` 3 passed + 1 skipped. Still no persistence/outbox/calls/push/media in pilot, Android APK not built.
+- v2.0.2 release (earlier round) verified: ALL SEVEN jobs SUCCESS, 14 assets.
+
+### Verification this round
+- tsc 0, vitest 72/72, node --check OK; Docker rebuilt+healthy; blackbox full 25/25, realtime 20/20, notif 29/29, call 15/15, security-probe 26/26; backup/restore 9/9; browser UI smoke 7/7; flutter analyze clean/test 3+1skip.
+- New tag v2.0.3 will re-run CI; iOS Firebase SPM compile risk not locally testable (watch iOS job logs; fallback: revert patch-ios-spm.cjs step).

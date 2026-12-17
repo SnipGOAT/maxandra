@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -10,6 +11,8 @@ import 'models.dart';
 const _tokenKey = 'maxandra.token';
 const _userKey = 'maxandra.sessionUser';
 const _baseKey = 'maxandra.baseUrl';
+/// JWT храним в защищённом хранилище ОС (Keychain/Keystore), не в plain prefs.
+const _secure = FlutterSecureStorage();
 
 /// Стор пилота: in-memory состояние из снапшота + живые WS-операции.
 /// Персистентность (drift/SQLite) — следующий шаг после пилота; здесь токен
@@ -37,7 +40,8 @@ class MessengerStore extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     final base = prefs.getString(_baseKey) ?? defaultBaseUrl;
     final store = MessengerStore(initialBaseUrl: base);
-    final token = prefs.getString(_tokenKey);
+    String? token;
+    try { token = await _secure.read(key: _tokenKey); } catch (_) { token = null; }
     if (token != null) {
       store.api.token = token;
       try {
@@ -54,11 +58,14 @@ class MessengerStore extends ChangeNotifier {
 
   Future<void> _persistSession() async {
     final prefs = await SharedPreferences.getInstance();
-    if (api.token != null) {
-      await prefs.setString(_tokenKey, api.token!);
-    } else {
-      await prefs.remove(_tokenKey);
-    }
+    try {
+      if (api.token != null) {
+        await _secure.write(key: _tokenKey, value: api.token!);
+      } else {
+        await _secure.delete(key: _tokenKey);
+      }
+      await prefs.remove(_tokenKey); // на случай токена от старой версии
+    } catch (_) { /* защищённое хранилище недоступно — сессия сбросится */ }
     if (user != null) await prefs.setString(_userKey, user!.id);
     await prefs.setString(_baseKey, api.baseUrl);
   }
@@ -211,6 +218,7 @@ class MessengerStore extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    await api.logout(); // отзыв сессии на сервере, пока токен ещё жив
     api.closeWs();
     api.token = null;
     user = null;
