@@ -42,3 +42,58 @@ jobs:
 
       - name: Docker image build (check only)
         run: docker build -t maxandra:ci .
+
+  flutter-pilot:
+    name: Flutter pilot analyze, tests, Android APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native-flutter
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.3"
+          cache: true
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Flutter analyze
+        run: flutter analyze
+
+      - name: Flutter tests
+        run: flutter test
+
+      - name: Optional Android release signing from secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/release.keystore
+            printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" \
+              > android/keystore.properties
+            echo "Flutter pilot release signing enabled"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 not set - Flutter pilot APK will be debug-signed"
+          fi
+
+      - name: Build Flutter pilot Android APK
+        run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flutter-pilot-apk
+          path: native-flutter/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30

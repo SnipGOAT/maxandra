@@ -51,4 +51,31 @@ void main() {
     expect(snap.members['c1'], ['u1']);
     expect(thumbFileIdOf(snap.messages.single), 'file-thumb');
   });
+
+  test('Snapshot toJson/fromJson сохраняет кэш офлайн-режима', () {
+    final snap = Snapshot(
+      users: const [MaxUser(id: 'u1', name: 'Алиса', username: 'alice')],
+      chats: const [MaxChat(id: 'c1', type: 'direct')],
+      members: const {
+        'c1': ['u1']
+      },
+      messages: [
+        MaxMessage(
+          id: 'm1',
+          chatId: 'c1',
+          senderId: 'u1',
+          kind: 'text',
+          text: 'привет',
+          createdAt: 123,
+        ),
+      ],
+      ts: 999,
+    );
+    final copy = Snapshot.fromJson(snap.toJson());
+    expect(copy.users.single.name, 'Алиса');
+    expect(copy.chats.single.id, 'c1');
+    expect(copy.members['c1'], ['u1']);
+    expect(copy.messages.single.text, 'привет');
+    expect(copy.ts, 999);
+  });
 }

@@ -245,10 +245,12 @@ export function NotificationBell({
                               {hoveredId === n.id && (
                                 <motion.div initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 10 }}
                                   className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                                  <button onClick={(e) => { e.stopPropagation(); onMarkRead(n.id); }}
-                                    className="p-1.5 rounded-xl glass-soft hover:bg-[rgba(255,255,255,0.1)]" aria-label={n.read ? 'Отметить непрочитанным' : 'Отметить прочитанным'}>
-                                    {n.read ? <IconCheck size={14} sw={2.5} className="text-[var(--tx-dim)]" /> : <IconCheck size={14} sw={2.5} className="text-[var(--acc)]" />}
-                                  </button>
+                                  {!n.read && (
+                                    <button onClick={(e) => { e.stopPropagation(); onMarkRead(n.id); }}
+                                      className="p-1.5 rounded-xl glass-soft hover:bg-[rgba(255,255,255,0.1)]" aria-label="Отметить прочитанным">
+                                      <IconCheck size={14} sw={2.5} className="text-[var(--acc)]" />
+                                    </button>
+                                  )}
                                   <button onClick={(e) => { e.stopPropagation(); onDelete(n.id); }}
                                     className="p-1.5 rounded-xl glass-soft hover:bg-[rgba(255,90,130,0.1)]" aria-label="Удалить">
                                     <IconClose size={14} sw={2.5} className="text-[#ff8aa5]" />

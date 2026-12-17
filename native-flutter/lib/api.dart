@@ -137,6 +137,7 @@ class ApiClient {
     required void Function(Map<String, dynamic> op) onOp,
     required void Function(List<String> online, Map<String, int> lastSeen)
         onPresence,
+    void Function()? onReady,
   }) async {
     _closed = false;
     final jwt = await fetchWsToken();
@@ -148,6 +149,7 @@ class ApiClient {
     try {
       _ws = WebSocketChannel.connect(Uri.parse(url));
       _retry = 0;
+      _ws!.ready.then((_) { if (!_closed) onReady?.call(); }).catchError((_) {});
       _ws!.stream.listen(
         (raw) {
           try {
@@ -165,17 +167,18 @@ class ApiClient {
             // битый кадр игнорируем
           }
         },
-        onError: (_) => _scheduleReconnect(onOp, onPresence),
-        onDone: () => _scheduleReconnect(onOp, onPresence),
+        onError: (_) => _scheduleReconnect(onOp, onPresence, onReady),
+        onDone: () => _scheduleReconnect(onOp, onPresence, onReady),
       );
     } catch (_) {
-      _scheduleReconnect(onOp, onPresence);
+      _scheduleReconnect(onOp, onPresence, onReady);
     }
   }
 
   void _scheduleReconnect(
     void Function(Map<String, dynamic> op) onOp,
     void Function(List<String> online, Map<String, int> lastSeen) onPresence,
+    void Function()? onReady,
   ) {
     if (_closed) return;
     _reconnect?.cancel();
@@ -183,7 +186,8 @@ class ApiClient {
         milliseconds:
             (1000 * pow(2, min(_retry, 6))).toInt() + Random().nextInt(500));
     _retry++;
-    _reconnect = Timer(delay, () => connectWs(onOp: onOp, onPresence: onPresence));
+    _reconnect = Timer(
+        delay, () => connectWs(onOp: onOp, onPresence: onPresence, onReady: onReady));
   }
 
   void closeWs() {

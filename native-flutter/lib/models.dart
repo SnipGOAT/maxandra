@@ -43,6 +43,15 @@ class MaxUser {
     if (parts.isEmpty) return '?';
     return parts.take(2).map((s) => s[0].toUpperCase()).join();
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'username': username,
+        'avatar': avatar,
+        'status': status,
+        'is_admin': isAdmin ? 1 : 0,
+      };
 }
 
 class MaxChat {
@@ -71,6 +80,14 @@ class MaxChat {
             : null,
         createdBy: str(j['created_by']),
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type,
+        'title': title,
+        'avatar': avatar,
+        'created_by': createdBy,
+      };
 }
 
 class MaxMessage {
@@ -134,6 +151,8 @@ class MaxMessage {
         'forwarded_from': null,
         'extra': extra,
       };
+
+  Map<String, dynamic> toJson() => toRowJson();
 }
 
 class Snapshot {
@@ -170,6 +189,17 @@ class Snapshot {
       ts: numInt(j['ts']),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'users': users.map((u) => u.toJson()).toList(),
+        'chats': chats.map((c) => c.toJson()).toList(),
+        'members': [
+          for (final e in members.entries)
+            for (final uid in e.value) {'chat_id': e.key, 'user_id': uid},
+        ],
+        'messages': messages.map((m) => m.toJson()).toList(),
+        'ts': ts,
+      };
 }
 
 /// thumbFileId из extra (фаза A7 веба): отдельная миниатюра файлом.

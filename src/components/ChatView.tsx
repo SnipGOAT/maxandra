@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
@@ -18,6 +19,81 @@ import { NotificationBell } from "./NotificationBell";
 const INPUT_EMOJIS = ["😀", "😂", "🥰", "😎", "🤔", "😅", "👍", "🙏", "👏", "💪", "❤️", "🔥", "🎉", "✨", "🌊", "☕", "🍕", "⚽", "🚀", "😴", "🤝", "💡", "🎵", "🌸"];
 
 interface MenuState { msg: db.MessageRow; x: number; y: number }
+type FeedItem = { type: "day"; label: string; key: string } | { type: "unread"; key: string } | { type: "msg"; m: db.MessageRow };
+
+const FEED_CHUNK_SIZE = 30;
+function estimateMsgHeight(m: db.MessageRow): number {
+  if (m.kind === "image" || m.kind === "video" || m.kind === "poll") return 240;
+  if (m.kind === "sticker") return 110;
+  if (m.kind === "voice") return 96;
+  if (m.kind === "file") return 84;
+  return 48 + Math.min(6, Math.ceil((m.text || "").length / 60)) * 18;
+}
+/* Группируем ленту в чанки по 30 сообщений от конца: при подгрузке старых
+   сообщений ключи существующих чанков не меняются. */
+function buildFeedChunks(items: FeedItem[]): Array<{ key: string; items: FeedItem[]; estimate: number }> {
+  const revChunks: FeedItem[][] = [];
+  let cur: FeedItem[] = [];
+  let msgs = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.type === "msg" && msgs >= FEED_CHUNK_SIZE) { revChunks.push(cur); cur = []; msgs = 0; }
+    cur.push(it);
+    if (it.type === "msg") msgs++;
+  }
+  if (cur.length) revChunks.push(cur);
+  const chunks = revChunks.map((rev) => {
+    const anchor = rev.find((x) => x.type === "msg");
+    const first = rev[0];
+    const firstKey = first ? (first.type === "msg" ? first.m.id : first.key) : "";
+    const key = anchor && anchor.type === "msg" ? `c-${anchor.m.id}` : `k-${firstKey || "empty"}`;
+    const forward = rev.slice().reverse();
+    const estimate = Math.max(48, forward.reduce((s, x) => s + (x.type === "msg" ? estimateMsgHeight(x.m) : 44), 0));
+    return { key, items: forward, estimate };
+  });
+  chunks.reverse();
+  return chunks;
+}
+function FeedChunk({
+  chunkKey, items, estimate, initialNear, focusId, heightCache, renderItem,
+}: {
+  chunkKey: string; items: FeedItem[]; estimate: number; initialNear: boolean;
+  focusId: string | null; heightCache: Map<string, number>; renderItem: (item: FeedItem) => ReactNode;
+}) {
+  const [near, setNear] = useState(initialNear);
+  const ref = useRef<HTMLDivElement>(null);
+  const hasFocus = useMemo(() => !!focusId && items.some((x) => x.type === "msg" && x.m.id === focusId), [focusId, items]);
+  useEffect(() => { if (hasFocus) setNear(true); }, [hasFocus]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") { setNear(true); return; }
+    const io = new IntersectionObserver((entries) => {
+      const e = entries[0];
+      if (e) setNear(e.isIntersecting);
+    }, { rootMargin: "900px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!near) return;
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) heightCache.set(chunkKey, h);
+    };
+    measure();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") { ro = new ResizeObserver(measure); ro.observe(el); }
+    return () => ro?.disconnect();
+  }, [near, chunkKey, heightCache, items]);
+  const placeholderHeight = heightCache.get(chunkKey) ?? estimate;
+  return (
+    <div ref={ref} className={near ? "flex flex-col gap-1.5" : undefined} style={near ? undefined : { height: placeholderHeight }} data-chunk={chunkKey}>
+      {near ? items.map((item) => renderItem(item)) : null}
+    </div>
+  );
+}
 
 function ChatViewInner({ chatId }: { chatId: string }) {
   const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications } = useApp();
@@ -53,6 +129,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [pendingFile, setPendingFile] = useState<{ b64?: string; file?: File; name: string; mime: string; size: number } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
+  const [serverSearchState, setServerSearchState] = useState<{ q: string; rows: db.MessageRow[] } | null>(null);
+  const [scrollTargetId, setScrollTargetId] = useState<string | null>(null);
+  const heightCacheRef = useRef<Map<string, number>>(new Map());
   const [headMenu, setHeadMenu] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
   const [forwardMsg, setForwardMsg] = useState<db.MessageRow | null>(null);
@@ -161,7 +240,20 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   }, [votes]);
   const votesFor = useCallback((msgId: string) => votesByMsg.get(msgId) ?? [], [votesByMsg]);
   const pinnedIds = useMemo(() => new Set(pinnedMsgs.map((p) => p.message_id)), [pinnedMsgs]);
-  const searchResults = useMemo(() => (searchQ.trim() ? db.searchInChat(chatId, searchQ) : []), [chatId, searchQ, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const localSearchResults = useMemo(() => (searchQ.trim() ? db.searchInChat(chatId, searchQ) : []), [chatId, searchQ, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const q = searchQ.trim();
+    if (!q || !net.isServer()) { setServerSearchState(null); return; }
+    let alive = true;
+    const t = window.setTimeout(() => {
+      void net.apiSearchChatMessages(chatId, q).then((rows) => {
+        if (!alive) return;
+        setServerSearchState({ q, rows: rows as unknown as db.MessageRow[] });
+      });
+    }, 300);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [chatId, searchQ]);
+  const searchResults = net.isServer() && serverSearchState?.q === searchQ.trim() ? serverSearchState.rows : localSearchResults;
 
   const msgById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const reactionArr = useCallback((msgId: string) => reactionsByMsg.get(msgId) ?? [], [reactionsByMsg]);
@@ -366,6 +458,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       return false;
     };
     if (doScroll()) return;
+    setScrollTargetId(id);
     /* Сообщение старше локального снапшота (закреп/ответ): подгружаем его с сервера. */
     if (net.isServer()) {
       void net.fetchMessage(id).then((row) => {
@@ -502,9 +595,20 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     pushToast("success", db.isSavedChat(tmeta) ? "Сохранено в «Избранное»" : "Сообщение переслано");
     setForwardMsg(null);
   };
-  const exportChat = () => {
-    /* Экспорт — вся история, а не только загруженное окно ленты */
-    const all = db.listMessages(chatId, 1000000);
+  const exportChat = async () => {
+    setHeadMenu(false);
+    /* Экспорт — вся серверная история, а не только локальное окно 500. */
+    let all: db.MessageRow[];
+    if (net.isServer()) {
+      try {
+        const res = await net.apiChatExport(chatId);
+        all = (res.messages || []) as unknown as db.MessageRow[];
+        if (!all.length) all = db.listMessages(chatId, 1000000);
+        if (res.truncated) pushToast("info", "Экспорт ограничен 100000 сообщений");
+      } catch { all = db.listMessages(chatId, 1000000); }
+    } else {
+      all = db.listMessages(chatId, 1000000);
+    }
     const lines = all.map((m) => `[${new Date(m.created_at).toLocaleString("ru-RU")}] ${memberById.get(m.sender_id)?.name ?? m.sender_id}: ${m.text || `[${m.kind}]`}`);
     const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/plain;charset=utf-8" });
     const a = document.createElement("a");
@@ -514,7 +618,6 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    setHeadMenu(false);
     pushToast("success", "История экспортирована");
   };
 
@@ -760,7 +863,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
 
   /* ---------- лента ---------- */
-  const feed: Array<{ type: "day"; label: string; key: string } | { type: "unread"; key: string } | { type: "msg"; m: db.MessageRow }> = [];
+  const feed: FeedItem[] = [];
   let lastDay = "";
   for (const m of messages) {
     if (db.isScheduledPending(m)) continue;
@@ -769,6 +872,58 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (dividerId === m.id) feed.push({ type: "unread", key: "unread-" + m.id });
     feed.push({ type: "msg", m });
   }
+  const feedChunks = buildFeedChunks(feed);
+  const renderFeedItem = (item: FeedItem): ReactNode =>
+    item.type === "day" ? (
+      <div key={item.key} className="flex justify-center my-3">
+        <span className="glass-soft rounded-full px-3.5 py-1 text-[12px] font-bold text-[var(--tx-dim)]">{item.label}</span>
+      </div>
+    ) : item.type === "unread" ? (
+      <div key={item.key} className="flex items-center gap-3 my-2.5">
+        <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, transparent, color-mix(in srgb, var(--acc) 50%, transparent))" }} />
+        <span className="text-[11.5px] font-extrabold tracking-wide text-[var(--acc)] glass-soft rounded-full px-3 py-1">НОВЫЕ СООБЩЕНИЯ</span>
+        <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, color-mix(in srgb, var(--acc) 50%, transparent), transparent)" }} />
+      </div>
+    ) : (
+      <div key={item.m.id} data-msg-id={item.m.id} className="w-full min-w-0" ref={(el) => { if (el) msgEls.current.set(item.m.id, el); }}
+        onMouseEnter={() => { if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current); setHoveredMsg(item.m.id); }}
+        onMouseLeave={() => { hoverTimeoutRef.current = window.setTimeout(() => setHoveredMsg(null), 150); }}>
+        <Bubble
+          m={item.m}
+          mine={item.m.sender_id === user.id}
+          showSender={!isDirect && item.m.sender_id !== user.id}
+          senderName={memberById.get(item.m.sender_id)?.name ?? "…"}
+          read={readSet.has(item.m.id)}
+          delivered={readSet.has(item.m.id) || deliveredSet.has(item.m.id)}
+          reactions={reactionArr(item.m.id)}
+          meId={user.id}
+          highlighted={highlightId === item.m.id}
+          replyToMsg={item.m.reply_to ? msgById.get(item.m.reply_to) ?? null : null}
+          replyToSender={item.m.reply_to && msgById.get(item.m.reply_to) ? (msgById.get(item.m.reply_to)!.sender_id === user.id ? "Вы" : memberById.get(msgById.get(item.m.reply_to)!.sender_id)?.name ?? "…") : null}
+          votes={votesFor(item.m.id)}
+          onVote={(optId) => db.vote(item.m.id, user.id, optId)}
+          pinned={pinnedIds.has(item.m.id)}
+          sendState={db.getSendState(item.m.id)}
+          onRetry={() => db.retrySend(item.m.id)}
+          pickerOpen={pickerFor === item.m.id || hoveredMsg === item.m.id}
+          onTogglePicker={() => setPickerFor((p) => (p === item.m.id ? null : item.m.id))}
+          onReact={(e) => db.toggleReaction(item.m.id, user.id, e)}
+          onImage={() => { void db.getAttachmentUrl(item.m).then((u) => { if (u) setLightbox(u); }); }}
+          onReplyClick={item.m.reply_to ? () => scrollToMessage(item.m.reply_to!) : undefined}
+          onSwipeReply={() => { setReplyTo(item.m); setEditing(null); window.setTimeout(() => taRef.current?.focus(), 50); }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setMenu({ msg: item.m, x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 360) });
+          }}
+          onDelete={() => setConfirmDel(item.m)}
+          onSenderClick={openUserProfile}
+          onOpenVideoModal={(src, name, poster) => setVideoModal({ src, name, poster })}
+          autoLoadMedia={isMediaAutoLoadAllowed(settings.prefs.autoDownloadMedia)}
+          vibration={settings.prefs.vibration !== false}
+        />
+      </div>
+    );
 
   const pinnedCur = pinnedMsgs.length ? pinnedMsgs[Math.min(pinnedIndex, pinnedMsgs.length - 1)] : null;
 
@@ -962,58 +1117,18 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           </div>
         ) : (
           <div className="max-w-[860px] w-full min-w-0 mx-auto flex flex-col gap-1.5">
-            {feed.map((item) =>
-              item.type === "day" ? (
-                <div key={item.key} className="flex justify-center my-3">
-                  <span className="glass-soft rounded-full px-3.5 py-1 text-[12px] font-bold text-[var(--tx-dim)]">{item.label}</span>
-                </div>
-              ) : item.type === "unread" ? (
-                <div key={item.key} className="flex items-center gap-3 my-2.5">
-                  <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, transparent, color-mix(in srgb, var(--acc) 50%, transparent))" }} />
-                  <span className="text-[11.5px] font-extrabold tracking-wide text-[var(--acc)] glass-soft rounded-full px-3 py-1">НОВЫЕ СООБЩЕНИЯ</span>
-                  <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, color-mix(in srgb, var(--acc) 50%, transparent), transparent)" }} />
-                </div>
-              ) : (
-<div key={item.m.id} className="w-full min-w-0" ref={(el) => { if (el) msgEls.current.set(item.m.id, el); }}
-                     onMouseEnter={() => { if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current); setHoveredMsg(item.m.id); }}
-                     onMouseLeave={() => { hoverTimeoutRef.current = window.setTimeout(() => setHoveredMsg(null), 150); }}>
-                    <Bubble
-                      m={item.m}
-                      mine={item.m.sender_id === user.id}
-                      showSender={!isDirect && item.m.sender_id !== user.id}
-                      senderName={memberById.get(item.m.sender_id)?.name ?? "…"}
-                      read={readSet.has(item.m.id)}
-                      delivered={readSet.has(item.m.id) || deliveredSet.has(item.m.id)}
-                      reactions={reactionArr(item.m.id)}
-                      meId={user.id}
-                      highlighted={highlightId === item.m.id}
-                      replyToMsg={item.m.reply_to ? msgById.get(item.m.reply_to) ?? null : null}
-                      replyToSender={item.m.reply_to && msgById.get(item.m.reply_to) ? (msgById.get(item.m.reply_to)!.sender_id === user.id ? "Вы" : memberById.get(msgById.get(item.m.reply_to)!.sender_id)?.name ?? "…") : null}
-                      votes={votesFor(item.m.id)}
-                      onVote={(optId) => db.vote(item.m.id, user.id, optId)}
-                      pinned={pinnedIds.has(item.m.id)}
-                      sendState={db.getSendState(item.m.id)}
-                      onRetry={() => db.retrySend(item.m.id)}
-                      pickerOpen={pickerFor === item.m.id || hoveredMsg === item.m.id}
-                      onTogglePicker={() => setPickerFor((p) => (p === item.m.id ? null : item.m.id))}
-                      onReact={(e) => db.toggleReaction(item.m.id, user.id, e)}
-                      onImage={() => { void db.getAttachmentUrl(item.m).then((u) => { if (u) setLightbox(u); }); }}
-                      onReplyClick={item.m.reply_to ? () => scrollToMessage(item.m.reply_to!) : undefined}
-                      onSwipeReply={() => { setReplyTo(item.m); setEditing(null); window.setTimeout(() => taRef.current?.focus(), 50); }}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setMenu({ msg: item.m, x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 360) });
-                      }}
-                      onDelete={() => setConfirmDel(item.m)}
-                      onSenderClick={openUserProfile}
-                      onOpenVideoModal={(src, name, poster) => setVideoModal({ src, name, poster })}
-                      autoLoadMedia={isMediaAutoLoadAllowed(settings.prefs.autoDownloadMedia)}
-                      vibration={settings.prefs.vibration !== false}
-                    />
-                </div>
-              )
-            )}
+            {feedChunks.map((chunk, idx) => (
+              <FeedChunk
+                key={chunk.key}
+                chunkKey={chunk.key}
+                items={chunk.items}
+                estimate={chunk.estimate}
+                initialNear={idx === 0 || idx === feedChunks.length - 1}
+                focusId={scrollTargetId}
+                heightCache={heightCacheRef.current}
+                renderItem={renderFeedItem}
+              />
+            ))}
             <AnimatePresence>
               {typingInfo && (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex justify-start mt-1">

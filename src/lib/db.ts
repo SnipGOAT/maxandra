@@ -429,6 +429,7 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
   }
   startScheduledPoller();
   emit();
+  void cleanupOrphanBlobs();
 }
 
 export function reloadRemote(): void {
@@ -524,11 +525,23 @@ export function sanitizeInlineDataUrl(v: string | null | undefined): string | nu
 let fileUrlEmitTimer: number | null = null;
 const fileUrlPending = new Map<string, number>();
 /* Мемоизированные пузыри (Bubble memo) не перерисовываются от общего tick —
-   уведомляем их отдельно, когда file-токен догружен и URL готов. */
-const fileUrlReadyListeners = new Set<() => void>();
-export function subscribeFileUrlReady(fn: () => void): () => void {
-  fileUrlReadyListeners.add(fn);
-  return () => { fileUrlReadyListeners.delete(fn); };
+   уведомляем их точечно по file_ref, когда токен догружен и URL готов. */
+const fileUrlReadyListeners = new Map<string, Set<() => void>>();
+export function subscribeFileUrlReady(ref: string, fn: () => void): () => void {
+  let set = fileUrlReadyListeners.get(ref);
+  if (!set) { set = new Set(); fileUrlReadyListeners.set(ref, set); }
+  set.add(fn);
+  return () => {
+    const cur = fileUrlReadyListeners.get(ref);
+    if (!cur) return;
+    cur.delete(fn);
+    if (!cur.size) fileUrlReadyListeners.delete(ref);
+  };
+}
+function notifyFileUrlReady(ref: string): void {
+  const set = fileUrlReadyListeners.get(ref);
+  if (!set) return;
+  for (const fn of set) { try { fn(); } catch { /* noop */ } }
 }
 
 /** URL вложения для <img>/<video>/<audio>/<a download>:
@@ -548,11 +561,11 @@ export function attachmentUrl(m: { file_ref?: string | null; file_data?: string 
         void net.fileUrl(ref).then((url) => {
           if (!url) return;
           fileUrlPending.delete(ref);
+          notifyFileUrlReady(ref);
           if (fileUrlEmitTimer === null) {
             fileUrlEmitTimer = window.setTimeout(() => {
               fileUrlEmitTimer = null;
               emit();
-              for (const fn of fileUrlReadyListeners) { try { fn(); } catch { /* noop */ } }
             }, 40);
           }
         }).catch(() => { /* повторим позже по cooldown */ });
@@ -1663,6 +1676,24 @@ async function idbDelBlob(id: string): Promise<void> {
     tx.objectStore("files").delete(id);
   } catch { /* noop */ }
 }
+/* Чистит blob-файлы IndexedDB, для которых сообщения уже нет (например,
+   неотправленное вложение >25МБ после перезагрузки страницы). */
+async function cleanupOrphanBlobs(): Promise<void> {
+  if (!db) return;
+  try {
+    const d = await openBlobDb();
+    const keys = await new Promise<string[]>((resolve) => {
+      try {
+        const rq = d.transaction("files", "readonly").objectStore("files").getAllKeys();
+        rq.onsuccess = () => resolve((rq.result || []).map((k) => String(k)));
+        rq.onerror = () => resolve([]);
+      } catch { resolve([]); }
+    });
+    for (const key of keys) {
+      if (!get("SELECT 1 FROM messages WHERE id=?", [key])) await idbDelBlob(key);
+    }
+  } catch { /* IDB недоступен */ }
+}
 
 /** Повторная отправка сообщения, которое не ушло (клик по значку «!»). */
 export function retrySend(id: string): void {
@@ -2079,7 +2110,7 @@ export function toggleStorySaved(id: string): void {
 export function storyIsVisible(s: StoryRow, viewerId: string): boolean {
   if (s.user_id === viewerId) return true;
   if (s.privacy === "private") return false;
-  if (s.privacy === "friends" && !isFriend(s.user_id, viewerId)) return false;
+  if (s.privacy === "friends" && !(isFriend(s.user_id, viewerId) && isFriend(viewerId, s.user_id))) return false;
   const active = s.created_at + s.duration_h * 3600000 > Date.now();
   if (active) return true;
   return s.saved; // сохранённые видны и после истечения срока
@@ -2604,6 +2635,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     for (const op of queue) {
       try { applyRemoteOp(op); } catch { /* оп уже применён или не валиден — пропускаем */ }
     }
+    if (!incremental) void cleanupOrphanBlobs();
   } catch (e) {
     try { db.run("ROLLBACK"); } catch { /* транзакции может не быть */ }
     console.warn("[db] snapshot import failed:", e);

@@ -647,7 +647,11 @@ function BubbleInner(p: BubbleProps) {
   /* Bubble мемоизирован: при догрузке file-токена перерисовываемся, чтобы
      подставить реальный URL вложения (иначе img навсегда оставался пустым). */
   const [, setUrlTick] = useState(0);
-  useEffect(() => db.subscribeFileUrlReady(() => setUrlTick((v) => v + 1)), []);
+  useEffect(() => {
+    const refs = [m.file_ref, thumbFileId].filter((x): x is string => typeof x === "string" && !!x);
+    const unsubs = refs.map((ref) => db.subscribeFileUrlReady(ref, () => setUrlTick((v) => v + 1)));
+    return () => { unsubs.forEach((u) => u()); };
+  }, [m.file_ref, thumbFileId]);
   const [c1] = gradientFor(m.sender_id);
   const grouped = new Map<string, number>();
   reactions.forEach((r) => grouped.set(r.emoji, (grouped.get(r.emoji) ?? 0) + 1));
@@ -655,7 +659,7 @@ function BubbleInner(p: BubbleProps) {
   const attUrl = db.attachmentUrl(m); // файл на сервере (file_ref) или инлайн (file_data)
   const thumbUrl = thumbFileId ? db.attachmentUrl({ file_ref: thumbFileId }) : null;
   const legacyThumb = typeof bubbleExtra.thumb === "string" && bubbleExtra.thumb.startsWith("data:") ? bubbleExtra.thumb : null;
-  const previewSrc = thumbFailed ? attUrl : (thumbUrl ?? legacyThumb ?? attUrl);
+  const previewSrc = thumbFailed ? attUrl : (thumbUrl ?? legacyThumb ?? (thumbFileId ? null : attUrl));
   const hasAtt = !!(m.file_data || m.file_ref);
   const fileBytes = m.file_data ? Math.round(((m.file_data.length - m.file_data.indexOf(",") - 1) * 3) / 4) : 0;
   const fileSize = Number(db.parseExtra(m).size) || fileBytes;
@@ -793,13 +797,14 @@ function BubbleInner(p: BubbleProps) {
           {/* Вложения рендерятся всегда — карточка не может «исчезнуть», даже если
               файл временно недоступен (показывается заглушка). */}
           {m.kind === "image" && (
-            attUrl && (autoLoadMedia || mediaUnlocked || mine) ? (
-              /* Миниатюра (480px, отдельным файлом thumbFileId; legacy — dataURL
-                 из extra) для ленты: полноразмерный битмап 1920px в памяти не
-                 держим; полный файл открывается по клику. onError: миниатюра
-                 недоступна (403 после пересылки) — показываем основной файл. */
-              <img src={previewSrc ?? attUrl} alt={m.text || "Фото"} loading="lazy" decoding="async" onError={() => { if (!thumbFailed && (thumbUrl || legacyThumb)) setThumbFailed(true); }} onClick={(e) => { e.stopPropagation(); onImage(); }}
-                className="rounded-xl max-h-[280px] w-auto max-w-full object-contain cursor-zoom-in mb-1 border border-[rgba(255,255,255,0.14)]" />
+            (attUrl || thumbUrl || legacyThumb || m.file_ref) && (autoLoadMedia || mediaUnlocked || mine) ? (
+              previewSrc ? (
+                <img src={previewSrc} alt={m.text || "Фото"} loading="lazy" decoding="async" onError={() => { if (!thumbFailed && previewSrc !== attUrl && (thumbFileId || legacyThumb)) setThumbFailed(true); }} onClick={(e) => { e.stopPropagation(); onImage(); }}
+                  className="rounded-xl max-h-[280px] w-auto max-w-full object-contain cursor-zoom-in mb-1 border border-[rgba(255,255,255,0.14)]" />
+              ) : (
+                <div className="rounded-xl w-full max-w-[180px] min-w-0 h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex items-center justify-center text-[11px] text-[var(--tx-faint)]"
+                  style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}>Загрузка фото…</div>
+              )
             ) : attUrl ? (
               /* Автоскачивание выключено настройкой или сеть «дорогая» (мобильная/экономия):
                  фото не грузится само — загрузка по касанию */

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -10,6 +11,9 @@ import 'models.dart';
 
 const _tokenKey = 'maxandra.token';
 const _userKey = 'maxandra.sessionUser';
+const _userJsonKey = 'maxandra.userJson.v1';
+const _snapshotKey = 'maxandra.snapshot.v1';
+const _outboxKey = 'maxandra.outbox.v1';
 const _baseKey = 'maxandra.baseUrl';
 /// JWT храним в защищённом хранилище ОС (Keychain/Keystore), не в plain prefs.
 const _secure = FlutterSecureStorage();
@@ -21,13 +25,14 @@ class MessengerStore extends ChangeNotifier {
   MessengerStore({String? initialBaseUrl})
       : api = ApiClient(baseUrl: initialBaseUrl ?? defaultBaseUrl);
 
-  static const defaultBaseUrl = 'http://localhost:8080';
+  static const defaultBaseUrl = 'https://maxandra-snipgoat.mia0.amvera.tech';
 
   final ApiClient api;
   MaxUser? user;
   bool booted = false;
   bool busy = false;
   String? error;
+  bool _outboxFlushing = false;
 
   final Map<String, MaxUser> _users = {};
   final Map<String, MaxChat> _chats = {};
@@ -44,11 +49,26 @@ class MessengerStore extends ChangeNotifier {
     try { token = await _secure.read(key: _tokenKey); } catch (_) { token = null; }
     if (token != null) {
       store.api.token = token;
+      final rawUser = prefs.getString(_userJsonKey);
+      if (rawUser != null) {
+        try {
+          store.user = MaxUser.fromJson(
+              Map<String, dynamic>.from(jsonDecode(rawUser) as Map));
+        } catch (_) { /* повреждённый кэш пользователя */ }
+      }
+      final cached = prefs.getString(_snapshotKey);
+      if (cached != null) {
+        try {
+          store._applySnapshot(Snapshot.fromJson(
+              Map<String, dynamic>.from(jsonDecode(cached) as Map)));
+        } catch (_) { /* повреждённый кэш снапшота */ }
+      }
+      store.notifyListeners();
       try {
         await store.loadSnapshot();
         store._connectWs();
       } catch (_) {
-        store.api.token = null;
+        /* офлайн: остаёмся на кэше; 401 сбросит сессию при следующем запросе */
       }
     }
     store.booted = true;
@@ -66,7 +86,15 @@ class MessengerStore extends ChangeNotifier {
       }
       await prefs.remove(_tokenKey); // на случай токена от старой версии
     } catch (_) { /* защищённое хранилище недоступно — сессия сбросится */ }
-    if (user != null) await prefs.setString(_userKey, user!.id);
+    if (user != null) {
+      await prefs.setString(_userKey, user!.id);
+      await prefs.setString(_userJsonKey, jsonEncode(user!.toJson()));
+    } else {
+      await prefs.remove(_userKey);
+      await prefs.remove(_userJsonKey);
+      await prefs.remove(_snapshotKey);
+      await prefs.remove(_outboxKey);
+    }
     await prefs.setString(_baseKey, api.baseUrl);
   }
 
@@ -81,6 +109,7 @@ class MessengerStore extends ChangeNotifier {
       user = await api.login(username, password);
       await _persistSession();
       await loadSnapshot();
+      await _flushOutbox();
       _connectWs();
     } catch (e) {
       error = e is ApiException ? e.message : e.toString();
@@ -91,8 +120,11 @@ class MessengerStore extends ChangeNotifier {
     }
   }
 
-  Future<void> loadSnapshot() async {
-    final snap = await api.fetchSnapshot();
+  void _applySnapshot(Snapshot snap) {
+    _users.clear();
+    _chats.clear();
+    _members.clear();
+    _messages.clear();
     for (final u in snap.users) {
       _users[u.id] = u;
     }
@@ -100,18 +132,99 @@ class MessengerStore extends ChangeNotifier {
     for (final c in snap.chats) {
       _chats[c.id] = c;
     }
-    _members
-      ..clear()
-      ..addAll(snap.members);
+    _members.addAll(snap.members);
     for (final m in snap.messages) {
       _messages[m.id] = m;
     }
+  }
+
+  Future<void> loadSnapshot() async {
+    final snap = await api.fetchSnapshot();
+    final pendingIds = await _outboxMessageIds();
+    final pendingLocal = <String, MaxMessage>{
+      for (final e in pendingIds)
+        if (_messages[e] != null) e: _messages[e]!,
+    };
+    _applySnapshot(snap);
+    for (final m in pendingLocal.values) {
+      _messages.putIfAbsent(m.id, () => m);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_snapshotKey, jsonEncode(snap.toJson()));
+    } catch (_) { /* кэш необязателен */ }
     notifyListeners();
+  }
+
+  Future<List<Map<String, dynamic>>> _outboxLoad() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_outboxKey);
+      if (raw == null || raw.isEmpty) return [];
+      final arr = jsonDecode(raw);
+      if (arr is! List) return [];
+      return arr.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    } catch (_) { return []; }
+  }
+
+  Future<void> _outboxSave(List<Map<String, dynamic>> list) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final trimmed = list.length > 300 ? list.sublist(list.length - 300) : list;
+      await prefs.setString(_outboxKey, jsonEncode(trimmed));
+    } catch (_) { /* noop */ }
+  }
+
+  Future<Set<String>> _outboxMessageIds() async {
+    final ids = <String>{};
+    for (final e in await _outboxLoad()) {
+      final op = e['op'];
+      if (op is Map) {
+        final id = op['id'] ?? (op['row'] is Map ? (op['row'] as Map)['id'] : null);
+        if (id != null) ids.add(id.toString());
+      }
+    }
+    return ids;
+  }
+
+  Future<void> _enqueueOutbox(Map<String, dynamic> op, Map<String, dynamic>? info) async {
+    final list = await _outboxLoad();
+    final signature = jsonEncode(op);
+    list.removeWhere((e) => jsonEncode(e['op']) == signature);
+    list.add({'op': op, 'info': info});
+    await _outboxSave(list);
+  }
+
+  Future<void> _flushOutbox() async {
+    if (_outboxFlushing || api.token == null) return;
+    _outboxFlushing = true;
+    try {
+      final list = await _outboxLoad();
+      if (list.isEmpty) return;
+      final remaining = <Map<String, dynamic>>[];
+      for (final e in list) {
+        final op = e['op'];
+        if (op is! Map) continue;
+        final opMap = Map<String, dynamic>.from(op);
+        final info = e['info'] is Map ? Map<String, dynamic>.from(e['info'] as Map) : null;
+        try {
+          await api.syncOp(opMap, info: info);
+        } catch (err) {
+          final status = err is ApiException ? err.status : 0;
+          if (status >= 400 && status < 500 && status != 401 && status != 429) continue;
+          remaining.add(e);
+        }
+      }
+      await _outboxSave(remaining);
+    } finally {
+      _outboxFlushing = false;
+    }
   }
 
   void _connectWs() {
     api.connectWs(
       onOp: _applyOp,
+      onReady: () { _flushOutbox(); },
       onPresence: (online, lastSeen) {
         _online
           ..clear()
@@ -200,20 +313,20 @@ class MessengerStore extends ChangeNotifier {
     );
     _messages[msg.id] = msg;
     notifyListeners();
+    final op = {'kind': 'msg.upsert', 'row': msg.toRowJson()};
+    final info = {
+      'chatId': chatId,
+      'senderId': me.id,
+      'senderName': me.name,
+      'preview': text,
+      'kind': 'text',
+    };
     try {
-      await api.syncOp(
-        {'kind': 'msg.upsert', 'row': msg.toRowJson()},
-        info: {
-          'chatId': chatId,
-          'senderId': me.id,
-          'senderName': me.name,
-          'preview': text,
-          'kind': 'text',
-        },
-      );
-    } catch (_) {
-      // Пилот: без outbox сообщение остаётся локально; повторная отправка —
-      // следующим шагом (паритет с web-outbox).
+      await api.syncOp(op, info: info);
+    } catch (err) {
+      final status = err is ApiException ? err.status : 0;
+      final permanent = status >= 400 && status < 500 && status != 401 && status != 429;
+      if (!permanent) await _enqueueOutbox(op, info);
     }
   }
 
@@ -226,6 +339,7 @@ class MessengerStore extends ChangeNotifier {
     _chats.clear();
     _members.clear();
     _messages.clear();
+    await _outboxSave(const []);
     await _persistSession();
     notifyListeners();
   }

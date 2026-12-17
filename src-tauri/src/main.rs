@@ -54,8 +54,10 @@ async fn show_local_notification(
 ) -> Result<u32, String> {
     let _ = (channel_id, sound, extra, ongoing, auto_cancel);
     let id = notification_id.unwrap_or(1);
+    let native_id = i32::try_from(id).unwrap_or(1);
     app.notification()
         .builder()
+        .id(native_id)
         .title(title)
         .body(body)
         .show()
@@ -64,9 +66,14 @@ async fn show_local_notification(
 }
 
 #[tauri::command]
-async fn cancel_notification(notification_id: u32) -> Result<(), String> {
-    // tauri-plugin-notification не умеет отменять по id — no-op.
-    let _ = notification_id;
+async fn cancel_notification(app: AppHandle, notification_id: u32) -> Result<(), String> {
+    /* Закрывает активное уведомление на поддерживаемых ОС (Linux/BSD);
+       на Windows/macOS notify-rust не умеет убирать уже показанный тост. */
+    if let Ok(id) = i32::try_from(notification_id) {
+        app.notification()
+            .remove_active(vec![id])
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 

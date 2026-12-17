@@ -294,6 +294,8 @@ export function getCookieConsent(): CookieConsentState | null {
 export function saveCookieConsent(consent: CookieConsentState): void {
   try {
     localStorage.setItem(COOKIE_CONSENT_KEY, JSON.stringify({ ...consent, version: "1", timestamp: Date.now() }));
+    if (!consent.functional) { try { localStorage.removeItem("maxandra.appearance"); } catch { /* noop */ } }
+    window.dispatchEvent(new CustomEvent("maxandra:functional-consent", { detail: { functional: !!consent.functional } }));
   } catch { /* игнорируем */ }
 }
 
@@ -351,8 +353,8 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
                 <div className="font-bold text-[14px] text-[var(--tx)]">Cookies и локальное хранилище</div>
                 <div className="text-[12.5px] text-[var(--tx-dim)] mt-0.5 leading-snug">
                   Мы используем обязательные cookies для работы мессенджера (сессия, кэш БД, настройки).
-                  Функциональные cookies сохраняют ваши предпочтения оформления. Мы <strong>не используем</strong>{" "}
-                  рекламные и аналитические трекеры.
+                  Функциональные cookies сохраняют предпочтения оформления; при отключении оформление вернётся к стандартному.
+                  Мы <strong>не используем</strong> рекламные и аналитические трекеры.
                 </div>
               </div>
             </div>

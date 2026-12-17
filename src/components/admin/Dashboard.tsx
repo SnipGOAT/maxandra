@@ -33,6 +33,8 @@ export function AdminDashboard() {
   const [events, setEvents] = useState<SecurityEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [broadcastText, setBroadcastText] = useState("");
+  const [broadcasting, setBroadcasting] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -54,6 +56,21 @@ export function AdminDashboard() {
   useEffect(() => {
     void load();
   }, []);
+
+  const sendBroadcast = async () => {
+    const text = broadcastText.trim();
+    if (!text || broadcasting) return;
+    setBroadcasting(true);
+    try {
+      const res = await net.adminPost<{ sent?: number }>("/broadcast", { text });
+      pushToast("success", "Рассылка отправлена", res?.sent != null ? `Получателей: ${res.sent}` : undefined);
+      setBroadcastText("");
+    } catch (err) {
+      pushToast("error", "Не удалось отправить рассылку", err instanceof Error ? err.message : undefined);
+    } finally {
+      setBroadcasting(false);
+    }
+  };
 
   const totals = stats?.totals || {};
   const daily = (stats?.daily || []).slice(0, 14).reverse();
@@ -130,6 +147,16 @@ export function AdminDashboard() {
         <QuickAction icon={<IconActivity size={18} />} title="Безопасность" text="Фишинг и аномалии" onClick={() => navigate("/admin/security")} />
         <QuickAction icon={<IconMessageCircle size={18} />} title="Поддержка" text="Обращения пользователей" onClick={() => navigate("/admin/support")} />
       </div>
+
+      <AdminCard title="Рассылка пользователям" hint="Сообщение от администратора всем активным пользователям">
+        <div className="flex flex-col sm:flex-row gap-2">
+          <textarea value={broadcastText} onChange={(e) => setBroadcastText(e.target.value)} rows={2} maxLength={4000}
+            placeholder="Текст рассылки…" className="flex-1 min-w-0 field resize-none" />
+          <AdminButton variant="primary" disabled={!broadcastText.trim() || broadcasting} onClick={() => void sendBroadcast()}>
+            {broadcasting ? "Отправка…" : "Отправить"}
+          </AdminButton>
+        </div>
+      </AdminCard>
     </div>
   );
 }

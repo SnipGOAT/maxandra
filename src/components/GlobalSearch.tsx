@@ -26,6 +26,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
   const [debounced, setDebounced] = useState("");
   const [publicGroups, setPublicGroups] = useState<net.PublicGroup[]>([]);
   const [publicChannels, setPublicChannels] = useState<net.PublicChannel[]>([]);
+  const [serverMessageHits, setServerMessageHits] = useState<{ q: string; rows: db.MessageSearchHit[] } | null>(null);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const seqRef = useRef(0);
@@ -89,11 +90,24 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
   const myChannels = useMemo(() => myChats.filter((c) => c.type === "channel"), [myChats]);
   const myDirects = useMemo(() => myChats.filter((c) => c.type === "direct"), [myChats]);
 
+  useEffect(() => {
+    if (!open || !debounced || !net.isServer()) { setServerMessageHits(null); return; }
+    let alive = true;
+    void net.apiSearchMessages(debounced).then((rows) => {
+      if (alive) setServerMessageHits({ q: debounced, rows: rows as unknown as db.MessageSearchHit[] });
+    });
+    return () => { alive = false; };
+  }, [open, debounced]);
+
   const messages = useMemo(() => {
     if (!user || !debounced) return [] as db.MessageSearchHit[];
-    return db.searchMessages(user.id, debounced);
+    const local = db.searchMessages(user.id, debounced);
+    const server = net.isServer() && serverMessageHits?.q === debounced ? serverMessageHits.rows : [];
+    const map = new Map<string, db.MessageSearchHit>();
+    for (const m of [...server, ...local]) if (!map.has(m.id)) map.set(m.id, m);
+    return [...map.values()].sort((a, b) => b.created_at - a.created_at).slice(0, 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, debounced, tick]);
+  }, [user, debounced, tick, serverMessageHits]);
 
   const openPerson = (otherId: string) => {
     if (!user) return;

@@ -34,14 +34,25 @@ const DEFAULT_SETTINGS: Settings = {
 
 /* Пред-настройки оформления: применяются и сохраняются ещё до входа/регистрации. */
 const APPEARANCE_KEY = "maxandra.appearance";
+const COOKIE_CONSENT_KEY = "maxandra.cookieConsent.v1";
 export interface Appearance { theme?: db.ThemeId; glass?: number; bgMotion?: "off" | "calm" | "lively" }
+function functionalConsentEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(COOKIE_CONSENT_KEY);
+    if (!raw) return true;
+    const p = JSON.parse(raw) as { functional?: boolean };
+    return p.functional !== false;
+  } catch { return true; }
+}
 function loadAppearance(): Appearance {
+  if (!functionalConsentEnabled()) return {};
   try {
     const raw = localStorage.getItem(APPEARANCE_KEY);
     return raw ? (JSON.parse(raw) as Appearance) : {};
   } catch { return {}; }
 }
 function saveAppearance(a: Appearance) {
+  if (!functionalConsentEnabled()) return;
   try { localStorage.setItem(APPEARANCE_KEY, JSON.stringify(a)); } catch { /* игнорируем */ }
 }
 function settingsWithAppearance(base: Settings, app: Appearance): Settings {
@@ -781,6 +792,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
       saveAppearance({ theme: next.theme, glass: next.glass, bgMotion: next.prefs.bgMotion });
     }
   }, []);
+
+  /* Отключение функциональных cookies возвращает стандартное оформление. */
+  const resetAppearanceForConsent = useCallback(() => {
+    const prev = settingsRef.current;
+    const next: Settings = {
+      ...prev,
+      theme: DEFAULT_SETTINGS.theme,
+      glass: DEFAULT_SETTINGS.glass,
+      prefs: { ...prev.prefs, bgMotion: DEFAULT_SETTINGS.prefs.bgMotion },
+    };
+    if (next.theme === prev.theme && next.glass === prev.glass && next.prefs.bgMotion === prev.prefs.bgMotion) return;
+    settingsRef.current = next;
+    setSettings(next);
+    try { localStorage.removeItem(APPEARANCE_KEY); } catch { /* noop */ }
+    const me = userRef.current;
+    if (me) db.saveSettings(me.id, next);
+  }, []);
+  useEffect(() => {
+    const onConsent = (e: Event) => {
+      const d = (e as CustomEvent<{ functional?: boolean }>).detail;
+      if (d && d.functional === false) resetAppearanceForConsent();
+    };
+    window.addEventListener("maxandra:functional-consent", onConsent);
+    if (!functionalConsentEnabled()) resetAppearanceForConsent();
+    return () => window.removeEventListener("maxandra:functional-consent", onConsent);
+  }, [resetAppearanceForConsent]);
+  useEffect(() => {
+    if (!functionalConsentEnabled()) resetAppearanceForConsent();
+  }, [user?.id, resetAppearanceForConsent]);
 
   /* ---------- навигация (действия пишут URL, состояние восстанавливается из него) ---------- */
   /* Адрес страницы чата: для канала/группы со ссылкой — сама ссылка (/+slug), иначе /chat/<id> */

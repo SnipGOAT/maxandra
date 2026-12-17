@@ -361,7 +361,18 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
   const [groupPublic, setGroupPublic] = useState(false);
   const [inviteLink, setInviteLink] = useState("");
   const [joining, setJoining] = useState(false);
-  const channels = useMemo(() => (user ? db.listChannels(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [publicChannels, setPublicChannels] = useState<net.PublicChannel[]>([]);
+  useEffect(() => {
+    if (!user || !net.isServer()) { setPublicChannels([]); return; }
+    let alive = true;
+    void net.apiPublicChannels("").then((r) => { if (alive) setPublicChannels(r); }).catch(() => { /* noop */ });
+    return () => { alive = false; };
+  }, [user?.id]);
+  const channels = useMemo(() => {
+    const local = user ? db.listChannels(user.id).map((c) => ({ id: c.id, title: c.title, subscribed: c.subscribed, invite_link: null as string | null })) : [];
+    const seen = new Set(local.map((c) => c.id));
+    return [...local, ...publicChannels.filter((p) => !seen.has(p.id)).map((p) => ({ id: p.id, title: p.title, subscribed: !!p.joined, invite_link: p.invite_link }))];
+  }, [user, tick, publicChannels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Хук — до раннего return (иначе смена user ломает порядок хуков) */
   const people = useMemo(() => (user ? db.searchUsers(query, user.id) : []), [query, user?.id, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -552,7 +563,20 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
                           <button onClick={() => { openChat(ch.id); onClose(); }}
                             className="text-[12px] font-bold text-[var(--acc)] cursor-pointer">Открыть</button>
                         ) : (
-                          <button onClick={() => { db.joinChannel(ch.id, user.id); pushToast("success", "Вы подписались", ch.title); }}
+                          <button onClick={async () => {
+                            if (db.isServer() && ch.invite_link) {
+                              try {
+                                const res = await net.apiJoinChannel(ch.invite_link);
+                                if (!res?.chatId) { pushToast("error", "Не удалось подписаться", "Попробуйте позже"); return; }
+                                await db.resyncNow();
+                                openChat(res.chatId);
+                                onClose();
+                              } catch { pushToast("error", "Не удалось подписаться", "Проверьте соединение"); }
+                              return;
+                            }
+                            db.joinChannel(ch.id, user.id);
+                            pushToast("success", "Вы подписались", ch.title);
+                          }}
                             className="text-[12px] font-bold text-[var(--acc)] glass-soft rounded-lg px-2.5 py-1 cursor-pointer">Подписаться</button>
                         )}
                       </div>

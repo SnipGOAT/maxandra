@@ -7,15 +7,6 @@
     "core:default",
     "notification:default",
     "updater:default",
-    "process:default",
-    "dialog:default",
-    "shell:default",
-    "fs:default",
-    "http:default",
-    "clipboard-manager:default",
-    "store:default",
-    "opener:default",
-    "deep-link:default",
-    "sql:default"
+    "process:default"
   ]
 }

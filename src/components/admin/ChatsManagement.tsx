@@ -174,6 +174,28 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
     }
   };
 
+  const changeRole = async (chatId: string, userId: string, role: string) => {
+    try {
+      await net.adminPost(`/chats/${chatId}/members/${userId}/role`, { role });
+      pushToast("success", "Роль изменена");
+      const chat = chats.find((c) => c.id === chatId) || selected;
+      if (chat) void openDetail(chat);
+    } catch (err) {
+      pushToast("error", "Не удалось изменить роль", err instanceof Error ? err.message : "");
+    }
+  };
+
+  const publishToChannel = async (chatId: string, text: string) => {
+    try {
+      await net.adminPost(`/chats/${chatId}/publish`, { text });
+      pushToast("success", "Опубликовано");
+      const chat = chats.find((c) => c.id === chatId) || selected;
+      if (chat) void openDetail(chat);
+    } catch (err) {
+      pushToast("error", "Не удалось опубликовать", err instanceof Error ? err.message : "");
+    }
+  };
+
   const title = mode === "channel" ? "Каналы" : mode === "group" ? "Группы" : "Чаты";
 
   return (
@@ -287,6 +309,8 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
           onFreeze={() => void toggleFreeze(selected)}
           onDelete={() => void deleteChat(selected)}
           onRemoveMember={(uid) => void removeMember(selected.id, uid)}
+          onChangeRole={(uid, role) => void changeRole(selected.id, uid, role)}
+          onPublish={(text) => publishToChannel(selected.id, text)}
           onDeleteMessage={(mid) => void deleteMessage(selected, mid)}
         />
       )}
@@ -302,6 +326,8 @@ function ChatDrawer({
   onFreeze,
   onDelete,
   onRemoveMember,
+  onChangeRole,
+  onPublish,
   onDeleteMessage,
 }: {
   chat: AdminChat;
@@ -311,9 +337,13 @@ function ChatDrawer({
   onFreeze: () => void;
   onDelete: () => void;
   onRemoveMember: (userId: string) => void;
+  onChangeRole: (userId: string, role: string) => void;
+  onPublish: (text: string) => Promise<void>;
   onDeleteMessage: (messageId: string) => void;
 }) {
   const frozen = chat.frozen === 1;
+  const [publishText, setPublishText] = useState("");
+  const [publishing, setPublishing] = useState(false);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(0,0,0,0.55)]" onClick={onClose}>
       <div className="glass-deep rounded-[24px] w-full max-w-[760px] max-h-[85dvh] overflow-y-auto scroll-slim p-5" onClick={(e) => e.stopPropagation()}>
@@ -350,10 +380,31 @@ function ChatDrawer({
                       <div className="text-[12px] font-bold text-[var(--tx)] truncate">{m.name}</div>
                       <div className="text-[10.5px] text-[var(--tx-faint)]">@{m.username} · {m.role === "owner" ? "владелец" : m.role === "admin" ? "админ" : "участник"}</div>
                     </div>
-                    <AdminButton variant="danger" onClick={() => onRemoveMember(m.id)}>Исключить</AdminButton>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <select value={m.role} onChange={(e) => onChangeRole(m.id, e.target.value)} aria-label={`Роль ${m.name}`}
+                        className="bg-[var(--g-panel)] border border-[var(--g-border)] rounded-lg px-2 py-1.5 text-[11.5px] text-[var(--tx)]">
+                        <option value="member">Участник</option>
+                        <option value="admin">Админ</option>
+                        <option value="owner">Владелец</option>
+                      </select>
+                      <AdminButton variant="danger" onClick={() => onRemoveMember(m.id)}>Исключить</AdminButton>
+                    </div>
                   </li>
                 ))}
               </ul>
+            )}
+
+            {chat.type === "channel" && (
+              <div className="mt-5 rounded-xl border border-[var(--g-border)] p-3">
+                <h3 className="text-[12px] font-extrabold uppercase tracking-wide text-[var(--tx-faint)] mb-2">Публикация в канал</h3>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <textarea value={publishText} onChange={(e) => setPublishText(e.target.value)} rows={2} placeholder="Текст публикации…" className="flex-1 min-w-0 field resize-none" />
+                  <AdminButton variant="primary" disabled={!publishText.trim() || publishing} onClick={async () => {
+                    setPublishing(true);
+                    try { await onPublish(publishText.trim()); setPublishText(""); } finally { setPublishing(false); }
+                  }}>{publishing ? "Публикация…" : "Опубликовать"}</AdminButton>
+                </div>
+              </div>
             )}
 
             <h3 className="text-[12px] font-extrabold uppercase tracking-wide text-[var(--tx-faint)] mt-5">Последние сообщения</h3>

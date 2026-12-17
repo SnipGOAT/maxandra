@@ -76,7 +76,7 @@ class _AuthScreenState extends State<AuthScreen> {
                           style: TextStyle(color: t.tx),
                           decoration: const InputDecoration(
                             labelText: 'Адрес сервера',
-                            hintText: 'Android-эмулятор: http://10.0.2.2:8080',
+                            hintText: 'Например: https://maxandra-snipgoat.mia0.amvera.tech',
                           ),
                         ),
                         const SizedBox(height: 12),

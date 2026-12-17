@@ -492,6 +492,8 @@ db.pragma("temp_store = MEMORY"); // временные таблицы в пам
 for (const suffix of ["", "-wal", "-shm"]) {
   try { if (fs.existsSync(DB_FILE + suffix)) fs.chmodSync(DB_FILE + suffix, 0o600); } catch { /* не критично */ }
 }
+/* Unicode-регистронезависимый поиск (SQLite LOWER не сворачивает кириллицу). */
+try { db.function("ulower", { deterministic: true }, (s) => String(s ?? "").toLowerCase()); } catch { /* noop */ }
 /* Кеш prepared statements: подготовка стейтмента на каждый вызов (auth, notify,
    delivered) блокирует event loop. Стейтменты привязаны к соединению db —
    при переоткрытии БД (recovery) кеш сбрасывается по ссылке на соединение. */
@@ -6438,10 +6440,11 @@ app.get("/api/snapshot", (req, res) => {
         OR (
           (s.privacy='all' OR (s.privacy='friends' AND EXISTS(
              SELECT 1 FROM friends f WHERE f.user_id=s.user_id AND f.friend_id=?
+               AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=s.user_id)
           )))
           AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)
         )`
-  ).all(me, me, now());
+  ).all(me, me, me, now());
   const visibleUserIds = new Set([me]);
   for (const m of myMemberRows) visibleUserIds.add(m.user_id);
   for (const f of friendRows) { visibleUserIds.add(f.user_id); visibleUserIds.add(f.friend_id); }
@@ -6594,6 +6597,77 @@ app.get("/api/message/:id/replies", (req, res) => {
     ).all(me, req.params.id, me, now(), limit, offset);
     res.json({ replies, limit, offset });
   } catch (e) {
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
+/* Поиск по всей истории чата (не только по локальному окну 500). */
+app.get("/api/chats/:id/messages/search", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const chatId = String(req.params.id || "");
+    if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(chatId, me)) return res.status(403).json({ error: "not a member" });
+    const q = String(req.query.q || "").trim().toLowerCase().slice(0, 200);
+    if (!q) return res.json({ messages: [] });
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
+    const messages = db.prepare(
+      `SELECT * FROM messages WHERE chat_id=? AND kind IN ('text','image')
+         AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
+         AND instr(ulower(COALESCE(text,'')), ?) > 0
+       ORDER BY created_at DESC, rowid DESC LIMIT ?`
+    ).all(chatId, me, now(), q, limit);
+    res.json({ messages });
+  } catch (e) {
+    console.error("Chat search error:", e);
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
+/* Поиск сообщений по всем моим чатам (для глобального поиска). */
+app.get("/api/messages/search", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const q = String(req.query.q || "").trim().toLowerCase().slice(0, 200);
+    if (!q) return res.json({ messages: [] });
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
+    const messages = db.prepare(`
+      SELECT m.id, m.chat_id, m.text, m.kind, m.created_at,
+        CASE WHEN c.type='direct' THEN COALESCE((
+          SELECT u2.name FROM chat_members cm2 JOIN users u2 ON u2.id=cm2.user_id
+          WHERE cm2.chat_id=c.id AND cm2.user_id<>? LIMIT 1
+        ), 'Избранное') ELSE c.title END AS chat_title,
+        c.type AS chat_type
+      FROM messages m
+      JOIN chat_members cm ON cm.chat_id=m.chat_id
+      JOIN chats c ON c.id=m.chat_id
+      WHERE cm.user_id=? AND m.kind IN ('text','image')
+        AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+        AND instr(ulower(COALESCE(m.text,'')), ?) > 0
+      ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?
+    `).all(me, me, me, now(), q, limit);
+    res.json({ messages });
+  } catch (e) {
+    console.error("Global message search error:", e);
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
+/* Полная история чата для экспорта (до 100k сообщений). */
+app.get("/api/chats/:id/messages/export", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const chatId = String(req.params.id || "");
+    if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(chatId, me)) return res.status(403).json({ error: "not a member" });
+    const messages = db.prepare(
+      `SELECT * FROM messages WHERE chat_id=? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
+       ORDER BY created_at ASC, rowid ASC LIMIT 100000`
+    ).all(chatId, me, now());
+    res.json({ messages, truncated: messages.length >= 100000 });
+  } catch (e) {
+    console.error("Chat export error:", e);
     res.status(500).json({ error: "internal error" });
   }
 });

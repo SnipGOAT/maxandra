@@ -868,6 +868,21 @@ export function fileUrlSync(fileRef: string): string {
 
 /* ---------- поиск людей ---------- */
 /** Профили вне моих чатов не попадают в снапшот, поэтому ищем их на сервере. */
+export function apiSearchChatMessages(chatId: string, q: string): Promise<Array<Record<string, unknown>>> {
+  if (mode !== "server" || !token) return Promise.resolve([]);
+  return apiJson<{ messages: Array<Record<string, unknown>> }>(`/api/chats/${encodeURIComponent(chatId)}/messages/search?q=${encodeURIComponent(q)}`)
+    .then((r) => r.messages || []).catch(() => []);
+}
+export function apiSearchMessages(q: string): Promise<Array<Record<string, unknown>>> {
+  if (mode !== "server" || !token) return Promise.resolve([]);
+  return apiJson<{ messages: Array<Record<string, unknown>> }>(`/api/messages/search?q=${encodeURIComponent(q)}`)
+    .then((r) => r.messages || []).catch(() => []);
+}
+export function apiChatExport(chatId: string): Promise<{ messages: Array<Record<string, unknown>>; truncated?: boolean }> {
+  if (mode !== "server" || !token) return Promise.resolve({ messages: [] });
+  return apiJson<{ messages: Array<Record<string, unknown>>; truncated?: boolean }>(`/api/chats/${encodeURIComponent(chatId)}/messages/export`);
+}
+
 export interface ChatHistoryResponse {
   messages: Array<Record<string, unknown>>;
   reactions: Array<Record<string, unknown>>;
