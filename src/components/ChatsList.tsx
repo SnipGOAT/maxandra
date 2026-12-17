@@ -358,6 +358,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [title, setTitle] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
+  const [groupPublic, setGroupPublic] = useState(false);
   const [inviteLink, setInviteLink] = useState("");
   const [joining, setJoining] = useState(false);
   const channels = useMemo(() => (user ? db.listChannels(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -373,7 +374,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
   };
   const makeGroup = () => {
     try {
-      const id = db.createGroup(user.id, title, picked);
+      const id = db.createGroup(user.id, title, picked, groupPublic ? "public" : "private");
       openChat(id);
       pushToast("success", "Группа создана", `«${title.trim()}» · ${picked.length + 1} ${plural(picked.length + 1, "участник", "участника", "участников")}`);
       onClose();
@@ -476,7 +477,11 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
           ) : mode === "group" ? (
             <>
               <label className="block text-[12.5px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">НАЗВАНИЕ ГРУППЫ</label>
-              <input autoFocus className="field mb-4" placeholder="Например, Команда мечты" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
+              <input autoFocus className="field mb-3" placeholder="Например, Команда мечты" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
+              <label className="flex items-center gap-2 mb-4 text-[12.5px] text-[var(--tx-dim)] cursor-pointer">
+                <input type="checkbox" checked={groupPublic} onChange={(e) => setGroupPublic(e.target.checked)} />
+                Публичная группа — видна в глобальном поиске
+              </label>
               <label className="block text-[12.5px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">
                 УЧАСТНИКИ {picked.length > 0 && <span className="text-[var(--acc)]">· {picked.length}</span>}
               </label>

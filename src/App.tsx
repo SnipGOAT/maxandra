@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, ErrorInfo, ReactNode } from "react";
+import type { CSSProperties, ComponentType, ErrorInfo, ReactNode } from "react";
 import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import * as db from "./lib/db";
 import * as net from "./lib/net";
@@ -11,14 +11,31 @@ import ChatsList from "./components/ChatsList";
 import ChatView from "./components/ChatView";
 /* Тяжёлые экраны, не нужные для первого экрана после входа, — лениво
    (паттерн AdminApp ниже): не попадают в стартовый main.js, грузятся по требованию. */
-const FriendsScreen = lazy(() => import("./components/FriendsScreen"));
-const ProfileScreen = lazy(() => import("./components/ProfileScreen"));
-const UserProfileScreen = lazy(() => import("./components/UserProfileScreen"));
-const InvitePreviewModal = lazy(() => import("./components/InvitePreview"));
-const SettingsScreen = lazy(() => import("./components/SettingsScreen"));
-const GlobalSearch = lazy(() => import("./components/GlobalSearch"));
+/* После редеплоя старый chunk может 404 — один раз перезагружаем страницу. */
+function lazyWithReload<T extends ComponentType<Record<string, unknown>>>(loader: () => Promise<{ default: T }>) {
+  return lazy(() => loader().then((m) => {
+    try { sessionStorage.removeItem("maxandra.chunk-reloaded"); } catch { /* noop */ }
+    return m;
+  }).catch((err) => {
+    try {
+      if (!sessionStorage.getItem("maxandra.chunk-reloaded")) {
+        sessionStorage.setItem("maxandra.chunk-reloaded", "1");
+        window.location.reload();
+      }
+    } catch { /* noop */ }
+    throw err;
+  }));
+}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const lazyAny = (loader: () => Promise<{ default: any }>) => lazyWithReload(loader as any);
+const FriendsScreen = lazyAny(() => import("./components/FriendsScreen"));
+const ProfileScreen = lazyAny(() => import("./components/ProfileScreen"));
+const UserProfileScreen = lazyAny(() => import("./components/UserProfileScreen"));
+const InvitePreviewModal = lazyAny(() => import("./components/InvitePreview"));
+const SettingsScreen = lazyAny(() => import("./components/SettingsScreen"));
+const GlobalSearch = lazyAny(() => import("./components/GlobalSearch"));
 /* Админка — лениво: тяжёлый раздел не попадает в стартовый бандл обычных пользователей. */
-const AdminApp = lazy(() => import("./components/admin/AdminApp").then((m) => ({ default: m.AdminApp })));
+const AdminApp = lazyAny(() => import("./components/admin/AdminApp").then((m) => ({ default: m.AdminApp })));
 import { navigate, useRoute } from "./lib/router";
 import VerifyEmailScreen from "./components/VerifyEmailScreen";
 import ResetPasswordScreen from "./components/ResetPasswordScreen";
@@ -60,23 +77,29 @@ function Root() {
     } catch { /* noop */ }
   }, [user]);
 
-  /* Приглашение по ссылке /?ref=<username>: читаем параметр при загрузке,
-     убираем из адресной строки, и — если уже вошли — открываем диалог с тем,
-     кто пригласил; иначе запоминаем, чтобы открыть после входа/регистрации. */
+  /* Приглашение /?ref=<username>: параметр из URL запоминаем и убираем;
+     после восстановления сессии/входа эффект повторится уже с user и откроет
+     диалог с пригласившим. */
   useEffect(() => {
     try {
+      let ref: string | null = null;
       const params = new URLSearchParams(window.location.search);
-      const ref = params.get("ref");
-      if (!ref || !/^[a-z0-9_.-]{3,32}$/i.test(ref)) return;
-      /* Убираем ?ref= из URL, чтобы не срабатывать повторно. */
-      params.delete("ref");
-      const newUrl = window.location.pathname + (params.toString() ? "?" + params.toString() : "");
-      window.history.replaceState({}, "", newUrl || window.location.pathname);
-      if (user) {
-        void navigate("/" + ref);
-      } else {
-        localStorage.setItem("maxandra.inviteRef", ref);
+      const urlRef = params.get("ref");
+      if (urlRef && /^[a-z0-9_.-]{3,32}$/i.test(urlRef)) {
+        ref = urlRef;
+        params.delete("ref");
+        const newUrl = window.location.pathname + (params.toString() ? "?" + params.toString() : "");
+        window.history.replaceState({}, "", newUrl || window.location.pathname);
       }
+      if (!ref) {
+        try { ref = localStorage.getItem("maxandra.inviteRef"); } catch { ref = null; }
+      } else if (!user) {
+        try { localStorage.setItem("maxandra.inviteRef", ref); } catch { /* noop */ }
+        return;
+      }
+      if (!user || !ref || !/^[a-z0-9_.-]{3,32}$/i.test(ref)) return;
+      try { localStorage.removeItem("maxandra.inviteRef"); } catch { /* noop */ }
+      void navigate("/" + ref);
     } catch { /* noop */ }
   }, [user, navigate]);
 

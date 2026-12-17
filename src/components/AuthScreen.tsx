@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useApp } from "../state/store";
 import * as db from "../lib/db";
+import * as net from "../lib/net";
 import { navigate } from "../lib/router";
 import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, MODAL_BACKDROP, Spinner, Toggle } from "./ui";
 import type { ThemeId } from "../lib/db";
@@ -101,14 +102,7 @@ export default function AuthScreen() {
       if (mode === "login") await login(username, password, remember);
       else await register(name, username, password, email, remember, termsAccepted, privacyAccepted, phone);
       
-      // Флаг pendingSupportChat обрабатывает Root после появления user
-      // (этот компонент в момент успешного входа уже размонтирован).
-      // Переход по приглашению /?ref=<username>: открываем диалог с пригласившим.
-      const inviteRef = localStorage.getItem("maxandra.inviteRef");
-      if (inviteRef) {
-        localStorage.removeItem("maxandra.inviteRef");
-        void navigate("/" + inviteRef);
-      }
+      // pendingSupportChat и maxandra.inviteRef обрабатывает Root после появления user.
     } catch (e) {
       setError(e instanceof Error ? e.message : "Что-то пошло не так");
     } finally {
@@ -401,6 +395,17 @@ export default function AuthScreen() {
                         className="rounded-xl px-3.5 py-2.5 text-[13px] font-semibold text-[#ffb3c4]"
                         style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
                         {error}
+                        {mode === "login" && /подтверд/i.test(error) && (
+                          <button type="button"
+                            className="mt-2 block text-[12px] font-semibold text-[var(--acc)] underline cursor-pointer"
+                            onClick={() => {
+                              void net.authRequestVerification(username)
+                                .then(() => pushToast("info", "Письмо отправлено", "Проверьте почту"))
+                                .catch((e) => pushToast("error", "Не удалось отправить письмо", e instanceof Error ? e.message : undefined));
+                            }}>
+                            Отправить письмо повторно
+                          </button>
+                        )}
                       </motion.div>
                     )}
                   </AnimatePresence>
@@ -548,6 +553,7 @@ export default function AuthScreen() {
             {totpCode.length !== 6 && (
               <div className="text-[11px] text-[#ffb3c4] mb-3">Введите все 6 цифр кода</div>
             )}
+            {error && <div className="text-[12px] text-[#ffb3c4] mb-3">{error}</div>}
             <div className="flex gap-2">
               <GlassButton variant="soft" className="flex-1" onClick={() => { setTotpCode(""); cancelTotp(); }}>Отмена</GlassButton>
               <GlassButton

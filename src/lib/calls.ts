@@ -472,17 +472,27 @@ export async function startCall(myId: string, peerId: string, callType: CallType
 
   /* Пуш о звонке — страховка для тех, у кого приложение в фоне: там WebSocket
      может быть недоступен и offer просто не дойдёт. Не блокируем звонок. */
+  let callBlockedReason: string | null = null;
   try {
     const token = net.getToken();
     if (token) {
-      await fetch((net.getApiBase() || window.location.origin) + "/api/call-notify", {
+      const res = await fetch((net.getApiBase() || window.location.origin) + "/api/call-notify", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(await net.csrfHeaders()) },
         body: JSON.stringify({ userId: peerId, callId: currentCallId }),
       });
+      if (!res.ok && res.status >= 400 && res.status < 500) {
+        let msg = "";
+        try { msg = String(((await res.json()) as { error?: string }).error || ""); } catch { /* noop */ }
+        callBlockedReason = res.status === 404 ? "Пользователь не найден" : res.status === 403 ? "Звонок недоступен: нет общего чата или дружбы" : (msg || "Звонок недоступен");
+      }
     }
   } catch { /* звонок важнее пуша */ }
+  if (callBlockedReason) {
+    cleanup();
+    throw new Error(callBlockedReason);
+  }
 
   /* таймаут — если никто не ответил за 45 секунд, сбрасываем */
   callTimeout = window.setTimeout(() => {

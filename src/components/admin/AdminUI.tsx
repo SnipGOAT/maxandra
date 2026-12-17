@@ -1,5 +1,25 @@
 import type { ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { Spinner } from "../ui";
+import * as net from "../../lib/net";
+
+export function AdminAttachment({ fileRef, image, name }: { fileRef: string; image?: boolean; name?: string | null }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let alive = true;
+    void net.fileUrl(fileRef).then((u) => { if (alive && u) setUrl(u); });
+    return () => { alive = false; };
+  }, [fileRef]);
+  if (!url) return <span className="text-[11px] text-[var(--tx-faint)]">Загрузка вложения…</span>;
+  if (image) {
+    return (
+      <a href={url} target="_blank" rel="noreferrer" className="block mt-1">
+        <img src={url} alt={name || "Вложение"} className="max-h-28 rounded-lg border border-[var(--g-border)]" loading="lazy" />
+      </a>
+    );
+  }
+  return <a href={url} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--acc)] underline break-all">Вложение: {name || fileRef}</a>;
+}
 
 export function AdminPageHeader({
   title,

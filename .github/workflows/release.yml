@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Тег/ветка для сборки (пусто = текущая ветка) и версия (vX.Y.Z)"
+        description: "Тег для сборки (vX.Y.Z); обязателен для workflow_dispatch"
         required: false
         default: ""
 
@@ -156,6 +156,8 @@ jobs:
           if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
             echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > android/app/google-services.json
             echo "google-services.json replaced from secret"
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON_B64 not set - Android FCM push will NOT work in this build"
           fi
 
       - name: Optional release signing from secrets
@@ -254,6 +256,8 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
             echo "$GOOGLE_SERVICE_INFO_PLIST_B64" | base64 -d > ios/App/App/GoogleService-Info.plist
+          else
+            echo "::warning::GOOGLE_SERVICE_INFO_PLIST_B64 not set - iOS FCM push will NOT work in this build"
           fi
 
       - name: Add FirebaseMessaging SPM (+ fix Windows paths) when plist present

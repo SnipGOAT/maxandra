@@ -150,44 +150,47 @@ let capacitorPushListenersBound = false;
 /* Хендлы нативных слушателей Capacitor: при повторном входе их нужно снимать,
    иначе каждый init добавляет ещё один набор и уведомления дублируются. */
 let capacitorPushHandles: Array<{ remove?: () => Promise<void> }> = [];
-export async function initCapacitorPush(): Promise<void> {
-  if (capacitorPushListenersBound) return;
+export async function initCapacitorPush(): Promise<boolean> {
   try {
     const PushNotifications = await loadCapacitorPush();
-    const hs: Array<{ remove?: () => Promise<void> }> = [];
-    hs.push(await PushNotifications.addListener("registration", (token: any) => {
-      pushToken = token.value;
-      const plat = capacitorPlatform() || getPlatformSync();
-      void sendPushTokenToServer({ platform: plat, token: token.value }, plat)
-        .catch((e) => console.error("[Capacitor Push] token register failed:", e));
-    }));
-    hs.push(await PushNotifications.addListener("registrationError", (e: any) => {
-      console.error("[Capacitor Push] registration error:", e);
-    }));
-    hs.push(await PushNotifications.addListener("pushNotificationReceived", (n: any) => {
-      if (document.hidden) {
-        void showLocalNotification({
-          title: n.title || "MAXandra",
-          body: n.body || "Новое сообщение",
-          channel_id: "messages",
-          sound: "notification_sound",
-          extra: n.data,
-        });
-      }
-    }));
-    hs.push(await PushNotifications.addListener("pushNotificationActionPerformed", (a: any) => {
-      const chatId = a?.notification?.data?.chatId;
-      if (chatId) navigateToChat(String(chatId));
-    }));
-    capacitorPushHandles = hs;
-    capacitorPushListenersBound = true;
+    if (!capacitorPushListenersBound) {
+      const hs: Array<{ remove?: () => Promise<void> }> = [];
+      hs.push(await PushNotifications.addListener("registration", (token: any) => {
+        pushToken = token.value;
+        const plat = capacitorPlatform() || getPlatformSync();
+        void sendPushTokenToServer({ platform: plat, token: token.value }, plat)
+          .catch((e) => console.error("[Capacitor Push] token register failed:", e));
+      }));
+      hs.push(await PushNotifications.addListener("registrationError", (e: any) => {
+        console.error("[Capacitor Push] registration error:", e);
+      }));
+      hs.push(await PushNotifications.addListener("pushNotificationReceived", (n: any) => {
+        if (document.hidden) {
+          void showLocalNotification({
+            title: n.title || "MAXandra",
+            body: n.body || "Новое сообщение",
+            channel_id: "messages",
+            sound: "notification_sound",
+            extra: n.data,
+          });
+        }
+      }));
+      hs.push(await PushNotifications.addListener("pushNotificationActionPerformed", (a: any) => {
+        const chatId = a?.notification?.data?.chatId;
+        if (chatId) navigateToChat(String(chatId));
+      }));
+      capacitorPushHandles = hs;
+      capacitorPushListenersBound = true;
+    }
 
     let perm = await PushNotifications.checkPermissions();
     if (perm.receive === "prompt") perm = await PushNotifications.requestPermissions();
-    if (perm.receive === "granted") await PushNotifications.register();
-    else console.warn("[Capacitor Push] permission not granted:", perm.receive);
+    if (perm.receive === "granted") { await PushNotifications.register(); return true; }
+    console.warn("[Capacitor Push] permission not granted:", perm.receive);
+    return false;
   } catch (e) {
     console.error("[Capacitor Push] Init error:", e);
+    return false;
   }
 }
 
@@ -201,10 +204,12 @@ export async function initPushNotifications(userId?: string): Promise<PushSubscr
   if (isPushInitialized) return getPushSubscriptionInfo();
   try {
     const platform = await getPlatform(); const isNative = isNativePlatform();
-    if (isCapacitorPlatform()) await initCapacitorPush();
+    let ready = true;
+    if (isCapacitorPlatform()) ready = await initCapacitorPush();
     else if (isNative && (platform === 'android' || platform === 'ios')) await initTauriPush();
     else if ('serviceWorker' in navigator && 'PushManager' in window) await initWebPush();
     else return null;
+    if (!ready) return null;
     isPushInitialized = true; initializedForUserId = userId ?? null;
     return getPushSubscriptionInfo();
   } catch (e) { console.error('[Push] Init error:', e); return null; }
@@ -402,12 +407,14 @@ export async function showCallNotification(fromName: string, callId: string, fro
     } catch (e) { console.warn("[Call Notifications] Capacitor show failed:", e); }
     return;
   }
-  if ("Notification" in window && Notification.permission === "granted") {
+  const inTauri = ("__TAURI__" in window) || ("__TAURI_INTERNALS__" in window);
+  if (!inTauri && "Notification" in window && Notification.permission === "granted") {
     new Notification("📹 Входящий видеозвонок", { body: `От ${fromName}. Нажмите, чтобы принять.`, icon: "/favicon.ico", badge: "/favicon.ico", tag: "call-notification", requireInteraction: true });
   }
+  if (!inTauri) return;
   try {
     await invoke('show_local_notification', { title: "📹 Входящий видеозвонок", body: `От ${fromName}`, notification_id: callNotifId(callId), channel_id: 'calls', sound: 'default', extra: { callId, fromUserId, type: 'call' }, ongoing: true, auto_cancel: false });
-  } catch { /* не Tauri-окружение — локальное уведомление недоступно, web Notification выше уже показан */ }
+  } catch { /* не Tauri-окружение — web Notification уже показан */ }
 }
 
 // ============================================================================

@@ -3,6 +3,7 @@ import * as net from "../../lib/net";
 import { useApp } from "../../state/store";
 import { useRoute } from "../../lib/router";
 import {
+  AdminAttachment,
   AdminBadge,
   AdminButton,
   AdminCard,
@@ -366,15 +367,9 @@ function ChatDrawer({
       <div className="min-w-0">
         <div className="text-[10.5px] text-[var(--tx-faint)]">{m.sender_name || m.sender_id} · {adminDate(m.created_at)}</div>
         <div className="text-[12px] text-[var(--tx)] break-words">{m.kind === "text" ? m.text : `[${m.kind}]`}</div>
-        {m.file_ref && (m.file_mime?.startsWith("image/") ? (
-          <a href={net.fileUrlSync(m.file_ref)} target="_blank" rel="noreferrer" className="block mt-1">
-            <img src={net.fileUrlSync(m.file_ref)} alt={m.file_name || "вложение"} className="max-h-28 rounded-lg border border-[var(--g-border)]" loading="lazy" />
-          </a>
-        ) : (
-          <a href={net.fileUrlSync(m.file_ref)} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--acc)] underline break-all">
-            Вложение: {m.file_name || m.file_ref}
-          </a>
-        ))}
+        {m.file_ref && (
+          <AdminAttachment fileRef={m.file_ref} image={!!m.file_mime?.startsWith("image/")} name={m.file_name} />
+        )}
       </div>
       <AdminButton variant="danger" onClick={() => onDeleteMessage(m.id)}>
         <IconTrash size={13} />

@@ -74,11 +74,8 @@ export async function initCapacitorNotifications(): Promise<void> {
   if (typeof window === "undefined") return;
 
   try {
-    // Check if running in Tauri
-    if (typeof window !== 'undefined' && !('__TAURI__' in window)) return;
-
     // Tauri notifications are initialized via initLocalNotifications
-    tauriNotifsReady = true;
+    tauriNotifsReady = !!(("__TAURI__" in window) || ("__TAURI_INTERNALS__" in window));
   } catch {
     tauriNotifsReady = false;
   }
@@ -124,7 +121,7 @@ export async function showCallNotification(
   
   /* На десктопе Tauri native-уведомление и Web Notification показывали два
      одинаковых уведомления на один звонок: в Tauri используем только native. */
-  const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
+  const isTauri = typeof window !== "undefined" && (("__TAURI__" in window) || ("__TAURI_INTERNALS__" in window));
   if (!isTauri) {
     showWebCallNotification(
       "📹 Входящий видеозвонок",
@@ -143,6 +140,7 @@ export async function showCallNotification(
 /* ================= ИНИЦИАЛИЗАЦИЯ ================= */
 export async function initCallNotifications(): Promise<void> {
   // Инициализация Tauri Local Notifications
+  await initCapacitorNotifications();
   await tauriInitCallNotifications();
   
   // Запрос разрешения на web-уведомления (если уже было ранее)

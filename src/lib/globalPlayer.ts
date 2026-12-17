@@ -28,6 +28,10 @@ class GlobalPlayer {
   private audio: HTMLAudioElement | null = null;
   private state: PlayerState = INITIAL;
   private listeners = new Set<Listener>();
+  private fallbackTimer: number | null = null;
+  private clearFallback() {
+    if (this.fallbackTimer !== null) { window.clearTimeout(this.fallbackTimer); this.fallbackTimer = null; }
+  }
 
   private emit(patch: Partial<PlayerState>) {
     this.state = { ...this.state, ...patch };
@@ -67,6 +71,7 @@ class GlobalPlayer {
   /** Запуск трека (или переключение, если это уже текущий трек). startFrac — стартовая позиция 0..1. */
   playTrack(track: PlayerTrack, startFrac?: number): void {
     const a = this.ensureAudio();
+    this.clearFallback();
     const same = this.state.track?.src === track.src;
     if (same) {
       this.toggle();
@@ -89,7 +94,9 @@ class GlobalPlayer {
     };
     a.addEventListener("canplay", onCan);
     a.load();
-    window.setTimeout(() => {
+    this.clearFallback();
+    this.fallbackTimer = window.setTimeout(() => {
+      this.fallbackTimer = null;
       a.removeEventListener("canplay", onCan);
       if (a.readyState >= 2 && a.paused) doPlay();
     }, 4000);
@@ -98,6 +105,7 @@ class GlobalPlayer {
   toggle(): void {
     const a = this.audio;
     if (!a || !this.state.track) return;
+    this.clearFallback();
     if (!a.paused) { a.pause(); return; }
     /* Повтор после ошибки: сбрасываем флаг и перезагружаем источник */
     if (this.state.error) this.emit({ error: false });
@@ -108,7 +116,8 @@ class GlobalPlayer {
     const onCan = () => { a.removeEventListener("canplay", onCan); a.play().catch(() => this.emit({ playing: false, error: true })); };
     a.addEventListener("canplay", onCan);
     a.load();
-    window.setTimeout(() => {
+    this.fallbackTimer = window.setTimeout(() => {
+      this.fallbackTimer = null;
       a.removeEventListener("canplay", onCan);
       if (a.readyState >= 2 && a.paused) a.play().catch(() => this.emit({ playing: false, error: true }));
     }, 4000);
@@ -123,6 +132,7 @@ class GlobalPlayer {
   }
 
   close(): void {
+    this.clearFallback();
     if (this.audio) {
       this.audio.pause();
       this.audio.removeAttribute("src");

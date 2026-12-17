@@ -127,6 +127,9 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                         }).finally(() => {
                           setTimeout(() => setCalling(false), 2000);
                         });
+                      }).catch(() => {
+                        setCalling(false);
+                        pushToast("error", "Не удалось начать звонок", "Проверьте соединение");
                       });
                     }}
                   >
@@ -143,10 +146,13 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                       setCalling(true);
                       import("../lib/calls").then((calls) => {
                         void calls.startCall(user.id, userId).catch((e) => {
-                          pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
+                          pushToast("error", "Не удалось начать видеозвонок", e instanceof Error ? e.message : undefined);
                         }).finally(() => {
                           setTimeout(() => setCalling(false), 2000);
                         });
+                      }).catch(() => {
+                        setCalling(false);
+                        pushToast("error", "Не удалось начать видеозвонок", "Проверьте соединение");
                       });
                     }}
                   >

@@ -40,9 +40,13 @@ let onHeavyDone: ((msgId: string, fileRef: string) => void) | null = null;
 export function setHeavyDoneHandler(h: (msgId: string, fileRef: string) => void) {
   onHeavyDone = h;
 }
+let onOutboxSent: ((op: SyncOp) => void) | null = null;
+export function setOutboxSentHandler(h: ((op: SyncOp) => void) | null) {
+  onOutboxSent = h;
+}
 
 interface NetHandlers {
-  onSnapshot: (s: Snapshot) => void;
+  onSnapshot: (s: Snapshot) => void | Promise<void>;
   onOp: (op: SyncOp) => void;
   onInfo: (info: MsgInfo) => void;
   onPresence: (online: string[], lastSeen: Record<string, number>) => void;
@@ -292,7 +296,7 @@ async function connectWs() {
       wsWasOpen = true;
       flushDelivered();
       // Сначала досылаем outbox (неудавшиеся операции), затем свежий снапшот.
-      void flushOutbox().finally(() => { if (wasOpen) void loadSnapshot(); });
+      void flushOutbox().then((sent) => { if (wasOpen || sent) void loadSnapshot(); }).catch(() => { if (wasOpen) void loadSnapshot(); });
     };
     ws.onmessage = (ev) => {
       let d: Record<string, unknown>;
@@ -450,9 +454,10 @@ export async function loadSnapshot(): Promise<Snapshot | null> {
   if (!snapshotPromise) {
     const url = "/api/snapshot";
     snapshotPromise = apiJson<Snapshot>(url)
-      .then((s) => {
+      .then(async (s) => {
         lastSnapshotTs = Number((s as { ts?: number }).ts) || Date.now();
-        handlers?.onSnapshot(s); resolveWaiters(true); return s;
+        await handlers?.onSnapshot(s);
+        resolveWaiters(true); return s;
       })
       .catch((e: unknown) => {
         if (e instanceof Error && /401|unauthorized/i.test(e.message)) setToken(null);
@@ -667,18 +672,9 @@ async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, fiel
   await apiJson("/api/sync", { method: "POST", body: JSON.stringify({ op, info: info ?? null, src: clientId }) });
 
   const msgId = field === "update" ? String((op as unknown as { id?: unknown }).id ?? "") : String(((op.row ?? {}) as { id?: unknown }).id ?? "");
-  if (msgId) {
-    // Отправляем msg.update с file_ref, чтобы остальные участники чата получили ссылку на файл
-    await apiJson("/api/sync", {
-      method: "POST",
-      body: JSON.stringify({
-        op: { kind: "msg.update", id: msgId, fileRef: finalFileId },
-        info: null,
-        src: clientId,
-      }),
-    });
-    onHeavyDone?.(msgId, finalFileId);
-  }
+  /* file_ref уже ушёл в самом op (row/fileRef): отдельный msg.update не нужен
+     и раньше ошибочно помечал вложения как «изменено». */
+  if (msgId) onHeavyDone?.(msgId, finalFileId);
   nlog("вложение отправлено", name, "→", finalFileId);
 }
 
@@ -710,11 +706,7 @@ function outboxSave(list: OutboxEntry[]): void {
   try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(list.slice(-300))); } catch { /* переполнение — очередь не критична */ }
 }
 function outboxKey(op: SyncOp): string {
-  const row = (op.row ?? {}) as Record<string, unknown>;
-  const id = String(row.id ?? op.id ?? "");
-  const cq = String(row.chat_id ?? (op as unknown as { chat_id?: unknown }).chat_id ?? "");
-  const uid = String(row.user_id ?? (op as unknown as { user_id?: unknown }).user_id ?? "");
-  return `${op.kind}:${id}:${cq}:${uid}`;
+  try { return `${op.kind}:${JSON.stringify(op)}`; } catch { return `${op.kind}:${Date.now()}`; }
 }
 function outboxEnqueue(op: SyncOp, info: MsgInfo | null): void {
   try {
@@ -724,26 +716,29 @@ function outboxEnqueue(op: SyncOp, info: MsgInfo | null): void {
     if (!uid) return;
     const list = outboxLoad();
     const key = outboxKey(op);
-    const filtered = list.filter((e) => outboxKey(e.op) !== key || key.endsWith("::"));
+    const filtered = list.filter((e) => outboxKey(e.op) !== key);
     filtered.push({ op, info, ts: Date.now(), uid });
     outboxSave(filtered);
   } catch { /* noop */ }
 }
 let outboxFlushing = false;
-async function flushOutbox(): Promise<void> {
-  if (outboxFlushing || mode !== "server" || !token) return;
+async function flushOutbox(): Promise<boolean> {
+  if (outboxFlushing || mode !== "server" || !token) return false;
   outboxFlushing = true;
+  let sentAny = false;
   try {
     const me = tokenUidOf(token);
+    const flushStarted = Date.now();
     const list = outboxLoad();
-    /* Записи других аккаунтов и безымянные (legacy) не отправляем под чужим токеном. */
-    const others = list.filter((e) => e.uid && e.uid !== me);
     const mine = list.filter((e) => e.uid === me);
-    if (!mine.length) return;
+    if (!mine.length) return false;
+    const origKeys = new Set(mine.map((e) => outboxKey(e.op)));
     const failed: OutboxEntry[] = [];
     for (const e of mine) {
       try {
         await apiJson("/api/sync", { method: "POST", body: JSON.stringify({ op: e.op, info: e.info ?? null, src: clientId }) });
+        sentAny = true;
+        try { onOutboxSent?.(e.op); } catch { /* noop */ }
       } catch (err) {
         const status = (err as { status?: number }).status;
         /* Постоянные 4xx (кроме 401/429) не ретраим вечно. */
@@ -751,8 +746,21 @@ async function flushOutbox(): Promise<void> {
         failed.push(e);
       }
     }
-    outboxSave(others.concat(failed));
+    /* Перечитываем актуальный список: новые операции, добавленные во время flush, не теряем. */
+    const latest = outboxLoad();
+    const preserved = latest.filter((e) => {
+      if (!e.uid) return false;
+      if (e.uid !== me) return true;
+      return e.ts >= flushStarted || !origKeys.has(outboxKey(e.op));
+    });
+    const preservedKeys = new Set(preserved.map((e) => outboxKey(e.op)));
+    for (const f of failed) {
+      const k = outboxKey(f.op);
+      if (!preservedKeys.has(k)) { preserved.push(f); preservedKeys.add(k); }
+    }
+    outboxSave(preserved);
   } finally { outboxFlushing = false; }
+  return sentAny;
 }
 
 /** Отправить операцию на сервер с повторами. Возвращает true при успехе. */
@@ -860,6 +868,21 @@ export function fileUrlSync(fileRef: string): string {
 
 /* ---------- поиск людей ---------- */
 /** Профили вне моих чатов не попадают в снапшот, поэтому ищем их на сервере. */
+export interface ChatHistoryResponse {
+  messages: Array<Record<string, unknown>>;
+  reactions: Array<Record<string, unknown>>;
+  votes: Array<Record<string, unknown>>;
+  reads: Array<Record<string, unknown>>;
+  hasMore: boolean;
+}
+export function apiChatMessages(chatId: string, beforeTs?: number, beforeId?: string, limit = 100): Promise<ChatHistoryResponse> {
+  if (mode !== "server" || !token) return Promise.resolve({ messages: [], reactions: [], votes: [], reads: [], hasMore: false });
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (beforeTs && beforeTs > 0) params.set("before_ts", String(beforeTs));
+  if (beforeId) params.set("before_id", beforeId);
+  return apiJson<ChatHistoryResponse>(`/api/chats/${encodeURIComponent(chatId)}/messages?${params.toString()}`);
+}
+
 export function apiSearchUsers(q: string): Promise<Array<Record<string, unknown>>> {
   if (mode !== "server" || !token) return Promise.resolve([]);
   return apiJson<unknown>("/api/users/search?q=" + encodeURIComponent(q))
@@ -1061,8 +1084,7 @@ export interface NotificationsResponse {
 
 export function apiNotifications(limit = 50, offset = 0, unreadOnly = false): Promise<NotificationsResponse> {
   if (mode !== "server" || !token) return Promise.resolve({ notifications: [], unreadCount: 0 });
-  return apiJson<NotificationsResponse>(`/api/notifications?limit=${limit}&offset=${offset}&unreadOnly=${unreadOnly}`)
-    .catch(() => ({ notifications: [], unreadCount: 0 }));
+  return apiJson<NotificationsResponse>(`/api/notifications?limit=${limit}&offset=${offset}&unreadOnly=${unreadOnly}`);
 }
 
 export function apiNotificationRead(ids: string[]): Promise<boolean> {

@@ -84,6 +84,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const preserveScrollRef = useRef<{ h: number; t: number } | null>(null);
   const lastRenderedIdRef = useRef<string | null>(null);
   const renderedChatRef = useRef<string | null>(null);
+  const historyLoadingRef = useRef(false);
+  const historyHasMoreRef = useRef(true);
+  const jumpTopPendingRef = useRef(false);
+  const scrollMsgTimerRef = useRef<number | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   /* Заморозка живого фона на время скролла ленты (фаза A4): таймер перезапускается
@@ -95,14 +99,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const jumpToTop = () => {
     const el = scrollRef.current;
     if (!el) return;
-    /* Не монтируем всю историю разом (тысячи Bubble → фриз): догружаем
-       следующую порцию старых сообщений; скролл к верху/повторное нажатие
-       продолжает углубляться в историю. */
     if (loadedCount < totalMsgCount) {
-      preserveScrollRef.current = { h: el.scrollHeight, t: el.scrollTop };
-      setLoadedCount((c) => Math.min(totalMsgCount, c + initialLimit * 2));
+      jumpTopPendingRef.current = true;
+      setLoadedCount(totalMsgCount);
+    } else {
+      el.scrollTo({ top: 0 });
+      if (net.isServer() && historyHasMoreRef.current) void loadOlderHistory();
     }
-    el.scrollTo({ top: 0 });
   };
   const jumpToBottom = () => {
     const el = scrollRef.current;
@@ -113,6 +116,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
   const fileImgRef = useRef<HTMLInputElement>(null);
   const fileDocRef = useRef<HTMLInputElement>(null);
+  const replaceImgRef = useRef<HTMLInputElement>(null);
+  const replaceDocRef = useRef<HTMLInputElement>(null);
   /* чаты, для которых уже пробовали «долечить» битые вложения — чтобы не зациклиться */
   const healTried = useRef<Set<string>>(new Set());
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -237,6 +242,14 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     const el = scrollRef.current;
     if (!el) return;
     const lastId = messages.length ? messages[messages.length - 1].id : null;
+    if (jumpTopPendingRef.current) {
+      jumpTopPendingRef.current = false;
+      preserveScrollRef.current = null;
+      el.scrollTo({ top: 0 });
+      lastRenderedIdRef.current = lastId;
+      renderedChatRef.current = chatId;
+      return;
+    }
     if (preserveScrollRef.current) {
       const d = el.scrollHeight - preserveScrollRef.current.h;
       el.scrollTop = preserveScrollRef.current.t + d;
@@ -264,6 +277,27 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, chatId]);
+  const loadOlderHistory = useCallback(async () => {
+    if (!net.isServer() || historyLoadingRef.current || !historyHasMoreRef.current) return;
+    historyLoadingRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const oldest = db.listMessages(chatId, 1, 0)[0];
+      const res = await net.apiChatMessages(chatId, oldest?.created_at, oldest?.id, 100);
+      if (res.messages.length) {
+        const added = db.importHistoryMessages(res);
+        historyHasMoreRef.current = !!res.hasMore;
+        if (added > 0) {
+          const el = scrollRef.current;
+          if (el) preserveScrollRef.current = { h: el.scrollHeight, t: el.scrollTop };
+          setLoadedCount((c) => c + added);
+        }
+      } else {
+        historyHasMoreRef.current = false;
+      }
+    } catch { /* сеть недоступна — повторим при следующей прокрутке */ }
+    finally { historyLoadingRef.current = false; setLoadingOlder(false); }
+  }, [chatId]);
   const handleFeedScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -279,13 +313,17 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     setShowJumpBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 350);
     if (dividerId && el.scrollHeight - el.scrollTop - el.clientHeight < 150) setDividerId(null);
     /* Догрузка старых сообщений: окно наращивается от конца истории. */
-    if (!loadingOlder && loadedCount < totalMsgCount && el.scrollTop < 100) {
-      preserveScrollRef.current = { h: el.scrollHeight, t: el.scrollTop };
-      setLoadingOlder(true);
-      setLoadedCount((c) => c + initialLimit);
-      setLoadingOlder(false);
+    if (el.scrollTop < 100) {
+      if (!loadingOlder && loadedCount < totalMsgCount) {
+        preserveScrollRef.current = { h: el.scrollHeight, t: el.scrollTop };
+        setLoadingOlder(true);
+        setLoadedCount((c) => c + initialLimit);
+        setLoadingOlder(false);
+      } else if (!loadingOlder && historyHasMoreRef.current) {
+        void loadOlderHistory();
+      }
     }
-  }, [dividerId, loadingOlder, loadedCount, totalMsgCount, initialLimit]);
+  }, [dividerId, loadingOlder, loadedCount, totalMsgCount, initialLimit, loadOlderHistory]);
   useEffect(() => {
     setText(""); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); setPendingImage(null);
     setCaption(""); setPendingVoice(null); setPendingFile(null); setEditReplace(null);
@@ -305,7 +343,14 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (d) setText(d);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
-  useEffect(() => () => { stopRecorder(false); stopVideoRec(false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => {
+    stopRecorder(false); stopVideoRec(false);
+    if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
+    if (bgFreezeTimerRef.current) window.clearTimeout(bgFreezeTimerRef.current);
+    if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current);
+    if (longPressRef.current) window.clearTimeout(longPressRef.current);
+    try { delete document.documentElement.dataset.bgFrozen; } catch { /* noop */ }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- действия ---------- */
   const scrollToMessage = (id: string) => {
@@ -321,16 +366,42 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       return false;
     };
     if (doScroll()) return;
+    /* Сообщение старше локального снапшота (закреп/ответ): подгружаем его с сервера. */
+    if (net.isServer()) {
+      void net.fetchMessage(id).then((row) => {
+        if (!row || String(row.chat_id || "") !== chatId) return;
+        const added = db.importHistoryMessages({ messages: [row] });
+        if (added > 0) setLoadedCount((c) => c + added);
+      }).catch(() => { /* повторим по таймеру ниже */ });
+    }
     /* Сообщение старше загруженного окна — наращиваем окно порциями по 250
        (не всю историю одним рендером) и ретраим поиск DOM-элемента. */
     let cur = Math.min(totalMsgCount, loadedCount + 250);
     setLoadedCount(cur);
     let tries = 0;
-    const iv = window.setInterval(() => {
+    if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
+    scrollMsgTimerRef.current = window.setInterval(() => {
       tries += 1;
-      if (doScroll() || tries >= 24) { window.clearInterval(iv); return; }
+      if (doScroll() || tries >= 24) {
+        if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
+        scrollMsgTimerRef.current = null;
+        return;
+      }
       if (cur < totalMsgCount) { cur = Math.min(totalMsgCount, cur + 250); setLoadedCount(cur); }
     }, 200);
+  };
+  const launchCall = (video: boolean) => {
+    if (!user || calling || !meta?.other) return;
+    setCalling(true);
+    import("../lib/calls").then((calls) => {
+      const p = video ? calls.startCall(user.id, meta.other!.id) : calls.startAudioCall(user.id, meta.other!.id);
+      void p.catch((e) => {
+        pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
+      }).finally(() => { setTimeout(() => setCalling(false), 2000); });
+    }).catch(() => {
+      setCalling(false);
+      pushToast("error", "Не удалось начать звонок", "Проверьте соединение");
+    });
   };
   const clearComposer = () => { setReplyTo(null); setEditing(null); setEditReplace(null); editReplaceRef.current = false; };
   const sendLockRef = useRef(false);
@@ -370,6 +441,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
   const startEdit = (m: db.MessageRow) => {
     setEditing(m); setReplyTo(null); setText(m.text); setMenu(null);
+    setEditReplace(null); editReplaceRef.current = false;
     window.setTimeout(() => taRef.current?.focus(), 50);
   };
   const copyMsg = (m: db.MessageRow) => {
@@ -379,7 +451,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   /* Скачивание любого вложения (фото/видео/голос/файл) — через blob, чтобы
      браузер именно сохранял файл, а не открывал его в новой вкладке. */
   const downloadAttachment = async (m: db.MessageRow) => {
-    const url = db.attachmentUrl(m);
+    const url = await db.getAttachmentUrl(m);
     if (!url) { pushToast("error", "Вложение недоступно"); return; }
     const defName = m.kind === "image" ? "photo.jpg" : m.kind === "voice" ? "voice.webm" : m.kind === "video" ? "video.mp4" : "file";
     try {
@@ -744,17 +816,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           <div className="hidden lg:flex items-center gap-1 shrink-0">
             {/* аудиозвонок */}
             <button
-              onClick={() => {
-                if (!user || calling) return;
-                setCalling(true);
-                import("../lib/calls").then((calls) => {
-                  void calls.startAudioCall(user.id, meta.other!.id).catch((e) => {
-                    pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
-                  }).finally(() => {
-                    setTimeout(() => setCalling(false), 2000);
-                  });
-                });
-              }}
+              onClick={() => launchCall(false)}
               className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               title="Аудиозвонок"
             >
@@ -762,17 +824,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             </button>
             {/* видеозвонок */}
             <button
-              onClick={() => {
-                if (!user || calling) return;
-                setCalling(true);
-                import("../lib/calls").then((calls) => {
-                  void calls.startCall(user.id, meta.other!.id).catch((e) => {
-                    pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
-                  }).finally(() => {
-                    setTimeout(() => setCalling(false), 2000);
-                  });
-                });
-              }}
+              onClick={() => launchCall(true)}
               className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               title="Видеозвонок"
             >
@@ -818,23 +870,11 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     <>
                       <MenuRow icon={<IconPhone size={16} />} label="Аудиозвонок" onClick={() => {
                         setHeadMenu(false);
-                        if (!user || calling) return;
-                        setCalling(true);
-                        import("../lib/calls").then((calls) => {
-                          void calls.startAudioCall(user.id, meta.other!.id).catch((e) => {
-                            pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
-                          }).finally(() => { setTimeout(() => setCalling(false), 2000); });
-                        });
+                        launchCall(false);
                       }} />
                       <MenuRow icon={<IconVideo size={16} />} label="Видеозвонок" onClick={() => {
                         setHeadMenu(false);
-                        if (!user || calling) return;
-                        setCalling(true);
-                        import("../lib/calls").then((calls) => {
-                          void calls.startCall(user.id, meta.other!.id).catch((e) => {
-                            pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
-                          }).finally(() => { setTimeout(() => setCalling(false), 2000); });
-                        });
+                        launchCall(true);
                       }} />
                     </>
                   )}
@@ -957,7 +997,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                       pickerOpen={pickerFor === item.m.id || hoveredMsg === item.m.id}
                       onTogglePicker={() => setPickerFor((p) => (p === item.m.id ? null : item.m.id))}
                       onReact={(e) => db.toggleReaction(item.m.id, user.id, e)}
-                      onImage={() => setLightbox(db.attachmentUrl(item.m))}
+                      onImage={() => { void db.getAttachmentUrl(item.m).then((u) => { if (u) setLightbox(u); }); }}
                       onReplyClick={item.m.reply_to ? () => scrollToMessage(item.m.reply_to!) : undefined}
                       onSwipeReply={() => { setReplyTo(item.m); setEditing(null); window.setTimeout(() => taRef.current?.focus(), 50); }}
                       onContextMenu={(e) => {
@@ -1029,14 +1069,14 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                       <button onClick={() => { setEditReplace(null); editReplaceRef.current = false; }} aria-label="Убрать замену" className="text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={13} /></button>
                     </span>
                   ) : (
-                    <button onClick={() => { editReplaceRef.current = true; if (editing.kind === "image") fileImgRef.current?.click(); else fileDocRef.current?.click(); }}
+                    <button onClick={() => { if (editing.kind === "image") replaceImgRef.current?.click(); else replaceDocRef.current?.click(); }}
                       className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc)] glass-soft rounded-lg px-2 py-1 hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
                       {editing.kind === "image" ? <IconImage size={14} /> : <IconFileText size={14} />} Заменить
                     </button>
                   )}
                 </div>
               )}
-              <button onClick={() => { setReplyTo(null); setEditing(null); if (editing) setText(""); }} aria-label="Отмена" className="text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={17} /></button>
+              <button onClick={() => { setReplyTo(null); setEditing(null); setEditReplace(null); editReplaceRef.current = false; if (editing) setText(""); }} aria-label="Отмена" className="text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={17} /></button>
             </div>
           </motion.div>
         )}
@@ -1248,6 +1288,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           </div>
           <input ref={fileImgRef} type="file" accept="image/*" hidden onChange={(e) => { void onPickImage(e.target.files?.[0]); e.target.value = ""; }} />
           <input ref={fileDocRef} type="file" hidden onChange={(e) => { void onPickDoc(e.target.files?.[0]); e.target.value = ""; }} />
+          <input ref={replaceImgRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; editReplaceRef.current = true; void onPickImage(f).finally(() => { editReplaceRef.current = false; }); }} />
+          <input ref={replaceDocRef} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; editReplaceRef.current = true; void onPickDoc(f).finally(() => { editReplaceRef.current = false; }); }} />
           
           {/* Mention autocomplete dropdown */}
           <AnimatePresence>
@@ -1344,10 +1386,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       <AnimatePresence>{scheduleText !== null && (
         <ScheduleModal text={scheduleText} onClose={() => setScheduleText(null)} onSchedule={(ts) => {
           db.scheduleMessage({ chatId, senderId: user.id, senderName: user.name, text: scheduleText, deliverAt: ts });
+          setText("");
           setScheduleText(null);
           db.setDraft(user.id, chatId, "");
           pushToast("success", "Сообщение отложено", new Date(ts).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
-          setScheduleText(null);
         }} />
       )}</AnimatePresence>
 
@@ -2151,6 +2193,11 @@ function isMediaAutoLoadAllowed(mode: string | undefined): boolean {
 }
 
 export default function ChatView({ chatId }: { chatId: string }) {
+  const { user, tick } = useApp();
+  void tick;
+  /* Внешний гейт: не монтируем Inner, пока чата нет в снапшоте (иначе смена
+     null→meta меняла число хуков и роняла ErrorBoundary). */
+  if (!user || !db.getChatMeta(chatId, user.id)) return null;
   return (
     <ErrorBoundary name="ChatView" fallback={
       <div className="flex-1 flex items-center justify-center p-6">

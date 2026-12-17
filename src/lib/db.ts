@@ -158,7 +158,10 @@ function emit() { version++; listeners.forEach((fn) => fn()); }
 export function subscribe(fn: () => void): () => void { listeners.add(fn); return () => listeners.delete(fn); }
 export function getVersion(): number { return version; }
 export function isServer(): boolean { return serverMode; }
-export function setCurrentUser(id: string | null) { currentUser = id; }
+export function setCurrentUser(id: string | null) {
+  if (id !== currentUser) { try { localStorage.removeItem(SETTINGS_CACHE); } catch { /* noop */ } }
+  currentUser = id;
+}
 export function getCurrentUser(): string | null { return currentUser; }
 
 /* Экспорт всей базы в localStorage — дорогая операция (сериализация всего
@@ -355,8 +358,15 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
       emit();
     } catch { /* игнорируем */ }
   });
+  net.setOutboxSentHandler((op) => {
+    if (!db) return;
+    const row = op.row && typeof op.row === "object" ? op.row as Record<string, unknown> : null;
+    const id = String((row?.id) ?? (op as unknown as { id?: unknown }).id ?? "");
+    if (!id) return;
+    if (sendStates.delete(id)) emit();
+  });
   const server = await net.init({
-    onSnapshot: (s) => { importSnapshot(s); },
+    onSnapshot: (s) => importSnapshot(s),
     onOp: (op) => { applyRemoteOp(op); },
     onInfo: (info) => rt?.onInfo?.(info),
     onPresence: (online, ls) => rt?.onPresence?.(online, ls),
@@ -569,7 +579,7 @@ export async function registerUser(name: string, username: string, password: str
   const mail = String(email || "").trim().toLowerCase();
   if (n.length < 2) throw new Error("Введите имя (минимум 2 символа)");
   if (!/^[a-z0-9_.-]{4,24}$/.test(u)) throw new Error("Логин: 4–24 символа, латиница, цифры, «_», «.» и «-»");
-  if (password.length < 6) throw new Error("Пароль: минимум 6 символов");
+  if (password.length < 8) throw new Error("Пароль: минимум 8 символов");
   if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) throw new Error("Некорректный email");
   /* Телефон при регистрации обязателен (без SMS-подтверждения — только для
      поиска контактов; подтверждение аккаунта идёт через email). */
@@ -618,7 +628,19 @@ export async function loginUser(username: string, password: string): Promise<{ u
   return { user: toUser(row), totp_required: false };
 }
 
-export function logoutLocal(): void { currentUser = null; }
+export function logoutLocal(): void {
+  currentUser = null;
+  try { localStorage.removeItem(SETTINGS_CACHE); } catch { /* noop */ }
+  if (serverMode && db) {
+    for (const t of ["users", "chats", "chat_members", "messages", "message_reads", "message_deliveries", "reactions", "settings",
+      "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views", "blocked_users"]) {
+      try { db.run(`DELETE FROM ${t}`); } catch { /* table may not exist */ }
+    }
+    sendStates.clear();
+    uploadProgress.clear();
+    try { emit(); } catch { /* noop */ }
+  }
+}
 
 /** Запрос ссылки на сброс пароля по email (сервер шлёт письмо со сбросным токеном). */
 export async function resetPasswordRequest(username: string): Promise<void> {
@@ -1259,21 +1281,22 @@ export function openDirectChat(meId: string, otherId: string): string {
 }
 /** Группы всегда приватные: не видны в каталоге, вход — только по ссылке-приглашению
  *  (создаётся автоматически, владелец может перевыпустить её в любой момент). */
-export function createGroup(meId: string, title: string, memberIds: string[]): string {
+export function createGroup(meId: string, title: string, memberIds: string[], privacy: "public" | "private" = "private"): string {
   const t = title.trim();
   if (t.length < 2) throw new Error("Название группы: минимум 2 символа");
   if (memberIds.length === 0) throw new Error("Добавьте хотя бы одного участника");
   const id = uid();
   const nowTs = Date.now();
   const slug = genChannelSlug();
+  const priv = privacy === "public" ? "public" : "private";
   mutate((d) => {
-    d.run("INSERT INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at) VALUES(?,'group',?,NULL,'','private',?,?,?)", [id, t, slug, meId, nowTs]);
+    d.run("INSERT INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at) VALUES(?,'group',?,NULL,'',?,?,?,?)", [id, t, priv, slug, meId, nowTs]);
     d.run("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [id, meId, "owner", nowTs]);
     for (const mid of memberIds) d.run("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [id, mid, "member", nowTs]);
   });
   net.push({
     kind: "chat.upsert",
-    row: { id, type: "group", title: t, avatar: null, description: "", privacy: "private", invite_link: slug, created_by: meId, created_at: nowTs },
+    row: { id, type: "group", title: t, avatar: null, description: "", privacy: priv, invite_link: slug, created_by: meId, created_at: nowTs },
     members: [{ chat_id: id, user_id: meId, role: "owner", joined_at: nowTs }, ...memberIds.map((mid) => ({ chat_id: id, user_id: mid, role: "member", joined_at: nowTs }))],
   });
   applyDefaultAutoDelete(meId, id);
@@ -1397,8 +1420,11 @@ export function updateChatMeta(chatId: string, patch: {
     if (patch.autoDeleteTimer !== undefined) d.run("UPDATE chats SET auto_delete_timer=? WHERE id=?", [patch.autoDeleteTimer, chatId]);
   });
   net.push({
-    kind: "chat.meta", chat_id: chatId, title: patch.title ?? null, avatar: patch.avatar ?? null,
-    description: patch.description ?? null, privacy: patch.privacy ?? null,
+    kind: "chat.meta", chat_id: chatId,
+    ...(patch.title !== undefined ? { title: patch.title } : {}),
+    ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
+    ...(patch.description !== undefined ? { description: patch.description } : {}),
+    ...(patch.privacy !== undefined ? { privacy: patch.privacy } : {}),
     ...(patch.inviteLink !== undefined ? { inviteLink: patch.inviteLink } : {}),
     ...(patch.autoDeleteTimer !== undefined ? { autoDeleteTimer: patch.autoDeleteTimer } : {}),
   });
@@ -1486,6 +1512,44 @@ export function listMessagesRecent(chatId: string, limit = 50): MessageRow[] {
     "SELECT * FROM messages WHERE chat_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
     [chatId, limit]
   ).map(normMsg).reverse();
+}
+
+/** Добавляет старую историю из /api/chats/:id/messages в локальную БД (для чатов >500). */
+export function importHistoryMessages(payload: {
+  messages?: Array<Record<string, unknown>>;
+  reactions?: Array<Record<string, unknown>>;
+  votes?: Array<Record<string, unknown>>;
+  reads?: Array<Record<string, unknown>>;
+}): number {
+  if (!db || !Array.isArray(payload.messages) || !payload.messages.length) return 0;
+  const fresh = payload.messages.filter((m) => m && m.id && !get("SELECT 1 FROM messages WHERE id=?", [String(m.id)]));
+  if (!fresh.length) return 0;
+  try {
+    mutate((d) => {
+      d.run("BEGIN");
+      try {
+        for (const m of fresh) {
+          d.run("INSERT OR IGNORE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+            m.id == null ? null : String(m.id), m.chat_id == null ? null : String(m.chat_id), m.sender_id == null ? null : String(m.sender_id), m.kind == null ? "text" : String(m.kind),
+            m.text == null ? "" : String(m.text), m.file_name == null ? null : String(m.file_name), m.file_mime == null ? null : String(m.file_mime), m.file_data == null ? null : String(m.file_data),
+            m.file_ref == null ? null : String(m.file_ref), Number(m.created_at) || 0, m.reply_to == null ? null : String(m.reply_to), Number(m.edited) || 0,
+            m.forwarded_from == null ? null : String(m.forwarded_from), m.extra == null ? null : String(m.extra), Number(m.send_at) || 0, Number(m.ttl) || 0,
+          ]);
+        }
+        for (const rx of payload.reactions || []) {
+          if (rx && rx.message_id && rx.user_id && rx.emoji) d.run("INSERT OR IGNORE INTO reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)", [String(rx.message_id), String(rx.user_id), String(rx.emoji), Number(rx.created_at) || 0]);
+        }
+        for (const v of payload.votes || []) {
+          if (v && v.message_id && v.user_id && v.option_id) d.run("INSERT OR IGNORE INTO poll_votes(message_id,user_id,option_id,created_at) VALUES(?,?,?,?)", [String(v.message_id), String(v.user_id), String(v.option_id), Number(v.created_at) || 0]);
+        }
+        for (const rd of payload.reads || []) {
+          if (rd && rd.message_id && rd.user_id) d.run("INSERT OR IGNORE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)", [String(rd.message_id), String(rd.user_id), Number(rd.read_at) || 0]);
+        }
+        d.run("COMMIT");
+      } catch (e) { try { d.run("ROLLBACK"); } catch { /* noop */ } throw e; }
+    });
+  } catch (e) { console.warn("[db] importHistoryMessages failed:", e); return 0; }
+  return fresh.length;
 }
 
 export function listMessagesOlder(chatId: string, beforeTs: number, limit = 50): MessageRow[] {

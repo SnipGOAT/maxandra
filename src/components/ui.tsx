@@ -2,6 +2,7 @@ import type { ReactNode, SVGProps, ButtonHTMLAttributes } from "react";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { gradientFor, initialsOf } from "../lib/utils";
+import * as net from "../lib/net";
 
 /** Статичная тёмная подложка полноэкранных оверлеев (без живого backdrop-filter — дешевле на телефонах). */
 export const MODAL_BACKDROP: { background: string } = { background: "rgba(2,6,12,0.82)" };
@@ -508,22 +509,24 @@ export function ErrorBoundary({ children, fallback, onError, name = "Section" }:
         try {
           const token = localStorage.getItem("maxandra.token");
           if (token) {
-            const m = document.cookie.match(/(?:^|; )csrf_token=([^;]+)/);
-            fetch((localStorage.getItem("maxandra.api") || (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL || "") .replace(/\/$/, "") + "/api/error-report", {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...(m ? { "X-CSRF-Token": m[1] } : {}),
-                Authorization: "Bearer " + token,
-              },
-              body: JSON.stringify({
-                message: error.message,
-                stack: error.stack,
-                boundary: name,
-                timestamp: Date.now(),
-                userAgent: navigator.userAgent,
-              }),
-            }).catch(() => { /* ignore */ });
+            void (async () => {
+              try {
+                const csrf = await net.csrfHeaders();
+                const base = net.getApiBase() || "";
+                await fetch(base + "/api/error-report", {
+                  method: "POST",
+                  credentials: "include",
+                  headers: { "Content-Type": "application/json", ...csrf, Authorization: "Bearer " + token },
+                  body: JSON.stringify({
+                    message: error.message,
+                    stack: error.stack,
+                    boundary: name,
+                    timestamp: Date.now(),
+                    userAgent: navigator.userAgent,
+                  }),
+                });
+              } catch { /* ignore */ }
+            })();
           }
         } catch { /* ignore */ }
       }

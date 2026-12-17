@@ -374,8 +374,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         onPushFail: (m) => pushToast("error", "Не удалось отправить", m),
       });
       net.setSessionExpiredHandler(() => {
+        db.logoutLocal();
         setUser(null);
         net.setToken(null);
+        setChatId(null);
+        setNotifications([]);
+        setUnreadNotificationsCount(0);
+        setNotificationsLoaded(false);
         pushToast("error", "Сессия истекла", "Войдите в аккаунт заново");
       });
       if (cancelled) return;
@@ -563,6 +568,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setNotificationsLoaded(true);
     } catch (e) {
       console.error("[notifications] load failed:", e);
+      setNotificationsLoaded(false);
     } finally {
       notificationsLoadingRef.current = false;
     }
@@ -577,31 +583,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const markNotificationRead = useCallback(async (id: string) => {
     if (!user) return;
-    await net.apiNotificationRead([id]);
+    const wasUnread = notifications.some((n) => n.id === id && !n.read);
+    const ok = await net.apiNotificationRead([id]);
+    if (!ok) return;
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: 1 } : n)));
-    setUnreadNotificationsCount((prev) => Math.max(0, prev - 1));
-  }, [user]);
+    if (wasUnread) setUnreadNotificationsCount((prev) => Math.max(0, prev - 1));
+  }, [user, notifications]);
 
   const markAllNotificationsRead = useCallback(async () => {
     if (!user) return;
-    await net.apiNotificationReadAll();
+    const ok = await net.apiNotificationReadAll();
+    if (!ok) return;
     setNotifications((prev) => prev.map((n) => ({ ...n, read: 1 })));
     setUnreadNotificationsCount(0);
   }, [user]);
 
   const deleteNotification = useCallback(async (id: string) => {
     if (!user) return;
-    await net.apiNotificationDelete(id);
-    setNotifications((prev) => {
-      const n = prev.find((x) => x.id === id);
-      if (n && !n.read) setUnreadNotificationsCount((c) => Math.max(0, c - 1));
-      return prev.filter((x) => x.id !== id);
-    });
-  }, [user]);
+    const wasUnread = notifications.some((n) => n.id === id && !n.read);
+    const ok = await net.apiNotificationDelete(id);
+    if (!ok) return;
+    if (wasUnread) setUnreadNotificationsCount((c) => Math.max(0, c - 1));
+    setNotifications((prev) => prev.filter((x) => x.id !== id));
+  }, [user, notifications]);
 
   const clearAllNotifications = useCallback(async () => {
     if (!user) return;
-    await net.apiNotificationsClear();
+    const ok = await net.apiNotificationsClear();
+    if (!ok) return;
     setNotifications([]);
     setUnreadNotificationsCount(0);
   }, [user]);
@@ -621,26 +630,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (remember) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
+    const prevUid = db.getCurrentUser();
+    if (prevUid && prevUid !== u.id) db.logoutLocal();
     db.setCurrentUser(u.id);
+    await db.resyncNow();
+    const fresh = db.getUser(u.id) ?? u;
     db.ackIncomingDeliveries(u.id);
-    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
+    setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
     setSettings(db.getSettings(u.id));
     setProfileUserId(null);
-    /* применить текущий адрес: обычный вход ведёт на список чатов,
-       а если страница была открыта по ссылке на канал — сразу переходим в канал */
     router.navigate(router.currentPath(), true);
-    void db.resyncNow().then(() => {
-      const fresh = db.getUser(u.id);
-      if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
-      setSettings(db.getSettings(u.id));
-      /* «Избранное» создаём уже после снапшота — так не возникает второго такого чата */
-      db.ensureSavedChat(u.id);
-      
-      // Инициализируем push-уведомления после успешной синхронизации
-      initPushNotifications(u.id).catch(console.error);
-      // Загружаем уведомления
-      loadNotifications();
-    });
+    db.ensureSavedChat(u.id);
+    initPushNotifications(u.id).catch(console.error);
+    loadNotifications();
     pushToast("success", `Добро пожаловать, ${u.name}!`);
   }, [pushToast, loadNotifications]);
 
@@ -655,22 +657,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (remember) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
+    const prevUid = db.getCurrentUser();
+    if (prevUid && prevUid !== u.id) db.logoutLocal();
     db.setCurrentUser(u.id);
+    await db.resyncNow();
+    const fresh = db.getUser(u.id) ?? u;
     db.ackIncomingDeliveries(u.id);
-    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
+    setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
     setSettings(db.getSettings(u.id));
     setProfileUserId(null);
     setPendingTotpUser(null);
     setPendingTotpToken(null);
     router.navigate(router.currentPath(), true);
-    void db.resyncNow().then(() => {
-      const fresh = db.getUser(u.id);
-      if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
-      setSettings(db.getSettings(u.id));
-      db.ensureSavedChat(u.id);
-      initPushNotifications(u.id).catch(console.error);
-      loadNotifications();
-    });
+    db.ensureSavedChat(u.id);
+    initPushNotifications(u.id).catch(console.error);
+    loadNotifications();
     pushToast("success", `Добро пожаловать, ${u.name}!`);
   }, [pendingTotpUser, pendingTotpToken, pushToast, loadNotifications]);
 
@@ -697,6 +698,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
     db.setCurrentUser(u.id);
+    await db.resyncNow();
     db.ensureSavedChat(u.id);
     db.ackIncomingDeliveries(u.id);
     setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
@@ -706,11 +708,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSettings(merged);
     setTab("chats");
     setChatId(null);
-    void db.resyncNow().then(() => {
-      // Инициализируем push-уведомления после успешной регистрации и синхронизации
-      initPushNotifications(u.id).catch(console.error);
-      loadNotifications();
-    });
+    initPushNotifications(u.id).catch(console.error);
+    loadNotifications();
     pushToast("success", `Аккаунт создан. Добро пожаловать, ${u.name}!`);
   }, [pushToast, loadNotifications]);
 
@@ -884,14 +883,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!p) return;
     setJoiningInvite(true);
     try {
-      let chatId = p.chatId;
-      /* Серверный режим: всегда вступаем через API канала/группы — он передаёт
-         invite-ссылку и проверяет права (локальный member.add без ссылки сервер
-         отклонял, а оптимистичный resync открывал пустой экран). */
+      let chatId: string | null = p.chatId;
       if (db.isServer()) {
         const r = await net.apiJoinChannel(p.code);
-        if (r?.chatId) chatId = r.chatId;
-        if (chatId) await db.resyncNow();
+        if (!r?.chatId) {
+          pushToast("error", "Не удалось вступить", "Попробуйте позже");
+          return;
+        }
+        chatId = r.chatId;
+        await db.resyncNow();
       } else if (chatId) {
         db.joinChannel(chatId, me.id); // локальный режим
       }
@@ -979,7 +979,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         case "adminSupportTicket":
         case "adminSettings":
         case "adminAutomation":
-          if (userRef.current?.is_admin) {
+          if (userRef.current?.is_admin === 1) {
             setTab("admin"); setChatId(null); setProfileUserId(null);
           } else {
             pushToast("error", "Доступ запрещён", "Эти страницы доступны только администраторам");
@@ -999,7 +999,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
     apply();
     return router.subscribe(apply);
-  }, [booted, resolveInviteLink]);
+  }, [booted, resolveInviteLink, user?.id]);
 
   const sendTyping = useCallback((cid: string) => {
     const me = userRef.current;
