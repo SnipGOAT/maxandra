@@ -24,5 +24,5 @@ void main() {
     // user сети выставляем напрямую (стор публичный API пилота)
     await store.loadSnapshot();
     expect(store.chats, isNotEmpty);
-  });
+  }, skip: String.fromEnvironment('MAXANDRA_TEST_PASS') == '' ? 'live-тест: задайте --dart-define=MAXANDRA_TEST_PASS=...' : false);
 }

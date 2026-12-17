@@ -187,10 +187,9 @@ export function sanitizeDisplayName(value: unknown): string {
   s = s.replace(/\bon[a-zA-Z]+\s*=/gi, "");
   /* 3. Удаляем опасные протоколы */
   s = s.replace(/\b(javascript|data|vbscript|file)\s*:/gi, "");
-  /* 4. Полное экранирование HTML-спецсимволов */
-  s = escapeHtml(s);
-  /* 5. Убираем лишние пробелы по краям */
-  return s.trim();
+  /* React экранирует текст при рендере — храним исходные символы (& ' <),
+     иначе имена вида O'Brien отображались как O&#x27;Brien. */
+  return s.replace(/[\u0000-\u001f\u007f]/g, "").trim();
 }
 
 /** Учитывает настройку «Вибрация» там, где нет доступа к стору (длинные нажатия):

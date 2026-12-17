@@ -511,7 +511,7 @@ db.exec(`
     phone TEXT, phone_verified INTEGER DEFAULT 0);
   CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
   CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT, platform TEXT);
-  CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, sid TEXT);
   CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
     title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
     created_by TEXT, created_at INTEGER NOT NULL, auto_delete_timer INTEGER DEFAULT 0);
@@ -692,6 +692,7 @@ for (const sql of [
   "ALTER TABLE sessions ADD COLUMN ua TEXT DEFAULT ''",
   "ALTER TABLE sessions ADD COLUMN device_id TEXT",
   "ALTER TABLE sessions ADD COLUMN platform TEXT",
+  "ALTER TABLE ws_tokens ADD COLUMN sid TEXT",
   "ALTER TABLE messages ADD COLUMN file_ref TEXT",
   "ALTER TABLE users ADD COLUMN push_enabled INTEGER DEFAULT 1",
   "ALTER TABLE users ADD COLUMN email TEXT",
@@ -746,21 +747,51 @@ try {
 } catch (e) { console.warn("⚠️ Бэкфилл scheduled_ts не выполнен:", e.message); }
 
 /* Триггеры для отслеживания времени последнего изменения (нужны для инкрементальной синхронизации). */
+/* Триггеры updated_at: в AFTER UPDATE SQLite отдаёт в NEW.updated_at старое
+   значение (обычно 0), поэтому COALESCE(NEW.updated_at, now()) всегда давал 0
+   и инкрементальный снапшот не видел изменений. Теперь всегда ставим now().
+   DROP перед CREATE — чтобы исправить триггеры и на существующих БД. */
 db.exec(`
-  CREATE TRIGGER IF NOT EXISTS trg_users_updated_at AFTER UPDATE ON users BEGIN
-    UPDATE users SET updated_at = COALESCE(NEW.updated_at, strftime('%s','now')*1000) WHERE id = NEW.id;
+  DROP TRIGGER IF EXISTS trg_users_updated_at;
+  DROP TRIGGER IF EXISTS trg_chats_updated_at;
+  DROP TRIGGER IF EXISTS trg_settings_updated_at;
+  DROP TRIGGER IF EXISTS trg_messages_updated_at;
+  DROP TRIGGER IF EXISTS trg_chat_members_updated_at;
+  CREATE TRIGGER trg_users_updated_at AFTER UPDATE ON users BEGIN
+    UPDATE users SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id;
   END;
-  CREATE TRIGGER IF NOT EXISTS trg_chats_updated_at AFTER UPDATE ON chats BEGIN
-    UPDATE chats SET updated_at = COALESCE(NEW.updated_at, strftime('%s','now')*1000) WHERE id = NEW.id;
+  CREATE TRIGGER trg_chats_updated_at AFTER UPDATE ON chats BEGIN
+    UPDATE chats SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id;
   END;
-  CREATE TRIGGER IF NOT EXISTS trg_settings_updated_at AFTER UPDATE ON settings BEGIN
-    UPDATE settings SET updated_at = COALESCE(NEW.updated_at, strftime('%s','now')*1000) WHERE user_id = NEW.user_id;
+  CREATE TRIGGER trg_settings_updated_at AFTER UPDATE ON settings BEGIN
+    UPDATE settings SET updated_at = strftime('%s','now')*1000 WHERE user_id = NEW.user_id;
   END;
-  CREATE TRIGGER IF NOT EXISTS trg_messages_updated_at AFTER UPDATE ON messages BEGIN
-    UPDATE messages SET updated_at = COALESCE(NEW.updated_at, strftime('%s','now')*1000) WHERE id = NEW.id;
+  CREATE TRIGGER trg_messages_updated_at AFTER UPDATE ON messages BEGIN
+    UPDATE messages SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id;
   END;
-  CREATE TRIGGER IF NOT EXISTS trg_chat_members_updated_at AFTER INSERT ON chat_members BEGIN
+  CREATE TRIGGER trg_chat_members_updated_at AFTER INSERT ON chat_members BEGIN
     UPDATE chat_members SET joined_at = COALESCE(NEW.joined_at, strftime('%s','now')*1000) WHERE chat_id = NEW.chat_id AND user_id = NEW.user_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_users_insert_updated_at AFTER INSERT ON users BEGIN
+    UPDATE users SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id AND COALESCE(updated_at,0) = 0;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_chats_insert_updated_at AFTER INSERT ON chats BEGIN
+    UPDATE chats SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id AND COALESCE(updated_at,0) = 0;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_settings_insert_updated_at AFTER INSERT ON settings BEGIN
+    UPDATE settings SET updated_at = strftime('%s','now')*1000 WHERE user_id = NEW.user_id AND COALESCE(updated_at,0) = 0;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_messages_insert_updated_at AFTER INSERT ON messages BEGIN
+    UPDATE messages SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id AND COALESCE(updated_at,0) = 0;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_friends_insert_updated_at AFTER INSERT ON friends BEGIN
+    UPDATE friends SET updated_at = strftime('%s','now')*1000 WHERE user_id = NEW.user_id AND friend_id = NEW.friend_id AND COALESCE(updated_at,0) = 0;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_friends_update_updated_at AFTER UPDATE ON friends BEGIN
+    UPDATE friends SET updated_at = strftime('%s','now')*1000 WHERE user_id = NEW.user_id AND friend_id = NEW.friend_id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_muted_insert_updated_at AFTER INSERT ON muted_chats BEGIN
+    UPDATE muted_chats SET updated_at = strftime('%s','now')*1000 WHERE user_id = NEW.user_id AND chat_id = NEW.chat_id AND COALESCE(updated_at,0) = 0;
   END;
 `);
 
@@ -1359,11 +1390,16 @@ const MAIL_FROM = process.env.MAIL_FROM || "MAXandra <noreply@maxandra.local>";
 async function sendMail({ to, subject, html, text }) {
   if (!mailTransport) {
     console.warn(`📧 SMTP не настроен — пропускаем письмо "${subject}" для ${to}`);
-    return;
+    return false;
   }
-  mailTransport.sendMail({ from: MAIL_FROM, to, subject, html, text })
-    .then(() => console.log(`📧 Письмо "${subject}" отправлено на ${to}`))
-    .catch((e) => console.error(`❌ Не удалось отправить письмо "${subject}" на ${to}: ${e.message}`));
+  try {
+    await mailTransport.sendMail({ from: MAIL_FROM, to, subject, html, text });
+    console.log(`📧 Письмо "${subject}" отправлено на ${to}`);
+    return true;
+  } catch (e) {
+    console.error(`❌ Не удалось отправить письмо "${subject}" на ${to}: ${e.message}`);
+    return false;
+  }
 }
 
 const emailVerificationHtml = (username, link) => `
@@ -1669,7 +1705,8 @@ function normalizeSyncOp(op) {
     case "chat.meta": {
       const cid = resolve(["chat_id", "id"]); if (cid.err) return cid.err;
       put(["chat_id", "id"], cid.v);
-      for (const [keys, max] of [[["title"], 200], [["description"], 4000], [["avatar"], 800], [["privacy"], 20], [["inviteLink", "invite_link"], 200]]) {
+      /* avatar: клиент шлёт сжатый data-URL (обычно 10–40 КБ base64); старый лимит 800 символов отклонял все фото. */
+      for (const [keys, max] of [[["title"], 200], [["description"], 4000], [["avatar"], 300000], [["privacy"], 20], [["inviteLink", "invite_link"], 200]]) {
         const f = field(keys); if (f.err) return f.err;
         if (!f.present) continue;
         if (f.v !== null && (typeof f.v !== "string" || f.v.length > max)) return "bad " + keys[0];
@@ -1782,7 +1819,7 @@ function validateProfileFields(r, me) {
     if (typeof r.status !== "string" || r.status.length > 140) return { error: "bad status" };
   }
   if (r.avatar !== undefined && r.avatar !== null) {
-    if (typeof r.avatar !== "string" || r.avatar.length > 800) return { error: "bad avatar" };
+    if (typeof r.avatar !== "string" || r.avatar.length > 300000) return { error: "bad avatar" };
   }
   return null;
 }
@@ -2080,6 +2117,7 @@ function initializeDatabase() {
     "ALTER TABLE sessions ADD COLUMN ua TEXT DEFAULT ''",
     "ALTER TABLE sessions ADD COLUMN device_id TEXT",
   "ALTER TABLE sessions ADD COLUMN platform TEXT",
+  "ALTER TABLE ws_tokens ADD COLUMN sid TEXT",
     "ALTER TABLE messages ADD COLUMN file_ref TEXT",
     "ALTER TABLE users ADD COLUMN push_enabled INTEGER DEFAULT 1",
     "ALTER TABLE users ADD COLUMN email TEXT",
@@ -2133,11 +2171,16 @@ function forceRecoverDatabase() {
     
     if (backups.length > 0) {
       const latestBackup = path.join(BACKUP_DIR, backups[0]);
+      if (fs.statSync(latestBackup).size === 0) throw new Error("backup file is empty");
       console.log(`🔄 Попытка восстановления из бэкапа: ${backups[0]}`);
       
       // Закрываем текущую БД
       try { if (db) { db.close(); } } catch {}
       db = null;
+      /* Старые -wal/-shm от повреждённой БД иначе применятся поверх восстановленного файла. */
+      for (const suffix of ["-wal", "-shm"]) {
+        try { if (fs.existsSync(DB_FILE + suffix)) fs.unlinkSync(DB_FILE + suffix); } catch { /* нет файла */ }
+      }
       
       // Копируем бэкап поверх текущей БД
       fs.copyFileSync(latestBackup, DB_FILE);
@@ -2528,31 +2571,39 @@ if (!fs.existsSync(BACKUP_DIR)) {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
 }
 
-/* Создать бэкап БД */
-app.post("/api/admin/backup", requireSupport, (req, res) => {
+/* Атомарный снимок БД: better-sqlite3 v11 db.backup() принимает ПУТЬ К ФАЙЛУ
+   (не объект Database — тот возвращал rejected Promise и пустой файл 0 байт).
+   Пишем во временный файл и переименовываем; пустой/битый бэкап не оставляем. */
+async function createBackupSnapshot() {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const backupFile = path.join(BACKUP_DIR, `backup-${timestamp}.sqlite3`);
+  const tmpFile = backupFile + ".tmp";
   try {
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const backupFile = path.join(BACKUP_DIR, `backup-${timestamp}.sqlite3`);
-    
-    // Используем SQLite .backup для атомарного бэкапа
-    const backupDb = new (require("better-sqlite3"))(backupFile);
-    db.backup(backupDb);
-    backupDb.close();
-    
-    // Оставляем только последние 7 бэкапов
-    const backups = fs.readdirSync(BACKUP_DIR)
-      .filter(f => f.startsWith("backup-") && f.endsWith(".sqlite3"))
-      .sort()
-      .reverse();
-    
-    if (backups.length > 7) {
-      for (let i = 7; i < backups.length; i++) {
-        fs.unlinkSync(path.join(BACKUP_DIR, backups[i]));
-      }
-    }
-    
-    console.log(`💾 Backup created: ${backupFile}`);
-    res.json({ ok: true, file: path.basename(backupFile), timestamp });
+    await db.backup(tmpFile);
+    if (!fs.existsSync(tmpFile) || fs.statSync(tmpFile).size === 0) throw new Error("backup file is empty");
+    fs.renameSync(tmpFile, backupFile);
+  } catch (e) {
+    try { fs.rmSync(tmpFile, { force: true }); } catch { /* нет файла */ }
+    throw e;
+  }
+  /* Оставляем только последние 7 бэкапов (пустые файлы не считаем). */
+  const backups = fs.readdirSync(BACKUP_DIR)
+    .filter((f) => f.startsWith("backup-") && f.endsWith(".sqlite3"))
+    .map((f) => ({ f, size: fs.statSync(path.join(BACKUP_DIR, f)).size }))
+    .filter((x) => x.size > 0)
+    .sort((a, b) => b.f.localeCompare(a.f));
+  for (let i = 7; i < backups.length; i++) {
+    try { fs.unlinkSync(path.join(BACKUP_DIR, backups[i].f)); } catch { /* уже удалён */ }
+  }
+  return { file: path.basename(backupFile), timestamp };
+}
+
+/* Создать бэкап БД */
+app.post("/api/admin/backup", requireSupport, async (req, res) => {
+  try {
+    const r = await createBackupSnapshot();
+    console.log(`💾 Backup created: ${r.file}`);
+    res.json({ ok: true, file: r.file, timestamp: r.timestamp });
   } catch (e) {
     console.error("Backup failed:", e);
     res.status(500).json({ error: "internal error" });
@@ -2576,7 +2627,7 @@ app.get("/api/admin/backups", requireSupport, (req, res) => {
 });
 
 /* Восстановить БД из бэкапа */
-app.post("/api/admin/restore", requireSupport, (req, res) => {
+app.post("/api/admin/restore", requireSupport, async (req, res) => {
   const { file } = req.body || {};
   if (!file || !/^backup-[^\/]+\.sqlite3$/.test(file)) {
     return res.status(400).json({ error: "Invalid backup file name" });
@@ -2586,17 +2637,33 @@ app.post("/api/admin/restore", requireSupport, (req, res) => {
   if (!fs.existsSync(backupPath)) {
     return res.status(404).json({ error: "Backup file not found" });
   }
+  if (fs.statSync(backupPath).size === 0) {
+    return res.status(400).json({ error: "Backup file is empty" });
+  }
   
   try {
+    /* Проверяем бэкап до подмены: битый файл не должен затереть рабочую БД. */
+    const Database = require("better-sqlite3");
+    try {
+      const probe = new Database(backupPath, { readonly: true, fileMustExist: true });
+      const qc = probe.pragma("quick_check", { simple: true });
+      probe.close();
+      if (!/^ok$/i.test(String(qc))) return res.status(400).json({ error: "Backup file is corrupted" });
+    } catch (e) {
+      return res.status(400).json({ error: "Backup file is corrupted" });
+    }
     // Закрываем текущее соединение
     db.close();
-    
+    db = null;
+    /* Старые -wal/-shm текущей БД не должны примениться поверх восстановленного файла. */
+    for (const suffix of ["-wal", "-shm"]) {
+      try { if (fs.existsSync(DB_FILE + suffix)) fs.unlinkSync(DB_FILE + suffix); } catch { /* нет файла */ }
+    }
     // Копируем бэкап поверх текущей БД
     fs.copyFileSync(backupPath, DB_FILE);
     
     // Переподключаемся (модульная переменная db, НЕ global.db — иначе хендлеры
     // продолжали бы работать с закрытым соединением)
-    const Database = require("better-sqlite3");
     db = new Database(DB_FILE, { fileMustExist: true });
     db.pragma("journal_mode = WAL");
     db.pragma("foreign_keys = ON");
@@ -2609,6 +2676,8 @@ app.post("/api/admin/restore", requireSupport, (req, res) => {
     res.json({ ok: true, message: "Database restored successfully" });
   } catch (e) {
     console.error("Restore failed:", e);
+    /* Если БД не открыта после сбоя — пробуем открыть текущий файл, чтобы не остаться без соединения. */
+    if (!db) { try { const D = require("better-sqlite3"); db = new D(DB_FILE, { fileMustExist: true }); initializeDatabase(); } catch { /* уже не восстановить */ } }
     res.status(500).json({ error: "internal error" });
   }
 });
@@ -2622,25 +2691,10 @@ if (process.env.NODE_ENV !== "test") {
     if (tomorrow <= now) tomorrow.setDate(tomorrow.getDate() + 1);
     const msUntil = tomorrow - now;
     
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
-        const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-        const backupFile = path.join(BACKUP_DIR, `backup-${timestamp}.sqlite3`);
-        const backupDb = new (require("better-sqlite3"))(backupFile);
-        db.backup(backupDb);
-        backupDb.close();
-        console.log(`💾 Daily backup created: ${backupFile}`);
-        
-        // Чистка старых бэкапов
-        const backups = fs.readdirSync(BACKUP_DIR)
-          .filter(f => f.startsWith("backup-") && f.endsWith(".sqlite3"))
-          .sort()
-          .reverse();
-        if (backups.length > 7) {
-          for (let i = 7; i < backups.length; i++) {
-            fs.unlinkSync(path.join(BACKUP_DIR, backups[i]));
-          }
-        }
+        const r = await createBackupSnapshot();
+        console.log(`💾 Daily backup created: ${r.file}`);
       } catch (e) {
         console.error("Daily backup failed:", e);
       }
@@ -2717,7 +2771,7 @@ async function sendPushNotification(userId, payload) {
           },
           JSON.stringify(payload)
         );
-        console.log(`🔔 Web Push отправлен пользователю ${userId} на ${sub.endpoint.slice(0, 50)}...`);
+        console.log(`🔔 Web Push отправлен пользователю ${userId}`);
       } else if ((sub.platform === 'android' || sub.platform === 'ios' || sub.platform === 'mobile') && sub.token) {
         // Mobile Push (FCM/APN) - через Firebase Admin SDK
         if (admin) {
@@ -2777,7 +2831,7 @@ async function sendPushNotification(userId, payload) {
 async function notifyNewMessage(chatId, messageId, recipientIds, senderName, preview) {
   console.log(`🔔 [notifyNewMessage] Начинаем отправку уведомлений для чата ${chatId}, сообщение ${messageId}`);
   console.log(`🔔 [notifyNewMessage] Получатели: ${recipientIds.join(', ')}`);
-  console.log(`🔔 [notifyNewMessage] Payload для ${recipientIds[0] || "?"}: ${JSON.stringify({ body: preview || "Новое сообщение", chatId, messageId, senderName })}`);
+  /* текст сообщения и push-токены в логи НЕ пишем: только длины/хеши тел. */
   
   for (const recipientId of recipientIds) {
     // Проверяем, не заглушил ли пользователь уведомления для этого чата
@@ -2842,7 +2896,7 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
         const isWebPlatform = sub.platform === 'web' || (!sub.platform && sub.endpoint);
         
         if (isWebPlatform && sub.endpoint && sub.p256dh && sub.auth) {
-          console.log(`🔔 [notifyNewMessage] Отправляем Web Push пользователю ${recipientId} на endpoint: ${sub.endpoint.slice(0, 60)}...`);
+          console.log(`🔔 [notifyNewMessage] Отправляем Web Push пользователю ${recipientId}`);
           
           await webPush.sendNotification(
             {
@@ -2891,9 +2945,8 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
               }
             };
             
-            console.log(`📱 [notifyNewMessage] FCM уведомление body: ${JSON.stringify({ body: notifBody })}`);
-            console.log(`📱 [notifyNewMessage] Отправляем FCM сообщение:`, JSON.stringify(message, null, 2));
-            
+            const bodyHash = crypto.createHash("sha256").update(String(notifBody || "")).digest("hex").slice(0, 16);
+            console.log(`📱 [notifyNewMessage] FCM уведомление bodyLen=${String(notifBody || "").length} bodyHash=${bodyHash}`);
             const response = await admin.messaging().send(message);
             console.log(`✅ [notifyNewMessage] FCM Push успешно отправлен пользователю ${recipientId}, ответ: ${response}`);
           } else {
@@ -2991,6 +3044,9 @@ app.post("/api/push/register", (req, res) => {
       detectedPlatform = 'web';
     }
   }
+  /* token — это мобильный FCM/APNs токен; «web» с token раньше проваливался в
+     web-ветку без endpoint → NOT NULL constraint → 500. */
+  if (token && detectedPlatform === 'web') detectedPlatform = 'android';
   
   console.log(`📝 [push/register] Получен запрос на регистрацию push-подписки:`);
   console.log(`   userId: ${userId}`);
@@ -3055,7 +3111,7 @@ app.post("/api/push/register", (req, res) => {
         VALUES(?, ?, ?, ?, ?, ?, NULL, ?, ?)
       `).run(id, userId, endpoint, keys?.p256dh || null, keys?.auth || null, detectedPlatform, nowTs, nowTs);
       
-      console.log(`✅ [push/register] Push-подписка зарегистрирована для пользователя ${userId} (${detectedPlatform}), endpoint=${endpoint.slice(0, 30)}..., id=${id}`);
+      console.log(`✅ [push/register] Push-подписка зарегистрирована для пользователя ${userId} (${detectedPlatform}), id=${id}`);
     }
     
     res.json({ ok: true, id });
@@ -3128,8 +3184,9 @@ app.get("/api/notifications", (req, res) => {
   if (!me) return res.status(401).json({ error: "unauthorized" });
   
   const { limit = 50, offset = 0, unreadOnly = false } = req.query;
-  const limitNum = Math.min(Number(limit), 200);
-  const offsetNum = Math.max(Number(offset), 0);
+  /* клампы с нижней границей: LIMIT -1 в SQLite = без лимита (выгрузка всей таблицы) */
+  const limitNum = Math.max(1, Math.min(Number(limit) || 50, 200));
+  const offsetNum = Math.max(0, Number(offset) || 0);
   
   let where = "user_id = ?";
   const params = [me];
@@ -3160,9 +3217,9 @@ app.post("/api/notifications/read", (req, res) => {
   if (!Array.isArray(ids) || !ids.length) {
     return res.status(400).json({ error: "ids array required" });
   }
-  
-  const placeholders = ids.map(() => "?").join(",");
-  db.prepare(`UPDATE notifications SET read = 1 WHERE user_id = ? AND id IN (${placeholders})`).run(me, ...ids);
+  const capped = ids.slice(0, 500);
+  const placeholders = capped.map(() => "?").join(",");
+  db.prepare(`UPDATE notifications SET read = 1 WHERE user_id = ? AND id IN (${placeholders})`).run(me, ...capped);
   
   res.json({ ok: true });
 });
@@ -3283,8 +3340,23 @@ app.get("/api/health", (_req, res) => {
     db.prepare("SELECT 1").get();
     dbOk = true;
   } catch { /* БД не готова — ok: false */ }
-  res.json({ ok: dbOk, name: "maxandra", ts: now(), persistent: DATA_PERSISTENT });
+  /* 503 при сломанной БД — healthcheck/оркестратор должны видеть сбой, а не 200. */
+  res.status(dbOk ? 200 : 503).json({ ok: dbOk, name: "maxandra", ts: now(), persistent: DATA_PERSISTENT });
 });
+/* Журнал клиентских ошибок рендера (ErrorBoundary). Раньше клиент слал POST
+   на несуществующий маршрут и получал 404. Логируем минимум без чувствительных данных. */
+app.post("/api/error-report", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const { boundary = "", message = "", stack = "" } = req.body || {};
+  console.error("[client-error]", JSON.stringify({
+    boundary: String(boundary).slice(0, 60),
+    message: String(message).slice(0, 300),
+    stack: String(stack || "").slice(0, 1200),
+  }));
+  res.json({ ok: true });
+});
+
 app.get("/api/config", (_req, res) => res.json({
   typingTtlMs: 3200, // TTL для индикатора «печатает…» в мс
   presenceIntervalMs: 15000, // интервал presence-all broadcast
@@ -3303,9 +3375,9 @@ function sanitizeDisplayName(value) {
   s = s.replace(/<[^>]*>?/g, "");
   s = s.replace(/\bon[a-zA-Z]+\s*=/gi, "");
   s = s.replace(/\b(javascript|data|vbscript|file)\s*:/gi, "");
-  const HTML_ESCAPE = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;", "/": "&#x2F;" };
-  s = s.replace(/[&<>"'/]/g, (ch) => HTML_ESCAPE[ch] || ch);
-  return s.trim();
+  /* HTML-экранирование НЕ делаем при хранении: React/клиент рендерят текст
+     экранированным, а сохранённые сущности (&amp;, &#x27;) показывались как есть. */
+  return s.replace(/[\u0000-\u001f\u007f]/g, "").trim();
 }
 
 /* Расширения, которые никогда не принимаются к загрузке (скрипты, исполняемые файлы, макросы). */
@@ -3474,7 +3546,10 @@ app.post("/api/auth/register", async (req, res) => {
   if (db.prepare("SELECT id FROM users WHERE phone=?").get(ph)) return res.status(409).json({ error: "Этот номер уже привязан к другому аккаунту" });
   const salt = crypto.randomBytes(16).toString("hex");
   const nowTs = now();
-  const emailVerified = process.env.NODE_ENV === "production" && mail ? 0 : 1;
+  /* Подтверждение email требуем только если SMTP реально настроен: иначе в
+     production любой аккаунт с email навсегда блокировался на входе (письмо
+     неоткуда было отправить). */
+  const emailVerified = process.env.NODE_ENV === "production" && mail && mailTransport ? 0 : 1;
   const legalVersion = "1.0.0";
   const row = { id: crypto.randomUUID(), name: n, username: u, pass_hash: await hashPassword(password, salt), salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, email: mail || null, email_verified: emailVerified, terms_accepted: 1, privacy_accepted: 1, legal_version: legalVersion, legal_accepted_at: nowTs, phone: ph, phone_verified: 0 };
   try {
@@ -3490,14 +3565,21 @@ app.post("/api/auth/register", async (req, res) => {
   /* Email задан, но не подтверждён (прод + задан SMTP-сценарий): полноценную
      сессию НЕ выдаём — иначе регистрация с чужим email без доступа к ящику
      сразу давала рабочий аккаунт. Токен — только после перехода по ссылке. */
-  const needsEmailVerify = !!(mail && row.email_verified === 0);
-  const token = needsEmailVerify ? null : issueToken(row.id, req);
+  let needsEmailVerify = !!(mail && row.email_verified === 0);
   if (needsEmailVerify) {
     const vt = crypto.randomBytes(24).toString("hex");
     db.prepare("UPDATE users SET verification_token=? , verification_expires=? WHERE id=?").run(vt, now() + 24 * 3600000, row.id);
     const verifyUrl = `${baseUrl(req)}/verify-email?token=${vt}`;
-    sendMail({ to: mail, subject: `${APP_NAME}: подтверждение email`, html: emailVerificationHtml(n, verifyUrl), text: verifyUrl });
+    const sent = await sendMail({ to: mail, subject: `${APP_NAME}: подтверждение email`, html: emailVerificationHtml(n, verifyUrl), text: verifyUrl });
+    if (!sent) {
+      /* Письмо не ушло (SMTP недоступен/ошибка) — не оставляем аккаунт
+         заблокированным навсегда: пускаем вход, подтверждение можно запросить позже. */
+      db.prepare("UPDATE users SET email_verified=1 WHERE id=?").run(row.id);
+      row.email_verified = 1;
+      needsEmailVerify = false;
+    }
   }
+  const token = needsEmailVerify ? null : issueToken(row.id, req);
   const csrfToken = generateCsrfToken();
   setCsrfCookie(req, res, csrfToken);
   res.json({ user: pub(row, true), token, email_verification_required: needsEmailVerify });
@@ -3645,10 +3727,11 @@ app.post("/api/auth/totp/verify", (req, res) => {
         last_activity = excluded.last_activity
     `).run(userId, today, now());
   } catch { /* игнорируем ошибки подсчёта статистики */ }
-  const fakeReq = { headers: {}, body: { deviceId: "" } };
   const csrfToken = generateCsrfToken();
   setCsrfCookie(req, res, csrfToken);
-  res.json({ user: pub(row, true), token: issueToken(row.id, fakeReq) });
+  /* Реальный req: deviceId/platform/UA — иначе все 2FA-входы с разных устройств
+     попадали в одну сессию с пустым UA и вытесняли друг друга. */
+  res.json({ user: pub(row, true), token: issueToken(row.id, req) });
 });
 
 /* Выдаёт короткоживущий токен для WebSocket-подключения (5 минут).
@@ -3658,7 +3741,9 @@ app.post("/api/auth/ws-token", (req, res) => {
   if (!userId) return res.status(401).json({ error: "unauthorized" });
   const token = crypto.randomBytes(24).toString("hex");
   const expiresAt = now() + 5 * 60000; // 5 минут
-  db.prepare("INSERT OR REPLACE INTO ws_tokens(token, user_id, expires_at) VALUES(?,?,?)").run(token, userId, expiresAt);
+  /* sid = сессия (jti JWT), выдавшая ws-токен: при логауте/отзыве этой сессии
+     ws-токен и её сокеты отключаются/удаляются. */
+  db.prepare("INSERT OR REPLACE INTO ws_tokens(token, user_id, expires_at, sid) VALUES(?,?,?,?)").run(token, userId, expiresAt, jwtJtiOf(req) || "");
   res.json({ wsToken: token, expiresAt });
 });
 
@@ -3783,8 +3868,9 @@ app.get("/api/auth/export", (req, res) => {
               (m.file_data IS NOT NULL AND m.file_data != '') AS has_inline_file,
               m.created_at, m.reply_to, m.edited
        FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-       WHERE cm.user_id=? ORDER BY m.created_at`
-    ).all(me);
+       WHERE cm.user_id=? AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+       ORDER BY m.created_at`
+    ).all(me, me, now());
     const stories = db.prepare("SELECT id,caption,created_at,duration_h,privacy,saved FROM stories WHERE user_id=? ORDER BY created_at DESC").all(me);
     const data = {
       exported_at: new Date().toISOString(),
@@ -3888,6 +3974,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
     .run(await hashPassword(newPassword, salt), salt, row.id);
   db.prepare("DELETE FROM sessions WHERE user_id=?").run(row.id);
   db.prepare("DELETE FROM ws_tokens WHERE user_id=?").run(row.id);
+  disconnectUser(row.id, "password_reset");
   res.json({ ok: true });
 });
 
@@ -4065,20 +4152,27 @@ app.post("/api/auth/logout", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const tok = currentSessionToken(req, me);
-  if (tok) db.prepare("DELETE FROM sessions WHERE token=? AND user_id=?").run(tok, me);
+  if (tok) {
+    db.prepare("DELETE FROM sessions WHERE token=? AND user_id=?").run(tok, me);
+    db.prepare("DELETE FROM ws_tokens WHERE user_id=? AND sid=?").run(me, tok);
+    /* Закрываем сокеты именно этой сессии: иначе украденный/отозванный вход
+       продолжал бы получать новые сообщения по уже открытому WebSocket. */
+    disconnectSession(me, tok);
+  }
   res.json({ ok: true });
 });
 app.get("/api/auth/me", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
-  const row = db.prepare("SELECT id,name,username,avatar,status,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,banned_until,locked_until FROM users WHERE id=?").get(me);
+  const row = db.prepare("SELECT id,name,username,avatar,status,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,banned_until,locked_until,phone,phone_verified FROM users WHERE id=?").get(me);
   if (!row) return res.status(404).json({ error: "user not found" });
   res.json({
     id: row.id, name: row.name, username: row.username, avatar: row.avatar, status: row.status,
     email: row.email, email_verified: row.email_verified, terms_accepted: row.terms_accepted,
     privacy_accepted: row.privacy_accepted, legal_version: row.legal_version,
     legal_accepted_at: row.legal_accepted_at, is_admin: row.is_admin,
-    banned_until: row.banned_until, locked_until: row.locked_until
+    banned_until: row.banned_until, locked_until: row.locked_until,
+    phone: row.phone ?? null, phone_verified: row.phone_verified ?? 0
   });
 });
 app.get("/api/sessions", (req, res) => {
@@ -4114,6 +4208,10 @@ app.delete("/api/session/:id", (req, res) => {
   const target = db.prepare("SELECT token FROM sessions WHERE id=? AND user_id=?").get(req.params.id, me);
   if (target && target.token === curToken) return res.status(400).json({ error: "Нельзя завершить текущую сессию" });
   db.prepare("DELETE FROM sessions WHERE id=? AND user_id=?").run(req.params.id, me);
+  if (target) {
+    db.prepare("DELETE FROM ws_tokens WHERE user_id=? AND sid=?").run(me, target.token);
+    disconnectSession(me, target.token);
+  }
   res.json({ ok: true });
 });
 app.post("/api/sessions/revoke-others", (req, res) => {
@@ -4122,6 +4220,8 @@ app.post("/api/sessions/revoke-others", (req, res) => {
   const curToken = currentSessionToken(req, me);
   if (curToken) {
     db.prepare("DELETE FROM sessions WHERE user_id=? AND token<>?").run(me, curToken);
+    db.prepare("DELETE FROM ws_tokens WHERE user_id=? AND COALESCE(sid,'')<>?").run(me, curToken);
+    disconnectOtherSessions(me, curToken);
   }
   res.json({ ok: true });
 });
@@ -4851,8 +4951,8 @@ app.get("/api/channels/by-link", (req, res) => {
   let posts = [];
   if (isPublic || isMember) {
     posts = db.prepare(
-      "SELECT id, kind, text, created_at FROM messages WHERE chat_id=? AND (kind='text' OR kind='image') ORDER BY created_at DESC LIMIT 3"
-    ).all(ch.id).reverse();
+      "SELECT id, kind, text, created_at FROM messages WHERE chat_id=? AND (scheduled_ts IS NULL OR scheduled_ts<=?) AND (kind='text' OR kind='image') ORDER BY created_at DESC LIMIT 3"
+    ).all(ch.id, now()).reverse();
   }
   res.json({
     channel: {
@@ -5264,10 +5364,9 @@ app.post("/api/admin/broadcast", requireAdmin, (req, res) => {
       }
       
       const msgId = crypto.randomUUID();
-      const shardDb = getShardDb(adminId);
-      shardDb.prepare("INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)").run(msgId, chat.id, adminId, "text", text.trim(), nowTs);
-      /* Также пишем в основную БД для кросс-шардного чтения админских broadcast */
-      db.prepare("INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)").run(msgId, chat.id, adminId, "text", text.trim(), nowTs);
+      const bcastOp = { kind: "msg.upsert", row: { id: msgId, chat_id: chat.id, sender_id: adminId, kind: "text", text: text.trim(), created_at: nowTs } };
+      applyOp(bcastOp);
+      broadcastAudience(audienceFor(bcastOp), { t: "db", src: null, op: bcastOp, info: null });
       sent++;
     }
     
@@ -5324,6 +5423,9 @@ app.post("/api/support/start", (req, res) => {
   try {
     const r = ensureSupportChatId(me);
     if (r.error) return res.status(r.status).json({ error: r.error });
+    /* Тикет поддержки — только для обращений через поддержку: админ-список
+       фильтруется по support_tickets и не показывает обычные личные чаты админов. */
+    try { ensureSupportTicket(r.chatId); } catch { /* не критично */ }
     if (r.created) {
       /* Точечный ресайз только участникам нового диалога (раньше — всем сокетам). */
       sendToUsers([me, r.adminId], { t: "resync", src: null });
@@ -5346,6 +5448,7 @@ app.post("/api/support/message", (req, res) => {
     if (text.length > 4000) return res.status(413).json({ error: "message too long" });
     const r = ensureSupportChatId(me);
     if (r.error) return res.status(r.status).json({ error: r.error });
+    try { ensureSupportTicket(r.chatId); } catch { /* не критично */ }
     const id = crypto.randomUUID();
     const ts = now();
     const op = { kind: "msg.upsert", row: { id, chat_id: r.chatId, sender_id: me, kind: "text", text, created_at: ts } };
@@ -5442,11 +5545,15 @@ function logSecurityEvent({ type, userId = null, chatId = null, messageId = null
   }
 }
 
-/** Каскадно удаляет чат вместе с сообщениями, участниками и метаданными. */
+/** Каскадно удаляет чат вместе с сообщениями, участниками и метаданными.
+ *  Возвращает СНИМОК участников (до удаления) — для broadcast аудитории:
+ *  после удаления chat_members уже пуст. */
 function deleteChatCascade(chatId) {
+  const members = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=?").all(chatId).map((r) => r.user_id);
   const refs = db.prepare("SELECT DISTINCT file_ref FROM messages WHERE chat_id=? AND file_ref IS NOT NULL").all(chatId).map((r) => r.file_ref);
   db.prepare("DELETE FROM reactions WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)").run(chatId);
   db.prepare("DELETE FROM message_reads WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)").run(chatId);
+  db.prepare("DELETE FROM message_deliveries WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)").run(chatId);
   db.prepare("DELETE FROM poll_votes WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)").run(chatId);
   db.prepare(`UPDATE spam_reports SET status='resolved', resolved_at=?, resolution='chat_deleted'
     WHERE status='open' AND (chat_id=? OR (target_type='chat' AND target_id=?))`).run(now(), chatId, chatId);
@@ -5457,11 +5564,14 @@ function deleteChatCascade(chatId) {
   for (const ref of refs) {
     if (!db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(ref)) deleteFileRef(ref);
   }
+  return members;
 }
 
 function deleteMessageCascade(messageId) {
-  const msg = db.prepare("SELECT file_ref FROM messages WHERE id=?").get(messageId);
-  for (const t of ["reactions", "message_reads", "poll_votes"]) {
+  /* Всё нужное для аудитории/файлов читаем ДО удаления строки. */
+  const msg = db.prepare("SELECT chat_id, file_ref, extra FROM messages WHERE id=?").get(messageId);
+  const audience = msg ? chatMembersOf(msg.chat_id) : [];
+  for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes"]) {
     db.prepare(`DELETE FROM ${t} WHERE message_id=?`).run(messageId);
   }
   db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(messageId);
@@ -5471,10 +5581,15 @@ function deleteMessageCascade(messageId) {
   if (msg && msg.file_ref && !db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(msg.file_ref)) {
     deleteFileRef(msg.file_ref);
   }
-  const msgRow = db.prepare("SELECT chat_id FROM messages WHERE id=?").get(messageId);
-  const audience = msgRow ? chatMembersOf(msgRow.chat_id) : [];
+  /* Миниатюра фото (extra.thumbFileId) — отдельный файл на диске/S3; без очистки
+     остаётся навсегда и занимает квоту. */
+  try {
+    const thumbId = String(parseExtraSafe(msg && msg.extra).thumbFileId || "");
+    if (/^[0-9a-f-]{36}$/.test(thumbId) && !db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) {
+      deleteFileRef(thumbId);
+    }
+  } catch { /* не критично */ }
   broadcastAudience(audience, { t: "db", src: null, op: { kind: "msg.delete", id: messageId }, info: null });
-
 }
 
 /** Чат поддержки: личный диалог, в котором есть администратор. */
@@ -5763,8 +5878,8 @@ app.post("/api/admin/chats/:id/delete", requireAdmin, (req, res) => {
   try {
     const chat = db.prepare("SELECT id, title, type FROM chats WHERE id=?").get(req.params.id);
     if (!chat) return res.status(404).json({ error: "chat not found" });
-    deleteChatCascade(chat.id);
-    broadcastAudience(chatMembersOf(chat.id), { t: "db", src: null, op: { kind: "chat.delete", chat_id: chat.id }, info: null });
+    const members = deleteChatCascade(chat.id);
+    broadcastAudience(members, { t: "db", src: null, op: { kind: "chat.delete", chat_id: chat.id }, info: null });
     logAdminAction(req.adminId, "delete_chat", chat.type || "chat", chat.id, { title: chat.title }, req);
     res.json({ success: true });
   } catch (e) {
@@ -5784,13 +5899,8 @@ app.post("/api/admin/chats/:id/publish", requireAdmin, (req, res) => {
     if (!text && !file_ref) return res.status(400).json({ error: "text или file_ref требуются" });
     const id = crypto.randomUUID();
     const createdAt = now();
-    const shardDb = SHARD_COUNT <= 1 ? db : getShardDbForChat(chat.id);
-    shardDb.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, file_name, file_mime, file_ref, created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
-      .run(id, chat.id, req.adminId, "text", text || null, file_name || null, file_mime || null, file_ref || null, createdAt);
-    /* Также в основную БД для кросс-шардного доступа */
-    db.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, file_name, file_mime, file_ref, created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
-      .run(id, chat.id, req.adminId, "text", text || null, file_name || null, file_mime || null, file_ref || null, createdAt);
     const pubOp = { kind: "msg.upsert", row: { id, chat_id: chat.id, sender_id: req.adminId, kind: "text", text: text || "", file_name, file_mime, file_ref, created_at: createdAt } };
+    applyOp(pubOp);
     broadcastAudience(audienceFor(pubOp), { t: "db", src: null, op: pubOp, info: null });
     logAdminAction(req.adminId, "channel_publish", "channel", chat.id, { text_length: (text || "").length }, req);
     res.json({ success: true, message_id: id });
@@ -5992,8 +6102,8 @@ app.post("/api/admin/reports/:id/action", requireAdmin, (req, res) => {
       const chatId = report.target_type === "chat" ? report.target_id : report.chat_id;
       if (!chatId) return res.status(400).json({ error: "chat not found" });
       if (!db.prepare("SELECT 1 FROM chats WHERE id=?").get(chatId)) return res.status(404).json({ error: "chat not found" });
-      deleteChatCascade(chatId);
-      broadcastAudience(chatMembersOf(chatId), { t: "db", src: null, op: { kind: "chat.delete", chat_id: chatId }, info: null });
+      const members = deleteChatCascade(chatId);
+      broadcastAudience(members, { t: "db", src: null, op: { kind: "chat.delete", chat_id: chatId }, info: null });
       logAdminAction(req.adminId, "delete_chat", "chat", chatId, { from_report: report.id }, req);
       resolution = `delete_chat:${chatId}`;
     } else if (action === "delete_message") {
@@ -6083,7 +6193,9 @@ app.get("/api/admin/support", requireAdmin, (req, res) => {
       JOIN chat_members m1 ON m1.chat_id=c.id AND m1.user_id IN (SELECT id FROM users WHERE is_admin=1)
       JOIN chat_members m2 ON m2.chat_id=c.id AND m2.user_id != m1.user_id
       JOIN users u ON u.id=m2.user_id AND u.is_admin=0
-      LEFT JOIN support_tickets t ON t.chat_id=c.id
+      /* Только реальные обращения в поддержку (тикет создаётся support/start|message),
+         а не любые личные переписки администраторов. */
+      JOIN support_tickets t ON t.chat_id=c.id
       LEFT JOIN users a ON a.id=t.assigned_to
       WHERE c.type='direct'
       ORDER BY COALESCE(last_at, c.created_at) DESC LIMIT 200
@@ -6120,16 +6232,11 @@ app.post("/api/admin/support/:chatId/reply", requireAdmin, (req, res) => {
 
     const id = crypto.randomUUID();
     const createdAt = now();
-    const shardDb = getShardDb(req.adminId);
-    shardDb.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)`)
-      .run(id, req.params.chatId, req.adminId, "text", text, createdAt);
-    /* Дублируем в основную БД для кросс-шардного доступа */
-    db.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)`)
-      .run(id, req.params.chatId, req.adminId, "text", text, createdAt);
+    const replyOp = { kind: "msg.upsert", row: { id, chat_id: req.params.chatId, sender_id: req.adminId, kind: "text", text, created_at: createdAt } };
+    applyOp(replyOp);
     ensureSupportTicket(req.params.chatId);
     db.prepare("UPDATE support_tickets SET status='in_progress', assigned_to=?, updated_at=?, last_message_at=? WHERE chat_id=?")
       .run(req.adminId, createdAt, createdAt, req.params.chatId);
-    const replyOp = { kind: "msg.upsert", row: { id, chat_id: req.params.chatId, sender_id: req.adminId, kind: "text", text, created_at: createdAt } };
     broadcastAudience(audienceFor(replyOp), { t: "db", src: null, op: replyOp, info: null });
     logAdminAction(req.adminId, "support_reply", "chat", req.params.chatId, { length: text.length }, req);
     res.json({ success: true, id });
@@ -6258,10 +6365,10 @@ app.get("/api/snapshot", (req, res) => {
 
   /* Инкрементальный фильтр: только строки, изменённые после sinceTs.
      Для таблиц без updated_at используем created_at. */
-  const incUsers = isIncremental ? ` AND u.updated_at > ?` : "";
-  const incChats = isIncremental ? ` AND c.updated_at > ?` : "";
+  const incUsers = isIncremental ? ` AND COALESCE(u.updated_at,0) > ?` : "";
+  const incChats = isIncremental ? ` AND COALESCE(c.updated_at,0) > ?` : "";
   const incMembers = isIncremental ? ` AND joined_at > ?` : "";
-  const incMessages = isIncremental ? ` AND m.created_at > ?` : "";
+  const incMessages = isIncremental ? ` AND MAX(COALESCE(m.created_at,0), COALESCE(m.updated_at,0)) > ?` : "";
   const incReads = isIncremental ? ` AND r.read_at > ?` : "";
   const incReactions = isIncremental ? ` AND r.created_at > ?` : "";
   const incSettings = isIncremental ? ` AND s.updated_at > ?` : "";
@@ -6280,7 +6387,7 @@ app.get("/api/snapshot", (req, res) => {
   const chatArgs = isIncremental ? [me, sinceTs] : [me];
   const memberArgs = isIncremental ? [me, sinceTs] : [me];
   const snapNow = now();
-  const messageArgs = isIncremental ? [me, sinceTs, me, snapNow] : [me, me, snapNow];
+  const messageArgs = isIncremental ? [me, sinceTs, sinceTs, me, snapNow] : [me, me, snapNow];
   const readsArgs = isIncremental ? [me, me, snapNow, sinceTs] : [me, me, snapNow];
   const reactionsArgs = isIncremental ? [me, me, snapNow, sinceTs] : [me, me, snapNow];
   const pinnedArgs = isIncremental ? [me, sinceTs] : [me];
@@ -6310,7 +6417,7 @@ app.get("/api/snapshot", (req, res) => {
        следующем логине). Порядок плейсхолдеров: myChats (?) затем created_at > ?
        совпадает с messageArgs [me, sinceTs]. */
     messages: db.prepare(isIncremental
-      ? `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND created_at > ? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
+      ? `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND (created_at > ? OR updated_at > ?) AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
       : `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
     ).all(...messageArgs),
     reads: db.prepare(
@@ -6350,6 +6457,9 @@ app.get("/api/snapshot", (req, res) => {
     deliveries: db.prepare(
       `SELECT d.* FROM message_deliveries d JOIN messages m ON m.id=d.message_id WHERE m.sender_id=?${incDeliveries}`
     ).all(...deliveriesArgs),
+    /* Свои блокировки: клиент проверяет их локально (db.isBlocked) — без этого
+       после перезагрузки баннер «Заблокирован» пропадал, а сообщение получало 403. */
+    blocked: db.prepare("SELECT * FROM blocked_users WHERE user_id=?").all(me),
     ts: now(),
   });
 });
@@ -6371,8 +6481,8 @@ app.get("/api/message/:id", (req, res) => {
 app.get("/api/message/:id/replies", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
-  const limit = Math.min(Number(req.query.limit || 50), 200);
-  const offset = Number(req.query.offset || 0);
+  const limit = Math.max(1, Math.min(Number(req.query.limit) || 50, 200));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
   try {
     const replies = db.prepare(
       `SELECT m.* FROM messages m
@@ -6394,6 +6504,8 @@ app.post("/api/message/:id/translate", async (req, res) => {
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const { target_lang } = req.body || {};
   if (!target_lang) return res.status(400).json({ error: "target_lang требуется" });
+  const lang = String(target_lang);
+  if (!/^[a-z]{2,5}(-[A-Za-z]{2,4})?$/.test(lang)) return res.status(400).json({ error: "bad target_lang" });
   try {
     const m = db.prepare(
       `SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
@@ -6404,9 +6516,8 @@ app.post("/api/message/:id/translate", async (req, res) => {
     if (!m.text) return res.status(400).json({ error: "сообщение не содержит текста" });
 
     const ex = parseExtraSafe(m.extra);
-    const cacheKey = `translated_${target_lang}`;
-    if (ex.translated && ex.translated[target_lang]) {
-      return res.json({ translated: ex.translated[target_lang], from_cache: true });
+    if (ex.translated && ex.translated[lang]) {
+      return res.json({ translated: ex.translated[lang], from_cache: true });
     }
 
     const TRANSLATE_API_KEY = process.env.TRANSLATE_API_KEY || "";
@@ -6416,23 +6527,32 @@ app.post("/api/message/:id/translate", async (req, res) => {
     let translatedText = "";
     if (TRANSLATE_API_KEY && TRANSLATE_API_URL) {
       if (TRANSLATE_API_PROVIDER === "yandex") {
-        const response = await fetch(TRANSLATE_API_URL, {
-          method: "POST",
-          headers: { "Authorization": `Api-Key ${TRANSLATE_API_KEY}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ texts: [m.text], targetLanguageCode: target_lang })
-        });
-        const data = await response.json();
-        if (data.translations && data.translations[0]) {
-          translatedText = data.translations[0].text;
-        }
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 8000);
+        try {
+          const response = await fetch(TRANSLATE_API_URL, {
+            method: "POST",
+            headers: { "Authorization": `Api-Key ${TRANSLATE_API_KEY}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ texts: [m.text], targetLanguageCode: lang }),
+            signal: ctrl.signal,
+          });
+          if (!response.ok) return res.status(502).json({ error: "переводчик недоступен" });
+          const data = await response.json();
+          if (data.translations && data.translations[0] && data.translations[0].text) {
+            translatedText = String(data.translations[0].text);
+          }
+        } finally { clearTimeout(timer); }
       }
     } else {
-      /* Fallback: если переводчик не настроен, возвращаем исходный текст с пометкой */
-      translatedText = `[перевод недоступен] ${m.text}`;
+      /* Переводчик не настроен — возвращаем исходный текст с пометкой, НЕ кэшируем. */
+      return res.json({ translated: `[перевод недоступен] ${m.text}`, from_cache: false });
     }
+    /* Ошибку/пустой ответ не кэшируем (раньше пустой перевод оставался навсегда). */
+    if (!translatedText) return res.status(502).json({ error: "переводчик вернул пустой ответ" });
 
-    /* Сохраняем перевод в extra */
-    const newExtra = JSON.stringify({ ...ex, translated: { ...ex.translated, [target_lang]: translatedText } });
+    /* Мержим extra заново из БД: между чтением и записью могли прийти delivery/scheduled-поля. */
+    const freshEx = parseExtraSafe(db.prepare("SELECT extra FROM messages WHERE id=?").get(m.id)?.extra);
+    const newExtra = JSON.stringify({ ...freshEx, translated: { ...freshEx.translated, [lang]: translatedText } });
     db.prepare("UPDATE messages SET extra=? WHERE id=?").run(newExtra, m.id);
 
     res.json({ translated: translatedText, from_cache: false });
@@ -6659,6 +6779,12 @@ app.post("/api/sync", async (req, res) => {
           if (opRow.file_data != null && (typeof opRow.file_data !== "string" || opRow.file_data.length > 16000000)) {
             return res.status(413).json({ error: "file_data too large" });
           }
+          /* Инлайн-вложение — только data:-URL (base64): javascript:/vbscript: в
+             file_data выполнялся бы в href карточки файла в нативном WebView. */
+          if (typeof opRow.file_data === "string" && opRow.file_data.length > 0 &&
+              !/^(?:data:(?:image|audio|video|application|text)\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*;base64,)?[a-z0-9+/=\s]+$/i.test(opRow.file_data)) {
+            return res.status(400).json({ error: "bad file_data" });
+          }
           if (opRow.file_name != null && (typeof opRow.file_name !== "string" || opRow.file_name.length > 255)) {
             return res.status(400).json({ error: "bad file_name" });
           }
@@ -6697,6 +6823,10 @@ app.post("/api/sync", async (req, res) => {
           if (op.fileMime != null && (typeof op.fileMime !== "string" || op.fileMime.length > 128)) return res.status(400).json({ error: "bad fileMime" });
           if (op.fileData != null && (typeof op.fileData !== "string" || op.fileData.length > 16000000)) {
             return res.status(413).json({ error: "fileData too large" });
+          }
+          if (typeof op.fileData === "string" && op.fileData.length > 0 &&
+              !/^(?:data:(?:image|audio|video|application|text)\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*;base64,)?[a-z0-9+/=\s]+$/i.test(op.fileData)) {
+            return res.status(400).json({ error: "bad fileData" });
           }
           if (op.extra != null && (typeof op.extra !== "string" || op.extra.length > 100000)) {
             return res.status(413).json({ error: "extra too large" });
@@ -6770,12 +6900,15 @@ app.post("/api/sync", async (req, res) => {
         const targetId = opRow.user_id ?? op.user_id;
         if (!cid || !targetId) return res.status(400).json({ error: "bad member.add" });
         if (targetId === me) {
-          /* Само-вступление: только по верной ссылке-приглашению или в публичный чат,
-             роль всегда member (owner себе назначить нельзя — раньше можно было
-             вступить в любой чат по известному chat_id с любой ролью). */
+          /* Само-вступление: только по верной ссылке-приглашению или в публичный
+             group/channel. В ЛИЧНЫЙ чат (direct) посторонний вступить не может даже
+             по известному chat_id (privacy у direct = 'public' по умолчанию). */
           if (!memberOf(cid)) {
             const cht = chatTypeOf(cid);
             if (!cht) return res.status(404).json({ error: "chat not found" });
+            if (cht.type !== "group" && cht.type !== "channel") {
+              return res.status(403).json({ error: "invite required" });
+            }
             const link = String(op.inviteLink ?? opRow.inviteLink ?? op.invite_link ?? "");
             const linkOk = !!cht.invite_link && !!link && String(cht.invite_link).toLowerCase() === normLink(link).toLowerCase();
             if (!linkOk && cht.privacy !== "public") return res.status(403).json({ error: "invite required" });
@@ -6785,6 +6918,9 @@ app.post("/api/sync", async (req, res) => {
         } else {
           /* Добавление другого человека — только менеджер чата; owner назначить нельзя. */
           if (!isManagerOf(cid)) return res.status(403).json({ error: "only chat managers can add members" });
+          if (!db.prepare("SELECT 1 FROM users WHERE id=?").get(targetId)) return res.status(404).json({ error: "user not found" });
+          const cnt = db.prepare("SELECT COUNT(*) n FROM chat_members WHERE chat_id=?").get(cid)?.n || 0;
+          if (cnt >= 500) return res.status(413).json({ error: "chat is full" });
           const want = String(opRow.role ?? op.role ?? "member");
           const safeRole = want === "owner" ? "member" : (want === "admin" && roleOf(cid) === "owner" ? "admin" : (want === "admin" ? "member" : "member"));
           opRow.role = safeRole;
@@ -6894,7 +7030,7 @@ app.post("/api/sync", async (req, res) => {
         if (!cid) return res.status(400).json({ error: "bad chat.upsert" });
         if (opRow.title != null && (typeof opRow.title !== "string" || opRow.title.length > 200)) return res.status(400).json({ error: "bad title" });
         if (opRow.description != null && (typeof opRow.description !== "string" || opRow.description.length > 4000)) return res.status(400).json({ error: "bad description" });
-        if (opRow.avatar != null && (typeof opRow.avatar !== "string" || opRow.avatar.length > 800)) return res.status(400).json({ error: "bad avatar" });
+        if (opRow.avatar != null && (typeof opRow.avatar !== "string" || opRow.avatar.length > 300000)) return res.status(400).json({ error: "bad avatar" });
         if (opRow.privacy != null && !["public", "private"].includes(String(opRow.privacy))) return res.status(400).json({ error: "bad privacy" });
         if (opRow.type != null && !["direct", "group", "channel"].includes(String(opRow.type))) return res.status(400).json({ error: "bad type" });
         const existing = db.prepare("SELECT id, type, created_by FROM chats WHERE id=?").get(cid);
@@ -6938,7 +7074,10 @@ app.post("/api/sync", async (req, res) => {
        редактирование (msg.upsert по существующему id) не должно повторно слать
        пуши/уведомления, а будущее отложенное не должно утекать получателям. */
     const msgUpsertIsNew = op.kind === "msg.upsert" ? !db.prepare("SELECT 1 FROM messages WHERE id=?").get(opRow.id) : false;
-    const futureScheduled = op.kind === "msg.upsert" && isFutureScheduledRow(opRow);
+    /* Отложенное на будущее не должно утекать получателям и через msg.update
+       (автор мог бы прислать текст + extra.scheduledAt будущим в msg.update). */
+    const futureScheduled = (op.kind === "msg.upsert" && isFutureScheduledRow(opRow))
+      || (op.kind === "msg.update" && isFutureScheduledRow({ extra: op.extra ?? null }));
     audience = audienceFor(op);
     /* Отложенное на будущее: рассылаем только отправителю (его устройствам),
        получатели получат сообщение от планировщика в срок. */
@@ -7254,6 +7393,29 @@ function disconnectUser(userId, reason = "session_revoked") {
   return closed;
 }
 
+/** Закрывает сокеты конкретной сессии (jti JWT) — при логауте/отзыве одного устройства. */
+function disconnectSession(userId, sid, reason = "session_revoked") {
+  if (!sid) return 0;
+  const sockets = getLocalSockets(userId);
+  let closed = 0;
+  for (const ws of [...sockets]) {
+    if (ws.sessionSid !== sid) continue;
+    try { ws.close(4003, reason); closed++; } catch { /* уже закрыт */ }
+  }
+  return closed;
+}
+
+/** Закрывает все сокеты пользователя КРОМЕ указанной сессии (revoke-others). */
+function disconnectOtherSessions(userId, keepSid, reason = "session_revoked") {
+  const sockets = getLocalSockets(userId);
+  let closed = 0;
+  for (const ws of [...sockets]) {
+    if (keepSid && ws.sessionSid === keepSid) continue;
+    try { ws.close(4003, reason); closed++; } catch { /* уже закрыт */ }
+  }
+  return closed;
+}
+
 wss.on("connection", (ws, req) => {
   const url = new URL(req.url, "http://x");
 
@@ -7263,19 +7425,38 @@ wss.on("connection", (ws, req) => {
   ws.isAlive = true;
   ws.on("pong", () => { ws.isAlive = true; });
   
-  // Безопасная аутентификация: JWT, токен сессии или короткоживущий WS-токен
+  // Безопасная аутентификация: JWT (только из Authorization-заголовка) или
+  // короткоживущий WS-токен (из query). Основной JWT в query-string НЕ принимаем.
   let userId = null;
+  let sessionSid = "";
   try {
-    const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "") || url.searchParams.get("token");
+    const hdrToken = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    const queryToken = url.searchParams.get("token") || "";
     userId = dbSafe(() => {
-      if (!token) return null;
-      /* JWT: подпись + активная сессия (jti) + не забанен (authenticateToken). */
-      const jwtUserId = authenticateToken(token);
-      if (jwtUserId) return jwtUserId;
-      /* Сырой сессионный токен не принимаем (см. auth()): только JWT и ws-токены. */
-      /* Проверка короткоживущего WS-токена */
-      const ws = db.prepare("SELECT user_id FROM ws_tokens WHERE token=? AND expires_at > ?").get(token, now());
-      if (ws) return ws.user_id;
+      const verifyWsToken = (tok) => {
+        const ws = db.prepare(
+          "SELECT w.user_id, w.sid, u.banned_until FROM ws_tokens w JOIN users u ON u.id=w.user_id WHERE w.token=? AND w.expires_at > ?"
+        ).get(tok, now());
+        if (!ws) return null;
+        if (Number(ws.banned_until || 0) > now()) return null;
+        sessionSid = String(ws.sid || "");
+        return ws.user_id;
+      };
+      if (hdrToken) {
+        /* JWT: подпись + активная сессия (jti) + не забанен (authenticateToken). */
+        const jwtUserId = authenticateToken(hdrToken);
+        if (jwtUserId) {
+          const p = verifyJWTPayload(hdrToken);
+          sessionSid = p && p.jti ? String(p.jti) : "";
+          return jwtUserId;
+        }
+        return verifyWsToken(hdrToken);
+      }
+      if (queryToken) {
+        /* В query-string — только ws-токен (JWT имеет 3 части через точку). */
+        if (queryToken.split(".").length === 3) return null;
+        return verifyWsToken(queryToken);
+      }
       return null;
     }, "auth");
   } catch (e) {
@@ -7287,6 +7468,7 @@ wss.on("connection", (ws, req) => {
   /* Нужен адресной рассылке (sendToUsers): без него придётся сканировать
      presence по каждому сообщению. */
   ws.userId = userId;
+  ws.sessionSid = sessionSid;
   
   /* Добавляем сокет в локальное presence и Redis SET */
   void setUserOnline(userId, ws);
@@ -7506,8 +7688,11 @@ const cleanupTimer = setInterval(() => {
         db.prepare("DELETE FROM message_deliveries WHERE message_id=?").run(m.id);
         db.prepare("DELETE FROM reactions WHERE message_id=?").run(m.id);
         db.prepare("DELETE FROM poll_votes WHERE message_id=?").run(m.id);
+        db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(m.id);
       }
       db.prepare("DELETE FROM messages WHERE chat_id=? AND created_at < ?").run(ch.id, cutoff);
+      /* Открытые клиенты иначе продолжают показывать удалённые сообщения до перезагрузки. */
+      if (oldMessages.length) sendToUsers(chatMembersOf(ch.id), { t: "resync", src: null });
     }
   } catch { /* игнорируем ошибки автоудаления */ }
 }, 60000);
@@ -7546,25 +7731,54 @@ const scheduledPollerTimer = setInterval(() => {
       }
     }
     for (const m of dueMessages) {
-      const nextExtra = JSON.stringify({ ...parseExtraSafe(m.extra), delivered: t });
+      const exOld = parseExtraSafe(m.extra);
+      const dueAt = Number(exOld.scheduledAt) || t;
+      const nextExtra = JSON.stringify({ ...exOld, delivered: t });
+      /* created_at = момент доставки: иначе отложенное сообщение «всплывает»
+         в ленте по времени планирования, а не по времени отправки. */
+      const nextCreatedAt = dueAt;
       /* Помечаем как доставленные в шарде */
-      m._shardDb.prepare("UPDATE messages SET extra=? WHERE id=?").run(nextExtra, m.id);
+      m._shardDb.prepare("UPDATE messages SET extra=?, created_at=? WHERE id=?").run(nextExtra, nextCreatedAt, m.id);
       /* Также помечаем в основной БД если это не основная */
       if (m._shardDb !== db) {
-        try { db.prepare("UPDATE messages SET extra=? WHERE id=?").run(nextExtra, m.id); } catch { /* игнорируем */ }
+        try { db.prepare("UPDATE messages SET extra=?, created_at=? WHERE id=?").run(nextExtra, nextCreatedAt, m.id); } catch { /* игнорируем */ }
       }
       /* Рассылаем через WebSocket всем участникам чата */
       const row = {
         id: m.id, chat_id: m.chat_id, sender_id: m.sender_id, kind: m.kind ?? "text",
         text: m.text ?? "", file_name: m.file_name ?? null, file_mime: m.file_mime ?? null,
         file_data: m.file_data ?? null, file_ref: m.file_ref ?? null,
-        created_at: m.created_at ?? t, reply_to: m.reply_to ?? null,
+        created_at: nextCreatedAt, reply_to: m.reply_to ?? null,
         edited: m.edited ?? 0, forwarded_from: m.forwarded_from ?? null,
         extra: nextExtra
       };
       /* Адресно участникам чата (раньше — всем онлайн-клиентам). */
       const schedOp = { kind: "msg.upsert", row };
-      broadcastAudience(audienceFor(schedOp), { t: "db", src: null, op: schedOp, info: null });
+      const schedAudience = audienceFor(schedOp);
+      broadcastAudience(schedAudience, { t: "db", src: null, op: schedOp, info: null });
+      /* Push + in-app уведомления получателям: для них это новое сообщение
+         (раньше поллер только рассылал WS-кадр, офлайн-получатель не узнавал). */
+      try {
+        const sender = db.prepare("SELECT name FROM users WHERE id=?").get(m.sender_id);
+        const recipientIds = (Array.isArray(schedAudience) ? schedAudience : chatMembersOf(m.chat_id)).filter((id) => id !== m.sender_id);
+        if (sender && recipientIds.length) {
+          const preview = m.kind === "text" ? String(m.text || "").slice(0, 100)
+            : m.kind === "image" ? "📷 Фото"
+            : m.kind === "video" ? "🎥 Видео"
+            : m.kind === "audio" ? "🎤 Голосовое"
+            : m.kind === "file" ? `📎 Файл: ${m.file_name || "вложение"}` : "Новое сообщение";
+          notifyNewMessage(m.chat_id, m.id, recipientIds, sender.name, preview).catch((e) => console.error("[sched notify] error:", e));
+          for (const rid of recipientIds) {
+            const muted = db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(rid, m.chat_id);
+            if (muted) continue;
+            const stRow = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(rid);
+            if (stRow && Number(stRow.notifications) === 0) continue;
+            createNotification(rid, "message", sender.name, preview, {
+              chatId: m.chat_id, messageId: m.id, senderId: m.sender_id, senderName: sender.name,
+            }).catch((e) => console.error("[sched notification] error:", e));
+          }
+        }
+      } catch (e) { console.error("[sched notify] error:", e.message); }
     }
   } catch (e) {
     console.error("⚠️ Ошибка серверного планировщика отложенных сообщений:", e.message);
@@ -7589,7 +7803,7 @@ server.listen(PORT, () => {
 /* ================= GRACEFUL SHUTDOWN ================= */
 /** Корректное завершение работы сервера */
 let shuttingDown = false;
-function gracefulShutdown(signal) {
+function gracefulShutdown(signal, exitCode = 0) {
   /* защита от повторного вызова (SIGTERM + uncaughtException и т.п.) */
   if (shuttingDown) return;
   shuttingDown = true;
@@ -7625,7 +7839,8 @@ function gracefulShutdown(signal) {
   // Даём 1,5 секунды на завершение всех операций (укладываемся в stop-timeout Docker)
   setTimeout(() => {
     console.log(`👋 Сервер полностью остановлен`);
-    process.exit(0);
+    /* Ненулевой код при аварии: иначе оркестратор считает падение успешным выходом. */
+    process.exit(exitCode);
   }, 1500);
 }
 
@@ -7636,7 +7851,7 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 // Обработка необрабатываемых исключений
 process.on('uncaughtException', (err) => {
   console.error(`❌ Необрабатываемое исключение:`, err);
-  gracefulShutdown('uncaughtException');
+  gracefulShutdown('uncaughtException', 1);
 });
 
 process.on('unhandledRejection', (reason, promise) => {

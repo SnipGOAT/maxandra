@@ -25,7 +25,7 @@ const FEATURES = [
 ];
 
 export default function AuthScreen() {
-  const { login, register, verifyTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
+  const { login, register, verifyTotp, cancelTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
   /* Слабому железу — без layout-анимации высоты блока регистрации (height 0<->auto): только opacity. */
   const isLowPerf = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
   /* Стартовый шаг/режим могут предвыбрать с страницы подтверждения email
@@ -101,12 +101,8 @@ export default function AuthScreen() {
       if (mode === "login") await login(username, password, remember);
       else await register(name, username, password, email, remember, termsAccepted, privacyAccepted, phone);
       
-      // После успешного входа/регистрации проверяем флаг поддержки
-      const pendingSupport = localStorage.getItem("pendingSupportChat");
-      if (pendingSupport) {
-        localStorage.removeItem("pendingSupportChat");
-        setSupportOpen(true);
-      }
+      // Флаг pendingSupportChat обрабатывает Root после появления user
+      // (этот компонент в момент успешного входа уже размонтирован).
       // Переход по приглашению /?ref=<username>: открываем диалог с пригласившим.
       const inviteRef = localStorage.getItem("maxandra.inviteRef");
       if (inviteRef) {
@@ -526,7 +522,7 @@ export default function AuthScreen() {
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-[80] flex items-center justify-center p-6"
           style={MODAL_BACKDROP}
-          onClick={() => { setTotpCode(""); }}
+          onClick={() => { setTotpCode(""); cancelTotp(); }}
         >
           <motion.div
             initial={{ scale: 0.92, opacity: 0 }}
@@ -553,7 +549,7 @@ export default function AuthScreen() {
               <div className="text-[11px] text-[#ffb3c4] mb-3">Введите все 6 цифр кода</div>
             )}
             <div className="flex gap-2">
-              <GlassButton variant="soft" className="flex-1" onClick={() => { setTotpCode(""); }}>Отмена</GlassButton>
+              <GlassButton variant="soft" className="flex-1" onClick={() => { setTotpCode(""); cancelTotp(); }}>Отмена</GlassButton>
               <GlassButton
                 variant="primary"
                 className="flex-1"

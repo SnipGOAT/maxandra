@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Основное окно: ядро, уведомления, автообновление и доступ к 플гинам (fs, dialog, http и др.)",
+  "description": "Основное окно: ядро, уведомления, автообновление и доступ к плагинам (fs, dialog, http и др.)",
   "windows": ["main"],
   "permissions": [
     "core:default",

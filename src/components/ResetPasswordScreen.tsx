@@ -20,6 +20,7 @@ export default function ResetPasswordScreen() {
   const postedRef = useRef(false);
   const [newPassword, setNewPassword] = useState("");
   const [repeatPassword, setRepeatPassword] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -32,15 +33,21 @@ export default function ResetPasswordScreen() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (postedRef.current) return;
-    if (!newPassword || newPassword.length < 8) { setState({ kind: "error", message: "Пароль: минимум 8 символов" }); return; }
-    if (newPassword !== repeatPassword) { setState({ kind: "error", message: "Пароли не совпадают" }); return; }
+    if (!newPassword || newPassword.length < 8) { setFormError("Пароль: минимум 8 символов"); return; }
+    if (newPassword !== repeatPassword) { setFormError("Пароли не совпадают"); return; }
+    const token = state.kind === "form" ? state.token : "";
     postedRef.current = true;
+    setFormError(null);
     setState({ kind: "loading" });
     try {
-      await db.resetPasswordConfirm(state.kind === "form" ? state.token : "", newPassword);
+      await db.resetPasswordConfirm(token, newPassword);
       setState({ kind: "success" });
     } catch (e) {
-      setState({ kind: "error", message: e instanceof Error ? e.message : "Не удалось сбросить пароль" });
+      /* Возвращаем форму, чтобы можно было повторить попытку по той же ссылке
+         (раньше оставалась только кнопка «Ко входу»). */
+      postedRef.current = false;
+      setFormError(e instanceof Error ? e.message : "Не удалось сбросить пароль");
+      setState({ kind: "form", token });
     }
   };
 
@@ -79,6 +86,12 @@ export default function ResetPasswordScreen() {
                 onChange={(e) => setRepeatPassword(e.target.value)}
                 autoComplete="new-password"
               />
+              {formError && (
+                <div className="rounded-xl px-3.5 py-2.5 text-[13px] font-semibold text-[#ffb3c4] text-left"
+                  style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                  {formError}
+                </div>
+              )}
               <GlassButton variant="primary" className="w-full" type="submit" disabled={!(newPassword && repeatPassword)}>
                 Сбросить пароль
               </GlassButton>

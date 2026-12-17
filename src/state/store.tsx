@@ -115,6 +115,7 @@ export interface AppActions {
   login: (username: string, password: string, remember: boolean) => Promise<void>;
   register: (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean, phone?: string) => Promise<void>;
   verifyTotp: (code: string) => Promise<void>;
+  cancelTotp: () => void;
   setPhoneNumber: (phone: string) => Promise<void>;
   logout: () => void;
   saveProfile: (patch: { name?: string; username?: string; status?: string; avatar?: string | null }) => Promise<void>;
@@ -175,6 +176,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [pendingTotpUser, setPendingTotpUser] = useState<SessionUser | null>(null);
   const [pendingTotpToken, setPendingTotpToken] = useState<string | null>(null);
+  const totpRememberRef = useRef(true);
   const [settings, setSettings] = useState<Settings>(() => settingsWithAppearance(DEFAULT_SETTINGS, loadAppearance()));
   const [effectiveTheme, setEffectiveTheme] = useState<Exclude<db.ThemeId, "auto">>("midnight");
   const [tab, setTab] = useState<Tab>("chats");
@@ -398,7 +400,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             db.setCurrentUser(u2.id);
             db.ensureSavedChat(u2.id);
             db.ackIncomingDeliveries(u2.id);
-            setUser({ id: u2.id, name: u2.name, username: u2.username, avatar: u2.avatar, status: u2.status, is_admin: u2.is_admin });
+            setUser({ id: u2.id, name: u2.name, username: u2.username, avatar: u2.avatar, status: u2.status, is_admin: u2.is_admin, phone: u2.phone ?? null, phone_verified: u2.phone_verified ?? 0 });
             setSettings(db.getSettings(u2.id));
           } else if (!cancelled && net.getToken()) {
             // fallback: профиль не попал в локальный снапшот — запрашиваем с сервера
@@ -407,12 +409,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
               if (me && me.id) {
                 const userRow = {
                   id: String(me.id), name: String(me.name || ""), username: String(me.username || ""),
-                  avatar: me.avatar ?? null, status: String(me.status || ""), is_admin: Number(me.is_admin || 0)
+                  avatar: me.avatar ?? null, status: String(me.status || ""), is_admin: Number(me.is_admin || 0),
+                  phone: typeof me.phone === "string" ? me.phone : null, phone_verified: Number(me.phone_verified || 0)
                 };
                 db.setCurrentUser(userRow.id);
                 db.ensureSavedChat(userRow.id);
                 db.ackIncomingDeliveries(userRow.id);
-                setUser({ id: userRow.id, name: userRow.name, username: userRow.username, avatar: userRow.avatar as string | null, status: userRow.status as string, is_admin: userRow.is_admin });
+                setUser({ id: userRow.id, name: userRow.name, username: userRow.username, avatar: userRow.avatar as string | null, status: userRow.status as string, is_admin: userRow.is_admin, phone: userRow.phone, phone_verified: userRow.phone_verified });
                 setSettings(db.getSettings(userRow.id) as any);
                 void db.resyncNow();
               }
@@ -609,6 +612,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const u = r.user;
     if (r.totp_required) {
       /* Требуется подтверждение 2FA — сохраняем пользователя во временном состоянии */
+      totpRememberRef.current = remember;
       setPendingTotpUser(u);
       setPendingTotpToken(r.totpToken ?? null);
       return;
@@ -627,7 +631,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     router.navigate(router.currentPath(), true);
     void db.resyncNow().then(() => {
       const fresh = db.getUser(u.id);
-      if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin });
+      if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
       setSettings(db.getSettings(u.id));
       /* «Избранное» создаём уже после снапшота — так не возникает второго такого чата */
       db.ensureSavedChat(u.id);
@@ -643,11 +647,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const verifyTotp = useCallback(async (code: string) => {
     const u = pendingTotpUser;
     if (!u) throw new Error("Нет пользователя для подтверждения 2FA");
+    const remember = totpRememberRef.current;
+    net.setTokenPersistLocal(remember);
     const r = await net.authVerifyTOTP(u.id, code, pendingTotpToken ?? undefined);
     net.setToken(r.token);
     try {
-      sessionStorage.removeItem(SESSION_KEY);
-      localStorage.setItem(SESSION_KEY, u.id);
+      if (remember) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
+      else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
     db.setCurrentUser(u.id);
     db.ackIncomingDeliveries(u.id);
@@ -659,7 +665,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     router.navigate(router.currentPath(), true);
     void db.resyncNow().then(() => {
       const fresh = db.getUser(u.id);
-      if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin });
+      if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
       setSettings(db.getSettings(u.id));
       db.ensureSavedChat(u.id);
       initPushNotifications(u.id).catch(console.error);
@@ -667,6 +673,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
     pushToast("success", `Добро пожаловать, ${u.name}!`);
   }, [pendingTotpUser, pendingTotpToken, pushToast, loadNotifications]);
+
+  /* Отмена окна 2FA: возврат к форме входа (раньше окно нельзя было закрыть). */
+  const cancelTotp = useCallback(() => {
+    setPendingTotpUser(null);
+    setPendingTotpToken(null);
+  }, []);
 
   /* Установка/снятие номера телефона на своём аккаунте (без SMS):
      номер нужен только чтобы контакты могли найти вас по нему. */
@@ -737,10 +749,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (patch.name !== undefined && patch.name.trim().length < 2) throw new Error("Имя: минимум 2 символа");
     if (patch.username !== undefined && !/^[a-z0-9_.-]{4,24}$/.test(patch.username.trim().toLowerCase()))
       throw new Error("Логин: 4–24 символа, латиница, цифры, «_», «.» и «-»");
-    db.updateUserProfile(me.id, patch);
+    /* Локально применяем сразу (оптимистично), но ждём ответа сервера: при
+       отказе (4xx) откатываем профиль и показываем ошибку, иначе UI врал бы
+       «сохранено», а после перезагрузки всё откатывалось. */
+    const before = { name: me.name, username: me.username, status: me.status, avatar: me.avatar };
+    const pending = db.updateUserProfile(me.id, patch);
     const fresh = db.getUser(me.id);
-    if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin });
-    pushToast("success", "Профиль обновлён");
+    if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
+    if (!net.isServer()) { pushToast("success", "Профиль обновлён"); return; }
+    const ok = await pending;
+    if (ok) { pushToast("success", "Профиль обновлён"); return; }
+    /* Сервер отклонил (или не достучались) — откатываем локальное изменение. */
+    await db.updateUserProfile(me.id, before);
+    const back = db.getUser(me.id);
+    if (back) setUser({ id: back.id, name: back.name, username: back.username, avatar: back.avatar, status: back.status, is_admin: back.is_admin, phone: back.phone ?? null, phone_verified: back.phone_verified ?? 0 });
+    pushToast("error", "Профиль не сохранён", "Проверьте данные или соединение");
   }, [pushToast]);
 
   const updateSettings = useCallback((patch: Partial<Omit<Settings, "prefs">> & { prefs?: db.Prefs }) => {
@@ -862,13 +885,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setJoiningInvite(true);
     try {
       let chatId = p.chatId;
-      if (!chatId) {
+      /* Серверный режим: всегда вступаем через API канала/группы — он передаёт
+         invite-ссылку и проверяет права (локальный member.add без ссылки сервер
+         отклонял, а оптимистичный resync открывал пустой экран). */
+      if (db.isServer()) {
         const r = await net.apiJoinChannel(p.code);
-        if (r) chatId = r.chatId;
-      } else {
-        db.joinChannel(chatId, me.id); // работает и для групп (member.add)
+        if (r?.chatId) chatId = r.chatId;
+        if (chatId) await db.resyncNow();
+      } else if (chatId) {
+        db.joinChannel(chatId, me.id); // локальный режим
       }
-      if (db.isServer()) await db.resyncNow();
       if (chatId) {
         setInvitePreview(null);
         setTab("chats");
@@ -1023,13 +1049,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       acceptInvite, closeInvitePreview,
       setTab: setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, verifyTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      login, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
       loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
       playTrack, togglePlay, nextTrack, prevTrack,
     }),
     [acceptInvite, closeInvitePreview,
       setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, verifyTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      login, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
       loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
       playTrack, togglePlay, nextTrack, prevTrack]
   );

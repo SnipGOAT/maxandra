@@ -22,6 +22,7 @@ const AdminApp = lazy(() => import("./components/admin/AdminApp").then((m) => ({
 import { navigate, useRoute } from "./lib/router";
 import VerifyEmailScreen from "./components/VerifyEmailScreen";
 import ResetPasswordScreen from "./components/ResetPasswordScreen";
+import SupportChat from "./components/SupportChat";
 import { CookieConsentBanner } from "./components/LegalDocuments";
 import AppUpdatePrompt from "./components/AppUpdatePrompt";
 import GlobalPlayerBar from "./components/GlobalPlayerBar";
@@ -45,6 +46,19 @@ function Root() {
   const isVerifyEmail = route.name === "verifyEmail";
   const isResetPassword = route.name === "resetPassword";
   const [searchOpen, setSearchOpen] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
+
+  /* «Написать в поддержку» с приветственного экрана: флаг ставится до входа,
+     а после логина AuthScreen размонтирован — открываем модалку здесь. */
+  useEffect(() => {
+    if (!user) return;
+    try {
+      if (localStorage.getItem("pendingSupportChat")) {
+        localStorage.removeItem("pendingSupportChat");
+        setSupportOpen(true);
+      }
+    } catch { /* noop */ }
+  }, [user]);
 
   /* Приглашение по ссылке /?ref=<username>: читаем параметр при загрузке,
      убираем из адресной строки, и — если уже вошли — открываем диалог с тем,
@@ -249,6 +263,7 @@ function Root() {
             </Suspense>
             <Toasts />
             <GlobalPlayerBar />
+            {supportOpen && user && <SupportChat onClose={() => setSupportOpen(false)} />}
             <Suspense fallback={null}>
               <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
             </Suspense>

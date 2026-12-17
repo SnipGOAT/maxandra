@@ -17,8 +17,8 @@ services:
       - MAIL_PASS=${MAIL_PASS}
       - MAIL_FROM=${MAIL_FROM}
       - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:8080}
-      - DATABASE_PATH=/data/maxandra.sqlite
-      - SUPPORT_LOGIN=${SUPPORT_LOGIN:-support}
+      - APP_URL=${APP_URL:-}
+      - SUPPORT_LOGIN=${SUPPORT_LOGIN:-}
       # Без заданного SUPPORT_PASSWORD support-доступ (backup/restore/recover) отключён.
       # Никогда не задавайте публичный дефолтный пароль — только секрет из окружения.
       - SUPPORT_PASSWORD=${SUPPORT_PASSWORD:-}

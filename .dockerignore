@@ -1,14 +1,24 @@
 node_modules
 server/node_modules
 server/data
+data
 dist
 .git
 *.log
 .DS_Store
 # Секреты НЕ должны попадать в контекст сборки (COPY . . в builder-стейдже):
 .env
-.env.local
+.env.*
 service-account-key.json
-server/service-account-key.json
-google-services.json
-GoogleService-Info.plist
+**/service-account-key.json
+**/google-services.json
+**/GoogleService-Info.plist
+*.keystore
+android/keystore.properties
+# Тяжёлые build-артефакты (не нужны в контексте docker build)
+src-tauri/target
+android/build
+android/.gradle
+ios/DerivedData
+native-flutter/build
+native-flutter/.dart_tool

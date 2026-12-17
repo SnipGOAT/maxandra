@@ -475,7 +475,7 @@ export async function startCall(myId: string, peerId: string, callType: CallType
   try {
     const token = net.getToken();
     if (token) {
-      await fetch("/api/call-notify", {
+      await fetch((net.getApiBase() || window.location.origin) + "/api/call-notify", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(await net.csrfHeaders()) },

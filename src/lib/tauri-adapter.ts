@@ -147,20 +147,24 @@ async function handlePushMessage(m: any) {
    токен отправляем на сервер. В переднем плане системное уведомление НЕ показываем
    (сообщение уже придёт по WebSocket) — только когда приложение в фоне. */
 let capacitorPushListenersBound = false;
+/* Хендлы нативных слушателей Capacitor: при повторном входе их нужно снимать,
+   иначе каждый init добавляет ещё один набор и уведомления дублируются. */
+let capacitorPushHandles: Array<{ remove?: () => Promise<void> }> = [];
 export async function initCapacitorPush(): Promise<void> {
   if (capacitorPushListenersBound) return;
   try {
     const PushNotifications = await loadCapacitorPush();
-    await PushNotifications.addListener("registration", (token: any) => {
+    const hs: Array<{ remove?: () => Promise<void> }> = [];
+    hs.push(await PushNotifications.addListener("registration", (token: any) => {
       pushToken = token.value;
       const plat = capacitorPlatform() || getPlatformSync();
       void sendPushTokenToServer({ platform: plat, token: token.value }, plat)
         .catch((e) => console.error("[Capacitor Push] token register failed:", e));
-    });
-    await PushNotifications.addListener("registrationError", (e: any) => {
+    }));
+    hs.push(await PushNotifications.addListener("registrationError", (e: any) => {
       console.error("[Capacitor Push] registration error:", e);
-    });
-    await PushNotifications.addListener("pushNotificationReceived", (n: any) => {
+    }));
+    hs.push(await PushNotifications.addListener("pushNotificationReceived", (n: any) => {
       if (document.hidden) {
         void showLocalNotification({
           title: n.title || "MAXandra",
@@ -170,11 +174,12 @@ export async function initCapacitorPush(): Promise<void> {
           extra: n.data,
         });
       }
-    });
-    await PushNotifications.addListener("pushNotificationActionPerformed", (a: any) => {
+    }));
+    hs.push(await PushNotifications.addListener("pushNotificationActionPerformed", (a: any) => {
       const chatId = a?.notification?.data?.chatId;
       if (chatId) navigateToChat(String(chatId));
-    });
+    }));
+    capacitorPushHandles = hs;
     capacitorPushListenersBound = true;
 
     let perm = await PushNotifications.checkPermissions();
@@ -213,15 +218,21 @@ export function getPushSubscriptionInfo(): PushSubscriptionInfo | null {
   return null;
 }
 
+/* Токен берём из localStorage ИЛИ sessionStorage: при «Запомнить меня»=выкл
+   net хранит JWT только в sessionStorage (раньше push-регистрация молча не шла). */
+function readAuthToken(): string | null {
+  try { return localStorage.getItem('maxandra.token') || sessionStorage.getItem('maxandra.token'); } catch { return null; }
+}
+
 export async function sendPushTokenToServer(tokenOrSub: string | PushSubscriptionInfo, platform: string): Promise<void> {
-  const authToken = localStorage.getItem('maxandra.token'); if (!authToken) return;
+  const authToken = readAuthToken(); if (!authToken) return;
   let payload: any;
   if (typeof tokenOrSub === 'string') payload = { token: tokenOrSub, platform };
   else if ('token' in tokenOrSub && tokenOrSub.token) payload = { token: tokenOrSub.token, platform: tokenOrSub.platform || platform };
   else payload = { endpoint: (tokenOrSub as any).endpoint, keys: (tokenOrSub as any).keys, platform: 'web' };
   let apiBase = getApiBase() || window.location.origin;
   const csrf = await fetchCsrf(apiBase);
-  const res = await fetch(apiBase + '/api/push/register', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('maxandra.token')}`, ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body: JSON.stringify(payload) });
+  const res = await fetch(apiBase + '/api/push/register', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}`, ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body: JSON.stringify(payload) });
   if (!res.ok) throw new Error(`Server ${res.status}: ${await res.text()}`);
 }
 
@@ -232,7 +243,7 @@ export async function unsubscribeFromPush(): Promise<void> {
   const endpoint = sub?.endpoint ?? null;
   const token = pushToken;
   const apiBase = getApiBase() || window.location.origin;
-  const authToken = localStorage.getItem('maxandra.token');
+  const authToken = readAuthToken();
 
   /* Серверная отписка (и для веба, и для мобильных) — пока авторизация ещё жива. */
   if (authToken && (endpoint || token)) {
@@ -280,6 +291,8 @@ export function resetPushInitialization(): void {
   pushToken = null;
   platformCache = null;
   capacitorPushListenersBound = false; // повторный вход в сессии должен переподписать push-события
+  for (const h of capacitorPushHandles) { try { void h.remove?.().catch(() => {}); } catch { /* noop */ } }
+  capacitorPushHandles = [];
 }
 
 // ============================================================================

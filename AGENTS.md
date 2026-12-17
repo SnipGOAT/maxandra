@@ -1011,3 +1011,90 @@ All round-3 audit findings (part 77) approved by user were fixed and released as
 - Native: UpdatePlugin HTTPS/SHA/size checks, FileProvider scope, lazy camera/mic permissions, Tauri notification stubs honesty.
 - UX minors: support draft restore (done), notification errors, invite ?ref= handling (done), password hints (done), secret-chat naming, ModalShell a11y, VoicePreview retry.
 - Known open emulator findings: camera/mic every cold start; garland over Settings subtitle; cookie banner covers bottom; stories viewer not deep-verified; live call not on emulator; real-phone smoothness is deciding check.
+
+## 2026-12-16 (part 79): critical/high audit findings fixed, released as v2.0.1
+
+All critical and high findings from the full read-only audit (5 parallel domain auditors) were fixed and released as tag v2.0.1 (commit 5b56f3a). Release run triggered by tag push; monitor CI for macOS runners (quota may cancel iOS/Tauri-macOS jobs again).
+
+=== SERVER FIXES (server/index.js) ===
+- notifyNewMessage / push/register: removed logging of message preview and push token parts — no sensitive data in server logs (was MEDIUM data leak)
+- /api/upload/chunk: releaseActiveUpload() now called in catch block on appendFile error — fixes upload slot leak / DoS of 5-upload concurrent limit (was MEDIUM)
+- /api/health: now runs `SELECT 1` against DB instead of always returning ok: true (was MEDIUM — healthcheck passed even with broken DB)
+- Production hard-guard: server refuses to start (process.exit(1)) if NODE_ENV=production and JWT_SECRET / FILE_TOKEN_SECRET / FILE_ENCRYPTION_KEY are missing (was HIGH — random secrets on restart invalidated all sessions and file links)
+- broadcast() → broadcastAudience(chatMembersOf(chatId)) for deleteMessageCascade, admin chat.delete, admin member.remove, admin support delete_chat — no metadata leak to non-participant WebSocket clients (was LOW-MEDIUM)
+- /api/sync: all CRITICAL findings from round 77 already fixed in v2.0.0 (normalizeSyncOp, msg.update caps, lockout non-extension, TOTP one-time counter + password, file-token session binding, reset-password SPA page, support real chat, blocked enforcement, /admin* SPA, upload size/quota, CORS multi-origin, error middleware, JWT exp mandatory)
+
+=== CLIENT / NATIVE FIXES ===
+- src/lib/tauri-adapter.ts: resetPushInitialization() now resets capacitorPushListenersBound — re-login in same app session re-registers push token (was CRITICAL — second login never got push notifications)
+- src-tauri/capabilities/default.json: added missing permissions (dialog, shell, fs, http, clipboard-manager, store, opener, deep-link, sql) — Tauri JS plugins now work on desktop (was CRITICAL — plugins were denied)
+- native-flutter/test/live_api_test.dart: removed hardcoded dev credentials (alice_test1 / AlicePass2026!) — now reads MAXANDRA_TEST_BASE_URL / MAXANDRA_TEST_USER / MAXANDRA_TEST_PASS env vars (was CRITICAL — committed password)
+- Verified live: typecheck 0, vitest 72/72, full-blackbox 25/25, realtime 20/20, notif-blackbox 29/29, call-blackbox 15/15, security-probe 26/26 (incl. 150MB SHA-256 roundtrip)
+
+=== INFRASTRUCTURE FIXES ===
+- .gitignore: added root `data/` (server DB leak risk — was HIGH)
+- Dockerfile: serverdeps stage now copies server/package*.json and uses `npm ci --omit=dev` instead of `npm install` — reproducible server build (was HIGH)
+- Release: tag v2.0.1 triggers Web+Docker GHCR, Android, iOS unsigned IPA, Tauri windows/macOS/ubuntu jobs
+
+=== REMAINING (not fixed this round) ===
+- iOS FCM: FirebaseMessaging SPM + GoogleService-Info.plist in pbxproj Resources + APNs key — manual Xcode step (XCODE_MANUAL_STEP_REQUIRED.md); unsigned IPA
+- Android release APK debug-signed until ANDROID_KEYSTORE_* secrets set
+- macOS Tauri DMG + iOS IPA assets may be missing from v2.0.1 release (macOS minutes quota) — rerun via workflow_dispatch tag=v2.0.1 when quota resets
+- Public Amvera https://maxandra-snipgoat.mia0.amvera.tech still returns 503 (envoy) — no panel access, production blocker to report
+- Native: UpdatePlugin HTTPS/SHA/size checks, FileProvider scope, lazy camera/mic permissions, Tauri notification stubs honesty, Tauri CSP narrowing
+- Flutter pilot: flutter_secure_storage instead of plain shared_preferences, logout must revoke server session, versions consistency (2.1.1 vs 1.0.0+1 vs v2.0.1), Android APK not yet built, iOS build impossible on Windows
+- Perf: message virtualization in ChatView (HIGH — jumpToTop renders entire history in DOM), listChats correlated subquery, presence O(N) per tick, prefsSets cache invalidation (already fixed in server), emit() churn, localStorage base64 DB export limit
+
+## 2026-12-17 (part 80): full audit round 4 (4 read-only auditors + ponytail) — critical fixes
+
+Audit method: superpowers dispatching-parallel-agents (4 read-only auditors: backend, frontend, infra/native, feature matrix) + ponytail-audit/ponytail-review rules. All findings verified against code/live probes before fixing. Baseline before fixes: typecheck 0, vitest 72/72, full 25/25, realtime 20/20, notif 29/29, call 15/15, security-probe 26/26.
+
+=== CRITICAL FIXES ===
+- Attachments broken after part-78 removal of JWT fallback: `fileUrlSync` returned "" forever (fileTokenCache never filled; async `fileUrl` had no callers). db.attachmentUrl now auto-primes file token in background + coalesced emit() re-render; inline file_data sanitized to data:image/audio/video/application/text;base64 only (blocks javascript: href XSS in native WebView); server validates file_data/fileData same way (data URL or plain base64). File token cache cleared on token change.
+- `member.add` self-join into foreign DIRECT chat was allowed (direct chats have privacy='public' default) — now self-join only for group/channel; direct always 403. Live probe: 403, public group self-join still 200.
+- Backups/restore broken: better-sqlite3 v11 `db.backup()` takes a FILE PATH (passing Database rejected "Expected first argument to be a string" → 0-byte backups). Now createBackupSnapshot() awaits db.backup(tmp), checks non-empty, rename, prunes old; /api/admin/backup + daily timer use it. Restore validates quick_check + non-empty, removes -wal/-shm, reopens and re-inits. Live: backup 9.8MB non-empty.
+- Double INSERT same msgId into one DB (SHARD_COUNT=1) → 500: admin support reply, admin broadcast, admin channel publish now use applyOp() + broadcastAudience() single path. Live: support reply 200, user sees reply, broadcast 200.
+- Scheduled messages: client now pushes future msg.upsert to server (server hides until scheduled_ts, poller delivers); local poller skips net.push in serverMode; server poller sets created_at=due time, updates DB, broadcasts, sends push+in-app notifications (live: recipient doesn't see before due, GET message 404, poller processed ~24s, created_at≈due, notification delivered).
+- Incremental snapshot correctness: triggers used COALESCE(NEW.updated_at, now) in AFTER UPDATE → always old 0 (proven on temp DB); now always now(), plus AFTER INSERT triggers for users/chats/settings/friends/muted_chats/messages; incMessages uses MAX(created_at, updated_at). Client loadSnapshot now ALWAYS requests full snapshot (incremental has no tombstones for deletes → stale/deleted data after reconnect).
+- Logs leak fixed & test adapted: notifyNewMessage no longer logs message text/push tokens/FCM payload; logs only bodyLen + sha256(body)[:16] and recipient counts; notif-blackbox-test verifies bodyHash + sender/recipient logs (29/29).
+- WS session revocation: ws_tokens.sid = issuing session jti; logout / delete session / revoke-others / reset-password delete ws_tokens and close only that session's sockets (4003); ban closes; WS connection rejects banned ws-token users, accepts ws-token in query only — raw JWT in query now closed 1008 before any presence/message handler (verified 0 frames); client no longer falls back to raw JWT in WS URL, handles close 4003 by clearing token; ws.onopen wsWasOpen race fixed.
+- Delete cascades: audience/chat_id captured BEFORE deleting (previous part-79 edit computed chatMembersOf after delete → empty audience); deleteChatCascade returns members; deleteMessageCascade deletes deliveries/poll_votes/pinned + thumb file (thumbFileId) + file_ref cleanup; auto-delete cleanup broadcasts resync to chat members.
+- Scheduled leaks: msg.update with future extra.scheduledAt restricted to [me]; /api/channels/by-link posts and /api/auth/export filter future scheduled.
+- Production register with email was blocked forever when SMTP not configured (checked `mail` instead of mailTransport; sendMail fire-and-forget). Now requires verification only when mailTransport present; sendMail returns boolean awaited; if sending fails account allowed in (email_verified=1), needsEmailVerify false. auth/me now returns phone/phone_verified (phone persisted across reload).
+- TOTP verify uses real req (deviceId/platform/UA) instead of fakeReq → separate sessions per device.
+- Email verification: name sanitizeDisplayName no longer HTML-escapes at rest (O'Brien & Co stored raw; React escapes at render). Same client utils.ts.
+
+=== FRONTEND FIXES ===
+- 401 handled as session-expired only for non-auth endpoints; login/TOTP wrong pass/code now shows server error, no token reset; verifyTotp honors remember-me (net.setTokenPersistLocal + SESSION_KEY branch); 2FA cancel button/backdrop clears pending state (store.cancelTotp).
+- Push registration reads token from localStorage OR sessionStorage (remember=false worked? previously none). Capacitor push listeners stored and removed on resetPushInitialization (no duplicate listeners on re-login).
+- Invite links: acceptInvite server mode always calls net.apiJoinChannel + awaits resyncNow; GlobalSearch join awaits resyncNow; invite/share links use net.getApiBase() (native App no longer shares https://localhost); raw fetch call-notify/export/error-report use apiBase; /api/error-report route added server-side.
+- Outbox per-account: entries tagged with JWT sub uid, flushed only for current account; untagged dropped; permanent 4xx (except 401/429) not retried/enqueued; ws open flushes outbox before snapshot only on reconnect.
+- Local-mode persist race: mutate() no longer reloads localStorage before mutation (lost unsaved changes); persistNow() synchronous before broadcast/event.
+- Chat delete menu only for owner of group/channel (direct chats removed from menu; server allows owner only). ChatView export/audit CSV/export JSON revokeObjectURL delayed 5s + anchor appended.
+- applyOpLocal: msg.update checks existence via SELECT + refetchMessage (sql.js run() has no .changes), keeps extra; msg.upsert conflict updates created_at; msg.delete cleans poll_votes/pinned_messages; chat.meta applies autoDeleteTimer. Snapshot blocked_users hydrated client-side (server snapshot includes blocked) + unblock in BlockedUsersScreen calls db.unblockUser; filter by name/username.
+- Support: pendingSupportChat handled in App Root after login (AuthScreen was unmounted); SupportChat silently polls every 4s; admin support list only chats with support_tickets (ticket created on support/start|message); support reply via applyOp.
+- Calls: outgoing call cancel button (CallUI); web Notification onclick focuses window; Tauri desktop no longer double-notifies (native only); switchCamera title retained; restore form on ResetPasswordScreen error (retry same link); 2FA status network error message; ModalShell role="dialog" aria-modal; Support error draft retained; avatar dataURL cap raised 800→300000 (user.patch/chat.meta; profile save awaits push and rolls back on failure).
+- Scheduled messages: local UI hides pending until server delivery (applyOp updates extra/created_at); schedule cancel now deletes existing server row.
+- Dead code removed: web/public/*.html (admin-login/test-login/test-me with hardcoded passwords), check-admin.js/mjs, scripts/gen-new-icons.cjs, tasks/, src-tauri/src/migrations/001_initial.sql, src/components/LiquidBackground.tsx; tauri.conf.json dead plugins.push/local-notifications removed; capabilities description fixed.
+
+=== INFRA / NATIVE FIXES ===
+- release.yml: web job runs npm run typecheck; Resolve version rejects non-semver tag and fails workflow_dispatch without inputs.tag (no hardcoded 2.0.0); ci.yml runs node --check server/index.js.
+- .dockerignore: **/google-services.json, **/GoogleService-Info.plist, *.keystore, android/keystore.properties, .env.*, data, build dirs (src-tauri/target, android/build, etc.).
+- Dockerfile: server runs plain `node server/index.js` (no index.ts/tsx trick), removed unused COPY public layer; compose: removed ignored DATABASE_PATH, SUPPORT_LOGIN default empty, added APP_URL pass-through. .env.example: APP_URL + USER_STORAGE_QUOTA_MB documented.
+- iOS Info.plist: NSCameraUsageDescription, NSMicrophoneUsageDescription, NSPhotoLibraryUsageDescription added (missing → WKWebView camera/mic/photo + App Store reject).
+- Android: MainActivity asks permissions once per install (SharedPreferences perms_asked flag); UpdatePlugin enforces HTTPS (local debug hosts exempt), redirect protocol check, 300MB size cap; file_paths.xml external-path removed (cache only).
+- server: gracefulShutdown(exitCode) + uncaughtException → exit 1; /api/health returns 503 when db SELECT 1 fails; notifications/t read/replies limits clamped ≥1 and ids capped 500; push/register token+platform=web routed to mobile branch (was 500); admin/html sanitize as above.
+- Flutter live test skipped unless MAXANDRA_TEST_PASS provided (no default creds).
+
+=== VERIFICATION (fresh evidence) ===
+- node --check server/index.js OK; npx tsc --noEmit 0; vitest 72/72; vite build OK (main 443KB, gzip 118KB).
+- Docker rebuilt (node server/index.js), healthy, fresh forced recreate; full 25/25, realtime 20/20, notif 29/29 (new log-hash checks), call 15/15, security-probe 26/26.
+- Live probe (after force-recreate): register, raw name, member.add direct-join 403 + snapshot isolation + public group join 200, javascript: file_data 400 + data:image 200, big avatar patch 200, auth/me phone, snapshot blocked, scheduled hidden before due + GET 404 + poller notification created_at≈due, WS ws-token connect, raw JWT in WS query closed 1008 frames=0, logout closes WS 4003 + token 401, support start/message/admin list/reply 200 + history, admin broadcast 200, backup 200 + non-empty 9.8MB.
+
+=== REMAINING / KNOWN (not fixed this round) ===
+- iOS FCM still needs manual Xcode SPM FirebaseMessaging + plist in Resources + APNs key; unsigned IPA; Android APK debug-signed until ANDROID_KEYSTORE_* secrets; macOS runners GitHub quota (latest v2.0.1 latest.json has linux+windows only; updater-json succeeds partially — consider failing/loud warning; v2.0.2 tag triggers new run).
+- Stickers: no seeded packs; picker reads local tables never filled (server CRUD exists, UI install does nothing meaningful) — needs product decision (seed packs + sync or remove section).
+- Chat folders: add/remove chats API exists but no UI; folders don't filter ChatsList (stub). Secret chats are not E2E (disclaimer honest; only autoDeleteTimer). Link preview server exists, client dead (candidate for deletion or wiring). E2E keys/bots endpoints dead (lean delete candidate). /api/groups/public always empty (createGroup private). Admin UI lacks broadcast/publish/member-role buttons though endpoints work (broadcast/publish fixed). Old /api/admin/support-chats legacy.
+- Perf: no message virtualization (jumpToTop renders all), listChats correlated subquery, presence O(N) poll, emit churn, localStorage base64 DB export (local mode only). Emoji/voice Player retry etc minor a11y items (lightbox Esc, focus trap).
+- Flutter pilot: data in memory, plain token storage, logout not revoking server, iOS build needs macOS; Android APK not built.
+- DNS/uncovered: browser UI E2E not re-run this round (build+API smoke only); backup restore not live-tested (only backup file creation + quick_check revert path reviewed); iOS/Android native builds not run locally (CI only).
+- Tags: v2.0.0, v2.0.1 kept; new tag v2.0.2 created for this round's artifacts.

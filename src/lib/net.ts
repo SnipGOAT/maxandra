@@ -27,6 +27,7 @@ export interface Snapshot {
   friends?: Array<Record<string, unknown>>;
   stories?: Array<Record<string, unknown>>;
   storyViews?: Array<Record<string, unknown>>;
+  blocked?: Array<{ user_id: string; blocked_user_id: string; blocked_at: number }>;
   ts?: number;
   /** true, если снапшот инкрементальный (только изменения с since_ts) — импорт без wipe */
   incremental?: boolean;
@@ -181,11 +182,22 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
   const text = await res.text();
   let body: Record<string, unknown> | null = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
-  if (res.status === 401) {
+  const errWithStatus = (msg: string, status: number) => {
+    const e = new Error(msg) as Error & { status?: number };
+    e.status = status;
+    return e;
+  };
+  /* 401 от самих попыток входа (неверный пароль/код 2FA) — это ошибка формы,
+     а не истёкшая сессия: не сбрасываем токен и показываем текст сервера. */
+  const isAuthAttempt = /^\/api\/auth\/(login|totp\/verify|register)$/.test(path);
+  if (res.status === 401 && !isAuthAttempt) {
     /* Сессия истекла или недействительна — сбрасываем токен */
     setToken(null);
     onSessionExpired?.();
-    throw new Error("Сессия истекла. Войдите заново.");
+    throw errWithStatus("Сессия истекла. Войдите заново.", 401);
+  }
+  if (res.status === 401) {
+    throw errWithStatus((body as { error?: string } | null)?.error ?? "Неверный логин или пароль", 401);
   }
   if (res.status === 403) {
     const serverError = (body as { error?: string } | null)?.error ?? "";
@@ -202,14 +214,14 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
         let retryBody: Record<string, unknown> | null = null;
         try { retryBody = retryText ? JSON.parse(retryText) : null; } catch { retryBody = null; }
         if (retryRes.ok) return retryBody as T;
-        throw new Error((retryBody as { error?: string } | null)?.error ?? `Ошибка сервера (${retryRes.status})`);
+        throw errWithStatus((retryBody as { error?: string } | null)?.error ?? `Ошибка сервера (${retryRes.status})`, retryRes.status);
       }
     }
     /* Для админ-эндпоинтов показываем понятное «нужны права админа», для
        остальных — текст сервера (например, «Email не подтверждён»). */
-    throw new Error(forbiddenMessage ?? serverError ?? "Доступ запрещён: требуются права администратора");
+    throw errWithStatus(forbiddenMessage ?? serverError ?? "Доступ запрещён: требуются права администратора", 403);
   }
-  if (!res.ok) throw new Error((body as { error?: string } | null)?.error ?? `Ошибка сервера (${res.status})`);
+  if (!res.ok) throw errWithStatus((body as { error?: string } | null)?.error ?? `Ошибка сервера (${res.status})`, res.status);
   return body as T;
 }
 
@@ -252,30 +264,35 @@ async function connectWs() {
   try {
     const u = new URL(apiBase);
 
-    /* Получаем короткоживущий WS-токен (5 мин), чтобы основной JWT не светился
-       в query string WebSocket. WS-токен отдельный от основного сессионного. */
-    let wsTokenValue = token;
+    /* Получаем короткоживущий WS-токен (5 мин). Основной JWT в query string
+       НЕ передаём: сервер принимает в query только ws-токены. Не удалось
+       получить ws-токен — откладываем подключение до следующей попытки. */
+    let wsTokenValue = "";
     try {
       const wsResp = await apiJson<{ wsToken: string; expiresAt: number }>("/api/auth/ws-token", {
         method: "POST",
       });
       if (wsResp?.wsToken) wsTokenValue = wsResp.wsToken;
-    } catch {
-      /* Если не удалось получить ws-токен, используем основной JWT (fallback) */
+    } catch { /* повторим подключение позже */ }
+    if (!wsTokenValue) {
+      wsConnecting = false;
+      if (mode === "server" && token) {
+        wsReconnectTimeout = window.setTimeout(connectWs, 2000 + Math.random() * 1000);
+      }
+      return;
     }
 
     const wsUrl = (u.protocol === "https:" ? "wss://" : "ws://") + u.host + "/ws?token=" + encodeURIComponent(wsTokenValue);
     ws = new WebSocket(wsUrl);
     wsToken = wsTokenValue;
     ws.onopen = () => {
+      const wasOpen = wsWasOpen;
       wsConnecting = false;
       wsRetry = 0;
       wsWasOpen = true;
       flushDelivered();
-      // Переподключение после обрыва: пока сокета не было, могли прийти
-      // сообщения, галочки прочтения и смены статусов. Забираем свежий
-      // снапшот, иначе UI остаётся со старыми данными до перезагрузки.
-      if (wsWasOpen) void flushOutbox().finally(() => { void loadSnapshot(); });
+      // Сначала досылаем outbox (неудавшиеся операции), затем свежий снапшот.
+      void flushOutbox().finally(() => { if (wasOpen) void loadSnapshot(); });
     };
     ws.onmessage = (ev) => {
       let d: Record<string, unknown>;
@@ -293,10 +310,17 @@ async function connectWs() {
       }
       handlers.onRt(d);
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       ws = null;
       wsToken = null;
       wsConnecting = false;
+      /* 4003 — сессия отозвана/аккаунт забанен сервером: не переподключаемся,
+         сбрасываем токен (раньше клиент бесконечно долбился в сокет). */
+      if (ev && ev.code === 4003) {
+        wsWasOpen = false;
+        setToken(null);
+        return;
+      }
       if (wsReconnectTimeout) {
         clearTimeout(wsReconnectTimeout);
         wsReconnectTimeout = null;
@@ -377,6 +401,7 @@ export function setTokenPersistLocal(v: boolean): void {
 }
 
 export function setToken(t: string | null) {
+  if (token !== t) fileTokenCache.clear();
   token = t;
   /* Дублируем токен в sessionStorage: fileUrl читает его для <img>/<video>/скачивания,
      и так вложения остаются видимыми сразу после перезагрузки страницы. */
@@ -411,21 +436,21 @@ export function setToken(t: string | null) {
   if (t && mode === "server") { void loadSnapshot(); void connectWs(); }
 }
 
-/* Инкрементальный снапшот: после первой полной загрузки в этой сессии
-   реконнекты/resync тянут только изменения (since_ts), импорт мержится без wipe.
-   Новая сессия/аккаунт (смена токена) — снова полный снапшот. */
+/* Всегда полный снапшот: инкрементальный (?since_ts) не передаёт удаления
+   (msg/chat/friend/pin/…), правки и снятие меток, поэтому после реконнекта
+   клиент мог видеть устаревшие/удалённые данные. Полный снапшот ограничен
+   сервером (последние 500 сообщений на чат, gzip) и корректен на краевых случаях. */
 let lastSnapshotTs = 0;
 let lastSnapshotToken = "";
 
 export async function loadSnapshot(): Promise<Snapshot | null> {
   if (mode !== "server" || !token) return null;
   if (lastSnapshotToken !== token) { lastSnapshotToken = token; lastSnapshotTs = 0; }
-  const since = lastSnapshotTs;
+  const since = 0;
   if (!snapshotPromise) {
-    const url = since > 0 ? `/api/snapshot?since_ts=${since}` : "/api/snapshot";
+    const url = "/api/snapshot";
     snapshotPromise = apiJson<Snapshot>(url)
       .then((s) => {
-        if (since > 0) (s as Snapshot & { incremental?: boolean }).incremental = true;
         lastSnapshotTs = Number((s as { ts?: number }).ts) || Date.now();
         handlers?.onSnapshot(s); resolveWaiters(true); return s;
       })
@@ -663,7 +688,20 @@ async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, fiel
  * молча откатывало удаление/реакцию/голос. Теперь неудавшиеся (лёгкие,
  * сериализуемые) операции копятся в localStorage и уходят при реконнекте. */
 const OUTBOX_KEY = "maxandra.outbox.v1";
-interface OutboxEntry { op: SyncOp; info: MsgInfo | null; ts: number }
+/* outbox привязан к аккаунту (uid из JWT sub): операции офлайн-пользователя A
+   не должны отправляться от имени B после смены аккаунта на том же устройстве. */
+function tokenUidOf(t: string | null): string {
+  if (!t) return "";
+  try {
+    const parts = t.split(".");
+    if (parts.length !== 3) return "";
+    let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const p = JSON.parse(atob(b64)) as { sub?: unknown };
+    return typeof p.sub === "string" ? p.sub : "";
+  } catch { return ""; }
+}
+interface OutboxEntry { op: SyncOp; info: MsgInfo | null; ts: number; uid?: string }
 function outboxLoad(): OutboxEntry[] {
   try { const raw = localStorage.getItem(OUTBOX_KEY); const arr = raw ? (JSON.parse(raw) as OutboxEntry[]) : []; return Array.isArray(arr) ? arr : []; }
   catch { return []; }
@@ -682,10 +720,12 @@ function outboxEnqueue(op: SyncOp, info: MsgInfo | null): void {
   try {
     const payload = JSON.stringify({ op, info });
     if (payload.length > 1500000) return; /* тяжёлые тела в очередь не кладём (retry через «!») */
+    const uid = tokenUidOf(token);
+    if (!uid) return;
     const list = outboxLoad();
     const key = outboxKey(op);
     const filtered = list.filter((e) => outboxKey(e.op) !== key || key.endsWith("::"));
-    filtered.push({ op, info, ts: Date.now() });
+    filtered.push({ op, info, ts: Date.now(), uid });
     outboxSave(filtered);
   } catch { /* noop */ }
 }
@@ -694,15 +734,24 @@ async function flushOutbox(): Promise<void> {
   if (outboxFlushing || mode !== "server" || !token) return;
   outboxFlushing = true;
   try {
+    const me = tokenUidOf(token);
     const list = outboxLoad();
-    if (!list.length) return;
+    /* Записи других аккаунтов и безымянные (legacy) не отправляем под чужим токеном. */
+    const others = list.filter((e) => e.uid && e.uid !== me);
+    const mine = list.filter((e) => e.uid === me);
+    if (!mine.length) return;
     const failed: OutboxEntry[] = [];
-    for (const e of list) {
+    for (const e of mine) {
       try {
         await apiJson("/api/sync", { method: "POST", body: JSON.stringify({ op: e.op, info: e.info ?? null, src: clientId }) });
-      } catch { failed.push(e); }
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        /* Постоянные 4xx (кроме 401/429) не ретраим вечно. */
+        if (status && status >= 400 && status < 500 && status !== 401 && status !== 429) continue;
+        failed.push(e);
+      }
     }
-    outboxSave(failed);
+    outboxSave(others.concat(failed));
   } finally { outboxFlushing = false; }
 }
 
@@ -728,8 +777,11 @@ export function push(op: SyncOp, info?: MsgInfo | null, file?: { blob: Blob; siz
       .catch((e) => {
         if (left > 0) return new Promise<boolean>((r) => window.setTimeout(() => r(attempt(left - 1)), 1200));
         console.warn("[net] push failed:", e);
-        /* Не потеряем операцию: в persistent outbox (лёгкие ops), уйдёт при реконнекте */
-        if (!heavy) outboxEnqueue(op, info ?? null);
+        /* Не потеряем операцию: в persistent outbox (лёгкие ops), уйдёт при реконнекте.
+           Постоянные 4xx-отказы сервера (кроме 401/429) в очередь не кладём. */
+        const st = (e as { status?: number }).status;
+        const permanent = !!st && st >= 400 && st < 500 && st !== 401 && st !== 429;
+        if (!heavy && !permanent) outboxEnqueue(op, info ?? null);
         onPushFail?.(e instanceof Error ? e.message : "Не удалось отправить");
         return false;
       });

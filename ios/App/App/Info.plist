@@ -71,5 +71,13 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<!-- Описания доступа к камере/микрофону/фото: без них WKWebView (звонки,
+	     кружочки, голосовые, выбор фото) молча отказывает на iOS по TCC. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Камера нужна для видеозвонков, видеосообщений и кружочков</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Микрофон нужен для голосовых сообщений и звонков</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Доступ к фото нужен для отправки изображений в чатах</string>
 </dict>
 </plist>

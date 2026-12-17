@@ -408,12 +408,11 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
       // Listen for custom events from SAME tab (when we trigger persist)
       window.addEventListener(LOCAL_STORAGE_EVENT, () => reloadRemote());
       
-      // Override persist to also dispatch custom event
-      const originalPersist = persist;
+      // Override persist to also dispatch custom event (пишем ДО события, чтобы
+      // same-tab слушатель reloadRemote прочитал уже актуальный localStorage)
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (window as any).__maxandraPersist = () => {
-        originalPersist();
-        // Dispatch custom event for same-tab listeners
+        persistNow();
         window.dispatchEvent(new Event(LOCAL_STORAGE_EVENT));
       };
     }
@@ -434,15 +433,15 @@ export function reloadRemote(): void {
 
 export function mutate<T>(fn: (d: Database) => T, info?: MsgInfo): T {
   if (!db) throw new Error("База данных недоступна");
-  if (!serverMode) reloadRemote();
+  /* Локальный режим: НЕ перечитываем localStorage перед мутацией (отложенный
+     persist ещё не записал наши изменения — reload затирал их). После мутации
+     пишем сразу и только потом уведомляем другие вкладки. */
   const res = fn(db);
   if (!serverMode) {
-    // Use new persist mechanism that works with BroadcastChannel fallback
+    persistNow();
     if (typeof BroadcastChannel !== "undefined" && channel) {
-      persist();
       try { channel.postMessage({ t: "db", src: net.getClientId() }); } catch { /* игнорируем */ }
     } else {
-      // Fallback: use custom event system
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (window as any).__maxandraPersist?.();
     }
@@ -504,15 +503,43 @@ function normMsg(m: Record<string, unknown>): MessageRow {
   };
 }
 
+/** Инлайн-вложения допускаем только как data:-URL (base64). Строка вида
+ *  javascript:/vbscript: попала бы в href карточки файла и выполнилась бы в
+ *  нативном WebView (React 18 не блокирует javascript: в href). */
+export function sanitizeInlineDataUrl(v: string | null | undefined): string | null {
+  if (!v) return null;
+  return /^data:(?:image|audio|video|application|text)\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*;base64,[a-z0-9+/=\s]*$/i.test(v) ? v : null;
+}
+
+let fileUrlEmitTimer: number | null = null;
+const fileUrlPending = new Map<string, number>();
+
 /** URL вложения для <img>/<video>/<audio>/<a download>:
  *  file_ref (файл на сервере) имеет приоритет, иначе инлайн-data (локальный режим).
- *  Синхронная версия использует основной JWT для немедленного рендера. */
+ *  Если file-токен ещё не в кэше — запускаем его получение в фоне и после
+ *  загрузки дергаем emit() (компоненты перерисуются с готовым URL). */
 export function attachmentUrl(m: { file_ref?: string | null; file_data?: string | null }): string | null {
   if (m.file_ref) {
-    const u = net.fileUrlSync(m.file_ref);
+    const ref = m.file_ref;
+    const u = net.fileUrlSync(ref);
     if (u) return u;
+    if (net.isServer()) {
+      const now = Date.now();
+      const last = fileUrlPending.get(ref) || 0;
+      if (now - last > 4000) {
+        fileUrlPending.set(ref, now);
+        void net.fileUrl(ref).then((url) => {
+          if (!url) return;
+          fileUrlPending.delete(ref);
+          if (fileUrlEmitTimer === null) {
+            fileUrlEmitTimer = window.setTimeout(() => { fileUrlEmitTimer = null; emit(); }, 40);
+          }
+        }).catch(() => { /* повторим позже по cooldown */ });
+      }
+    }
+    return null;
   }
-  return m.file_data ?? null;
+  return sanitizeInlineDataUrl(m.file_data);
 }
 
 /** Асинхронная версия: получает короткоживущий file access token (15 мин) вместо JWT. */
@@ -521,7 +548,7 @@ export async function getAttachmentUrl(m: { file_ref?: string | null; file_data?
     const u = await net.fileUrl(m.file_ref);
     if (u) return u;
   }
-  return m.file_data ?? null;
+  return sanitizeInlineDataUrl(m.file_data);
 }
 
 /* ---------- пользователи ---------- */
@@ -654,14 +681,14 @@ export function searchUsers(q: string, excludeId: string): UserRow[] {
     .filter((u) => u.name.toLowerCase().includes(needle) || u.username.toLowerCase().includes(needle))
     .slice(0, 30);
 }
-export function updateUserProfile(id: string, patch: { name?: string; username?: string; status?: string; avatar?: string | null }): void {
+export function updateUserProfile(id: string, patch: { name?: string; username?: string; status?: string; avatar?: string | null }): Promise<boolean> {
   mutate((d) => {
     if (patch.name !== undefined) d.run("UPDATE users SET name=? WHERE id=?", [sanitizeDisplayName(patch.name), id]);
     if (patch.username !== undefined) d.run("UPDATE users SET username=? WHERE id=?", [patch.username.trim().toLowerCase(), id]);
     if (patch.status !== undefined) d.run("UPDATE users SET status=? WHERE id=?", [patch.status, id]);
     if (patch.avatar !== undefined) d.run("UPDATE users SET avatar=? WHERE id=?", [patch.avatar, id]);
   });
-  net.push({
+  return net.push({
     kind: "user.patch",
     row: { id, name: patch.name, username: patch.username, status: patch.status, avatar: patch.avatar, last_seen: null },
   });
@@ -1615,17 +1642,17 @@ export function sendMessage(args: {
      видеть текст раньше времени, а created_at при доставке выставит поллер). */
   let scheduledAt = 0;
   try { scheduledAt = Number((JSON.parse(args.extra || "{}") as { scheduledAt?: number }).scheduledAt) || 0; } catch { /* noop */ }
-  const isFutureScheduled = scheduledAt > Date.now();
+  void scheduledAt; /* отложенное тоже уходит на сервер: он скрывает его от получателей
+     до срока (scheduled_ts) и доставляет серверным планировщиком, даже если
+     приложение отправителя закрыто. */
   if (args.fileBlob) void idbPutBlob(row.id, args.fileBlob);
-  if (!isFutureScheduled) {
-    trackPush(
-      row.id,
-      net.push({ kind: "msg.upsert", row }, { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind },
-        args.fileBlob ? { blob: args.fileBlob, size: args.fileBlob.size } : null,
-        args.fileBlob || (args.fileData && args.fileData.length > 1024 * 1024) ? makeProgressCb(row.id) : undefined)
-        .then(async (ok) => { uploadProgress.delete(row.id); if (ok && args.fileBlob) await idbDelBlob(row.id); return ok; })
-    );
-  }
+  trackPush(
+    row.id,
+    net.push({ kind: "msg.upsert", row }, { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind },
+      args.fileBlob ? { blob: args.fileBlob, size: args.fileBlob.size } : null,
+      args.fileBlob || (args.fileData && args.fileData.length > 1024 * 1024) ? makeProgressCb(row.id) : undefined)
+      .then(async (ok) => { uploadProgress.delete(row.id); if (ok && args.fileBlob) await idbDelBlob(row.id); return ok; })
+  );
   return row;
 }
 export function scheduleMessage(args: { chatId: string; senderId: string; senderName: string; text: string; deliverAt: number }): MessageRow {
@@ -2074,6 +2101,9 @@ export function deliverScheduledDue(): void {
     const ex = parseExtra(m);
     if (!ex.scheduledAt || ex.delivered || ex.scheduledAt > t) continue;
     if (myId && m.sender_id !== myId) continue;
+    /* В серверном режиме доставку делает серверный планировщик (он разошлёт
+       msg.upsert участникам и уведомит их) — локальный поллер не дублирует. */
+    if (serverMode) continue;
     const next: MessageRow = { ...m, created_at: ex.scheduledAt, extra: JSON.stringify({ ...ex, delivered: t }) };
     const sender = getUser(m.sender_id);
     mutate((d) => d.run("UPDATE messages SET extra=?, created_at=? WHERE id=?", [next.extra, next.created_at, m.id]),
@@ -2105,7 +2135,7 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET text=excluded.text, file_name=excluded.file_name, file_mime=excluded.file_mime,
          file_data=COALESCE(excluded.file_data,messages.file_data), file_ref=COALESCE(excluded.file_ref,messages.file_ref),
-         reply_to=excluded.reply_to, edited=excluded.edited, forwarded_from=excluded.forwarded_from, extra=excluded.extra`,
+         created_at=excluded.created_at, reply_to=excluded.reply_to, edited=excluded.edited, forwarded_from=excluded.forwarded_from, extra=excluded.extra`,
         [str(r.id), str(r.chat_id), str(r.sender_id), str(r.kind) ?? "text", str(r.text), str(r.file_name), str(r.file_mime), str(r.file_data), str(r.file_ref), num(r.created_at), str(r.reply_to), num(r.edited), str(r.forwarded_from), str(r.extra)]
       );
       break;
@@ -2116,19 +2146,27 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       d.run("DELETE FROM reactions WHERE message_id=?", [id]);
       d.run("DELETE FROM message_reads WHERE message_id=?", [id]);
       d.run("DELETE FROM message_deliveries WHERE message_id=?", [id]);
+      d.run("DELETE FROM poll_votes WHERE message_id=?", [id]);
+      d.run("DELETE FROM pinned_messages WHERE message_id=?", [id]);
       break;
     }
     case "msg.update": {
       const id = str(g(o, "id")) ?? "";
-      /* d.run в sql.js возвращает void; через prepare().run() получаем объект с .changes,
-         чтобы узнать, затронуто ли локальное сообщение (и при 0 — запросить refetch). */
-      const info = d.prepare(
+      /* sql.js run() не сообщает число изменённых строк — проверяем наличие
+         сообщения отдельным SELECT. Если его нет локально (правка старого
+         сообщения на втором устройстве) — запрашиваем и применяем refetch. */
+      const st = d.prepare("SELECT 1 FROM messages WHERE id=?");
+      st.bind([id]);
+      const exists = st.step();
+      st.free();
+      d.run(
         `UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime),
-         file_data=COALESCE(?,file_data), file_ref=COALESCE(?,file_ref), edited=1 WHERE id=?`,
-      ).run([str(o.text), str(o.fileName), str(o.fileMime), str(o.fileData), str(o.fileRef), str(o.id)]) as unknown as { changes?: number };
-      if (info && typeof info.changes === "number" && info.changes === 0) {
-        console.warn("[db] msg.update affected 0 rows, scheduling refetch for", id);
-        setTimeout(() => { void net.fetchMessage(id); }, 0);
+         file_data=COALESCE(?,file_data), file_ref=COALESCE(?,file_ref), extra=COALESCE(?,extra), edited=1 WHERE id=?`,
+        [str(o.text), str(o.fileName), str(o.fileMime), str(o.fileData), str(o.fileRef), str(o.extra), str(o.id)]
+      );
+      if (!exists) {
+        console.warn("[db] msg.update for unknown local message, refetching", id);
+        setTimeout(() => { void refetchMessage(id); }, 0);
       }
       break;
     }
@@ -2166,6 +2204,8 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       const de = g(o, "description"); if (de != null) d.run("UPDATE chats SET description=? WHERE id=?", [str(de), cid]);
       const pr = g(o, "privacy"); if (pr != null) d.run("UPDATE chats SET privacy=? WHERE id=?", [str(pr), cid]);
       if ("inviteLink" in o) d.run("UPDATE chats SET invite_link=? WHERE id=?", [str(g(o, "inviteLink")), cid]);
+      const adEntity = g(o, "autoDeleteTimer") ?? g(o, "auto_delete_timer");
+      if (adEntity != null) d.run("UPDATE chats SET auto_delete_timer=? WHERE id=?", [num(adEntity), cid]);
       break;
     }
     case "member.role":
@@ -2418,7 +2458,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     db.run("BEGIN");
     if (!incremental) {
       for (const t of ["users", "chats", "chat_members", "messages", "message_reads", "message_deliveries", "reactions", "settings",
-        "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views"]) {
+        "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views", "blocked_users"]) {
         db.run(`DELETE FROM ${t}`);
       }
     }
@@ -2440,6 +2480,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
       friend: db.prepare("INSERT OR REPLACE INTO friends(user_id,friend_id,created_at) VALUES(?,?,?)"),
       story: db.prepare("INSERT OR REPLACE INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved) VALUES(?,?,?,?,?,?,?,?)"),
       sview: db.prepare("INSERT OR REPLACE INTO story_views(story_id,user_id,viewed_at) VALUES(?,?,?)"),
+      blocked: db.prepare("INSERT OR IGNORE INTO blocked_users(user_id,blocked_user_id,blocked_at) VALUES(?,?,?)"),
     };
     /* is_admin обязан пережить импорт снапшота: иначе после перезагрузки
        администратор теряет доступ к админ-центру (кнопка исчезает, /admin
@@ -2476,6 +2517,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     for (const f of s.friends ?? []) ins.friend.run([str(f.user_id), str(f.friend_id), num(f.created_at)]);
     for (const st of s.stories ?? []) ins.story.run([str(st.id), str(st.user_id), str(st.data), str(st.caption), num(st.created_at), num(st.duration_h) || 24, str(st.privacy) ?? "all", num(st.saved)]);
     for (const sv of s.storyViews ?? []) ins.sview.run([str(sv.story_id), str(sv.user_id), num(sv.viewed_at)]);
+    for (const b of (s as { blocked?: Array<Record<string, unknown>> }).blocked ?? []) ins.blocked.run([str(b.user_id), str(b.blocked_user_id), num(b.blocked_at)]);
     for (const m of pending) {
       ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl)]);
     }

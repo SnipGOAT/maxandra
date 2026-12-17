@@ -13,18 +13,24 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!user) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const data = await net.apiSupportList();
       if (data?.messages) setMessages(data.messages);
     } catch { /* ignored */ } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [user]);
 
   useEffect(() => { void load(); }, [load]);
+  /* Ответ администратора приходит в этот чат асинхронно — тихо обновляем
+     историю, пока модалка поддержки открыта. */
+  useEffect(() => {
+    const iv = window.setInterval(() => { void load(true); }, 4000);
+    return () => window.clearInterval(iv);
+  }, [load]);
 
   const scrollBottom = () => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;

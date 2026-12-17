@@ -31,15 +31,12 @@ RUN mkdir -p /data && chown node:node /data
 # готовые node_modules из этапа компиляции (python3/make/g++ сюда НЕ попадают)
 COPY --from=serverdeps /build/node_modules ./server/node_modules
 COPY server/package.json ./server/package.json
-COPY server/index.js ./server/index.ts
+COPY server/index.js ./server/index.js
 COPY server/admin-core.cjs ./server/admin-core.cjs
 COPY server/realtime-audience.cjs ./server/realtime-audience.cjs
 # service-account-key.json НЕ копируется в образ — используйте Docker secrets или переменные окружения
 # COPY server/service-account-key.json ./server/service-account-key.json
 COPY --from=web /web/dist ./dist
-
-# Копируем public файлы (Service Worker для push-уведомлений)
-COPY --from=web /web/public ./public
 
 # /data — точка монтирования постоянного хранилища Amvera (база: /data/maxandra.db)
 ENV DATA_DIR=/data
@@ -55,4 +52,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 USER node
 
 ENTRYPOINT ["dumb-init", "--"]
-CMD ["./server/node_modules/.bin/tsx", "server/index.ts"]
+CMD ["node", "server/index.js"]

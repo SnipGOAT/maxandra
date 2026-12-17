@@ -112,8 +112,10 @@ export function AdminAudit() {
     const a = document.createElement("a");
     a.href = url;
     a.download = `maxandra-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
 
   return (

@@ -27,6 +27,10 @@ public class MainActivity extends BridgeActivity {
      * опасные разрешения должны быть запрошены и одобрены пользователем во время работы.
      */
     private void requestRuntimePermissions() {
+        /* Спрашиваем один раз за установку (флаг в SharedPreferences): иначе при
+           каждом холодном старте пользователю показывался диалог разрешений. */
+        android.content.SharedPreferences prefs = getSharedPreferences("maxandra", MODE_PRIVATE);
+        if (prefs.getBoolean("perms_asked", false)) return;
         String[] perms = {
             Manifest.permission.CAMERA,
             Manifest.permission.RECORD_AUDIO,
@@ -38,6 +42,7 @@ public class MainActivity extends BridgeActivity {
                 break;
             }
         }
+        prefs.edit().putBoolean("perms_asked", true).apply();
         if (needRequest) {
             ActivityCompat.requestPermissions(this, perms, REQ_PERMS);
         }

@@ -509,7 +509,7 @@ export function ErrorBoundary({ children, fallback, onError, name = "Section" }:
           const token = localStorage.getItem("maxandra.token");
           if (token) {
             const m = document.cookie.match(/(?:^|; )csrf_token=([^;]+)/);
-            fetch("/api/error-report", {
+            fetch((localStorage.getItem("maxandra.api") || (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL || "") .replace(/\/$/, "") + "/api/error-report", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",

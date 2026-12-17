@@ -35,7 +35,7 @@ export function showWebCallNotification(title: string, body: string): void {
   if (!("Notification" in window)) return;
   if (webNotifPermission !== "granted") return;
   try {
-    new Notification(title, {
+    const n = new Notification(title, {
       body,
       icon: "/favicon.ico",
       badge: "/favicon.ico",
@@ -43,6 +43,9 @@ export function showWebCallNotification(title: string, body: string): void {
       requireInteraction: true,
       silent: false,
     });
+    /* Клик по уведомлению фокусирует окно приложения (раньше текст обещал
+       «Нажмите, чтобы принять», но обработчика не было). */
+    n.onclick = () => { try { window.focus(); n.close(); } catch { /* noop */ } };
   } catch { /* игнорируем */ }
 }
 
@@ -119,18 +122,22 @@ export async function showCallNotification(
   if (now - lastCallNotifTime < CALL_NOTIF_COOLDOWN) return;
   lastCallNotifTime = now;
   
-  // Web-уведомление
-  showWebCallNotification(
-    "📹 Входящий видеозвонок",
-    `От ${fromName}. Нажмите, чтобы принять.`
-  );
-  
-  // Native notification
-  await showNativeCallNotification(
-    fromName,
-    callId,
-    fromUserId
-  );
+  /* На десктопе Tauri native-уведомление и Web Notification показывали два
+     одинаковых уведомления на один звонок: в Tauri используем только native. */
+  const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
+  if (!isTauri) {
+    showWebCallNotification(
+      "📹 Входящий видеозвонок",
+      `От ${fromName}. Нажмите, чтобы принять.`
+    );
+  }
+  if (isTauri) {
+    await showNativeCallNotification(
+      fromName,
+      callId,
+      fromUserId
+    );
+  }
 }
 
 /* ================= ИНИЦИАЛИЗАЦИЯ ================= */

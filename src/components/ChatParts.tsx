@@ -107,6 +107,7 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
       style={MODAL_BACKDROP} onClick={onClose}>
       <motion.div initial={{ scale: 0.92, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 14, opacity: 0, pointerEvents: "none" }}
         transition={{ type: "spring", stiffness: 360, damping: 30 }} onClick={(e) => e.stopPropagation()}
+        role="dialog" aria-modal="true"
         className="glass-deep rounded-[26px] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
         {children}
       </motion.div>

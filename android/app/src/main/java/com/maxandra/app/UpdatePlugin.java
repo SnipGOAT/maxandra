@@ -29,6 +29,7 @@ import java.net.URL;
 public class UpdatePlugin extends Plugin {
 
     private static final String APK_NAME = "update.apk";
+    private static final long MAX_APK_BYTES = 300L * 1024 * 1024; // 300 МБ — защита от бесконечной/подменённой загрузки
     private File downloadedFile;
 
     @PluginMethod
@@ -47,6 +48,12 @@ public class UpdatePlugin extends Plugin {
                     out.delete();
                 }
                 URL url = new URL(urlStr);
+                /* Только HTTPS (исключение — локальная отладка localhost/10.0.2.2). */
+                boolean local = "localhost".equals(url.getHost()) || "127.0.0.1".equals(url.getHost()) || "10.0.2.2".equals(url.getHost());
+                if (!"https".equalsIgnoreCase(url.getProtocol()) && !local) {
+                    savedCall.reject("Обновление можно скачать только по HTTPS");
+                    return;
+                }
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setInstanceFollowRedirects(true);
                 conn.setConnectTimeout(30000);
@@ -57,7 +64,15 @@ public class UpdatePlugin extends Plugin {
                     savedCall.reject("Сервер обновления ответил с кодом " + code);
                     return;
                 }
+                if (!"https".equalsIgnoreCase(conn.getURL().getProtocol()) && !local) {
+                    savedCall.reject("Редирект обновления не на HTTPS");
+                    return;
+                }
                 long total = conn.getContentLengthLong();
+                if (total > MAX_APK_BYTES) {
+                    savedCall.reject("Файл обновления слишком большой");
+                    return;
+                }
                 long downloaded = 0;
                 long lastNotifyAt = 0;
                 int lastPercent = -1;
@@ -68,6 +83,12 @@ public class UpdatePlugin extends Plugin {
                     while ((n = in.read(buf)) != -1) {
                         fos.write(buf, 0, n);
                         downloaded += n;
+                        if (downloaded > MAX_APK_BYTES) {
+                            fos.close();
+                            out.delete();
+                            savedCall.reject("Файл обновления слишком большой");
+                            return;
+                        }
                         if (total > 0) {
                             int percent = (int) (downloaded * 100 / total);
                             long now = System.currentTimeMillis();

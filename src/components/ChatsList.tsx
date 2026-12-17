@@ -196,9 +196,11 @@ export default function ChatsList() {
               onClick={() => { db.setMuted(user.id, chatMenu.id, !chatMenu.muted); setChatMenu(null); }} />
             <MenuRow icon={<IconArchive size={16} />} label={chatMenu.archived ? "Вернуть из архива" : "В архив"}
               onClick={() => { db.setArchived(user.id, chatMenu.id, !chatMenu.archived); setChatMenu(null); }} />
-            {!chatMenu.saved && (
+            {/* Удалить чат может только владелец группы/канала (сервер разрешает
+                chat.delete лишь owner; личные чаты не удаляются, у них нет владельца). */}
+            {!chatMenu.saved && chatMenu.type !== "direct" && db.getChatMeta(chatMenu.id, user.id)?.myRole === "owner" && (
               <MenuRow danger icon={<IconTrash size={16} />}
-                label={chatMenu.type === "channel" ? "Удалить канал" : chatMenu.type === "group" ? "Удалить группу" : "Удалить чат"}
+                label={chatMenu.type === "channel" ? "Удалить канал" : "Удалить группу"}
                 onClick={() => { setConfirmDel({ id: chatMenu.id, title: chatMenu.title, type: chatMenu.type }); setChatMenu(null); }} />
             )}
           </motion.div>

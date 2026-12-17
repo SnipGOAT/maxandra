@@ -47,9 +47,13 @@ async function api(path, body, token) {
   return { status: res.status, json, text };
 }
 
-function wsConnect(token) {
+async function wsConnect(token) {
+  /* Сервер принимает в query только короткоживущий ws-токен (не основной JWT). */
+  const wr = await api("/api/auth/ws-token", {}, token);
+  const wsToken = wr.json && wr.json.wsToken ? wr.json.wsToken : "";
+  if (!wsToken) throw new Error("ws-token failed: " + wr.status + " " + String(wr.text).slice(0, 80));
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(WS + "?token=" + encodeURIComponent(token));
+    const ws = new WebSocket(WS + "?token=" + encodeURIComponent(wsToken));
     const inbox = [];
     ws.onmessage = (ev) => { try { inbox.push(JSON.parse(ev.data)); } catch { inbox.push({ raw: ev.data }); } };
     ws.onopen = () => resolve({ ws, inbox });

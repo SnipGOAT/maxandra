@@ -11,6 +11,8 @@
  * подписка при этом не удаляется (нет 404/410), поэтому проверки шагов не зависят друг от друга.
  */
 import { execSync } from "node:child_process";
+import crypto from "node:crypto";
+const sha16 = (s) => crypto.createHash("sha256").update(String(s)).digest("hex").slice(0, 16);
 
 const BASE = process.env.BASE || "http://localhost:8080";
 const CONTAINER = process.env.CONTAINER || "maxandra";
@@ -104,39 +106,40 @@ ok("сообщение A доставлено на сервер", r1.status === 
 let L = logs();
 ok("получатель пуша — только B", L.includes(`Получатели: ${BID}`), `A=${AID} B=${BID}`);
 ok("пуш A не отправлялся", !L.includes(`У пользователя ${AID} найдено`));
-ok("web-push ушёл на endpoint B", L.includes("push.invalid/B-"));
-ok("FCM-пуш ушёл на iOS-токен B", L.includes("ios-fake-"));
-ok("текст сообщения попал в payload", L.includes('"body":"Привет, это тест уведомлений"'));
+ok("web-push ушёл на endpoint B", L.includes(`Отправляем Web Push пользователю ${BID}`));
+ok("FCM-пуш ушёл на iOS-токен B", L.includes(`Отправляем FCM Push пользователю ${BID} (platform=ios)`));
+/* Сервер не пишет текст сообщения в логи: проверяем совпадение sha256-хеша тела (16 hex). */
+ok("текст сообщения попал в payload", L.includes(`bodyHash=${sha16("Привет, это тест уведомлений")}`));
 
 // 2. B выключает уведомления
 const offB = await api("/api/sync", { op: { kind: "settings.upsert", row: { user_id: BID, theme: "midnight", sound: 1, notifications: 0, glass: 1, calls_seen: 0, prefs: "{}" } } }, regB.token);
 ok("settings B: notifications=0 сохранено", offB.status === 200, JSON.stringify(offB.json));
-await send("A", "Второе сообщение при выключенных уведомлениях");
-L = after(logs(), "Второе сообщение при выключенных");
+const r2 = await send("A", "Второе сообщение при выключенных уведомлениях");
+L = after(logs(), r2.id);
 ok("пуш пропущен: уведомления выключены", L.includes(`Уведомления выключены пользователем ${BID}`));
-ok("текст второго сообщения не ушёл в пуш", !L.includes('"body":"Второе сообщение'));
+ok("текст второго сообщения не ушёл в пуш", !L.includes("bodyHash="));
 
 // 3. B включает уведомления, но выключает превью текста
 const onB = await api("/api/sync", { op: { kind: "settings.upsert", row: { user_id: BID, theme: "midnight", sound: 1, notifications: 1, glass: 1, calls_seen: 0, prefs: JSON.stringify({ notifPreview: false }) } } }, regB.token);
 ok("settings B: notifPreview=false сохранено", onB.status === 200, JSON.stringify(onB.json));
-await send("A", "Секретный текст третьего сообщения");
-L = after(logs(), "Секретный текст третьего сообщения");
-ok("пуш отправлен без текста", L.includes('"body":"Новое сообщение"'));
-ok("секретный текст не попал в пуш", !L.includes('"body":"Секретный текст'));
+const r3 = await send("A", "Секретный текст третьего сообщения");
+L = after(logs(), r3.id);
+ok("пуш отправлен без текста", L.includes(`bodyHash=${sha16("Новое сообщение")}`));
+ok("секретный текст не попал в пуш", !L.includes(sha16("Секретный текст третьего сообщения")));
 
 // 4. Мьют чата у B: пуши в этот чат не идут
 const mute = await api("/api/sync", { op: { kind: "mute.set", user_id: BID, chat_id: chatId } }, regB.token);
 ok("чат замучен у B", mute.status === 200, JSON.stringify(mute.json));
-await send("A", "Сообщение в замученный чат");
-L = after(logs(), "Сообщение в замученный чат");
+const r4 = await send("A", "Сообщение в замученный чат");
+L = after(logs(), r4.id);
 ok("мьют: пуш пропущен", L.includes(`заглушил чат ${chatId}`));
 
 // 5. B отвечает: пуш получает A (мьют был только на чат, и он снят)
 const un = await api("/api/sync", { op: { kind: "mute.del", user_id: BID, chat_id: chatId } }, regB.token);
 ok("мьют снят", un.status === 200, JSON.stringify(un.json));
-await send("B", "Ответ от B");
-L = after(logs(), "Ответ от B");
-ok("ответ B: пуш пошёл A", L.includes("push.invalid/A-"));
+const r5 = await send("B", "Ответ от B");
+L = after(logs(), r5.id);
+ok("ответ B: пуш пошёл A", L.includes(`Отправляем Web Push пользователю ${AID}`));
 ok("ответ B: себе пуш не ушёл", !L.includes(`У пользователя ${BID} найдено`));
 
 // 6. Снапшот: подписки на месте (не удалены из-за .invalid)

@@ -118,6 +118,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
     try {
       const r = await net.apiJoinChannel(item.invite_link);
       if (r?.chatId) {
+        await db.resyncNow();
         setTab("chats");
         openChat(r.chatId);
         onClose();

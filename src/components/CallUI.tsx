@@ -245,6 +245,19 @@ export function CallUI() {
               <IconClose size={28} />
             </GlassButton>
           </>
+        ) : isOutgoing ? (
+          /* Исходящий звонок (ещё не принят): кнопка отмены — раньше её не было,
+             висели 45 секунд до таймаута. */
+          <GlassButton
+            variant="danger"
+            size="lg"
+            onClick={() => calls.endCall()}
+            className="w-16 h-16 rounded-full flex items-center justify-center"
+            title="Отменить звонок"
+            aria-label="Отменить звонок"
+          >
+            <IconClose size={28} />
+          </GlassButton>
         ) : isEnded ? (
           <GlassButton 
             variant="soft" 

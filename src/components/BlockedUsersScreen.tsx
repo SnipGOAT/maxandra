@@ -23,14 +23,19 @@ export default function BlockedUsersScreen({ onClose, userId }: { onClose: () =>
     return () => { mounted = false; };
   }, [userId]);
 
-  const unblock = async (userId: string) => {
-    await net.apiUnblockUser(userId);
-    setBlocked(blocked.filter((b) => b.blocked_user_id !== userId));
+  const unblock = async (targetId: string) => {
+    try { await net.apiUnblockUser(targetId); } catch { /* всё равно снимаем локально */ }
+    /* и локальную таблицу: ChatView проверяет блокировку через db.isBlocked,
+       без этого композер оставался заблокированным после разблокировки */
+    db.unblockUser(userId, targetId);
+    setBlocked(blocked.filter((b) => b.blocked_user_id !== targetId));
   };
 
+  const displayName = (b: db.BlockedUserRow) => db.getContactName(b.blocked_user_id) || b.name || b.username || b.blocked_user_id;
   const filtered = blocked.filter((b) => {
     if (!query) return true;
-    return b.blocked_user_id.toLowerCase().includes(query.toLowerCase());
+    const q = query.toLowerCase();
+    return displayName(b).toLowerCase().includes(q) || String(b.username || "").toLowerCase().includes(q) || b.blocked_user_id.toLowerCase().includes(q);
   });
 
   return (
@@ -79,7 +84,7 @@ export default function BlockedUsersScreen({ onClose, userId }: { onClose: () =>
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-[13px] font-medium text-[var(--tx)] truncate" title={String(b.blocked_user_id)}>
-                      {db.getContactName(b.blocked_user_id) || b.name || b.username || b.blocked_user_id}
+                      {displayName(b)}
                     </div>
                     <div className="text-[11px] text-[var(--tx-dim)]">
                       {b.username ? ("@" + b.username) : " "} Заблокирован

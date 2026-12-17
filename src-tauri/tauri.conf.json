@@ -72,13 +72,6 @@
     "deep-link": {
       "schemes": ["maxandra"]
     },
-    "push": {
-      "android": {
-        "senderId": "your-firebase-project-id"
-      },
-      "ios": {}
-    },
-    "local-notifications": {},
     "sql": {
       "all": true
     },

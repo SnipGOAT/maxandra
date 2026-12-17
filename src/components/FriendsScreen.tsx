@@ -61,7 +61,8 @@ export default function FriendsScreen() {
   const isPhoneQuery = /^[+()\d][+()\d\s.-]*$/.test(qTrim) && qDigits.length >= 10;
 
   /* Приглашение в MAXandra (ссылка на корень с реферальным логином) */
-  const inviteLink = user ? `${window.location.origin}/?ref=${encodeURIComponent(user.username)}` : window.location.origin;
+  const publicOrigin = net.getApiBase() || window.location.origin;
+  const inviteLink = user ? `${publicOrigin}/?ref=${encodeURIComponent(user.username)}` : publicOrigin;
   const inviteText = `Присоединяйся ко мне в MAXandra: чаты, звонки и истории. ${inviteLink}`;
   const copyInvite = async () => {
     let ok = false;

@@ -157,6 +157,8 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
         const s = await net.authTOTPStatus();
         setEnabled(!!s.enabled);
       } catch {
+        /* Ошибка сети ≠ «2FA выключена»: показываем ошибку, не вводим в заблуждение. */
+        setError("Не удалось проверить статус 2FA — проверьте соединение");
         setEnabled(false);
       }
     })();
@@ -430,7 +432,7 @@ function SettingsScreenInner() {
   const handleExport = async () => {
     try {
       const token = net.getToken();
-      const res = await fetch("/api/auth/export", {
+      const res = await fetch((net.getApiBase() || window.location.origin) + "/api/auth/export", {
         credentials: "include",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
@@ -443,7 +445,8 @@ function SettingsScreenInner() {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
+      /* Отзываем с задержкой: мгновенный revoke в Safari/Firefox обрывает скачивание. */
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
       pushToast("success", "Экспорт данных сохранён");
     } catch (e) {
       pushToast("error", "Не удалось экспортировать данные", e instanceof Error ? e.message : undefined);

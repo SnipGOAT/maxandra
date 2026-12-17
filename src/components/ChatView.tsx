@@ -436,8 +436,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `${title || "chat"}-история.txt`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(a.href);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     setHeadMenu(false);
     pushToast("success", "История экспортирована");
   };
@@ -1560,13 +1562,14 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
     db.updateChatMeta(chatId, { inviteLink: link });
     pushToast("success", "Ссылка обновлена", "/+" + link);
   };
+  const publicOrigin = net.getApiBase() || window.location.origin;
   const copyLink = () => {
-    const url = window.location.origin + "/+" + (meta?.inviteLink ?? "");
+    const url = publicOrigin + "/+" + (meta?.inviteLink ?? "");
     try { void navigator.clipboard.writeText(url); } catch { /* буфер недоступен */ }
     pushToast("success", "Ссылка скопирована", url);
   };
   const shareLink = () => {
-    const url = window.location.origin + "/+" + (meta?.inviteLink ?? "");
+    const url = publicOrigin + "/+" + (meta?.inviteLink ?? "");
     const title = meta?.title ?? "";
     const kindLabel = meta?.type === "channel" ? "канал" : "группу";
     /* нативный «Поделиться», если доступен (мобильные) — иначе модалка выбора чата */
@@ -1580,7 +1583,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
   const sendLinkToChat = (targetChatId: string) => {
     const me = db.getUser(meId);
     if (!me) return;
-    const url = window.location.origin + "/+" + (meta?.inviteLink ?? "");
+    const url = publicOrigin + "/+" + (meta?.inviteLink ?? "");
     const title = meta?.title ?? "";
     const kindLabel = meta?.type === "channel" ? "канал" : "группа";
     db.sendMessage({
