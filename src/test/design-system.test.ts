@@ -1,9 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import rawCss from "../index.css?raw";
+import rawChatParts from "../components/ChatParts.tsx?raw";
 
 // Vitest stubs CSS imports (including ?raw) to an empty string when css processing is off.
 const css = rawCss || readFileSync("src/index.css", "utf8");
+const chatPartsSource = rawChatParts || readFileSync("src/components/ChatParts.tsx", "utf8");
 
 type ThemeTokens = Record<string, string>;
 
@@ -271,5 +273,41 @@ describe("glass surfaces and controls contract", () => {
     expect(cssNoComments).toMatch(
       /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{\s*\.control-motion[\s\S]*?transition\s*:\s*none/
     );
+  });
+});
+
+function openingTagWith(marker: string): string {
+  const markerIndex = chatPartsSource.indexOf(marker);
+  if (markerIndex < 0) return "";
+  const start = chatPartsSource.lastIndexOf("<", markerIndex);
+  if (start < 0) return "";
+  let braces = 0;
+  for (let i = start; i < chatPartsSource.length; i++) {
+    const ch = chatPartsSource[i];
+    if (ch === "{") braces++;
+    else if (ch === "}") braces--;
+    else if (ch === ">" && braces === 0) return chatPartsSource.slice(start, i + 1);
+  }
+  return "";
+}
+
+describe("ChatParts bubble source contract", () => {
+  const cvBubbleTag = openingTagWith("cv-bubble");
+
+  it("removes the root entrance animation from .cv-bubble", () => {
+    expect(cvBubbleTag, ".cv-bubble root element not found").not.toBe("");
+    expect(cvBubbleTag, ".cv-bubble root still sets initial").not.toMatch(/\binitial\s*=/);
+    expect(cvBubbleTag, ".cv-bubble root still sets animate").not.toMatch(/\banimate\s*=/);
+  });
+
+  it("has no inline media blur in ChatParts.tsx", () => {
+    expect(chatPartsSource).not.toMatch(/backdropFilter/);
+    expect(chatPartsSource).not.toMatch(/backdrop-filter/);
+  });
+
+  it("keeps swipe handlers on .cv-bubble and style={swipeStyle} on the inner container", () => {
+    expect(cvBubbleTag).toMatch(/\bonPointerDown\s*=/);
+    expect(cvBubbleTag).toMatch(/\bonPointerUp\s*=/);
+    expect(chatPartsSource).toMatch(/style=\{swipeStyle\}/);
   });
 });

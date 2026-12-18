@@ -344,7 +344,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
           onProgress={(e) => { const v = e.currentTarget; if (v.buffered.length && v.duration) setBuffered(v.buffered.end(v.buffered.length - 1) / v.duration); }} />
         {!playing && !failed && (
           <span className="absolute inset-0 flex items-center justify-center" style={{ background: "rgba(2,6,12,0.32)" }}>
-            <span className="w-10 h-10 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(2,6,12,0.5)", backdropFilter: "blur(6px)", border: "1px solid rgba(255,255,255,0.35)" }}>
+            <span className="w-10 h-10 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(2,6,12,0.68)", border: "1px solid rgba(255,255,255,0.35)" }}>
               <span className="ml-0.5 w-0 h-0" style={{ borderLeft: "12px solid white", borderTop: "7px solid transparent", borderBottom: "7px solid transparent" }} />
             </span>
           </span>
@@ -391,13 +391,13 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
           onPointerCancel={() => { dragRef.current = false; }}
         />
       </svg>
-      <span className="absolute bottom-1.5 right-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ background: "rgba(2,6,12,0.6)", backdropFilter: "blur(4px)" }}>
+      <span className="absolute bottom-1.5 right-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ background: "rgba(2,6,12,0.74)" }}>
         {formatDuration(Math.round(dur))}
       </span>
       {/* кнопка звука — появляется при наведении или если видео играет с звуком */}
       {(hovered || (!muted && playing)) && (
-        <button onClick={toggleMute} className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer transition-all"
-          style={{ background: "rgba(2,6,12,0.6)", backdropFilter: "blur(4px)", border: "1px solid rgba(255,255,255,0.2)" }} aria-label={muted ? "Включить звук" : "Выключить звук"}>
+        <button onClick={toggleMute} className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
+          style={{ background: "rgba(2,6,12,0.74)", border: "1px solid rgba(255,255,255,0.2)" }} aria-label={muted ? "Включить звук" : "Выключить звук"}>
           {muted ? (
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
@@ -537,7 +537,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
         </div>
         <div className="absolute inset-0 flex items-center justify-center">
           <span className="w-14 h-14 rounded-full flex items-center justify-center text-white"
-            style={{ background: "rgba(2,6,12,0.5)", backdropFilter: "blur(8px)", border: "1px solid rgba(255,255,255,0.2)" }}>
+            style={{ background: "rgba(2,6,12,0.68)", border: "1px solid rgba(255,255,255,0.2)" }}>
             <span className="ml-1 w-0 h-0 border-l-[14px] border-l-solid border-t-[8px] border-t-transparent border-b-[8px] border-b-transparent" />
           </span>
         </div>
@@ -721,6 +721,18 @@ function BubbleInner(p: BubbleProps) {
     transition: isDragging.current ? "none" : "transform 0.2s cubic-bezier(0.25, 0.46, 0.45, 0.94)",
   } as React.CSSProperties;
 
+  const bubbleStyle = m.kind === "sticker" ? undefined : mine
+    ? {
+        background: "color-mix(in srgb, var(--acc) 16%, transparent)",
+        border: "1px solid color-mix(in srgb, var(--acc) 32%, transparent)",
+        boxShadow: "inset 0 1px 0 var(--g-hi)",
+      }
+    : {
+        background: "color-mix(in srgb, var(--bg-2) 66%, transparent)",
+        border: "1px solid var(--g-border)",
+        boxShadow: "inset 0 1px 0 var(--g-hi)",
+      };
+
   const replyHintStyle = {
     opacity: swipeX / threshold,
     transform: `translateX(${Math.max(0, swipeX - 40)}px)`,
@@ -728,9 +740,7 @@ function BubbleInner(p: BubbleProps) {
   /* --- конец свайп --- */
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 14, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.26, ease: "easeOut" }}
+    <div
       className={`cv-bubble flex w-full min-w-0 ${mine ? "justify-end" : "justify-start"} group`}
       onContextMenu={onContextMenu}
       onPointerDown={(e) => {
@@ -770,7 +780,7 @@ function BubbleInner(p: BubbleProps) {
             <IconReply size={14} /> Ответить
           </div>
         )}
-        <div className={`min-w-0 max-w-full ${m.kind === "sticker" ? "px-1 py-0.5" : `px-3.5 py-2.5 ${mine ? "bubble-me rounded-2xl rounded-br-md" : "bubble-other rounded-2xl rounded-bl-md"}`} transition-shadow ${highlighted ? "!shadow-[0_0_0_2px_var(--acc),0_0_24px_color-mix(in_srgb,var(--acc)_50%,transparent)]" : ""}`}>
+        <div style={bubbleStyle} className={`min-w-0 max-w-full ${m.kind === "sticker" ? "px-1 py-0.5" : `px-3.5 py-2.5 ${mine ? "bubble-me rounded-[var(--radius-card)] rounded-br-md" : "bubble-other rounded-[var(--radius-card)] rounded-bl-md"}`} transition-shadow ${highlighted ? "!shadow-[0_0_0_2px_var(--acc),0_0_24px_color-mix(in_srgb,var(--acc)_50%,transparent)]" : ""}`}>
           {m.forwarded_from && (
             <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc-2)] mb-1 min-w-0 max-w-full">
               <span className="shrink-0"><IconForward size={12} /></span> <span className="truncate min-w-0">Переслано от {m.forwarded_from}</span>
@@ -937,7 +947,7 @@ function BubbleInner(p: BubbleProps) {
           )}
         </AnimatePresence>
       </div>
-    </motion.div>
+    </div>
   );
 }
 function bubbleEqual(a: BubbleProps, b: BubbleProps): boolean {

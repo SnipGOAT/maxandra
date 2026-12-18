@@ -931,7 +931,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     <div className="relative flex flex-col h-full min-h-0" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
       {/* ======= Шапка ======= */}
       {/* relative+z-40: шапка (и её меню «…» z-30 внутри) рисуется ПОВЕРХ закреплённой панели — раньше glass/backdrop-filter шапки создавал свой stacking-context, и закреп позже в DOM перекрывал меню */}
-      <div className="relative z-40 glass-soft border-x-0 border-t-0 rounded-none px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
+      <div className="relative z-40 glass-live border-x-0 border-t-0 rounded-none px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
         <button onClick={closeChat} className="md:hidden text-[var(--tx-dim)] hover:text-[var(--tx)] p-1 cursor-pointer" aria-label="Назад">
           <IconBack size={22} />
         </button>
@@ -1294,7 +1294,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                 <GlassButton variant="primary" size="sm" onClick={() => stopRecorder(true)}><IconCheck size={15} /> Готово</GlassButton>
               </div>
             ) : (
-              <div className="glass rounded-[22px] p-2 flex items-end gap-1.5">
+              <div className="glass-live rounded-[var(--radius-panel)] p-2 flex items-end gap-1.5">
                 <div className="relative">
                   <button onClick={() => { setEmojiOpen(false); setAttachOpen((v) => !v); }} aria-label="Вложения" title="Вложения"
                     className={`p-2.5 rounded-xl transition-colors cursor-pointer ${attachOpen ? "text-[var(--acc)] bg-[rgba(255,255,255,0.07)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)]"}`}>
@@ -1383,7 +1383,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     onPointerUp={() => { if (longPressRef.current) window.clearTimeout(longPressRef.current); }}
                     onPointerLeave={() => { if (longPressRef.current) window.clearTimeout(longPressRef.current); }}
                     onClick={() => { if (longPressedRef.current) { longPressedRef.current = false; return; } send(); }}
-                    className="p-2.5 rounded-xl text-[var(--acc-ink)] bg-[image:var(--acc-grad)] shadow-[0_4px_16px_rgba(0,0,0,0.35)] cursor-pointer select-none touch-none">
+                    className="p-2.5 rounded-[var(--radius-control)] text-[var(--acc-ink)] bg-[var(--acc)] hover:opacity-90 control-motion cursor-pointer select-none touch-none">
                     {editing ? <IconCheck size={21} /> : <IconSend size={21} />}
                   </motion.button>
                 ) : (
