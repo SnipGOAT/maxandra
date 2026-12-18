@@ -190,5 +190,20 @@ function visibleLastSeenFor(lastSeen, contacts, hiddenSeen, extraLastSeen) {
   return out;
 }
 
+function presenceForContacts(contacts, online, lastSeen, hiddenSeen, extraLastSeen) {
+  const onlineOut = [];
+  const lastSeenOut = {};
+  const base = lastSeen || {};
+  const extra = extraLastSeen || {};
+  for (const id of contacts || []) {
+    if (hiddenSeen && hiddenSeen.has(id)) continue;
+    if (online && online.has(id)) onlineOut.push(id);
+    if (Object.prototype.hasOwnProperty.call(base, id)) lastSeenOut[id] = base[id];
+    if (Object.prototype.hasOwnProperty.call(extra, id)) lastSeenOut[id] = extra[id];
+  }
+  return { online: onlineOut, lastSeen: lastSeenOut };
+}
+
 module.exports.visibleOnlineFor = visibleOnlineFor;
 module.exports.visibleLastSeenFor = visibleLastSeenFor;
+module.exports.presenceForContacts = presenceForContacts;

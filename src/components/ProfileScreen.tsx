@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel } from "../lib/utils";
@@ -50,8 +49,7 @@ export default function ProfileScreen() {
     <div className="h-full overflow-y-auto scroll-slim">
       <div className="max-w-[560px] mx-auto px-4 sm:px-6 py-6 space-y-4">
         {/* ===== Карточка профиля ===== */}
-        <motion.section initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, ease: "easeOut" }}
-          className="glass-deep rounded-[var(--radius-panel)] p-6 text-center">
+        <section className="glass-deep rounded-[var(--radius-panel)] p-6 text-center">
           <div className="relative inline-block">
             <Avatar name={user.name} avatar={user.avatar} size={96} />
             <button onClick={() => avatarRef.current?.click()} aria-label="Сменить фото"
@@ -62,9 +60,8 @@ export default function ProfileScreen() {
             <input ref={avatarRef} type="file" accept="image/*" hidden onChange={(e) => { void pickAvatar(e.target.files?.[0]); e.target.value = ""; }} />
           </div>
 
-          <AnimatePresence mode="wait" initial={false}>
             {editing ? (
-              <motion.div key="edit" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="mt-4 text-left space-y-3">
+              <div className="mt-4 text-left space-y-3">
                 <div>
                   <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">Имя</label>
                   <input className="field" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
@@ -81,23 +78,21 @@ export default function ProfileScreen() {
                   <GlassButton variant="soft" className="flex-1" onClick={() => { setEditing(false); setName(user.name); setUsername(user.username); setStatus(user.status); }}>Отмена</GlassButton>
                   <GlassButton variant="primary" className="flex-1" onClick={() => void applyEdit()}>Сохранить</GlassButton>
                 </div>
-              </motion.div>
+              </div>
             ) : (
-              <motion.div key="view" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} className="mt-4">
+              <div className="mt-4">
                 <h2 className="font-display font-bold text-[22px] text-[var(--tx)] [overflow-wrap:anywhere]">{user.name}</h2>
                 <div className="text-[13.5px] text-[var(--acc)] font-semibold mt-0.5 [overflow-wrap:anywhere]">@{user.username}</div>
                 <div className="text-[14px] text-[var(--tx-dim)] mt-1.5 min-h-[20px] [overflow-wrap:anywhere]">{user.status || "Статус не указан"}</div>
                 <GlassButton variant="soft" size="sm" className="mt-4" onClick={() => setEditing(true)}>
                   <IconEdit size={15} /> Редактировать профиль
                 </GlassButton>
-              </motion.div>
+              </div>
             )}
-          </AnimatePresence>
-        </motion.section>
+        </section>
 
         {/* ===== Мой контент ===== */}
-        <motion.section initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05, duration: 0.4, ease: "easeOut" }}
-          className="glass rounded-[var(--radius-panel)] p-2.5">
+        <section className="glass rounded-[var(--radius-panel)] p-2.5">
           <div className="px-3 pt-2">
             <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5">
               {([["media", `Медиа · ${media.length}`], ["files", `Файлы · ${files.length}`], ["stories", `Истории · ${stories.length}`]] as const).map(([t, label]) => (
@@ -109,9 +104,8 @@ export default function ProfileScreen() {
             </div>
           </div>
           <div className="p-3">
-            <AnimatePresence mode="wait" initial={false}>
               {ctab === "media" && (
-                <motion.div key="m" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+                <div>
                   {media.length === 0 ? <EmptyMini icon={<IconImage size={22} />} text="Отправленные фото и видеокружки появятся здесь" /> : (
                     <div className="grid grid-cols-3 gap-1.5">
                       {media.map((m) => (
@@ -135,10 +129,10 @@ export default function ProfileScreen() {
                       ))}
                     </div>
                   )}
-                </motion.div>
+                </div>
               )}
               {ctab === "files" && (
-                <motion.div key="f" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+                <div>
                   {files.length === 0 ? <EmptyMini icon={<IconFileText size={22} />} text="Отправленные файлы появятся здесь" /> : (
                     <div className="space-y-1.5">
                       {files.map((f) => (
@@ -155,10 +149,10 @@ export default function ProfileScreen() {
                       ))}
                     </div>
                   )}
-                </motion.div>
+                </div>
               )}
               {ctab === "stories" && (
-                <motion.div key="s" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+                <div>
                   {stories.length === 0 ? <EmptyMini icon={<IconBookmark size={22} />} text="Публикуйте истории и сохраняйте их в профиль — они появятся здесь" /> : (
                     <div className="grid grid-cols-3 gap-1.5">
                       {stories.map((s) => (
@@ -175,13 +169,12 @@ export default function ProfileScreen() {
                       ))}
                     </div>
                   )}
-                </motion.div>
+                </div>
               )}
-            </AnimatePresence>
           </div>
-        </motion.section>
+        </section>
 
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.2 }}>
+        <div>
           <GlassButton variant="danger" size="lg" className="w-full" onClick={logout}>
             <IconLogout size={18} /> Выйти из аккаунта
           </GlassButton>
@@ -193,19 +186,16 @@ export default function ProfileScreen() {
               <button onClick={() => setShowPrivacy(true)} className="text-[var(--acc)] hover:underline">Политика конфиденциальности</button>
             </div>
           </div>
-        </motion.div>
+        </div>
       </div>
 
-      <AnimatePresence>{viewerOpen && <StoryViewer userId={user.id} onClose={() => setViewerOpen(false)} />}</AnimatePresence>
-      <AnimatePresence>
-        {lightbox && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"
-            style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
-            <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightbox} alt="" className="max-w-full max-h-full rounded-2xl" />
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {viewerOpen && <StoryViewer userId={user.id} onClose={() => setViewerOpen(false)} />}
+      {lightbox && (
+        <div className="screen-fade fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"
+          style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
+          <img src={lightbox} alt="" className="max-w-full max-h-full rounded-2xl" />
+        </div>
+      )}
       <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
       <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
     </div>

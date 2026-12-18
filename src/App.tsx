@@ -1,5 +1,5 @@
-import { Component, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, ComponentType, ErrorInfo, ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import type { ComponentType, ErrorInfo, ReactNode } from "react";
 import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import * as db from "./lib/db";
 import * as net from "./lib/net";
@@ -43,7 +43,6 @@ import SupportChat from "./components/SupportChat";
 import { CookieConsentBanner } from "./components/LegalDocuments";
 import AppUpdatePrompt from "./components/AppUpdatePrompt";
 import GlobalPlayerBar from "./components/GlobalPlayerBar";
-import { getWaveSprite } from "./lib/liquidSprites";
 import { NewYearDecorations } from "./components/NewYearDecorations";
 import { GlassButton, IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
@@ -234,11 +233,6 @@ function Root() {
   
   return (
     <>
-      {/* Новогодние декорации на заднем фоне контента (z-index 1 — выше жидкого фона,
-          ниже FadeScreen z-10): гирлянда и снег не лежат на пузырях сообщений и кнопках.
-          Шапка Санты — фирменная в LogoMark (festive), отдельный дубль убран. */}
-      {!booted && <NewYearDecorations splashOnly style={{ zIndex: 99999 }} />}
-      {booted && <NewYearDecorations style={{ zIndex: 1 }} />}
       <div
         data-theme={effectiveTheme}
         className={`app-root app-h relative overflow-hidden text-[var(--tx)] font-body ${effectiveTheme === "light" ? "theme-light" : ""} ${
@@ -246,6 +240,9 @@ function Root() {
         }`}
         style={{ fontFamily: "var(--font-body)" }}>
         <LiquidBackground />
+        {/* Между жидким фоном и экраном z-10: декор виден, но не закрывает UI. */}
+        {!booted && <NewYearDecorations splashOnly style={{ zIndex: 1 }} />}
+        {booted && <NewYearDecorations style={{ zIndex: 1 }} />}
         {/* Уважаем системную настройку prefers-reduced-motion для доступности (WCAG).
             Always блокирует exit-анимации модалок, поэтому оставляем "never" по умолчанию,
             но отключаем анимации если пользователь 요청ил減 movement. */}
@@ -302,12 +299,12 @@ function Root() {
 }
 
 function FadeScreen({ children, className = "" }: { children: ReactNode; className?: string }) {
+  /* Только opacity-анимация из CSS: масштабирование всего shell вместе с
+     backdrop-filter панелями заставляло GPU перерастеризовывать экран. */
   return (
-    <motion.div className={`relative z-10 h-full ${className}`}
-      initial={{ opacity: 0, scale: 0.988 }} animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.32, ease: "easeOut" }}>
+    <div className={`screen-fade relative z-10 h-full ${className}`}>
       {children}
-    </motion.div>
+    </div>
   );
 }
 
@@ -352,7 +349,7 @@ function Shell() {
       paddingRight: "env(safe-area-inset-right)",
     }}>
       {/* левая навигация (desktop) */}
-      <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-1.5 glass-sidebar rounded-none overflow-y-auto scroll-slim">
+      <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-1.5 glass-panel glass-panel--side overflow-y-auto scroll-slim">
         <div className="mb-4"><LogoMark size={42} /></div>
         <NavBtn t="chats" label="Чаты"><IconChats size={20} /></NavBtn>
         <NavBtn t="friends" label="Друзья"><IconUsers size={20} /></NavBtn>
@@ -365,27 +362,29 @@ function Shell() {
       </nav>
 
       {/* список чатов */}
-      <aside className={`${adminOpen ? "hidden" : chatOpen ? "hidden md:flex" : "flex"} glass-sidebar w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col`}>
-        {tab === "chats" && <ChatsList />}
-        {tab === "friends" && (
-          <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
-            <FriendsScreen />
-          </Suspense>
-        )}
-        {tab === "settings" && (
-          <div className="h-full overflow-hidden">
+      <aside className={`${adminOpen ? "hidden" : chatOpen ? "hidden md:flex" : "flex"} glass-panel glass-panel--side w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col`}>
+        <div key={tab} className="screen-enter h-full min-h-0 overflow-hidden">
+          {tab === "chats" && <ChatsList />}
+          {tab === "friends" && (
             <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
-              <SettingsScreen />
+              <FriendsScreen />
             </Suspense>
-          </div>
-        )}
-        {tab === "profile" && (
-          <div className="h-full overflow-hidden">
-            <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
-              <ProfileScreen />
-            </Suspense>
-          </div>
-        )}
+          )}
+          {tab === "settings" && (
+            <div className="h-full overflow-hidden">
+              <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
+                <SettingsScreen />
+              </Suspense>
+            </div>
+          )}
+          {tab === "profile" && (
+            <div className="h-full overflow-hidden">
+              <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
+                <ProfileScreen />
+              </Suspense>
+            </div>
+          )}
+        </div>
       </aside>
 
       {/* диалог */}
@@ -416,7 +415,7 @@ function Shell() {
       {/* В открытом чате таб-бар скрыт: композер у нижнего края экрана,
           а не поверх чужой навигации с мёртвой полосой 76px */}
       {!chatOpen && (
-      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-soft border-t border-[var(--g-border)] rounded-none flex"
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-panel glass-panel--bar flex"
         style={{
           paddingBottom: "env(safe-area-inset-bottom)",
         }}>
@@ -443,9 +442,8 @@ function NavBtn({ t, label, children }: { t: Tab; label: string; children: React
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, t, tick]);
   return (
-    <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))} title={label} aria-label={label}
-      className={`relative w-[64px] min-h-[52px] py-1.5 rounded-[var(--radius-card)] flex flex-col items-center justify-center gap-0.5 control-motion cursor-pointer ${
-        active ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[var(--g-hover)]"}`}>
+    <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))} title={label} aria-label={label} aria-current={active ? "page" : undefined}
+      className={`nav-item relative w-[64px] min-h-[52px] py-1.5 rounded-[var(--radius-card)] flex flex-col items-center justify-center gap-0.5 control-motion cursor-pointer ${active ? "is-active" : ""}`}>
       {children}
       <span className="text-[9px] font-bold leading-tight text-center px-0.5">{label}</span>
       {badge > 0 && (
@@ -467,8 +465,8 @@ function MobileTabBtn({ t, label, children }: { t: Tab; label: string; children:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, t, tick]);
   return (
-    <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))}
-      className={`relative flex-1 py-2.5 flex flex-col items-center gap-0.5 text-[10.5px] font-bold control-motion cursor-pointer ${active ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}`}>
+    <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))} aria-current={active ? "page" : undefined}
+      className={`mobile-tab relative flex-1 py-2.5 flex flex-col items-center gap-0.5 text-[10.5px] font-bold control-motion cursor-pointer ${active ? "is-active" : ""}`}>
       <span className="relative inline-flex">
         {children}
         {badge > 0 && (
@@ -483,34 +481,13 @@ function MobileTabBtn({ t, label, children }: { t: Tab; label: string; children:
 }
 
 function LiquidBackground() {
-  const { effectiveTheme } = useApp();
-  const bgRef = useRef<HTMLDivElement>(null);
-  const [sprites, setSprites] = useState<Array<string | null>>([null, null, null, null]);
-
-  /* Волны — запечённые спрайты (liquidSprites.ts): цвета берём из CSS-переменных
-     темы (--wave-a..d заданы на .app-root в index.css), центры — те же, что были
-     в старых CSS-градиентах волн. Перегенерация при смене effectiveTheme
-     (кеш в liquidSprites отдаёт прежние темы мгновенно). До первого layout-эффекта
-     и при недоступном canvas волны показывают CSS-фолбэк из .wave-a..d; размеры,
-     позиции и drift-анимации волн не меняются — анимируется только transform. */
-  useLayoutEffect(() => {
-    const themed = bgRef.current?.closest(".app-root") ?? document.documentElement;
-    const styles = getComputedStyle(themed);
-    const centers: Array<[number, number]> = [[0.4, 0.4], [0.55, 0.45], [0.5, 0.5], [0.5, 0.5]];
-    setSprites(["--wave-a", "--wave-b", "--wave-c", "--wave-d"].map((name, i) =>
-      getWaveSprite(styles.getPropertyValue(name), centers[i][0], centers[i][1])));
-  }, [effectiveTheme]);
-
-  const spriteStyle = (url: string | null): CSSProperties | undefined =>
-    url ? { backgroundImage: `url("${url}")`, backgroundSize: "100% 100%", backgroundRepeat: "no-repeat" } : undefined;
-
+  /* Статичные морозные ауры на CSS-переменных темы: нет JS-генерации спрайтов,
+     бесконечных transform-анимаций и пересчёта canvas при смене темы. */
   return (
-    <div className="liquid-bg" aria-hidden ref={bgRef}>
-      <div className="wave wave-a" style={spriteStyle(sprites[0])} />
-      <div className="wave wave-b" style={spriteStyle(sprites[1])} />
-      <div className="wave wave-c" style={spriteStyle(sprites[2])} />
-      <div className="wave wave-d" style={spriteStyle(sprites[3])} />
-      <div className="sheen" />
+    <div className="liquid-bg" aria-hidden>
+      <div className="aurora aurora-a" />
+      <div className="aurora aurora-b" />
+      <div className="aurora aurora-c" />
     </div>
   );
 }

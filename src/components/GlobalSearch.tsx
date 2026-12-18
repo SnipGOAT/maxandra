@@ -157,10 +157,11 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
     <AnimatePresence>
       {open && (
         <motion.div key="global-search" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          transition={{ duration: 0.16, ease: "easeOut" }}
           className="fixed inset-0 z-[70] flex items-start justify-center px-3 pt-[7vh]" style={MODAL_BACKDROP} onClick={onClose}>
-          <motion.div initial={{ opacity: 0, y: -12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8, scale: 0.99 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
-            className="glass-deep w-full max-w-[560px] max-h-[82dvh] rounded-[var(--radius-panel)] overflow-hidden flex flex-col"
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="glass-panel w-full max-w-[560px] max-h-[82dvh] rounded-[var(--radius-panel)] overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
 >
             {/* Поле поиска */}
@@ -308,9 +309,8 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
               )}
             </div>
 
-            <div className="px-4 py-2.5 border-t border-[var(--g-border)] text-[11px] text-[var(--tx-faint)] flex items-center gap-2">
-              <IconSearch size={13} />
-              <span>Поиск по людям, вашим чатам, публичным группам и каналам, сообщениям. Esc — закрыть.</span>
+            <div className="px-4 py-2.5 border-t border-[var(--g-border)] text-[11px] text-[var(--tx-faint)]">
+              <span>Esc — закрыть</span>
             </div>
           </motion.div>
         </motion.div>

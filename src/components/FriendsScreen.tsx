@@ -118,7 +118,7 @@ export default function FriendsScreen() {
       <div className="px-4 pb-3">
         <div className="relative">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={17} /></span>
-          <input className="field pl-10" placeholder="Поиск по имени, логину или номеру телефона" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="field pl-10" placeholder="Имя, логин или телефон" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
       </div>
 
@@ -188,8 +188,8 @@ export default function FriendsScreen() {
                 <div className="flex items-center gap-3">
                   <span className="glass-soft rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconUsers size={19} /></span>
                   <div className="flex-1 min-w-0">
-                    <div className="font-bold text-[14px] text-[var(--tx)] truncate">Пригласить в MAXandra</div>
-                    <div className="text-[12px] text-[var(--tx-faint)] truncate">Друг найдёт вас по номеру телефона после регистрации</div>
+                    <div className="font-bold text-[14px] text-[var(--tx)]">Пригласить в MAXandra</div>
+                    <div className="text-[12px] text-[var(--tx-faint)] leading-snug mt-0.5">Друг найдёт вас по номеру телефона после регистрации</div>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 mt-3">
@@ -321,11 +321,12 @@ function RenameModal({ open, title, currentName, realName, placeholder, confirmL
   if (!open) return null;
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-[75] flex items-center justify-center p-6"
       style={MODAL_BACKDROP} onClick={onCancel}>
-      <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.94, opacity: 0 }}
-        transition={{ type: "spring", stiffness: 360, damping: 30 }}
-        className="glass-deep rounded-[var(--radius-panel)] p-6 w-full max-w-[380px]" onClick={(e) => e.stopPropagation()}>
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+        transition={{ duration: 0.16, ease: "easeOut" }}
+        className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[380px]" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">{title}</h3>
         {realName && realName !== currentName && (
           <p className="text-[12px] text-[var(--tx-faint)] mb-3">Реальное имя: {realName}</p>

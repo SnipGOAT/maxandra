@@ -8,9 +8,52 @@ import type { TypingLike } from "../lib/realtime";
 import { mergeLastSeen, mergePresenceAll, prunePresenceMap } from "../lib/realtime";
 import { resetPushInitialization, unsubscribeFromPush, initPushNotifications } from "../lib/push";
 import { initCalls } from "../lib/calls";
+import { shouldDowngradeGlass } from "../lib/perfTier";
 import { CallUI } from "../components/CallUI";
 
 const SESSION_KEY = "maxandra.session";
+
+/* Одноразовая проверка фактического темпа кадров: при устойчиво низком FPS
+   переключаем стеклянные панели на плотный градиент без backdrop-filter. */
+let glassPerfProbeStarted = false;
+let glassPerfDowngraded = false;
+function startGlassPerfProbe() {
+  if (glassPerfProbeStarted || document.hidden) return;
+  if (typeof requestAnimationFrame !== "function" || typeof cancelAnimationFrame !== "function") return;
+  glassPerfProbeStarted = true;
+  const root = document.documentElement;
+  const deltas: number[] = [];
+  let last = 0;
+  let raf = 0;
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
+  const onVisibility = () => {
+    if (document.hidden) {
+      glassPerfProbeStarted = false;
+      stop();
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  const tick = (now: number) => {
+    if (stopped) return;
+    if (last) deltas.push(now - last);
+    last = now;
+    if (deltas.length < 18) {
+      raf = requestAnimationFrame(tick);
+      return;
+    }
+    stop();
+    if (shouldDowngradeGlass(deltas)) {
+      glassPerfDowngraded = true;
+      root.dataset.perf = "low";
+    }
+  };
+  raf = requestAnimationFrame(tick);
+}
 
 export type Tab = "chats" | "friends" | "settings" | "profile" | "admin" | "stickers" | "scheduled" | "secretChats" | "chatFolders" | "blockedUsers" | "activeSessions";
 export interface SessionUser { id: string; name: string; username: string; avatar: string | null; status: string; is_admin?: number; phone?: string | null; phone_verified?: number }
@@ -281,6 +324,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     window.setTimeout(() => dismissToast(id), 4200);
   }, [dismissToast]);
 
+  useEffect(() => {
+    const onStorageError = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ title?: string; text?: string }>).detail;
+      pushToast("error", detail?.title || "Ошибка сохранения данных", detail?.text);
+    };
+    window.addEventListener("maxandra:storage-error", onStorageError);
+    return () => window.removeEventListener("maxandra:storage-error", onStorageError);
+  }, [pushToast]);
+
   /* ---------- входящие события ---------- */
   const handleInfo = useCallback((info: { chatId: string; senderId: string; senderName: string; preview: string }) => {
     const me = userRef.current;
@@ -539,21 +591,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     const p = settings.prefs;
     root.dataset.motion = p.bgMotion ?? "lively";
+    root.dataset.reducedMotion = p.reducedMotion ? "1" : "0";
     /* Масштаб текста сообщений применяется CSS-переменной (без ре-рендера пузырей).
        Переменная задана в CSS на .app-root — ставить её надо именно туда:
        значение с documentElement пузыри не увидят (свой cascaded --font-scale: 1
        на .app-root перекрывает наследование). */
     ((document.querySelector(".app-root") as HTMLElement | null) ?? root).style.setProperty("--font-scale", String(p.fontScale ?? 1));
-    /* Слабому железу — облегчённое стекло (blur 3px вместо 8-10px): backdrop-filter
-       на больших площадях при прокрутке — главный потребитель GPU. */
+    /* Слабому железу — плотные градиентные панели без backdrop-filter:
+       на низком FPS blur 14px на больших площадях съедает кадровый бюджет GPU. */
     try {
       const cores = navigator.hardwareConcurrency || 8;
       const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
       /* Телефоны часто сообщают 8 ядер и 8 ГБ, но их GPU всё равно слаб для
          backdrop-blur больших площадей — coarse-pointer + узкий экран = low */
       const coarseSmall = window.matchMedia("(pointer: coarse)").matches && window.innerWidth < 900;
-      root.dataset.perf = cores <= 4 || mem <= 4 || coarseSmall ? "low" : "full";
+      root.dataset.perf = cores <= 4 || mem <= 4 || coarseSmall || glassPerfDowngraded ? "low" : "full";
     } catch { /* noop */ }
+    if (root.dataset.perf !== "low") startGlassPerfProbe();
     // Glass intensity: 0-100 -> 0-1
     root.style.setProperty("--glass-intensity", String(settings.glass / 100));
     // Also set data attribute for CSS selectors

@@ -150,8 +150,8 @@ export function NotificationBell({
 
       <AnimatePresence>
         {open && (
-          <motion.div ref={dropdownRef} initial={{ opacity: 0, y: 10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.95 }}
-            transition={{ type: "spring", stiffness: 380, damping: 30 }}
+          <motion.div ref={dropdownRef} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
             className="fixed right-4 top-[64px] z-[60] w-[min(360px,calc(100vw-2rem))] max-h-[80dvh] glass-deep rounded-[var(--radius-panel)] overflow-hidden flex flex-col"
 >
             

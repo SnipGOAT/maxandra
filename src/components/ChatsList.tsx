@@ -107,11 +107,11 @@ export default function ChatsList() {
       {/* Шапка */}
       <div className="px-5 pt-5 pb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <motion.button whileTap={{ scale: 0.92 }} onClick={() => setTab("profile")}
+          <button type="button" onClick={() => setTab("profile")}
             aria-label="Мой профиль" title="Мой профиль"
             className="shrink-0 rounded-full cursor-pointer control-motion hover:opacity-90">
             <Avatar name={user.name} avatar={user.avatar} size={34} />
-          </motion.button>
+          </button>
           <h2 className="font-display font-bold text-[21px] text-[var(--tx)] truncate">Чаты</h2>
         </div>
         <div className="flex items-center gap-1.5">
@@ -124,16 +124,16 @@ export default function ChatsList() {
             onClearAll={clearAllNotifications}
             onOpenChat={(cid) => openChat(cid)}
           />
-          <motion.button whileTap={{ scale: 0.92 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
+          <button type="button"
             onClick={() => window.dispatchEvent(new CustomEvent("maxandra:open-search"))} aria-label="Глобальный поиск" title="Глобальный поиск (Ctrl+K)"
-            className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer hover:border-[var(--g-border-hi)]">
+            className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <IconSearch size={20} sw={2} />
-          </motion.button>
-          <motion.button whileTap={{ scale: 0.92 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
+          </button>
+          <button type="button"
             onClick={() => setShowNew(true)} aria-label="Новый чат"
-            className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)]">
+            className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <IconPlus size={20} sw={2.2} />
-          </motion.button>
+          </button>
         </div>
       </div>
 
@@ -424,12 +424,12 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={MODAL_BACKDROP} onClick={onClose}>
-      <motion.div initial={{ opacity: 0, y: 26, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.96, pointerEvents: "none" }}
-        transition={{ type: "spring", stiffness: 380, damping: 32 }} onClick={(e) => e.stopPropagation()}
-        className="glass-deep rounded-[var(--radius-panel)] w-full max-w-[440px] max-h-[85dvh] flex flex-col overflow-hidden">
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+        transition={{ duration: 0.18, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
+        className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[440px] max-h-[85dvh] flex flex-col overflow-hidden">
         <div className="px-6 pt-5 pb-4 flex items-center justify-between">
           <h3 className="font-display font-bold text-[18px] text-[var(--tx)]">Новое сообщение</h3>
           <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-faint)] hover:text-[var(--tx)] control-motion cursor-pointer"><IconClose size={20} /></button>

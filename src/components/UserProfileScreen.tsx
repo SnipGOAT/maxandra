@@ -62,12 +62,12 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-[70] flex items-stretch justify-end"
       style={MODAL_BACKDROP} onClick={onClose}>
-      <motion.div initial={{ x: "6%", opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: "5%", opacity: 0, pointerEvents: "none" }}
-        transition={{ type: "spring", stiffness: 340, damping: 34 }} onClick={(e) => e.stopPropagation()}
-        className="glass-deep h-full w-full sm:w-[430px] sm:rounded-l-[28px] flex flex-col overflow-hidden">
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+        transition={{ duration: 0.18, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
+        className="glass-panel h-full w-full sm:w-[430px] sm:rounded-l-[28px] flex flex-col overflow-hidden">
         {/* шапка профиля */}
         <div className="relative shrink-0 border-b border-[var(--g-border)] bg-[var(--g-bg)] px-5 pt-4 pb-5">
             <div className="flex items-center justify-between">
@@ -78,9 +78,9 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
               <span className="w-[34px]" />
             </div>
             <div className="mt-5 flex flex-col items-center text-center">
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2, ease: "easeOut" }}>
+              <div>
                 <Avatar name={person.name} avatar={person.avatar} size={92} online={online} />
-              </motion.div>
+              </div>
               <h2 className="font-display font-bold text-[21px] text-[var(--tx)] mt-3 leading-tight [overflow-wrap:anywhere]">{db.displayName(person)}</h2>
               {db.getContactName(person.id) && db.getContactName(person.id) !== person.name && (
                 <div className="text-[11px] text-[var(--tx-faint)] mt-0.5">{person.name}</div>
@@ -222,16 +222,15 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
 
         {/* контент */}
         <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-5 py-4">
-          <AnimatePresence mode="wait" initial={false}>
             {ptab === "media" && (
-              <motion.div key="media" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
+              <div>
                 {media.length === 0 ? (
                   <EmptyTab icon={<IconImage size={26} />} title="Общих медиа пока нет"
                     text={sharedChatId ? "Фото и видеосообщения из вашего чата появятся здесь." : "Начните переписку — медиа из чата появятся здесь."} />
                 ) : (
                   <div className="grid grid-cols-3 gap-1.5">
                     {media.map((m) => (
-                      <motion.button key={m.id} whileTap={{ scale: 0.96 }}
+                      <button type="button" key={m.id}
                         onClick={() => { const s = db.attachmentUrl(m); if (s) setLightbox({ src: s, kind: m.kind }); }}
                         className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer">
                         {m.kind === "video" ? (
@@ -248,14 +247,14 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                         ) : (
                           <img src={db.attachmentUrl(m) ?? ""} alt={m.text || "Фото"} loading="lazy" className="w-full h-full object-cover" />
                         )}
-                      </motion.button>
+                      </button>
                     ))}
                   </div>
                 )}
-              </motion.div>
+              </div>
             )}
             {ptab === "files" && (
-              <motion.div key="files" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
+              <div>
                 {files.length === 0 ? (
                   <EmptyTab icon={<IconFileText size={26} />} title="Файлов пока нет" text="Документы и файлы из вашего чата появятся здесь." />
                 ) : (
@@ -277,10 +276,10 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                     ))}
                   </div>
                 )}
-              </motion.div>
+              </div>
             )}
             {ptab === "stories" && (
-              <motion.div key="stories" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
+              <div>
                 {stories.length === 0 ? (
                   <EmptyTab icon={<IconImage size={26} />} title="Историй нет" text="У пользователя нет доступных вам историй." />
                 ) : (
@@ -290,7 +289,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                       {stories.map((s) => {
                         const expired = s.created_at + s.duration_h * 3600000 <= Date.now();
                         return (
-                          <motion.button key={s.id} whileTap={{ scale: 0.97 }}
+                          <button type="button" key={s.id}
                             onClick={() => { setViewerStoryId(s.id); setViewerOpen(true); }}
                             className="relative aspect-[3/4] rounded-2xl overflow-hidden border border-[var(--g-border)] cursor-pointer text-left">
                             <img src={s.data} alt={s.caption ?? ""} loading="lazy" className="w-full h-full object-cover" />
@@ -306,15 +305,14 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                                 В профиле
                               </span>
                             )}
-                          </motion.button>
+                          </button>
                         );
                       })}
                     </div>
                   </div>
                 )}
-              </motion.div>
+              </div>
             )}
-          </AnimatePresence>
         </div>
       </motion.div>
 

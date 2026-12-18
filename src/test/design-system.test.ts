@@ -3,10 +3,12 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import rawCss from "../index.css?raw";
 import rawChatParts from "../components/ChatParts.tsx?raw";
+import rawApp from "../App.tsx?raw";
 
 // Vitest stubs CSS imports (including ?raw) to an empty string when css processing is off.
 const css = rawCss || readFileSync("src/index.css", "utf8");
 const chatPartsSource = rawChatParts || readFileSync("src/components/ChatParts.tsx", "utf8");
+const appSource = rawApp || readFileSync("src/App.tsx", "utf8");
 
 function productionComponentSources(directory: string): Array<{ path: string; source: string }> {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -149,6 +151,18 @@ describe("theme palette tokens", () => {
   }
 });
 
+describe("New Year decoration stacking", () => {
+  it("mounts decoration after the background but before screen content", () => {
+    const background = appSource.indexOf("<LiquidBackground />");
+    const decorations = appSource.indexOf("<NewYearDecorations style={{ zIndex: 1 }} />");
+    const screen = appSource.indexOf("<MotionConfig");
+
+    expect(background).toBeGreaterThanOrEqual(0);
+    expect(decorations).toBeGreaterThan(background);
+    expect(screen).toBeGreaterThan(decorations);
+  });
+});
+
 const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
 
 interface CssRule {
@@ -186,17 +200,27 @@ function positiveBlurValues(text: string): number[] {
 }
 
 describe("glass surfaces and controls contract", () => {
-  it("keeps base glass classes flat: no positive blur and no gradient fills", () => {
+  it("defines lightweight fake-glass surfaces without blur: layered gradients and rim highlights", () => {
     for (const selector of [".glass", ".glass-soft", ".glass-deep", ".glass-flat"]) {
       const rules = rulesFor(selector);
       expect(rules.length, `${selector} rule missing`).toBeGreaterThan(0);
+      const combined = rules.map((rule) => rule.body).join("\n");
+      expect(combined, `${selector} needs layered gradients`).toMatch(/linear-gradient\(/);
+      expect(combined, `${selector} needs specular/inset highlight`).toMatch(/box-shadow/);
       for (const rule of rules) {
         expect(positiveBlurValues(rule.body), `${selector} sets blur`).toEqual([]);
         expect(rule.body, `${selector} sets backdrop-filter`).not.toMatch(/backdrop-filter/i);
-        expect(rule.body, `${selector} uses gradient`).not.toMatch(/gradient\(/i);
       }
     }
-    expect(rulesFor(".glass::after"), ".glass::after highlight should be removed").toHaveLength(0);
+  });
+
+  it("defines Liquid Glass tokens for dark and light themes", () => {
+    const base = extractTokens(".app-root");
+    const light = extractTokens(".app-root.theme-light");
+    for (const token of ["--glass-edge-hi", "--glass-specular-strong", "--liq-surface-a", "--liq-other-base", "--liq-me-a", "--liq-dense-a"]) {
+      expect(base[token], `dark ${token} missing`).toBeTruthy();
+      expect(light[token], `light ${token} missing`).toBeTruthy();
+    }
   });
 
   it("uses static color-mix fills for glass background tokens in dark and light themes", () => {
@@ -210,79 +234,85 @@ describe("glass surfaces and controls contract", () => {
     }
   });
 
-  it("defines an opt-in .glass-live with a static fill and blur of at most 4px", () => {
-    const rules = rulesFor(".glass-live");
-    expect(rules.length, ".glass-live rule missing").toBeGreaterThan(0);
-    const fillRule = rules.find((rule) => /\bbackground\s*:/i.test(rule.body));
-    expect(fillRule, ".glass-live needs a base fill").toBeTruthy();
-    const base = declarationsOf(fillRule!.body);
-    expect(base.background).toBe("var(--bg-1)");
-    expect(fillRule!.body).not.toMatch(/gradient\(/i);
-
-    const supportedRule = cssNoComments.match(/@supports\s*\(([^{}]+)\)\s*\{\s*\.glass-live\s*\{([^{}]*)\}\s*\}/);
-    expect(supportedRule, ".glass-live blur and translucent fill must be support-gated together").toBeTruthy();
-    expect(supportedRule![1]).toMatch(/backdrop-filter:\s*blur\(4px\)/);
-    expect(supportedRule![1]).toMatch(/-webkit-backdrop-filter:\s*blur\(4px\)/);
-    const supported = declarationsOf(supportedRule![2]);
-    expect(supported.background).toBe("var(--g-bg)");
-    expect(supported["backdrop-filter"]).toMatch(/blur\(4px\)/);
-    expect(supported["-webkit-backdrop-filter"]).toMatch(/blur\(4px\)/);
-
-    const blurs = positiveBlurValues(supportedRule![2]);
-    expect(blurs.length, ".glass-live should declare backdrop blur").toBeGreaterThan(0);
-    for (const blur of blurs) expect(blur).toBeLessThanOrEqual(4);
+  it("defines .glass-panel as the only live-blur surface, gated by @supports and capped at 16px", () => {
+    const blurRules = cssRules.filter((rule) => positiveBlurValues(rule.body).length > 0);
+    expect(blurRules.length, "exactly one positive-blur rule expected").toBe(1);
+    expect(blurRules[0].selector).toBe(".glass-panel");
+    const blurBody = blurRules[0].body;
+    expect(blurBody).toMatch(/-webkit-backdrop-filter:\s*blur\((?:12|14|16|\d+(?:\.\d+)?)px\)\s*saturate\(\d+%\)/);
+    expect(blurBody).toMatch(/backdrop-filter:\s*blur\((?:12|14|16|\d+(?:\.\d+)?)px\)\s*saturate\(\d+%\)/);
+    for (const match of blurBody.matchAll(/blur\(\s*([\d.]+)px\s*\)/g)) {
+      const value = Number(match[1]);
+      expect(value).toBeGreaterThanOrEqual(12);
+      expect(value).toBeLessThanOrEqual(16);
+    }
+    expect(cssNoComments).toMatch(
+      /@supports\s*\(\(backdrop-filter:\s*blur\(12px\)\)\s*or\s*\(-webkit-backdrop-filter:\s*blur\(12px\)\)\)\s*\{[\s\S]*?\.glass-panel\s*\{[^{}]*backdrop-filter:\s*blur\(12px\)\s*saturate\(132%\)/
+    );
   });
 
-  it("disables .glass-live blur under low performance and keeps a dense fill", () => {
-    const rules = rulesFor('html[data-perf="low"] .glass-live');
-    expect(rules.length, "low-perf .glass-live rule missing").toBeGreaterThan(0);
-    const declarations = declarationsOf(rules[rules.length - 1].body);
-    expect(declarations["backdrop-filter"]).toBe("none");
-    expect(declarations["-webkit-backdrop-filter"]).toBe("none");
-    expect(declarations["background"] ?? "").toMatch(/color-mix\(/i);
-  });
-
-  it("disables .glass-live blur for no-glass and data-glass=0 regardless of device", () => {
-    for (const selector of [".no-glass .glass-live", 'html[data-glass="0"] .glass-live']) {
+  it("disables .glass-panel blur under low performance and keeps dense gradient fallback tokens", () => {
+    for (const selector of ['html[data-perf="low"] .glass-panel', 'html[data-glass="0"] .glass-panel', ".no-glass .glass-panel"]) {
       const rules = rulesFor(selector);
-      expect(rules.length, `${selector} rule missing`).toBeGreaterThan(0);
+      expect(rules.length, `${selector} fallback missing`).toBeGreaterThan(0);
       const declarations = declarationsOf(rules[rules.length - 1].body);
       expect(declarations["backdrop-filter"], selector).toBe("none");
       expect(declarations["-webkit-backdrop-filter"], selector).toBe("none");
     }
+    expect(css).toMatch(/html\[data-perf="low"\] \.app-root,[\s\S]*?--liq-surface-a:\s*var\(--bg-2\)/);
+    expect(css).toMatch(/html\[data-perf="low"\] \.app-root,[\s\S]*?--glass-panel-tint-a:\s*var\(--bg-2\)/);
   });
 
-  it("never re-enables positive blur on shared glass classes (including mobile/low-perf)", () => {
+  it("defines reduced-transparency, unsupported-backdrop and no-glass fallbacks", () => {
+    expect(css).toMatch(
+      /@media\s*\(\s*prefers-reduced-transparency:\s*reduce\s*\)\s*\{[\s\S]*?--glass-panel-tint-a:\s*var\(--bg-2\)[\s\S]*?\.glass-panel\s*\{[^{}]*backdrop-filter:\s*none/
+    );
+    expect(css).toMatch(
+      /@supports\s+not\s*\(\(backdrop-filter:\s*blur\(1px\)\)\s*or\s*\(-webkit-backdrop-filter:\s*blur\(1px\)\)\)\s*\{[\s\S]*?--glass-panel-tint-a:\s*var\(--bg-2\)[\s\S]*?\.glass-panel\s*\{[^{}]*backdrop-filter:\s*none/
+    );
+    expect(rulesFor(".no-glass .glass-panel").length).toBeGreaterThan(0);
+    expect(rulesFor('html[data-glass="0"] .glass-panel').length).toBeGreaterThan(0);
+  });
+
+  it("never re-enables positive blur outside .glass-panel (including mobile/low-perf)", () => {
     for (const rule of cssRules) {
-      const mentionsBaseGlass = /\.glass(-soft|-deep|-flat)?(?![\w-])/.test(rule.selector);
-      if (!mentionsBaseGlass || /glass-live/.test(rule.selector)) continue;
+      if (rule.selector === ".glass-panel") continue;
       expect(positiveBlurValues(rule.body), `blur leaked via "${rule.selector}"`).toEqual([]);
     }
   });
 
-  it("does not use blur inside bubble rules", () => {
-    const bubbleRules = cssRules.filter((rule) => /\.bubble-(me|other)\b/.test(rule.selector));
-    expect(bubbleRules.length).toBeGreaterThan(0);
-    for (const rule of bubbleRules) {
-      expect(rule.body, `blur in "${rule.selector}"`).not.toMatch(/blur\(/i);
+  it("keeps bubbles fake glass without blur, with layered gradients, rim highlight and containment", () => {
+    for (const selector of [".bubble-me", ".bubble-other"]) {
+      const rules = rulesFor(selector);
+      expect(rules.length, `${selector} rules missing`).toBeGreaterThan(0);
+      const combined = rules.map((rule) => rule.body).join("\n");
+      expect(combined, `${selector} needs radial specular layer`).toMatch(/radial-gradient\(/);
+      expect(combined, `${selector} needs diagonal glass gradient`).toMatch(/linear-gradient\(/);
+      expect(combined, `${selector} needs inset rim/glow`).toMatch(/inset[^;]*var\(--glass-(?:inset|inner-glow)\)/);
+      expect(combined, `${selector} needs paint containment`).toMatch(/contain:\s*layout style paint/);
+      for (const rule of rules) {
+        expect(rule.body, `blur in "${rule.selector}"`).not.toMatch(/blur\(/i);
+        expect(rule.body, `backdrop in "${rule.selector}"`).not.toMatch(/backdrop-filter/i);
+      }
     }
+    const cvBubble = rulesFor(".cv-bubble").map((rule) => rule.body).join("\n");
+    expect(cvBubble).toMatch(/contain:\s*layout style/);
+    expect(cvBubble).toMatch(/content-visibility:\s*auto/);
   });
 
-  it("removes legacy bubble gradients and large/inset shadows while preserving .bubble-other static fill", () => {
-    const meRules = rulesFor(".bubble-me");
-    const otherRules = rulesFor(".bubble-other");
-    expect(meRules.length, ".bubble-me rule missing").toBeGreaterThan(0);
-    expect(otherRules.length, ".bubble-other rule missing").toBeGreaterThan(0);
-    for (const rule of [...meRules, ...otherRules]) {
-      expect(rule.body, `gradient in "${rule.selector}"`).not.toMatch(/gradient\(/i);
-      expect(declarationsOf(rule.body)["box-shadow"], `box-shadow in "${rule.selector}"`).toBeUndefined();
+  it("animates interactive rim highlights only through compositor-friendly properties", () => {
+    const afterRule = cssRules.find((rule) => rule.selector.includes("::after") && rule.body.includes("--glass-specular-strong"));
+    expect(afterRule, "interactive rim pseudo-element missing").toBeTruthy();
+    expect(afterRule!.body).toMatch(/opacity:\s*0\b/);
+    expect(afterRule!.body).toMatch(/transition:\s*opacity/);
+    expect(css).toMatch(/button:not\(:disabled\):hover::after[\s\S]*?opacity:\s*0\.85/);
+    for (const rule of cssRules) {
+      for (const match of rule.body.matchAll(/transition(?:-property)?\s*:\s*([^;]+)/g)) {
+        expect(match[1], `${rule.selector} transitions heavyweight property`).not.toMatch(
+          /backdrop-filter|box-shadow|\bbackground\b(?!-color)|\bborder\b(?!-color)|\bwidth\b|\bheight\b|\ball\b/
+        );
+      }
     }
-    const me = declarationsOf(meRules[0].body);
-    const other = declarationsOf(otherRules[0].body);
-    expect(me["background"], ".bubble-me static fill missing").toMatch(/color-mix\(/i);
-    expect(me["border"], ".bubble-me border removed").toBeTruthy();
-    expect(other["border"], ".bubble-other border removed").toBeTruthy();
-    expect(other["background"], ".bubble-other static fill changed").toBe("var(--g-bg-soft)");
   });
 
   it("keeps the removed glass highlight note out of the stylesheet", () => {
@@ -315,7 +345,7 @@ describe("glass surfaces and controls contract", () => {
     const properties = motion["transition-property"].split(",").map((value) => value.trim());
     expect(properties).not.toContain("all");
     for (const property of properties) {
-      expect(["opacity", "transform"]).toContain(property);
+      expect(["opacity", "transform", "color", "background-color", "border-color"]).toContain(property);
     }
     expect(motionRules[0].body).toContain("var(--motion-fast)");
     expect(motionRules[0].body).toContain("var(--motion-ease)");
@@ -328,6 +358,22 @@ describe("glass surfaces and controls contract", () => {
     expect(cssNoComments).toMatch(
       /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{\s*\.control-motion[\s\S]*?transition\s*:\s*none/
     );
+    expect(cssNoComments).toMatch(
+      /html\[data-reduced-motion="1"\]\s+\.control-motion[\s\S]*?transition\s*:\s*none/
+    );
+  });
+
+  it("renders onboarding step digits as bare transparent numbers without a filled circle", () => {
+    const authSource = readFileSync("src/components/AuthScreen.tsx", "utf8");
+    const stepper = authSource.slice(authSource.indexOf("Индикатор шагов"), authSource.indexOf("Карточка шага"));
+    expect(stepper).toMatch(/\{\s*i\s*\+\s*1\s*\}/);
+    expect(stepper).not.toMatch(/w-9 h-9/);
+    expect(stepper).not.toMatch(/border-transparent/);
+    expect(stepper).not.toMatch(/\bbg-\[var\(--acc\)\]/);
+    expect(stepper).not.toMatch(/\bstyle=\{step >= i \? \{ background:/);
+    expect(stepper).not.toMatch(/IconCheck/);
+    expect(css).toMatch(/\.screen-enter\s*\{\s*animation:\s*screenEnter/);
+    expect(css).toMatch(/@keyframes\s+screenEnter\s*\{[\s\S]*?opacity:\s*0[\s\S]*?transform:\s*translateY/);
   });
 
   it("keeps the new surface and semantic tokens available in all themes", () => {
@@ -337,8 +383,8 @@ describe("glass surfaces and controls contract", () => {
     }
     expect(css).not.toMatch(/--acc-grad\s*:/);
     for (const rule of cssRules) {
-      if (rule.selector.includes(".glass-live")) continue;
-      expect(positiveBlurValues(rule.body), `backdrop blur outside .glass-live: "${rule.selector}"`).toEqual([]);
+      if (rule.selector === ".glass-panel") continue;
+      expect(positiveBlurValues(rule.body), `backdrop blur outside .glass-panel: "${rule.selector}"`).toEqual([]);
     }
   });
 });
@@ -361,11 +407,11 @@ function openingTagWith(marker: string): string {
 describe("ChatParts bubble source contract", () => {
   const cvBubbleTag = openingTagWith("cv-bubble");
 
-  it("lets bubble CSS surfaces and no-glass fallbacks control backgrounds", () => {
+  it("lets bubble CSS surfaces control backgrounds and keeps token-based no-glass fallback", () => {
     expect(chatPartsSource).not.toMatch(/\bconst\s+bubbleStyle\b/);
     expect(chatPartsSource).not.toMatch(/style=\{bubbleStyle\}/);
-    expect(cssRules.some((rule) => rule.selector === ".no-glass .bubble-me" || rule.selector.includes(".no-glass .bubble-me"))).toBe(true);
-    expect(cssRules.some((rule) => rule.selector.includes(".no-glass .bubble-other"))).toBe(true);
+    expect(cssNoComments).toMatch(/@layer components\s*\{\s*\.bubble-me,\s*\.bubble-other\s*\{/);
+    expect(cssNoComments).toMatch(/html\[data-glass="0"\] \.app-root,[\s\S]*?--liq-other-base:\s*var\(--bg-1\)/);
   });
 
   it("removes the root entrance animation from .cv-bubble", () => {

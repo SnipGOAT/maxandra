@@ -49,37 +49,46 @@ describe("Toggle", () => {
     expect(onChange).toHaveBeenLastCalledWith(false);
   });
 
-  it("moves the knob only with transform and stays in control-motion", () => {
+  it("moves the knob with a CSS transform class and stays in control-motion", () => {
     const { container, rerender } = render(<Toggle checked={false} onChange={() => {}} label="Звук" />);
     const toggle = screen.getByRole("switch", { name: "Звук" });
     expect(toggle.className).toContain("control-motion");
+    expect(toggle.className).toContain("liquid-toggle");
     expect(toggle.className).not.toContain("transition-all");
+    expect(toggle.className).not.toContain("is-on");
 
-    const knob = () => container.querySelector("span") as HTMLElement;
-    expect(knob().style.transform).toBe("translateX(0)");
+    const knob = () => container.querySelector(".liquid-toggle-knob") as HTMLElement;
+    expect(knob().className).toContain("toggle-knob");
+    expect(knob().style.transform).toBe("");
     expect(knob().style.left).toBe("");
 
     rerender(<Toggle checked onChange={() => {}} label="Звук" />);
-    expect(knob().style.transform).toBe("translateX(22px)");
-    expect(knob().style.left).toBe("");
+    expect(toggle.className).toContain("is-on");
+    expect(toggle).toHaveAttribute("aria-checked", "true");
   });
 
-  it("uses a solid accent fill instead of a gradient", () => {
+  it("styles the on-state with the accent token and animates only the knob transform", () => {
     const { rerender } = render(<Toggle checked={false} onChange={() => {}} label="Звук" />);
     const toggle = screen.getByRole("switch", { name: "Звук" });
-    expect(toggle.style.background).not.toContain("gradient");
+    expect(toggle.style.background).toBe("");
 
     rerender(<Toggle checked onChange={() => {}} label="Звук" />);
-    expect(toggle.style.background).toContain("var(--acc)");
-    expect(toggle.style.background).not.toContain("gradient");
+    expect(toggle.style.background).toBe("");
+
+    const css = readFileSync("src/index.css", "utf8");
+    expect(css).toMatch(/\.liquid-toggle\.is-on\s*\{[^}]*background-color:\s*var\(--acc\)/);
+    expect(css).toMatch(/\.liquid-toggle\.is-on\s+\.liquid-toggle-knob\s*\{[^}]*transform:\s*translateX\(22px\)/);
+    expect(css).not.toMatch(/\.liquid-toggle[^{]*\{[^}]*transition[^;}]*background/);
   });
 });
 
 describe("ui source contract", () => {
   it("has no transition-all or animated left in shared controls", () => {
     const source = readFileSync("src/components/ui.tsx", "utf8");
+    const css = readFileSync("src/index.css", "utf8");
     expect(source).not.toMatch(/transition-all/);
     expect(source).not.toMatch(/style=\{\{[^}]*\bleft\s*:/);
-    expect(source).toMatch(/translateX\(22px\)/);
+    expect(source).toMatch(/liquid-toggle-knob/);
+    expect(css).toMatch(/translateX\(22px\)/);
   });
 });

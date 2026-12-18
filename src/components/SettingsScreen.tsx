@@ -1,6 +1,5 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode-generator";
-import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useApp } from "../state/store";
@@ -10,21 +9,12 @@ import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, MODAL_BACKDROP } from "./ui";
+import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import StickersScreen from "./StickersScreen";
 import SecretChatsScreen from "./SecretChatsScreen";
 import ChatFoldersScreen from "./ChatFoldersScreen";
 import BlockedUsersScreen from "./BlockedUsersScreen";
 import ScheduledScreen from "./ScheduledScreen";
-import type { ThemeId } from "../lib/db";
-
-const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
-  { id: "midnight", label: "Полночь", bg: "linear-gradient(160deg,#152436,#08111B)" },
-  { id: "light", label: "Светлая", bg: "linear-gradient(160deg,#FFFFFF,#F5F7F8)" },
-  { id: "emerald", label: "Изумруд", bg: "linear-gradient(160deg,#143527,#071712)" },
-  { id: "sunset", label: "Закат", bg: "linear-gradient(160deg,#392318,#17100D)" },
-  { id: "amethyst", label: "Аметист", bg: "linear-gradient(160deg,#2C2147,#100D1A)" },
-  { id: "auto", label: "Как в системе", bg: "linear-gradient(115deg,#152436 50%,#FFFFFF 50%)" },
-];
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -39,13 +29,13 @@ function SettingRow({ icon, title, sub, children, last = false }: {
   icon: React.ReactNode; title: string; sub: string; children: React.ReactNode; last?: boolean;
 }) {
   return (
-    <div className={`flex items-center gap-3.5 px-4 py-3.5 ${last ? "" : "border-b border-[var(--g-border)]"}`}>
+    <div className={`flex flex-wrap items-center gap-x-3.5 gap-y-2 px-4 py-3.5 ${last ? "" : "border-b border-[var(--g-border)]"}`}>
       <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0">{icon}</span>
-      <span className="flex-1 min-w-0">
+      <span className="flex-1 min-w-[150px]">
         <span className="block font-bold text-[14px] text-[var(--tx)]">{title}</span>
         <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">{sub}</span>
       </span>
-      {children}
+      <div className="ml-auto max-w-full flex flex-wrap items-center justify-end gap-1.5">{children}</div>
     </div>
   );
 }
@@ -413,6 +403,12 @@ function SettingsScreenInner() {
   useEffect(() => () => {
     if (fontTimerRef.current) window.clearTimeout(fontTimerRef.current);
   }, []);
+  useEffect(() => {
+    if (!phoneModalOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPhoneModalOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [phoneModalOpen]);
 
   const userConsent = user ? db.getUser(user.id) : null;
   const termsAccepted = userConsent?.terms_accepted === 1;
@@ -453,7 +449,7 @@ function SettingsScreenInner() {
   if (subView && user) {
     const back = () => { setSubView(null); setScheduledChatId(null); };
     return (
-      <div className="h-full flex flex-col overflow-hidden">
+      <div key={subView} className="screen-enter h-full flex flex-col overflow-hidden">
         {subView === "stickers" && <StickersScreen onClose={back} />}
         {subView === "secret" && <SecretChatsScreen onClose={back} userId={user.id} />}
         {subView === "folders" && <ChatFoldersScreen onClose={back} userId={user.id} />}
@@ -493,49 +489,48 @@ function SettingsScreenInner() {
   }
 
   return (
-    <div className="h-full overflow-y-auto scroll-slim">
+    <div className="screen-enter h-full overflow-y-auto scroll-slim">
       <div className="space-y-5 p-4 pt-2">
         <div className="flex items-center justify-between">
           <div>
             <div className="font-display font-bold text-[24px] text-[var(--tx)]">Настройки</div>
             <div className="text-[13px] text-[var(--tx-dim)] mt-0.5">Оформление, чаты, уведомления, приватность, устройства</div>
           </div>
-          <GlassButton variant="ghost" size="sm" onClick={() => navigate("/chats")}>
+          <GlassButton variant="ghost" size="sm" onClick={() => navigate("/chats")} aria-label="К чатам" title="К чатам">
             <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
           </GlassButton>
         </div>
 
         <Section title="Оформление">
-          <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>}
-            title="Тема"
-            sub="Цветовая схема интерфейса"
-            last={false}
-          >
-            <div className="flex flex-wrap gap-2">
-              {THEME_SWATCHES.map((t) => (
-                <button
+          <div className="px-4 py-4 border-b border-[var(--g-border)]">
+            <div className="flex items-start gap-3.5">
+              <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0">
+                <svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+              </span>
+              <span className="min-w-0">
+                <span className="block font-bold text-[14px] text-[var(--tx)]">Тема</span>
+                <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">Цветовая схема и настроение стекла</span>
+              </span>
+            </div>
+            <div className="theme-grid theme-grid--compact mt-3">
+              {THEME_OPTIONS.map((t) => (
+                <ThemePreview
                   key={t.id}
-                  onClick={() => updateSettings({ ...settings, theme: t.id as ThemeId })}
-                  className={`relative rounded-[var(--radius-card)] p-2.5 control-motion border-2 ${
-                    settings.theme === t.id ? "border-[var(--acc)]" : "border-transparent hover:border-[var(--g-border-hi)]"
-                  }`}
-                  style={{ background: t.bg }}
-                  aria-label={t.label}
-                  aria-pressed={settings.theme === t.id}
-                >
-                  {settings.theme === t.id && <IconCheck size={16} sw={2.5} className="absolute top-1 right-1 text-[var(--acc)]" />}
-                </button>
+                  option={t}
+                  compact
+                  active={settings.theme === t.id}
+                  onSelect={(id) => updateSettings({ ...settings, theme: id })}
+                />
               ))}
             </div>
-          </SettingRow>
+          </div>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2.25a10 10 0 1 0 10 10 10 10 0 0 0-10-10z" /></svg>}
             title="Эффект стекла"
-            sub="Прозрачность панелей и размытие шапки чата"
+            sub="Живое размытие панелей; на слабом устройстве заменяется плотным стеклом"
             last={true}
           >
-            <Toggle checked={settings.glass === 100} onChange={(v) => updateSettings({ ...settings, glass: v ? 100 : 0 })} label="Эффект стекла" />
+            <Toggle checked={settings.glass > 0} onChange={(v) => updateSettings({ ...settings, glass: v ? 100 : 0 })} label="Эффект стекла" />
           </SettingRow>
         </Section>
 
@@ -549,7 +544,7 @@ function SettingsScreenInner() {
             </div>
             <div className="flex flex-wrap items-center gap-3 min-w-0 mt-2.5">
               <span className="text-[12px] text-[var(--tx-faint)]">Мелкий</span>
-              <input type="range" min="0.8" max="1.4" step="0.05"
+              <input type="range" min="0.8" max="1.4" step="0.05" aria-label="Размер шрифта"
                 value={fontDraft ?? prefs.fontScale ?? 1}
                 onChange={(e) => onFontChange(parseFloat(e.target.value))}
                 onPointerUp={(e) => { if (fontDraft !== null) flushFontDraft(parseFloat((e.target as HTMLInputElement).value)); }}
@@ -558,7 +553,7 @@ function SettingsScreenInner() {
               <span className="text-[12px] text-[var(--tx-faint)]">Крупный</span>
             </div>
             {/* Живая превью-строка: масштаб виден сразу, без ухода в чат */}
-            <p className="text-[var(--tx-dim)] leading-snug mt-1.5" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
+            <p className="text-[var(--tx-dim)] leading-snug mt-2" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
               Пример текста сообщения
             </p>
           </div>
@@ -628,23 +623,20 @@ function SettingsScreenInner() {
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></svg>}
-            title="Анимация фона"
-            sub="Живой фон и новогодние декорации"
+            title="Новогодний декор"
+            sub="Снег, гирлянда и интерактивный зимний эффект"
             last={false}
           >
             <div className="flex flex-wrap items-center gap-1.5">
               {(["off", "calm", "lively"] as const).map((v) => (
                 <button
                   key={v}
+                  type="button"
                   onClick={() => updateSettings({ ...settings, prefs: { ...prefs, bgMotion: v } })}
                   aria-pressed={prefs.bgMotion === v}
-                  className={`px-2.5 py-1 rounded-[var(--radius-control)] text-[12px] font-bold control-motion cursor-pointer ${
-                    prefs.bgMotion === v
-                      ? "text-[var(--acc-ink)] bg-[var(--acc)]"
-                      : "glass-soft text-[var(--tx-dim)] hover:text-[var(--tx)]"
-                  }`}
+                  className={`liquid-segment control-motion ${prefs.bgMotion === v ? "is-active" : "glass-soft"}`}
                 >
-                  {v === "off" ? "Выкл" : v === "calm" ? "Спокойная" : "Живая"}
+                  {v === "off" ? "Выкл" : v === "calm" ? "Спокойный" : "Живой"}
                 </button>
               ))}
             </div>
@@ -743,12 +735,9 @@ function SettingsScreenInner() {
               ] as const).map(([v, label]) => (
                 <button
                   key={v}
+                  type="button"
                   onClick={() => updateSettings({ ...settings, prefs: { ...prefs, autoDeleteTimer: v } })}
-                  className={`px-2.5 py-1 rounded-[var(--radius-control)] text-[12px] font-bold control-motion ${
-                    (prefs.autoDeleteTimer ?? 0) === v
-                      ? "text-[var(--acc-ink)] bg-[var(--acc)]"
-                      : "glass-soft text-[var(--tx-dim)] hover:text-[var(--tx)]"
-                  }`}
+                  className={`liquid-segment control-motion ${(prefs.autoDeleteTimer ?? 0) === v ? "is-active" : "glass-soft"}`}
                   aria-pressed={(prefs.autoDeleteTimer ?? 0) === v}
                 >
                   {label}
@@ -790,13 +779,10 @@ function SettingsScreenInner() {
               {(["wifi", "mobile", "never"] as const).map((v) => (
                 <button
                   key={v}
+                  type="button"
                   aria-pressed={prefs.autoDownloadMedia === v}
                   onClick={() => updateSettings({ ...settings, prefs: { ...prefs, autoDownloadMedia: v } })}
-                  className={`px-2.5 py-1 rounded-[var(--radius-control)] text-[12px] font-bold control-motion ${
-                    prefs.autoDownloadMedia === v
-                      ? "text-[var(--acc-ink)]"
-                      : "text-[var(--tx-dim)] hover:text-[var(--tx)]"
-                  } ${prefs.autoDownloadMedia === v ? "bg-[var(--acc)]" : "glass-soft"}`}
+                  className={`liquid-segment control-motion ${prefs.autoDownloadMedia === v ? "is-active" : "glass-soft"}`}
                 >
                   {v === "wifi" ? "Wi-Fi" : v === "mobile" ? "Всегда" : "Никогда"}
                 </button>
@@ -836,12 +822,12 @@ function SettingsScreenInner() {
         <DeleteAccountModal open={deleteOpen} onClose={() => setDeleteOpen(false)} />
         {/* Номер телефона: простая установка без SMS (только для поиска контактов) */}
         {phoneModalOpen && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[80] flex items-center justify-center p-6"
+          <div
+            className="screen-fade fixed inset-0 z-[80] flex items-center justify-center p-6"
             style={MODAL_BACKDROP} onClick={() => setPhoneModalOpen(false)}>
-            <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.94, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 360, damping: 30 }}
-              className="glass-deep rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
+            <div
+              role="dialog" aria-modal="true"
+              className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
               <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Номер телефона</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
                 Номер сохраняется на аккаунте и используется только для того, чтобы вас могли найти в поиске контактов. Подтверждение по SMS не требуется и вход по телефону не даёт.
@@ -853,10 +839,9 @@ function SettingsScreenInner() {
                 }}
                 autoComplete="tel" autoFocus maxLength={20} />
               {phoneError && (
-                <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                  className="rounded-xl px-3.5 py-2.5 mt-3 mb-3 text-[13px] font-semibold notice-error">
+                <div className="rounded-xl px-3.5 py-2.5 mt-3 mb-3 text-[13px] font-semibold notice-error">
                   {phoneError}
-                </motion.div>
+                </div>
               )}
               <div className="flex gap-2">
                 <GlassButton variant="soft" className="flex-1" onClick={() => setPhoneModalOpen(false)}>Отмена</GlassButton>
@@ -882,8 +867,8 @@ function SettingsScreenInner() {
                   {phoneBusy ? <Spinner size={16} /> : "Сохранить"}
                 </GlassButton>
               </div>
-            </motion.div>
-          </motion.div>
+            </div>
+          </div>
         )}
       </div>
     </div>

@@ -457,7 +457,7 @@ jobs:
             --tag "${{ inputs.tag || github.ref_name }}" \
             --repo "${{ github.repository }}" \
             --out latest.json
-          ls -lh latest.json 2>/dev/null || echo "latest.json not created (no signing key) — updater endpoint will simply have nothing to offer"
+          ls -lh latest.json
 
       - uses: actions/upload-artifact@v4
         with:

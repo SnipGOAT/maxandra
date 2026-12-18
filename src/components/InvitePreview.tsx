@@ -20,18 +20,18 @@ export default function InvitePreviewModal() {
   return (
     <motion.div
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-[75] flex items-center justify-center p-4"
       style={MODAL_BACKDROP}
       onClick={closeInvitePreview}
     >
       <motion.div
-        initial={{ scale: 0.9, y: 26, opacity: 0 }}
-        animate={{ scale: 1, y: 0, opacity: 1 }}
-        exit={{ scale: 0.94, y: 16, opacity: 0, pointerEvents: "none" }}
-        transition={{ type: "spring", stiffness: 340, damping: 28 }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0, pointerEvents: "none" }}
+        transition={{ duration: 0.18, ease: "easeOut" }}
         onClick={(e) => e.stopPropagation()}
-        className="glass-deep rounded-[var(--radius-panel)] w-full max-w-[380px] overflow-hidden"
+        className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[380px] overflow-hidden"
       >
         <div className="relative h-[86px] overflow-hidden bg-[var(--acc)]">
           <button
@@ -83,8 +83,7 @@ export default function InvitePreviewModal() {
             {isChannel ? "Вы ещё не подписаны на этот канал." : "Вы ещё не участник этой группы."} Вступите, чтобы видеть публикации в своей ленте.
           </p>
 
-          <motion.button
-            whileTap={{ scale: 0.97 }}
+          <button type="button"
             onClick={() => void acceptInvite()}
             disabled={joiningInvite}
             className="mt-5 w-full rounded-[var(--radius-control)] py-3 text-[15px] font-bold text-[var(--acc-ink)] cursor-pointer control-motion hover:opacity-90 disabled:opacity-70 disabled:cursor-wait flex items-center justify-center gap-2"
@@ -92,7 +91,7 @@ export default function InvitePreviewModal() {
           >
             {joiningInvite ? <Spinner size={18} /> : <IconUsers size={18} sw={2.2} />}
             {joiningInvite ? "Вступаем…" : isChannel ? "Подписаться" : "Вступить"}
-          </motion.button>
+          </button>
 
           <button onClick={closeInvitePreview}
             className="mt-2.5 w-full rounded-2xl py-2.5 text-[13.5px] font-bold text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer control-motion">

@@ -7,9 +7,9 @@
  * Вход: папка со скачанными артефактами tauri-джоб (установщики, *.sig и
  * latest-fragment-*.json, если tauri CLI их положил). На выходе — файл
  * latest.json формата Tauri v2 static updater с заполненными platforms и
- * прямыми GitHub download-URL. Если подписанных артефактов нет (секрет
- * TAURI_SIGNING_PRIVATE_KEY не задан) — предупреждает и завершается с кодом 0
- * без файла (релиз при этом не ломается, просто без автообновления).
+ * прямыми GitHub download-URL. Если подписанных артефактов нет или
+ * отсутствует хотя бы одна платформа — завершается с ошибкой, чтобы не публиковать
+ * неполный/мёртвый updater-ответ.
  */
 const fs = require("fs");
 const path = require("path");
@@ -90,9 +90,14 @@ for (const sig of sigFiles) {
   };
 }
 
-if (Object.keys(platforms).length === 0) {
-  console.warn("⚠️ merge-updater-json: подписанных updater-артефактов не найдено — latest.json не создаётся (auto-update в этом релизе недоступно). Обычно это значит, что секрет TAURI_SIGNING_PRIVATE_KEY не задан.");
-  process.exit(0);
+const expectedPlatforms = ["windows-x86_64", "darwin-aarch64", "linux-x86_64"];
+const missingPlatforms = expectedPlatforms.filter((p) => !platforms[p]);
+if (missingPlatforms.length) {
+  console.error(
+    `merge-updater-json: не хватает подписанных updater-артефактов для платформ: ${missingPlatforms.join(", ")}. ` +
+    "latest.json не создаётся (проверьте сборки и секрет TAURI_SIGNING_PRIVATE_KEY)."
+  );
+  process.exit(1);
 }
 
 const doc = {

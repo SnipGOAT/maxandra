@@ -78,14 +78,14 @@ export function renderLinked(text: string): ReactNode {
         return (
           <a key={i} href={internal}
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); router.navigate(internal); }}
-            className="text-[var(--acc)] font-semibold underline decoration-[var(--acc)] decoration-1 underline-offset-2 break-all hover:opacity-80 transition-opacity cursor-pointer">
+            className="text-inherit font-semibold underline decoration-current decoration-1 underline-offset-2 break-all hover:opacity-80 transition-opacity cursor-pointer">
             {part}
           </a>
         );
       }
       return (
         <a key={i} href={href} target="_blank" rel="noopener noreferrer"
-          className="text-[var(--acc)] underline decoration-[var(--acc)] decoration-1 underline-offset-2 break-all hover:opacity-80 transition-opacity">
+          className="text-inherit underline decoration-current decoration-1 underline-offset-2 break-all hover:opacity-80 transition-opacity">
           {part}
         </a>
       );
@@ -102,7 +102,7 @@ function highlightMentions(text: string): ReactNode {
     if (i % 2 === 1) {
       // This is a mention (username)
       return (
-        <span key={i} className="text-[var(--acc)] font-semibold cursor-pointer hover:underline control-motion"
+        <span key={i} className="text-inherit font-semibold underline decoration-current decoration-1 underline-offset-2 cursor-pointer hover:opacity-80 control-motion"
           onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent("maxandra:open-mention", { detail: { username: part } })); }}>
           @{part}
         </span>
@@ -137,13 +137,13 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
     /* pointerEvents:"none" при выходе гарантирует, что даже если exit-анимация
        «подвиснет», подложка сразу перестанет перехватывать клики по интерфейсу. */
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.2, ease: "easeOut" }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={MODAL_BACKDROP} onClick={onClose}>
-      <motion.div initial={{ scale: 0.92, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 14, opacity: 0, pointerEvents: "none" }}
-        transition={{ type: "spring", stiffness: 360, damping: 30 }} onClick={(e) => e.stopPropagation()}
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+        transition={{ duration: 0.18, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
         role="dialog" aria-modal="true"
-        className="glass-deep rounded-[var(--radius-panel)] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
+        className="glass-panel rounded-[var(--radius-panel)] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
         {children}
       </motion.div>
     </motion.div>
@@ -767,7 +767,7 @@ function BubbleInner(p: BubbleProps) {
             <IconReply size={14} /> Ответить
           </div>
         )}
-        <div className={`min-w-0 max-w-full ${m.kind === "sticker" ? "px-1 py-0.5" : `px-3.5 py-2.5 ${mine ? "bubble-me rounded-[var(--radius-card)] rounded-br-md" : "bubble-other rounded-[var(--radius-card)] rounded-bl-md"}`} ${highlighted ? "message-highlight" : ""}`}>
+        <div className={`min-w-0 max-w-full ${m.kind === "sticker" ? "px-1 py-0.5" : `px-4 py-2 ${mine ? "bubble-me rounded-[20px] rounded-br-[8px]" : "bubble-other rounded-[20px] rounded-bl-[8px]"}`} ${highlighted ? "message-highlight" : ""}`}>
           {m.forwarded_from && (
             <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc-2)] mb-1 min-w-0 max-w-full">
               <span className="shrink-0"><IconForward size={12} /></span> <span className="truncate min-w-0">Переслано от {m.forwarded_from}</span>
@@ -868,7 +868,7 @@ function BubbleInner(p: BubbleProps) {
               })()}
             </div>
           )}
-          <div className="flex items-center gap-1 justify-end mt-0.5">
+          <div className="flex items-center gap-1 justify-end mt-1">
             {pinned && <span className="text-[var(--acc)]"><IconPin size={11} sw={2.4} /></span>}
             {m.edited === 1 && <span className="text-[10.5px] text-[var(--tx-faint)]">изменено</span>}
             <span className="text-[10.5px] text-[var(--tx-faint)] font-medium">{formatTime(m.created_at)}</span>
@@ -899,40 +899,37 @@ function BubbleInner(p: BubbleProps) {
         {grouped.size > 0 && (
           <div className={`flex flex-wrap gap-1 mt-1 ${mine ? "justify-end" : "justify-start"}`}>
             {[...grouped.entries()].map(([emoji, count]) => (
-              <motion.button key={emoji} initial={{ scale: 0.5 }} animate={{ scale: 1 }} onClick={(e) => { e.stopPropagation(); onReact(emoji); }}
+              <button type="button" key={emoji} onClick={(e) => { e.stopPropagation(); onReact(emoji); }}
                 className={`glass-soft rounded-full px-2 py-0.5 text-[12.5px] font-bold flex items-center gap-1 cursor-pointer hover:border-[var(--g-border-hi)] ${myReaction === emoji ? "!border-[color-mix(in_srgb,var(--acc)_60%,transparent)] text-[var(--acc)]" : "text-[var(--tx-dim)]"}`}>
                 <span>{emoji}</span> {count}
-              </motion.button>
+              </button>
             ))}
           </div>
         )}
 
-        {/* кнопка удаления — для своих сообщений, всегда доступна */}
+        {/* кнопка удаления — для своих сообщений; показывается при наведении/фокусе, на тач доступна через долгое нажатие */}
         {mine && (
           <button onClick={(e) => { e.stopPropagation(); onDelete(); }}
             aria-label="Удалить сообщение" title="Удалить"
-            className={`absolute top-1 ${mine ? "-left-8" : "-right-8"} p-1.5 rounded-full control-motion cursor-pointer opacity-50 hover:opacity-100 text-[var(--tx-faint)] hover:text-[var(--danger)]`}>
+            className={`absolute top-1.5 ${mine ? "-left-8" : "-right-8"} p-1.5 rounded-full control-motion cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto text-[var(--tx-faint)] hover:text-[var(--danger)]`}>
             <IconTrash size={16} />
           </button>
         )}
 
         {/* быстрый выбор реакции */}
-        <AnimatePresence>
-          {pickerOpen && (
-            <motion.div initial={{ opacity: 0, scale: 0.8, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.85, y: 4 }}
-              transition={{ type: "spring", stiffness: 420, damping: 28 }}
-              className={`absolute z-20 -top-11 ${mine ? "right-0" : "left-0"} glass-deep rounded-full px-2 py-1.5 flex gap-0.5`}
-              onClick={(e) => e.stopPropagation()}>
-              {REACTION_EMOJIS.map((e) => (
-                <motion.button key={e} whileTap={{ scale: 0.9 }}
-                  onClick={() => { onReact(e); onTogglePicker(); }}
-                  className={`text-[19px] px-1 rounded-lg cursor-pointer ${myReaction === e ? "bg-[var(--g-hover)]" : ""}`}>
-                  {e}
-                </motion.button>
-              ))}
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {pickerOpen && (
+          <div
+            className={`screen-fade absolute z-20 -top-11 ${mine ? "right-0" : "left-0"} glass-deep rounded-full px-2 py-1.5 flex gap-0.5`}
+            onClick={(e) => e.stopPropagation()}>
+            {REACTION_EMOJIS.map((e) => (
+              <button key={e} type="button"
+                onClick={() => { onReact(e); onTogglePicker(); }}
+                className={`text-[19px] px-1 rounded-lg cursor-pointer ${myReaction === e ? "bg-[var(--g-hover)]" : ""}`}>
+                {e}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1065,11 +1062,12 @@ export function DangerConfirm({ open, title, text, confirmLabel, onCancel, onCon
     <AnimatePresence>
       {open && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          transition={{ duration: 0.16, ease: "easeOut" }}
           className="fixed inset-0 z-[80] flex items-center justify-center p-4"
           style={MODAL_BACKDROP} onClick={onCancel}>
-          <motion.div initial={{ scale: 0.92, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 10 }}
-            transition={{ type: "spring", stiffness: 380, damping: 30 }} onClick={(e) => e.stopPropagation()}
-            className="glass-deep rounded-[var(--radius-panel)] p-6 w-full max-w-[360px]">
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
+            className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[360px]">
             <div className="font-display font-bold text-[17px] text-[var(--tx)]">{title}</div>
             <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">{text}</p>
             <div className="flex gap-2 mt-5">

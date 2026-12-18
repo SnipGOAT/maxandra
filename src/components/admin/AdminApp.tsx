@@ -40,7 +40,7 @@ function AdminAppInner() {
 
   return (
     <div className="h-full flex min-h-0" data-testid="admin-app">
-      <aside className="hidden lg:flex w-[236px] shrink-0 flex-col border-r border-[var(--g-border)] glass-soft rounded-none min-h-0">
+      <aside className="hidden lg:flex w-[236px] shrink-0 flex-col glass-panel glass-panel--side min-h-0">
         <div className="px-4 pt-5 pb-3 flex items-center gap-2.5">
           <span className="text-[var(--acc)]">
             <IconShield size={22} />

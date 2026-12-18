@@ -63,7 +63,7 @@ export function ReportModal({
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[rgba(0,0,0,0.55)]" onClick={onClose}>
-      <div className="glass-deep rounded-[var(--radius-panel)] w-full max-w-[420px] p-5" onClick={(e) => e.stopPropagation()}>
+      <div className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[420px] p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="text-[var(--warning)]"><IconWarning size={20} /></span>

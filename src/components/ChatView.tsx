@@ -89,7 +89,7 @@ function FeedChunk({
   }, [near, chunkKey, heightCache, items]);
   const placeholderHeight = heightCache.get(chunkKey) ?? estimate;
   return (
-    <div ref={ref} className={near ? "flex flex-col gap-1.5" : undefined} style={near ? undefined : { height: placeholderHeight }} data-chunk={chunkKey}>
+    <div ref={ref} className={near ? "flex flex-col gap-2" : undefined} style={near ? undefined : { height: placeholderHeight }} data-chunk={chunkKey}>
       {near ? items.map((item) => renderItem(item)) : null}
     </div>
   );
@@ -927,10 +927,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const pinnedCur = pinnedMsgs.length ? pinnedMsgs[Math.min(pinnedIndex, pinnedMsgs.length - 1)] : null;
 
   return (
-    <div className="relative flex flex-col h-full min-h-0" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
+    <div className="screen-enter relative flex flex-col h-full min-h-0" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
       {/* ======= Шапка ======= */}
       {/* relative+z-40: шапка (и её меню «…» z-30 внутри) рисуется ПОВЕРХ закреплённой панели — раньше glass/backdrop-filter шапки создавал свой stacking-context, и закреп позже в DOM перекрывал меню */}
-      <div className="relative z-40 glass-live border-x-0 border-t-0 rounded-none px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
+      <div className="relative z-40 glass-panel glass-panel--top px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
         <button onClick={closeChat} className="md:hidden text-[var(--tx-dim)] hover:text-[var(--tx)] p-1 cursor-pointer" aria-label="Назад">
           <IconBack size={22} />
         </button>
@@ -1115,7 +1115,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             </div>
           </div>
         ) : (
-          <div className="max-w-[860px] w-full min-w-0 mx-auto flex flex-col gap-1.5">
+          <div className="max-w-[860px] w-full min-w-0 mx-auto flex flex-col gap-2">
             {feedChunks.map((chunk, idx) => (
               <FeedChunk
                 key={chunk.key}
@@ -1131,7 +1131,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             <AnimatePresence>
               {typingInfo && (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex justify-start mt-1">
-                  <div className="bubble-other rounded-2xl rounded-bl-md px-4 py-3 flex items-center gap-1.5">
+                  <div className="bubble-other rounded-[20px] rounded-bl-[8px] px-4 py-3 flex items-center gap-1.5">
                     <span className="typing-dot w-[7px] h-[7px] rounded-full bg-[var(--acc)] inline-block" />
                     <span className="typing-dot w-[7px] h-[7px] rounded-full bg-[var(--acc)] inline-block" />
                     <span className="typing-dot w-[7px] h-[7px] rounded-full bg-[var(--acc)] inline-block" />
@@ -1293,7 +1293,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                 <GlassButton variant="primary" size="sm" onClick={() => stopRecorder(true)}><IconCheck size={15} /> Готово</GlassButton>
               </div>
             ) : (
-              <div className="glass-live rounded-[var(--radius-panel)] p-2 flex items-end gap-1.5">
+              <div className="glass-panel rounded-[var(--radius-panel)] p-2 flex items-end gap-1.5">
                 <div className="relative">
                   <button onClick={() => { setEmojiOpen(false); setAttachOpen((v) => !v); }} aria-label="Вложения" title="Вложения"
                     className={`p-2.5 rounded-xl control-motion cursor-pointer ${attachOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
@@ -1371,7 +1371,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     {fileProgress > 0 && <span className="text-[11px] font-bold">{fileProgress}%</span>}
                   </span>
                 ) : text.trim() ? (
-                  <motion.button whileTap={{ scale: 0.88 }}
+                  <button type="button"
                     aria-label={editing ? "Сохранить" : "Отправить (удерживайте — отложить)"}
                     title={editing ? "Сохранить" : "Нажмите — отправить · удерживайте — отложить"}
                     onPointerDown={() => {
@@ -1384,17 +1384,17 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     onClick={() => { if (longPressedRef.current) { longPressedRef.current = false; return; } send(); }}
                     className="p-2.5 rounded-[var(--radius-control)] text-[var(--acc-ink)] bg-[var(--acc)] hover:opacity-90 control-motion cursor-pointer select-none touch-none">
                     {editing ? <IconCheck size={21} /> : <IconSend size={21} />}
-                  </motion.button>
+                  </button>
                 ) : (
                   <div className="flex items-center">
-                    <motion.button whileTap={{ scale: 0.86 }} onClick={() => void startRecording()} aria-label="Записать голосовое" title="Голосовое сообщение"
+                    <button type="button" onClick={() => void startRecording()} aria-label="Записать голосовое" title="Голосовое сообщение"
                       className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                       <IconMic size={21} />
-                    </motion.button>
-                    <motion.button whileTap={{ scale: 0.86 }} onClick={() => void startVideoRec()} aria-label="Записать видеосообщение" title="Видеосообщение (кружок)"
+                    </button>
+                    <button type="button" onClick={() => void startVideoRec()} aria-label="Записать видеосообщение" title="Видеосообщение (кружок)"
                       className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                       <IconVideo size={21} />
-                    </motion.button>
+                    </button>
                   </div>
                 )}
               </div>
@@ -1450,9 +1450,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             className="fixed z-50 glass-deep rounded-2xl p-1.5 w-52 max-h-[calc(100dvh-16px)] overflow-y-auto scroll-slim" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between gap-0.5 px-1 pt-1 pb-1.5 mb-1 border-b border-[var(--g-border)]">
               {REACTION_EMOJIS.map((e) => (
-                <motion.button key={e} whileTap={{ scale: 0.9 }}
+                <button type="button" key={e}
                   onClick={() => { db.toggleReaction(menu.msg.id, user.id, e); setMenu(null); }}
-                  className="text-[17px] px-0.5 rounded-lg cursor-pointer hover:bg-[var(--g-hover)]">{e}</motion.button>
+                  className="text-[17px] px-0.5 rounded-lg cursor-pointer hover:bg-[var(--g-hover)]">{e}</button>
               ))}
             </div>
             <MenuRow icon={<IconReply size={16} />} label="Ответить" onClick={() => { setReplyTo(menu.msg); setEditing(null); setMenu(null); window.setTimeout(() => taRef.current?.focus(), 50); }} />
@@ -1592,7 +1592,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: 0.22, ease: "easeOut" }}
             className="fixed inset-0 z-[66] flex items-center justify-center p-4" style={MODAL_BACKDROP}>
-            <motion.div initial={{ scale: 0.92 }} animate={{ scale: 1 }} className="glass-deep rounded-[var(--radius-panel)] p-6 w-full max-w-[300px] text-center">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16, ease: "easeOut" }} className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[300px] text-center">
               <Spinner size={30} className="text-[var(--acc)] mx-auto" />
               <div className="font-display font-bold text-[15px] text-[var(--tx)] mt-3">Готовим видео…</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mt-1.5 leading-relaxed">Конвертируем в универсальный формат со звуком</p>
@@ -1816,10 +1816,10 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
             ))}
           </div>
 
-          <AnimatePresence mode="wait" initial={false}>
+          <AnimatePresence initial={false}>
             {ctab === "members" && (
-              <motion.div key="members" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">УЧАСТНИКИ · {meta.members.length}</label>
+              <motion.div key="members" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Участники · {meta.members.length}</label>
                 <div className="space-y-1 mb-4 max-h-[220px] overflow-y-auto scroll-slim">
                   {meta.members.map((m) => (
                     <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
@@ -1850,7 +1850,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                     </div>
                   ))}
                 </div>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">ДОБАВИТЬ</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Добавить</label>
                 <input className="field mb-2" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
                 <div className="space-y-1 max-h-[160px] overflow-y-auto scroll-slim">
                   {candidates.map((u) => (
@@ -1867,7 +1867,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
 
             {ctab === "media" && (
               <motion.div key="gmedia" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">МЕДИА ГРУППЫ · {media.length}</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Медиа группы · {media.length}</label>
                 <MediaGrid items={media} onOpen={(p) => setLightboxSrc(p)}
                   emptyText={<>В группе пока нет фото, видео и файлов.<br />Отправьте первое вложение — оно появится здесь.</>} />
               </motion.div>
@@ -1876,7 +1876,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
             {ctab === "invite" && (
               <motion.div key="invite" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
                 {/* Ссылка-приглашение (группы всегда приватные — вход только по ссылке) */}
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">ССЫЛКА-ПРИГЛАШЕНИЕ</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Ссылка-приглашение</label>
                 {meta.inviteLink ? (
                   <>
                     <div className="flex items-center gap-2 mb-2">
@@ -1917,11 +1917,11 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
             ))}
           </div>
 
-          <AnimatePresence mode="wait" initial={false}>
+          <AnimatePresence initial={false}>
             {ctab === "info" && (
-              <motion.div key="info" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+              <motion.div key="info" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
                 {/* Приватность */}
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">ТИП КАНАЛА</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Тип канала</label>
                 <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-3">
                   {([["public", "Публичный"], ["private", "Частный"]] as const).map(([v, label]) => (
                     <button key={v} onClick={() => { db.updateChatMeta(chatId, { privacy: v }); pushToast("info", v === "public" ? "Канал стал публичным" : "Канал стал частным", v === "public" ? "Виден в каталоге каналов" : "Вход только по ссылке-приглашению"); }}
@@ -1938,7 +1938,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
 
                 {/* Ссылка */}
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">
-                  {meta.privacy === "public" ? "ССЫЛКА НА КАНАЛ" : "ССЫЛКА-ПРИГЛАШЕНИЕ"}
+                  {meta.privacy === "public" ? "Ссылка на канал" : "Ссылка-приглашение"}
                 </label>
                 {meta.privacy === "public" ? (
                   <>
@@ -1984,7 +1984,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
 
             {ctab === "subs" && (
               <motion.div key="subs" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">ПОДПИСЧИКИ · {meta.members.length}</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Подписчики · {meta.members.length}</label>
                 <div className="space-y-1 mb-4 max-h-[240px] overflow-y-auto scroll-slim">
                   {meta.members.map((m) => (
                     <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
@@ -2012,7 +2012,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                 </div>
                 {isManager && (
                   <>
-                    <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">ДОБАВИТЬ ПОДПИСЧИКА</label>
+                    <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Добавить подписчика</label>
                     <input className="field mb-2" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
                     <div className="space-y-1 max-h-[140px] overflow-y-auto scroll-slim">
                       {candidates.map((u) => (
@@ -2034,7 +2034,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
 
             {ctab === "media" && (
               <motion.div key="media" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">МЕДИА КАНАЛА · {media.length}</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Медиа канала · {media.length}</label>
                 <MediaGrid items={media} onOpen={(p) => setLightboxSrc(p)}
                   emptyText={<>В канале пока нет фото, видео и файлов.<br />Опубликуйте первый пост с вложением — оно появится здесь.</>} />
               </motion.div>
@@ -2055,7 +2055,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
             ) : lightboxSrc.kind === "image" ? (
               <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightboxSrc.src} alt="" className="max-w-full max-h-[85dvh] rounded-2xl" />
             ) : (
-              <div className="glass-deep rounded-[var(--radius-panel)] p-6 max-w-[min(420px,90vw)] text-center" onClick={(e) => e.stopPropagation()}>
+              <div className="glass-panel rounded-[var(--radius-panel)] p-6 max-w-[min(420px,90vw)] text-center" onClick={(e) => e.stopPropagation()}>
                 <div className="font-display font-bold text-[15px] text-[var(--tx)] truncate mb-1">{lightboxSrc.name || "Файл"}</div>
                 <div className="text-[12.5px] text-[var(--tx-dim)] mb-4">Файл можно скачать</div>
                 <a href={lightboxSrc.src} download={lightboxSrc.name ?? "file"} className="glass-soft rounded-xl px-4 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer">Скачать</a>
@@ -2140,7 +2140,7 @@ function MediaGrid({ items, onOpen, emptyText }: {
   return (
     <div className="grid grid-cols-3 gap-1.5 max-h-[300px] overflow-y-auto scroll-slim">
       {items.map((m) => (
-        <motion.button key={m.id} whileTap={{ scale: 0.95 }}
+        <button type="button" key={m.id}
           onClick={() => { const s = db.attachmentUrl(m); if (s) onOpen({ src: s, kind: m.kind, name: m.file_name }); }}
           className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer group">
           {m.kind === "video" ? (
@@ -2162,7 +2162,7 @@ function MediaGrid({ items, onOpen, emptyText }: {
           ) : (
             <img src={db.attachmentUrl(m) ?? ""} alt={m.text || "Фото"} loading="lazy" className="w-full h-full object-cover" />
           )}
-        </motion.button>
+        </button>
       ))}
     </div>
   );
@@ -2225,7 +2225,7 @@ function ScheduleModal({ text, onClose, onSchedule }: { text: string; onClose: (
           </button>
         ))}
       </div>
-      <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">СВОЁ ВРЕМЯ</label>
+      <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Своё время</label>
       <input type="datetime-local" className="field mb-4" value={custom} onChange={(e) => setCustom(e.target.value)} />
       <GlassButton variant="primary" size="lg" className="w-full" disabled={!custom || new Date(custom).getTime() <= Date.now()}
         onClick={() => onSchedule(new Date(custom).getTime())}>
