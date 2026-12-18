@@ -1,7 +1,7 @@
 name: Release
 
-# Релиз собирается по тегу вида v2.1.0:
-#   git tag v2.1.0 && git push origin v2.1.0
+# Релиз собирается по тегу вида v1.0.0 (версии строго по порядку, см. AGENTS.md):
+#   git tag v1.0.0 && git push origin v1.0.0
 # Артефакты (веб-zip, Docker-образ в GHCR, Android APK/AAB, iOS IPA,
 # Tauri-установщики Windows/macOS/Linux) прикрепляются к GitHub Release.
 # Ручной запуск (workflow_dispatch) собирает те же артефакты без публикации
