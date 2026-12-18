@@ -246,6 +246,22 @@ describe("glass surfaces and controls contract", () => {
     }
   });
 
+  it("removes legacy bubble gradients and large/inset shadows while preserving .bubble-other static fill", () => {
+    const meRules = rulesFor(".bubble-me");
+    const otherRules = rulesFor(".bubble-other");
+    expect(meRules.length, ".bubble-me rule missing").toBeGreaterThan(0);
+    expect(otherRules.length, ".bubble-other rule missing").toBeGreaterThan(0);
+    for (const rule of [...meRules, ...otherRules]) {
+      expect(rule.body, `gradient in "${rule.selector}"`).not.toMatch(/gradient\(/i);
+      expect(declarationsOf(rule.body)["box-shadow"], `box-shadow in "${rule.selector}"`).toBeUndefined();
+    }
+    const me = declarationsOf(meRules[0].body);
+    const other = declarationsOf(otherRules[0].body);
+    expect(me["border"], ".bubble-me border removed").toBeTruthy();
+    expect(other["border"], ".bubble-other border removed").toBeTruthy();
+    expect(other["background"], ".bubble-other static fill changed").toBe("var(--g-bg-soft)");
+  });
+
   it("defines motion/radius tokens, tokenized control transitions, focus-visible and reduced-motion", () => {
     const tokens = extractTokens(".app-root");
     expect(tokens["--motion-ease"]).toBe("cubic-bezier(0.22, 1, 0.36, 1)");
@@ -309,5 +325,12 @@ describe("ChatParts bubble source contract", () => {
     expect(cvBubbleTag).toMatch(/\bonPointerDown\s*=/);
     expect(cvBubbleTag).toMatch(/\bonPointerUp\s*=/);
     expect(chatPartsSource).toMatch(/style=\{swipeStyle\}/);
+  });
+
+  it("keeps transition-all on the VideoCircle mute button outside shared GlassButton/Toggle", () => {
+    const muteButtonTag = openingTagWith("onClick={toggleMute}");
+    expect(muteButtonTag, "VideoCircle mute button not found").not.toBe("");
+    expect(muteButtonTag).toMatch(/\btransition-all\b/);
+    expect(muteButtonTag).not.toMatch(/\bcontrol-motion\b/);
   });
 });

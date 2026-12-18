@@ -341,16 +341,11 @@ html[data-bg-frozen="1"] .wave, html[data-bg-frozen="1"] .sheen { animation-play
 
 /* ============ ПУЗЫРИ ============ */
 .bubble-me {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--acc) 26%, transparent), color-mix(in srgb, var(--acc-2) 20%, transparent));
   border: 1px solid color-mix(in srgb, var(--acc) 34%, transparent);
-  box-shadow: 0 6px 20px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.2);
-  /* Без backdrop-filter: blur на каждом пузыре тормозил скролл длинных чатов.
-     Градиентная заливка даёт «стеклянный» вид без живой дорогой обработки. */
 }
 .bubble-other {
   background: var(--g-bg-soft);
   border: 1px solid var(--g-border);
-  box-shadow: 0 6px 18px rgba(4,12,24,0.22), inset 0 1px 0 var(--g-hi);
 }
 /* Текст внутри пузырей никогда не вылезает за контейнер:
    длинные URL/слова/имена переносятся где угодно */

@@ -396,7 +396,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
       </span>
       {/* кнопка звука — появляется при наведении или если видео играет с звуком */}
       {(hovered || (!muted && playing)) && (
-        <button onClick={toggleMute} className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
+        <button onClick={toggleMute} className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer transition-all"
           style={{ background: "rgba(2,6,12,0.74)", border: "1px solid rgba(255,255,255,0.2)" }} aria-label={muted ? "Включить звук" : "Выключить звук"}>
           {muted ? (
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
