@@ -18,12 +18,12 @@ import ScheduledScreen from "./ScheduledScreen";
 import type { ThemeId } from "../lib/db";
 
 const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
-  { id: "midnight", label: "Полночь", bg: "linear-gradient(160deg,#0a1626,#040a13)" },
-  { id: "light", label: "Светлая", bg: "linear-gradient(160deg,#f2fafd,#d9ecf5)" },
-  { id: "emerald", label: "Изумруд", bg: "linear-gradient(160deg,#07231a,#03110c)" },
-  { id: "sunset", label: "Закат", bg: "linear-gradient(160deg,#261210,#150a08)" },
-  { id: "amethyst", label: "Аметист", bg: "linear-gradient(160deg,#1a0f2e,#0d0716)" },
-  { id: "auto", label: "Как в системе", bg: "linear-gradient(115deg,#0a1626 50%,#f2fafd 50%)" },
+  { id: "midnight", label: "Полночь", bg: "linear-gradient(160deg,#152436,#08111B)" },
+  { id: "light", label: "Светлая", bg: "linear-gradient(160deg,#FFFFFF,#F5F7F8)" },
+  { id: "emerald", label: "Изумруд", bg: "linear-gradient(160deg,#143527,#071712)" },
+  { id: "sunset", label: "Закат", bg: "linear-gradient(160deg,#392318,#17100D)" },
+  { id: "amethyst", label: "Аметист", bg: "linear-gradient(160deg,#2C2147,#100D1A)" },
+  { id: "auto", label: "Как в системе", bg: "linear-gradient(115deg,#152436 50%,#FFFFFF 50%)" },
 ];
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
