@@ -1,11 +1,21 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import rawCss from "../index.css?raw";
 import rawChatParts from "../components/ChatParts.tsx?raw";
 
 // Vitest stubs CSS imports (including ?raw) to an empty string when css processing is off.
 const css = rawCss || readFileSync("src/index.css", "utf8");
 const chatPartsSource = rawChatParts || readFileSync("src/components/ChatParts.tsx", "utf8");
+
+function productionComponentSources(directory: string): Array<{ path: string; source: string }> {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return productionComponentSources(path);
+    if (!entry.isFile() || !entry.name.endsWith(".tsx") || entry.name.endsWith(".test.tsx")) return [];
+    return [{ path, source: readFileSync(path, "utf8") }];
+  });
+}
 
 type ThemeTokens = Record<string, string>;
 
@@ -205,8 +215,20 @@ describe("glass surfaces and controls contract", () => {
     expect(rules.length, ".glass-live rule missing").toBeGreaterThan(0);
     const fillRule = rules.find((rule) => /\bbackground\s*:/i.test(rule.body));
     expect(fillRule, ".glass-live needs a base fill").toBeTruthy();
+    const base = declarationsOf(fillRule!.body);
+    expect(base.background).toBe("var(--bg-1)");
     expect(fillRule!.body).not.toMatch(/gradient\(/i);
-    const blurs = rules.flatMap((rule) => positiveBlurValues(rule.body));
+
+    const supportedRule = cssNoComments.match(/@supports\s*\(([^{}]+)\)\s*\{\s*\.glass-live\s*\{([^{}]*)\}\s*\}/);
+    expect(supportedRule, ".glass-live blur and translucent fill must be support-gated together").toBeTruthy();
+    expect(supportedRule![1]).toMatch(/backdrop-filter:\s*blur\(4px\)/);
+    expect(supportedRule![1]).toMatch(/-webkit-backdrop-filter:\s*blur\(4px\)/);
+    const supported = declarationsOf(supportedRule![2]);
+    expect(supported.background).toBe("var(--g-bg)");
+    expect(supported["backdrop-filter"]).toMatch(/blur\(4px\)/);
+    expect(supported["-webkit-backdrop-filter"]).toMatch(/blur\(4px\)/);
+
+    const blurs = positiveBlurValues(supportedRule![2]);
     expect(blurs.length, ".glass-live should declare backdrop blur").toBeGreaterThan(0);
     for (const blur of blurs) expect(blur).toBeLessThanOrEqual(4);
   });
@@ -257,9 +279,25 @@ describe("glass surfaces and controls contract", () => {
     }
     const me = declarationsOf(meRules[0].body);
     const other = declarationsOf(otherRules[0].body);
+    expect(me["background"], ".bubble-me static fill missing").toMatch(/color-mix\(/i);
     expect(me["border"], ".bubble-me border removed").toBeTruthy();
     expect(other["border"], ".bubble-other border removed").toBeTruthy();
     expect(other["background"], ".bubble-other static fill changed").toBe("var(--g-bg-soft)");
+  });
+
+  it("keeps the removed glass highlight note out of the stylesheet", () => {
+    expect(css).not.toContain("Блик .glass::after выше остаётся");
+  });
+
+  it("uses a crisp outline for the highlighted message without a shadow", () => {
+    const highlightRules = rulesFor(".message-highlight");
+    expect(highlightRules.length, ".message-highlight rule missing").toBeGreaterThan(0);
+    const highlight = declarationsOf(highlightRules[0].body);
+    expect(highlight.outline).toMatch(/solid/);
+    expect(highlight["outline-offset"]).toBeTruthy();
+    expect(highlight["box-shadow"]).toBeUndefined();
+    expect(chatPartsSource).toMatch(/highlighted\s*\?\s*["']message-highlight["']/);
+    expect(chatPartsSource).not.toMatch(/!shadow-\[0_0_0_2px_var\(--acc\)/);
   });
 
   it("defines motion/radius tokens, tokenized control transitions, focus-visible and reduced-motion", () => {
@@ -310,6 +348,13 @@ function openingTagWith(marker: string): string {
 describe("ChatParts bubble source contract", () => {
   const cvBubbleTag = openingTagWith("cv-bubble");
 
+  it("lets bubble CSS surfaces and no-glass fallbacks control backgrounds", () => {
+    expect(chatPartsSource).not.toMatch(/\bconst\s+bubbleStyle\b/);
+    expect(chatPartsSource).not.toMatch(/style=\{bubbleStyle\}/);
+    expect(cssRules.some((rule) => rule.selector === ".no-glass .bubble-me" || rule.selector.includes(".no-glass .bubble-me"))).toBe(true);
+    expect(cssRules.some((rule) => rule.selector.includes(".no-glass .bubble-other"))).toBe(true);
+  });
+
   it("removes the root entrance animation from .cv-bubble", () => {
     expect(cvBubbleTag, ".cv-bubble root element not found").not.toBe("");
     expect(cvBubbleTag, ".cv-bubble root still sets initial").not.toMatch(/\binitial\s*=/);
@@ -332,5 +377,21 @@ describe("ChatParts bubble source contract", () => {
     expect(muteButtonTag, "VideoCircle mute button not found").not.toBe("");
     expect(muteButtonTag).toMatch(/\btransition-all\b/);
     expect(muteButtonTag).not.toMatch(/\bcontrol-motion\b/);
+  });
+});
+
+describe("production Toggle accessibility contract", () => {
+  it("gives every production Toggle caller a non-empty accessible label", () => {
+    const callers = productionComponentSources("src/components").flatMap(({ path, source }) =>
+      [...source.matchAll(/<Toggle\b([\s\S]*?)\/>/g)].map((match) => ({ path, props: match[1] }))
+    );
+    const byFile = (name: string) => callers.filter((caller) => caller.path.endsWith(name));
+
+    expect(byFile("SettingsScreen.tsx")).toHaveLength(10);
+    expect(byFile("AuthScreen.tsx")).toHaveLength(1);
+    expect(callers.length).toBeGreaterThan(11);
+    for (const caller of callers) {
+      expect(caller.props, `${caller.path} Toggle lacks a non-empty label`).toMatch(/\blabel\s*=\s*(["'])\S[\s\S]*?\1/);
+    }
   });
 });

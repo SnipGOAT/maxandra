@@ -1182,3 +1182,8 @@ Method: 4 read-only explore subagents (backend security, frontend features, clie
 - `.glass`, `.glass-soft`, `.glass-deep` и `.glass-flat` — статичные поверхности. `.glass-live` включается только для шапки и композера чата, имеет плотный fallback и blur не более `4px`; `data-perf="low"`, `data-glass="0"` и `.no-glass` отключают blur.
 - `GlassButton` и `Toggle` используют `control-motion`; бегунок Toggle перемещается через `transform`, а reduced-motion отключает переходы.
 - Спецификация: `docs/superpowers/specs/2026-12-18-maxandra-chat-redesign-design.md`. Связанные UI-файлы: `src/index.css`, `src/components/ui.tsx`, `src/components/ChatParts.tsx`, `src/components/ChatView.tsx`, `src/components/SettingsScreen.tsx`.
+
+## 2026-12-18: финальные review-фиксы редизайна
+
+- Все production-вызовы `Toggle` получили доступные имена; фон и кромки пузырей теперь задаются CSS, поэтому `.no-glass`/`data-glass="0"` fallback применяется; highlight сообщения использует чёткий outline без glow.
+- `.glass-live` теперь имеет плотную базовую заливку, а полупрозрачная включается только вместе с blur 4px в `@supports`.

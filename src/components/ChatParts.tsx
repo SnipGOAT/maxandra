@@ -721,18 +721,6 @@ function BubbleInner(p: BubbleProps) {
     transition: isDragging.current ? "none" : "transform 0.2s cubic-bezier(0.25, 0.46, 0.45, 0.94)",
   } as React.CSSProperties;
 
-  const bubbleStyle = m.kind === "sticker" ? undefined : mine
-    ? {
-        background: "color-mix(in srgb, var(--acc) 16%, transparent)",
-        border: "1px solid color-mix(in srgb, var(--acc) 32%, transparent)",
-        boxShadow: "inset 0 1px 0 var(--g-hi)",
-      }
-    : {
-        background: "color-mix(in srgb, var(--bg-2) 66%, transparent)",
-        border: "1px solid var(--g-border)",
-        boxShadow: "inset 0 1px 0 var(--g-hi)",
-      };
-
   const replyHintStyle = {
     opacity: swipeX / threshold,
     transform: `translateX(${Math.max(0, swipeX - 40)}px)`,
@@ -780,7 +768,7 @@ function BubbleInner(p: BubbleProps) {
             <IconReply size={14} /> Ответить
           </div>
         )}
-        <div style={bubbleStyle} className={`min-w-0 max-w-full ${m.kind === "sticker" ? "px-1 py-0.5" : `px-3.5 py-2.5 ${mine ? "bubble-me rounded-[var(--radius-card)] rounded-br-md" : "bubble-other rounded-[var(--radius-card)] rounded-bl-md"}`} transition-shadow ${highlighted ? "!shadow-[0_0_0_2px_var(--acc),0_0_24px_color-mix(in_srgb,var(--acc)_50%,transparent)]" : ""}`}>
+        <div className={`min-w-0 max-w-full ${m.kind === "sticker" ? "px-1 py-0.5" : `px-3.5 py-2.5 ${mine ? "bubble-me rounded-[var(--radius-card)] rounded-br-md" : "bubble-other rounded-[var(--radius-card)] rounded-bl-md"}`} ${highlighted ? "message-highlight" : ""}`}>
           {m.forwarded_from && (
             <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc-2)] mb-1 min-w-0 max-w-full">
               <span className="shrink-0"><IconForward size={12} /></span> <span className="truncate min-w-0">Переслано от {m.forwarded_from}</span>

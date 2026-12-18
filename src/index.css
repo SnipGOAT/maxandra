@@ -197,13 +197,14 @@
 /* Opt-in живое стекло: только неподвижные верхние панели чата (шапка/композер), blur <= 4px.
    Базовая заливка остаётся читаемой без backdrop-filter. */
 .glass-live {
-  background: var(--g-bg);
+  background: var(--bg-1);
   border: 1px solid var(--g-border);
   box-shadow: 0 1px 2px rgba(2, 8, 18, 0.14);
   position: relative;
 }
 @supports ((backdrop-filter: blur(4px)) or (-webkit-backdrop-filter: blur(4px))) {
   .glass-live {
+    background: var(--g-bg);
     -webkit-backdrop-filter: blur(4px) saturate(112%);
     backdrop-filter: blur(4px) saturate(112%);
   }
@@ -341,11 +342,16 @@ html[data-bg-frozen="1"] .wave, html[data-bg-frozen="1"] .sheen { animation-play
 
 /* ============ ПУЗЫРИ ============ */
 .bubble-me {
+  background: color-mix(in srgb, var(--acc) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--acc) 34%, transparent);
 }
 .bubble-other {
   background: var(--g-bg-soft);
   border: 1px solid var(--g-border);
+}
+.message-highlight {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
 }
 /* Текст внутри пузырей никогда не вылезает за контейнер:
    длинные URL/слова/имена переносятся где угодно */
@@ -358,8 +364,7 @@ html[data-glass="0"] .bubble-me, html[data-glass="0"] .bubble-other { -webkit-ba
 .no-glass .bubble-other, html[data-glass="0"] .bubble-other { background: color-mix(in srgb, var(--bg-1) 92%, transparent); }
 
 /* «Снег на стекле» (::before/::after белые полоски на пузырях и панелях) удалён:
-   выглядел как снег, лежащий на сообщениях и кнопках, и добавлял blend-слоёв.
-   Блик .glass::after выше остаётся. */
+   выглядел как снег, лежащий на сообщениях и кнопках, и добавлял blend-слоёв. */
 .typing-dot { animation: tdot 1.2s ease-in-out infinite; }
 .typing-dot:nth-child(2) { animation-delay: 0.15s; }
 .typing-dot:nth-child(3) { animation-delay: 0.3s; }

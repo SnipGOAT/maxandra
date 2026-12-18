@@ -277,6 +277,7 @@ export default function AuthScreen() {
                     <Toggle
                       checked={settings.glass > 0}
                       onChange={(v) => updateSettings({ glass: v ? 100 : 0 })}
+                      label="Эффект стекла"
                     />
                   </div>
                 </div>
