@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useApp } from "../state/store";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
-import { Avatar, IconChats, IconCheck, IconClose, IconMegaphone, IconMessageCircle, IconSearch, IconUsers } from "./ui";
+import { Avatar, IconChats, IconCheck, IconClose, IconMegaphone, IconMessageCircle, IconSearch, IconUsers, MODAL_BACKDROP } from "./ui";
 import { formatListTime } from "../lib/utils";
 
 type SearchTab = "all" | "people" | "chats" | "groups" | "channels" | "messages";
@@ -157,12 +157,12 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
     <AnimatePresence>
       {open && (
         <motion.div key="global-search" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[70] bg-black/45 flex items-start justify-center px-3 pt-[7vh]" onClick={onClose}>
+          className="fixed inset-0 z-[70] flex items-start justify-center px-3 pt-[7vh]" style={MODAL_BACKDROP} onClick={onClose}>
           <motion.div initial={{ opacity: 0, y: -12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8, scale: 0.99 }}
             transition={{ duration: 0.18, ease: "easeOut" }}
-            className="glass-deep w-full max-w-[560px] max-h-[82dvh] rounded-[24px] overflow-hidden flex flex-col"
+            className="glass-deep w-full max-w-[560px] max-h-[82dvh] rounded-[var(--radius-panel)] overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
-            style={{ boxShadow: "0 24px 70px rgba(0,0,0,0.45)" }}>
+>
             {/* Поле поиска */}
             <div className="flex items-center gap-2.5 px-4 pt-4 pb-2">
               <span className="text-[var(--tx-faint)]"><IconSearch size={19} /></span>
@@ -171,7 +171,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
                 className="flex-1 min-w-0 bg-transparent outline-none text-[15px] font-semibold text-[var(--tx)] placeholder:text-[var(--tx-faint)]"
                 placeholder="Поиск людей, чатов, групп, каналов и сообщений…" autoComplete="off" />
               <button onClick={onClose} aria-label="Закрыть поиск"
-                className="shrink-0 p-1.5 rounded-full text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[rgba(255,255,255,0.08)] cursor-pointer">
+                className="shrink-0 p-1.5 rounded-full text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[var(--g-hover)] cursor-pointer">
                 <IconClose size={18} />
               </button>
             </div>
@@ -180,11 +180,11 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
             <div className="px-4 pb-2 flex gap-1.5 overflow-x-auto scroll-slim">
               {TABS.map((t) => (
                 <button key={t.id} onClick={() => setTabActive(t.id)}
-                  className={`shrink-0 rounded-full px-3 py-1.5 text-[12.5px] font-bold transition-all cursor-pointer border ${
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-[12.5px] font-bold control-motion cursor-pointer border ${
                     tab === t.id
-                      ? "text-[var(--acc-ink)] border-transparent [text-shadow:0_1px_2px_rgba(0,0,0,0.15)]"
+                      ? "text-[var(--acc-ink)] border-transparent"
                       : "glass-soft text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}
-                  style={tab === t.id ? { background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.3)" } : undefined}>
+                  style={tab === t.id ? { background: "var(--acc)" } : undefined}>
                   {t.label}
                 </button>
               ))}
@@ -195,7 +195,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
             <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-2 py-2">
               {!debounced ? (
                 <div className="px-3 py-6">
-                  <div className="text-[12px] font-extrabold text-[var(--tx-faint)] tracking-wide mb-1.5 px-1">НЕДАВНИЕ ЧАТЫ</div>
+                  <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-1.5 px-1">Недавние чаты</div>
                   {myChats.slice(0, 6).map((c) => (
                     <SearchChatRow key={c.id} c={c} onOpen={() => { setTab("chats"); openChat(c.id); onClose(); }} />
                   ))}
@@ -215,7 +215,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
                     <Section title="Люди">
                       {people.map((u) => (
                         <button key={u.id} onClick={() => openPerson(u.id)}
-                          className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[rgba(255,255,255,0.06)] cursor-pointer">
+                          className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
                           <Avatar name={u.name} avatar={u.avatar} size={42} />
                           <span className="flex-1 min-w-0">
                             <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{u.name}</span>
@@ -242,7 +242,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
                       ))}
                       {publicGroups.filter((g) => !myGroups.some((c) => c.id === g.id)).map((g) => (
                         <button key={g.id} onClick={() => void joinAndOpen(g)}
-                          className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[rgba(255,255,255,0.06)] cursor-pointer">
+                          className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
                           <Avatar name={g.title} avatar={g.avatar} size={42} />
                           <span className="flex-1 min-w-0">
                             <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{g.title}</span>
@@ -267,7 +267,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
                       ))}
                       {publicChannels.filter((ch) => !myChannels.some((c) => c.id === ch.id)).map((ch) => (
                         <button key={ch.id} onClick={() => void joinAndOpen(ch)}
-                          className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[rgba(255,255,255,0.06)] cursor-pointer">
+                          className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
                           <Avatar name={ch.title} avatar={ch.avatar} size={42} />
                           <span className="flex-1 min-w-0">
                             <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{ch.title}</span>
@@ -289,7 +289,7 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
                     <Section title="Сообщения">
                       {messages.map((m) => (
                         <button key={m.id} onClick={() => { setTab("chats"); openChat(m.chat_id, { highlight: m.id }); onClose(); }}
-                          className="w-full flex items-start gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[rgba(255,255,255,0.06)] cursor-pointer">
+                          className="w-full flex items-start gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
                           <span className="shrink-0 w-[42px] h-[42px] rounded-full glass-soft flex items-center justify-center text-[var(--acc)]">
                             <IconMessageCircle size={18} />
                           </span>
@@ -324,7 +324,7 @@ type UserRowLike = { id: string; name: string; username: string; avatar: string 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mb-1">
-      <div className="px-3 pt-2 pb-1 text-[11px] font-extrabold text-[var(--tx-faint)] tracking-wide uppercase">{title}</div>
+      <div className="px-3 pt-2 pb-1 text-[11px] font-bold text-[var(--tx-faint)]">{title}</div>
       {children}
     </div>
   );
@@ -335,7 +335,7 @@ function SearchChatRow({ c, onOpen }: { c: db.ChatListItem; onOpen: () => void }
   const icon = c.type === "channel" ? <IconMegaphone size={20} /> : c.type === "group" ? <IconUsers size={20} /> : <IconChats size={20} />;
   return (
     <button onClick={onOpen}
-      className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[rgba(255,255,255,0.06)] cursor-pointer">
+      className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
       {c.type === "direct"
         ? <Avatar name={title} avatar={c.other?.avatar ?? c.avatar} size={42} />
         : (
@@ -348,7 +348,7 @@ function SearchChatRow({ c, onOpen }: { c: db.ChatListItem; onOpen: () => void }
         <span className="flex items-center gap-2">
           <span className="font-bold text-[14px] text-[var(--tx)] truncate min-w-0">{title}</span>
           {c.unread > 0 && (
-            <span className="shrink-0 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ff5c7a] text-white text-[10px] font-extrabold flex items-center justify-center">{c.unread > 99 ? "99+" : c.unread}</span>
+            <span className="shrink-0 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--danger-solid)] text-[var(--danger-ink)] text-[10px] font-bold flex items-center justify-center">{c.unread > 99 ? "99+" : c.unread}</span>
           )}
         </span>
         <span className="block text-[12px] text-[var(--tx-dim)] truncate mt-0.5">

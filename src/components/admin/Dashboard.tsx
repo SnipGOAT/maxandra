@@ -109,7 +109,7 @@ export function AdminDashboard() {
               {daily.map((d) => (
                 <div key={d.date} className="flex-1 flex flex-col items-center gap-1 min-w-0" title={`${d.date}: DAU ${d.dau}, сообщений ${d.messages_sent}`}>
                   <div
-                    className="w-full rounded-t bg-[var(--acc)]/40 hover:bg-[var(--acc)]/70 transition-colors"
+                    className="w-full rounded-t bg-[var(--acc)]/40 hover:bg-[var(--acc)]/70 control-motion"
                     style={{ height: `${Math.max(4, (Number(d.dau) / maxDau) * 110)}px` }}
                   />
                   <span className="text-[9px] text-[var(--tx-faint)] truncate w-full text-center">{d.date.slice(5)}</span>
@@ -175,9 +175,9 @@ function Metric({
   onClick: () => void;
 }) {
   return (
-    <button onClick={onClick} className="glass rounded-[20px] p-4 text-left hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
+    <button onClick={onClick} className="glass rounded-[var(--radius-panel)] p-4 text-left hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
       <div className="flex items-center justify-between text-[var(--tx-dim)]">
-        <span className="text-[11px] font-extrabold uppercase tracking-wide">{title}</span>
+        <span className="text-[11px] font-bold">{title}</span>
         <span className="text-[var(--acc)]">{icon}</span>
       </div>
       <div className="font-display font-bold text-[27px] text-[var(--tx)] mt-1 leading-none truncate" title={String(value)}>{value}</div>
@@ -188,7 +188,7 @@ function Metric({
 
 function QuickAction({ icon, title, text, onClick }: { icon: React.ReactNode; title: string; text: string; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="glass rounded-[18px] p-3.5 flex items-center gap-3 text-left hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
+    <button onClick={onClick} className="glass rounded-[18px] p-3.5 flex items-center gap-3 text-left hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
       <span className="text-[var(--acc)] shrink-0">{icon}</span>
       <span className="min-w-0">
         <span className="block text-[12.5px] font-bold text-[var(--tx)]">{title}</span>

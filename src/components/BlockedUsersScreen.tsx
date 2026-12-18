@@ -93,7 +93,7 @@ export default function BlockedUsersScreen({ onClose, userId }: { onClose: () =>
                 </div>
                 <button
                   onClick={() => unblock(b.blocked_user_id)}
-                  className="glass px-3 py-1.5 rounded text-[12px] font-medium text-green hover:bg-green/5"
+                  className="glass px-3 py-1.5 rounded text-[12px] font-medium text-[var(--success)] hover:bg-[var(--g-hover)]"
                 >
                   Разблокировать
                 </button>

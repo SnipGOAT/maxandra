@@ -10,12 +10,12 @@ import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDoc
 import SupportChat from "./SupportChat";
 
 const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
-  { id: "midnight", label: "Полночь", bg: "linear-gradient(160deg,#0a1626,#040a13)" },
-  { id: "light", label: "Светлая", bg: "linear-gradient(160deg,#f2fafd,#d9ecf5)" },
-  { id: "emerald", label: "Изумруд", bg: "linear-gradient(160deg,#07231a,#03110c)" },
-  { id: "sunset", label: "Закат", bg: "linear-gradient(160deg,#261210,#150a08)" },
-  { id: "amethyst", label: "Аметист", bg: "linear-gradient(160deg,#1a0f2e,#0d0716)" },
-  { id: "auto", label: "Как в системе", bg: "linear-gradient(115deg,#0a1626 50%,#f2fafd 50%)" },
+  { id: "midnight", label: "Полночь", bg: "linear-gradient(160deg,#152436,#08111B)" },
+  { id: "light", label: "Светлая", bg: "linear-gradient(160deg,#FFFFFF,#F5F7F8)" },
+  { id: "emerald", label: "Изумруд", bg: "linear-gradient(160deg,#143527,#071712)" },
+  { id: "sunset", label: "Закат", bg: "linear-gradient(160deg,#392318,#17100D)" },
+  { id: "amethyst", label: "Аметист", bg: "linear-gradient(160deg,#2C2147,#100D1A)" },
+  { id: "auto", label: "Как в системе", bg: "linear-gradient(115deg,#152436 50%,#FFFFFF 50%)" },
 ];
 
 const FEATURES = [
@@ -27,8 +27,6 @@ const FEATURES = [
 
 export default function AuthScreen() {
   const { login, register, verifyTotp, cancelTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
-  /* Слабому железу — без layout-анимации высоты блока регистрации (height 0<->auto): только opacity. */
-  const isLowPerf = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
   /* Стартовый шаг/режим могут предвыбрать с страницы подтверждения email
      (флаги в sessionStorage, читаются один раз и сразу очищаются) */
   const [step, setStep] = useState(() => {
@@ -142,30 +140,30 @@ export default function AuthScreen() {
         {["Знакомство", "Оформление", "Вход"].map((label, i) => (
           <div key={label} className="flex items-center">
             {i > 0 && (
-              <div className="w-8 sm:w-14 h-[2px] mx-1.5 rounded-full overflow-hidden bg-[rgba(255,255,255,0.12)]">
+              <div className="w-8 sm:w-14 h-[2px] mx-1.5 rounded-full overflow-hidden bg-[var(--g-border)]">
                 <motion.div
-                  className="h-full"
-                  style={{ background: "var(--acc-grad)" }}
+                  className="h-full w-full origin-left"
+                  style={{ background: "var(--acc)" }}
                   initial={false}
-                  animate={{ width: step >= i ? "100%" : "0%" }}
-                  transition={{ duration: 0.4, ease: "easeInOut" }}
+                  animate={{ scaleX: step >= i ? 1 : 0 }}
+                  transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
                 />
               </div>
             )}
             <button onClick={() => i < step && go(i)} className="flex flex-col items-center gap-1.5 group">
               <span
-                className={`w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-bold transition-all duration-300 border ${
+                className={`w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-bold control-motion border ${
                   step === i
-                    ? "text-[var(--acc-ink)] border-transparent scale-110"
+                    ? "text-[var(--acc-ink)] border-transparent"
                     : step > i
                       ? "text-[var(--acc-ink)] border-transparent"
-                      : "text-[var(--tx-dim)] border-[rgba(255,255,255,0.16)] group-hover:border-[var(--acc)]"
+                      : "text-[var(--tx-dim)] border-[var(--g-border)] group-hover:border-[var(--acc)]"
                 }`}
-                style={step >= i ? { background: "var(--acc-grad)", boxShadow: "0 4px 16px rgba(0,0,0,0.35)" } : undefined}
+                style={step >= i ? { background: "var(--acc)" } : undefined}
               >
                 {step > i ? <IconCheck size={16} sw={3} /> : i + 1}
               </span>
-              <span className={`text-[10.5px] font-bold tracking-wide transition-colors hidden sm:block ${step === i ? "text-[var(--tx)]" : "text-[var(--tx-faint)]"}`}>
+              <span className={`text-[10.5px] font-bold control-motion hidden sm:block ${step === i ? "text-[var(--tx)]" : "text-[var(--tx-faint)]"}`}>
                 {label}
               </span>
             </button>
@@ -184,10 +182,8 @@ export default function AuthScreen() {
             animate="center"
             exit="exit"
             transition={{ duration: 0.34, ease: [0.32, 0.72, 0, 1] }}
-            className="glass rounded-[30px] p-7 sm:p-9 relative overflow-hidden"
+            className="glass rounded-[var(--radius-panel)] p-7 sm:p-9 relative overflow-hidden"
           >
-            <div className="sheen" style={{ animationDuration: "70s" }} />
-
             {/* ---------- ШАГ 0: приветствие ---------- */}
             {step === 0 && (
               <div className="relative">
@@ -195,8 +191,8 @@ export default function AuthScreen() {
                   <motion.div initial={{ scale: 0.6, opacity: 0, rotate: -8 }} animate={{ scale: 1, opacity: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 260, damping: 18 }}>
                     <LogoMark size={72} />
                   </motion.div>
-                  <div className="font-display font-extrabold text-[30px] logo-shimmer mt-4 leading-none">MAXandra</div>
-                  <div className="text-[11px] text-[var(--tx-dim)] font-bold tracking-[0.24em] mt-2">LIQUID GLASS MESSENGER</div>
+                  <div className="font-display font-bold text-[30px] text-[var(--tx)] mt-4 leading-none">MAXandra</div>
+                  <div className="text-[12px] text-[var(--tx-dim)] font-medium mt-2">Мессенджер</div>
                   <p className="text-[14.5px] text-[var(--tx-dim)] mt-4 leading-relaxed max-w-[420px]">
                     Личные и групповые чаты, каналы, истории и видеосообщения-кружки.
                     Сообщения надёжно хранятся и мгновенно синхронизируются между вашими устройствами.
@@ -237,7 +233,7 @@ export default function AuthScreen() {
                 </div>
 
                 <div className="mt-6">
-                  <div className="text-[12px] font-extrabold text-[var(--tx-faint)] tracking-wide mb-2.5">ТЕМА</div>
+                  <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-2.5">Тема</div>
                   <div className="grid grid-cols-3 gap-2.5">
                     {THEME_SWATCHES.map((t, i) => (
                       <motion.button
@@ -246,8 +242,8 @@ export default function AuthScreen() {
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: 0.05 + i * 0.04, duration: 0.3 }}
                         onClick={() => updateSettings({ theme: t.id })}
-                        className={`rounded-2xl overflow-hidden border-2 transition-all duration-200 cursor-pointer group ${
-                          settings.theme === t.id ? "!border-[var(--acc)] scale-[1.02]" : "border-[rgba(255,255,255,0.14)] hover:border-[rgba(255,255,255,0.4)]"
+                        className={`rounded-[var(--radius-card)] overflow-hidden border-2 control-motion cursor-pointer group ${
+                          settings.theme === t.id ? "border-[var(--acc)]" : "border-[var(--g-border)] hover:border-[var(--g-border-hi)]"
                         }`}
                       >
                         <span className="block h-12 relative" style={{ background: t.bg }}>
@@ -257,7 +253,7 @@ export default function AuthScreen() {
                             </motion.span>
                           )}
                         </span>
-                        <span className="block text-[10.5px] font-bold py-1.5 text-[var(--tx-dim)] glass-soft border-0 group-hover:text-[var(--tx)] transition-colors">
+                        <span className="block text-[11px] font-bold py-1.5 text-[var(--tx-dim)] glass-soft border-0 group-hover:text-[var(--tx)] control-motion">
                           {t.label}
                         </span>
                       </motion.button>
@@ -268,9 +264,9 @@ export default function AuthScreen() {
                 <div className="glass-soft rounded-2xl p-4 mt-5 flex items-center gap-4">
                   <span className="text-[var(--acc)] shrink-0"><IconGlass size={26} /></span>
                   <div className="flex-1 min-w-0">
-                    <div className="font-bold text-[14.5px] text-[var(--tx)]">Liquid Glass</div>
+                    <div className="font-bold text-[14.5px] text-[var(--tx)]">Эффект стекла</div>
                     <div className="text-[12px] text-[var(--tx-dim)] mt-0.5 leading-snug">
-                      Почувствуйте современность мессенджера. Если у вас слабое устройство — отключите данную функцию.
+                      Прозрачные панели. На слабом устройстве размытие отключается автоматически.
                     </div>
                   </div>
                   <div className="flex items-center gap-4 w-[140px]">
@@ -298,26 +294,22 @@ export default function AuthScreen() {
               <div className="relative">
                 <div className="flex md:hidden flex-col items-center mb-5">
                   <LogoMark size={52} />
-                  <div className="font-display font-extrabold text-[22px] logo-shimmer mt-2">MAXandra</div>
+                  <div className="font-display font-bold text-[22px] text-[var(--tx)] mt-2">MAXandra</div>
                 </div>
 
                 <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-5">
                   {([["login", "Вход"], ["register", "Регистрация"]] as const).map(([m, label]) => (
                     <button key={m} onClick={() => { setMode(m); setError(null); }}
-                      className={`relative rounded-xl py-2.5 text-[14px] font-bold transition-colors cursor-pointer ${mode === m ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                      {mode === m && (
-                        <motion.span layoutId="auth-tab" className="absolute inset-0 rounded-xl"
-                          style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />
-                      )}
-                      <span className="relative z-10 [text-shadow:0_1px_2px_rgba(0,0,0,0.15)]">{label}</span>
+                      className={`relative rounded-[var(--radius-control)] py-2.5 text-[14px] font-bold control-motion cursor-pointer ${mode === m ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                      <span className="relative z-10">{label}</span>
                     </button>
                   ))}
                 </div>
 
                 <div className="space-y-3.5">
-                  <AnimatePresence initial={false}>
+                  <>
                     {mode === "register" && (
-                      <motion.div initial={isLowPerf ? { opacity: 0 } : { opacity: 0, height: 0 }} animate={isLowPerf ? { opacity: 1 } : { opacity: 1, height: "auto" }} exit={isLowPerf ? { opacity: 0 } : { opacity: 0, height: 0 }} className="overflow-hidden">
+                      <div className="space-y-3">
                         <input className="field" placeholder="Имя и фамилия" value={name} maxLength={40}
                           onChange={(e) => setName(e.target.value)} autoComplete="name" />
                         <input className="field" placeholder="Логин" value={username} maxLength={24}
@@ -334,7 +326,7 @@ export default function AuthScreen() {
                           onChange={(e) => setPassword(e.target.value)}
                           autoComplete="new-password"
                           onKeyDown={(e) => e.key === "Enter" && void submit()} />
-                      </motion.div>
+                      </div>
                     )}
                     {mode === "login" && (
                       <>
@@ -347,14 +339,14 @@ export default function AuthScreen() {
                         onKeyDown={(e) => e.key === "Enter" && void submit()} />
                       </>
                     )}
-                  </AnimatePresence>
+                  </>
 
                   {mode === "register" && (
-                    <div className="space-y-2 pt-1 animate-in fade-in slide-in-from-top-2 duration-300">
+                    <div className="space-y-2 pt-1">
                       <label className="flex items-start gap-3 cursor-pointer select-none">
                         <button type="button" role="checkbox" aria-checked={termsAccepted} onClick={() => setTermsAccepted((v) => !v)}
-                          className={`w-[22px] h-[22px] rounded-md flex items-center justify-center transition-all cursor-pointer shrink-0 mt-0.5 ${termsAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
-                          style={termsAccepted ? { background: "var(--acc-grad)", boxShadow: "0 2px 10px rgba(0,0,0,0.3)" } : undefined}>
+                          className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer shrink-0 mt-0.5 ${termsAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
+                          style={termsAccepted ? { background: "var(--acc)" } : undefined}>
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
                         </button>
                         <span className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
@@ -363,8 +355,8 @@ export default function AuthScreen() {
                       </label>
                       <label className="flex items-start gap-3 cursor-pointer select-none">
                         <button type="button" role="checkbox" aria-checked={privacyAccepted} onClick={() => setPrivacyAccepted((v) => !v)}
-                          className={`w-[22px] h-[22px] rounded-md flex items-center justify-center transition-all cursor-pointer shrink-0 mt-0.5 ${privacyAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
-                          style={privacyAccepted ? { background: "var(--acc-grad)", boxShadow: "0 2px 10px rgba(0,0,0,0.3)" } : undefined}>
+                          className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer shrink-0 mt-0.5 ${privacyAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
+                          style={privacyAccepted ? { background: "var(--acc)" } : undefined}>
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
                         </button>
                         <span className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
@@ -376,8 +368,8 @@ export default function AuthScreen() {
 
                   <label className="flex items-center gap-3 cursor-pointer select-none pt-1">
                     <button type="button" role="checkbox" aria-checked={remember} onClick={() => setRemember((v) => !v)}
-                      className={`w-[22px] h-[22px] rounded-md flex items-center justify-center transition-all cursor-pointer ${remember ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
-                      style={remember ? { background: "var(--acc-grad)", boxShadow: "0 2px 10px rgba(0,0,0,0.3)" } : undefined}>
+                      className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer ${remember ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
+                      style={remember ? { background: "var(--acc)" } : undefined}>
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
                     </button>
                     <span className="text-[13.5px] text-[var(--tx-dim)] font-medium">Запомнить меня на этом устройстве</span>
@@ -393,8 +385,7 @@ export default function AuthScreen() {
                   <AnimatePresence>
                     {error && (
                       <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                        className="rounded-xl px-3.5 py-2.5 text-[13px] font-semibold text-[#ffb3c4]"
-                        style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                        className="rounded-xl px-3.5 py-2.5 text-[13px] font-semibold notice-error">
                         {error}
                         {mode === "login" && /подтверд/i.test(error) && (
                           <button type="button"
@@ -424,7 +415,7 @@ export default function AuthScreen() {
                   </div>
 
                   <p className="text-[12.5px] text-[var(--tx-faint)] leading-relaxed mt-3 text-center">
-                    Добро пожаловать в MAXandra — общение, которое течёт как стекло.
+                    Сообщения синхронизируются между вашими устройствами.
                   </p>
                 </div>
               </div>
@@ -448,7 +439,7 @@ export default function AuthScreen() {
             style={MODAL_BACKDROP} onClick={() => setResetOpen(false)}>
             <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.94, opacity: 0 }}
               transition={{ type: "spring", stiffness: 360, damping: 30 }}
-              className="glass-deep rounded-[26px] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
+              className="glass-deep rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
               <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Восстановление пароля</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
                 Введите логин и новый пароль — все устройства будут разлогинены, войдите заново.
@@ -474,8 +465,7 @@ export default function AuthScreen() {
                   <AnimatePresence>
                     {resetError && (
                       <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                        className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
-                        style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                        className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold notice-error">
                         {resetError}
                       </motion.div>
                     )}
@@ -501,8 +491,7 @@ export default function AuthScreen() {
                   <AnimatePresence>
                     {resetError && (
                       <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                        className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
-                        style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                        className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold notice-error">
                         {resetError}
                       </motion.div>
                     )}
@@ -535,7 +524,7 @@ export default function AuthScreen() {
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.94, opacity: 0 }}
             transition={{ type: "spring", stiffness: 360, damping: 30 }}
-            className="glass-deep rounded-[26px] p-6 w-full max-w-[400px]"
+            className="glass-deep rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Подтверждение 2FA</div>
@@ -552,9 +541,9 @@ export default function AuthScreen() {
               autoFocus
             />
             {totpCode.length !== 6 && (
-              <div className="text-[11px] text-[#ffb3c4] mb-3">Введите все 6 цифр кода</div>
+              <div className="text-[11px] text-[var(--danger)] mb-3">Введите все 6 цифр кода</div>
             )}
-            {error && <div className="text-[12px] text-[#ffb3c4] mb-3">{error}</div>}
+            {error && <div className="text-[12px] text-[var(--danger)] mb-3">{error}</div>}
             <div className="flex gap-2">
               <GlassButton variant="soft" className="flex-1" onClick={() => { setTotpCode(""); cancelTotp(); }}>Отмена</GlassButton>
               <GlassButton

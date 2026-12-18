@@ -137,7 +137,7 @@ export function AdminModeration() {
           <div className="mt-2">
             <AdminTable head={["Жалоба", "Причина", "Цель", "От кого", "Когда", "Действие"]}>
               {reports.map((r) => (
-                <tr key={r.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[rgba(255,255,255,0.03)]">
+                <tr key={r.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                   <td className="px-3 py-2.5 max-w-[320px]">
                     <div className="text-[12px] text-[var(--tx)] break-words">
                       {r.target_text || r.details || `Тип цели: ${r.target_type}`}
@@ -193,7 +193,7 @@ export function AdminModeration() {
 
       <AdminCard title="Как это работает" hint="Быстрая реакция на угрозы">
         <div className="flex items-start gap-2.5 text-[12px] text-[var(--tx-dim)] leading-relaxed">
-          <span className="text-[#f5a623] mt-0.5"><IconWarning size={16} /></span>
+          <span className="text-[var(--warning)] mt-0.5"><IconWarning size={16} /></span>
           <p>
             При жалобе на пользователя можно сразу заблокировать аккаунт и завершить его сессии. Для каналов и групп доступно удаление
             вместе с контентом, а для сообщений — точечное удаление. Все действия попадают в журнал аудита.

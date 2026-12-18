@@ -361,10 +361,10 @@ export function GlassButton({ variant = "soft", size = "md", className = "", chi
   const v = {
     primary: "text-[var(--acc-ink)] font-bold bg-[var(--acc)] border border-transparent hover:opacity-90",
     soft: "glass-soft text-[var(--tx)] font-semibold hover:border-[var(--g-border-hi)]",
-    ghost: "text-[var(--tx-dim)] font-semibold hover:text-[var(--tx)] hover:bg-[rgba(255,255,255,0.07)] border border-transparent",
-    danger: "text-white font-semibold border border-transparent bg-[#b83a57] hover:bg-[#a3324d]",
+    ghost: "text-[var(--tx-dim)] font-semibold hover:text-[var(--tx)] hover:bg-[var(--g-hover)] border border-transparent",
+    danger: "text-[var(--danger-ink)] font-semibold border border-transparent bg-[var(--danger-solid)] hover:opacity-90",
   }[variant];
-  const s = { sm: "px-3 py-1.5 text-[13px] rounded-xl", md: "px-4 py-2.5 text-[14.5px] rounded-2xl", lg: "px-5 py-3 text-[15.5px] rounded-2xl" }[size];
+  const s = { sm: "px-3 py-1.5 text-[13px] rounded-[var(--radius-control)]", md: "px-4 py-2.5 text-[14.5px] rounded-[var(--radius-control)]", lg: "px-5 py-3 text-[15.5px] rounded-[var(--radius-control)]" }[size];
   return (
     <motion.button whileTap={{ scale: 0.96 }}
       className={`inline-flex items-center justify-center gap-2 control-motion disabled:opacity-50 disabled:pointer-events-none cursor-pointer ${v} ${s} ${className}`}
@@ -387,7 +387,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
-/* Контраст инициалов на градиенте аватарки: светлым градиентам — тёмный текст */
+/* Контраст инициалов на цвете аватарки: светлым тонам — тёмный текст */
 function avatarInk(hex: string): string {
   const h = hex.replace("#", "");
   const lum = (i: number) => {
@@ -398,19 +398,19 @@ function avatarInk(hex: string): string {
   return L > 0.32 ? "rgba(10,25,35,0.72)" : "#ffffff";
 }
 
-export function Avatar({ name, avatar, size = 44, online = false, className = "", layoutId }: {
-  name: string; avatar?: string | null; size?: number; online?: boolean; className?: string; layoutId?: string;
+export function Avatar({ name, avatar, size = 44, online = false, className = "" }: {
+  name: string; avatar?: string | null; size?: number; online?: boolean; className?: string;
 }) {
-  const [c1, c2] = gradientFor(name || "?");
+  const [c1] = gradientFor(name || "?");
   return (
-    <motion.div layoutId={layoutId} className={`relative shrink-0 ${className}`} style={{ width: size, height: size }}>
+    <div className={`relative shrink-0 ${className}`} style={{ width: size, height: size }}>
       {avatar ? (
         <img src={avatar} alt={name} className="w-full h-full rounded-full object-cover"
-          style={{ border: "1.5px solid var(--g-border-hi)", boxShadow: "0 4px 14px rgba(0,0,0,0.3)" }} />
+          style={{ border: "1.5px solid var(--g-border-hi)" }} />
       ) : (
         <div className="w-full h-full rounded-full flex items-center justify-center font-bold select-none"
-          style={{ background: `linear-gradient(135deg, ${c1}, ${c2})`, color: avatarInk(c1), fontSize: size * 0.34,
-            border: "1.5px solid rgba(255,255,255,0.35)", boxShadow: "0 4px 14px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.4)",
+          style={{ background: c1, color: avatarInk(c1), fontSize: size * 0.34,
+            border: "1.5px solid color-mix(in srgb, var(--tx) 18%, transparent)",
             fontFamily: "var(--font-display)" }}>
           {initialsOf(name)}
         </div>
@@ -418,9 +418,9 @@ export function Avatar({ name, avatar, size = 44, online = false, className = ""
       {online && (
         <span className="absolute rounded-full"
           style={{ width: Math.max(10, size * 0.26), height: Math.max(10, size * 0.26), right: 0, bottom: 0,
-            background: "#3ddc97", border: "2.5px solid var(--bg-1)", boxShadow: "0 0 8px rgba(61,220,151,0.8)" }} />
+            background: "var(--success)", border: "2.5px solid var(--bg-1)" }} />
       )}
-    </motion.div>
+    </div>
   );
 }
 
@@ -437,7 +437,7 @@ export function EmptyState({ icon, title, text, children }: { icon: ReactNode; t
   return (
     <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: "easeOut" }}
       className="flex flex-col items-center justify-center text-center px-8 py-14 gap-3">
-      <div className="glass rounded-3xl p-5 text-[var(--acc)] floaty">{icon}</div>
+      <div className="glass rounded-[var(--radius-panel)] p-5 text-[var(--acc)]">{icon}</div>
       <div className="font-display font-semibold text-[16px] text-[var(--tx)]">{title}</div>
       {text && <div className="text-[14px] text-[var(--tx-dim)] max-w-[300px] leading-relaxed">{text}</div>}
       {children}
@@ -454,7 +454,7 @@ export function ConfirmModal({ title, text, confirmLabel, onCancel, onConfirm }:
       style={MODAL_BACKDROP} onClick={onCancel}>
       <motion.div initial={{ scale: 0.92, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 10 }}
         transition={{ type: "spring", stiffness: 380, damping: 30 }} onClick={(e) => e.stopPropagation()}
-        className="glass-deep rounded-[24px] p-6 w-full max-w-[360px]">
+        className="glass-deep rounded-[var(--radius-panel)] p-6 w-full max-w-[360px]">
         <div className="font-display font-bold text-[17px] text-[var(--tx)]">{title}</div>
         <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">{text}</p>
         <div className="flex gap-2 mt-5">
@@ -469,9 +469,9 @@ export function ConfirmModal({ title, text, confirmLabel, onCancel, onConfirm }:
 export function MenuRow({ icon, label, onClick, danger = false }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
     <button onClick={onClick}
-      className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] font-semibold transition-colors cursor-pointer ${
-        danger ? "text-[#ff8aa5] hover:bg-[rgba(255,90,130,0.14)]" : "text-[var(--tx)] hover:bg-[rgba(255,255,255,0.08)]"}`}>
-      <span className={danger ? "text-[#ff8aa5]" : "text-[var(--tx-dim)]"}>{icon}</span>
+      className={`w-full flex items-center gap-2.5 rounded-[var(--radius-control)] px-3 py-2 text-[13.5px] font-semibold control-motion cursor-pointer ${
+        danger ? "text-[var(--danger)] hover:bg-[var(--g-hover)]" : "text-[var(--tx)] hover:bg-[var(--g-hover)]"}`}>
+      <span className={danger ? "text-[var(--danger)]" : "text-[var(--tx-dim)]"}>{icon}</span>
       {label}
     </button>
   );
@@ -533,16 +533,14 @@ export function ErrorBoundary({ children, fallback, onError, name = "Section" }:
     if (fallback) return fallback;
     return (
       <div className="relative z-20 h-full flex items-center justify-center p-6">
-        <div className="glass-deep rounded-[26px] p-8 max-w-[400px] text-center">
+        <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
           <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в {name}</div>
           <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
             Не удалось загрузить этот раздел. Ваши данные в безопасности.
           </p>
-          <button onClick={() => { setError(null); window.location.reload(); }}
-            className="mt-5 px-6 py-2.5 rounded-2xl font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]"
-            style={{ background: "var(--acc-grad)", boxShadow: "0 6px 20px rgba(0,0,0,0.35)" }}>
+          <GlassButton variant="primary" className="mt-5" onClick={() => { setError(null); window.location.reload(); }}>
             Перезапустить
-          </button>
+          </GlassButton>
         </div>
       </div>
     );

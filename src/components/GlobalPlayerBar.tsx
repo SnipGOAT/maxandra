@@ -16,12 +16,12 @@ export default function GlobalPlayerBar() {
 
   return (
     <div className="fixed left-1/2 -translate-x-1/2 bottom-[calc(76px+env(safe-area-inset-bottom))] sm:bottom-[calc(88px+env(safe-area-inset-bottom))] z-40 w-[min(560px,calc(100vw-1.5rem))]" role="region" aria-label="Аудиоплеер">
-      <div className="glass-deep rounded-[22px] px-3.5 py-3 flex items-center gap-3 shadow-2xl">
+      <div className="glass-deep rounded-[var(--radius-panel)] px-3.5 py-3 flex items-center gap-3">
         <button
           onClick={() => globalPlayer.toggle()}
           aria-label={playing ? "Пауза" : "Играть"}
-          className="w-11 h-11 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer transition-transform hover:scale-105"
-          style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.35)" }}>
+          className="w-11 h-11 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer control-motion hover:opacity-90"
+          style={{ background: "var(--acc)" }}>
           {playing
             ? <span className="flex gap-[3.5px]"><span className="w-[3.5px] h-4 bg-current rounded-sm" /><span className="w-[3.5px] h-4 bg-current rounded-sm" /></span>
             : <IconPlay size={19} sw={2.2} />}
@@ -47,17 +47,17 @@ export default function GlobalPlayerBar() {
                 el.addEventListener("pointerup", up);
               }}>
               <div className="relative w-full h-1.5 rounded-full overflow-hidden" style={{ background: "color-mix(in srgb, var(--tx) 14%, transparent)" }}>
-                <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${buffered * 100}%`, background: "color-mix(in srgb, var(--acc) 35%, transparent)" }} />
-                <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${frac * 100}%`, background: "var(--acc)" }} />
+                <div className="absolute inset-y-0 left-0 w-full origin-left rounded-full control-motion" style={{ transform: `scaleX(${Math.min(1, Math.max(0, buffered))})`, background: "color-mix(in srgb, var(--acc) 35%, transparent)" }} />
+                <div className="absolute inset-y-0 left-0 w-full origin-left rounded-full control-motion" style={{ transform: `scaleX(${Math.min(1, Math.max(0, frac))})`, background: "var(--acc)" }} />
               </div>
             </div>
             <span className="text-[10.5px] font-bold text-[var(--tx-faint)] w-8 text-right shrink-0">{duration ? formatDuration(Math.round(duration)) : "—"}</span>
           </div>
-          {error && <div className="text-[11px] font-bold text-[#ff8aa5] mt-0.5">Не воспроизводится — нажмите кнопку ещё раз</div>}
+          {error && <div className="text-[11px] font-bold text-[var(--danger)] mt-0.5">Не воспроизводится — нажмите кнопку ещё раз</div>}
         </div>
         <a href={track.src} download={track.title} onClick={(e) => e.stopPropagation()} aria-label="Скачать"
-          className="shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110"
-          style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.35)" }}>
+          className="shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion hover:opacity-90"
+          style={{ background: "var(--acc)" }}>
           <IconDownload size={16} sw={2.2} />
         </a>
         <button onClick={() => globalPlayer.close()} aria-label="Закрыть плеер"

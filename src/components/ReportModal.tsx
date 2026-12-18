@@ -63,10 +63,10 @@ export function ReportModal({
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[rgba(0,0,0,0.55)]" onClick={onClose}>
-      <div className="glass-deep rounded-[24px] w-full max-w-[420px] p-5" onClick={(e) => e.stopPropagation()}>
+      <div className="glass-deep rounded-[var(--radius-panel)] w-full max-w-[420px] p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2">
-            <span className="text-[#f5a623]"><IconWarning size={20} /></span>
+            <span className="text-[var(--warning)]"><IconWarning size={20} /></span>
             <h2 className="font-display font-bold text-[17px] text-[var(--tx)]">Пожаловаться</h2>
           </div>
           <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer">

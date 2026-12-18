@@ -128,8 +128,7 @@ export function CallUI() {
       {/* скрытый audio элемент для проигрывания звука собеседника */}
       <audio ref={remoteAudioRef} autoPlay playsInline />
 
-      {/* градиентный фон */}
-      <div className="absolute inset-0 bg-gradient-to-br from-gray-900 to-black z-0" />
+      <div className="absolute inset-0 bg-[var(--bg-0)] z-0" />
 
       {/* фон — удалённый поток (ТОЛЬКО для видео) */}
       {!isAudio && isConnected && (
@@ -143,7 +142,7 @@ export function CallUI() {
       
       {/* локальное превью (PiP) — ТОЛЬКО для видео */}
       {!isAudio && isConnected && (
-        <div className="absolute top-4 right-4 w-28 h-40 sm:w-36 sm:h-52 rounded-2xl overflow-hidden border-2 border-white/20 shadow-2xl z-10">
+        <div className="absolute top-4 right-4 w-28 h-40 sm:w-36 sm:h-52 rounded-2xl overflow-hidden border-2 border-[var(--g-border)] z-10">
           <video
             ref={localRef}
             autoPlay
@@ -158,14 +157,14 @@ export function CallUI() {
       {/* центр — информация о звонке */}
       <div className="relative z-10 flex flex-col items-center mb-8">
         <Avatar name={peerName} size={80} />
-        <h2 className="font-display font-bold text-[22px] text-white mt-4 max-w-[92vw] truncate px-2 text-center">
+        <h2 className="font-display font-bold text-[22px] text-[var(--tx)] mt-4 max-w-[92vw] truncate px-2 text-center">
           {peerName}
         </h2>
-        <p className="text-[14px] text-white/60 mt-1">
-          {isIncoming && (isAudio ? "📞 Входящий аудиозвонок…" : "📹 Входящий видеозвонок…")}
-          {isOutgoing && (isAudio ? "📞 Вызов…" : "📹 Вызов…")}
-          {isConnected && (isAudio ? "✅ Аудиосвязь" : "✅ Подключено")}
-          {isEnded && "📴 Звонок завершён"}
+        <p className="text-[14px] text-[var(--tx-dim)] mt-1">
+          {isIncoming && (isAudio ? "Входящий аудиозвонок…" : "Входящий видеозвонок…")}
+          {isOutgoing && "Вызов…"}
+          {isConnected && (isAudio ? "Аудиосвязь" : "Подключено")}
+          {isEnded && "Звонок завершён"}
         </p>
       </div>
 
@@ -200,7 +199,7 @@ export function CallUI() {
                 const m = calls.toggleMute();
                 setMuted(m);
               }}
-              className={`w-14 h-14 rounded-full flex items-center justify-center ${muted ? "bg-red-500/20" : ""}`}
+              className={`w-14 h-14 rounded-full flex items-center justify-center ${muted ? "bg-[var(--g-hover)] text-[var(--danger)]" : ""}`}
             >
               {muted ? <IconMicOff size={24} /> : <IconMic size={24} />}
             </GlassButton>
@@ -214,7 +213,7 @@ export function CallUI() {
                   const v = calls.toggleVideo();
                   setVideoOff(v);
                 }}
-                className={`w-14 h-14 rounded-full flex items-center justify-center ${videoOff ? "bg-red-500/20" : ""}`}
+                className={`w-14 h-14 rounded-full flex items-center justify-center ${videoOff ? "bg-[var(--g-hover)] text-[var(--danger)]" : ""}`}
               >
                 {videoOff ? <IconVideoOff size={24} /> : <IconVideo size={24} />}
               </GlassButton>

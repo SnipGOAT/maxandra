@@ -99,7 +99,6 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications } = useApp();
   /* Слабому железу — без layout-анимации высоты (height 0<->auto заставляет браузер
      каждый кадр пересчитывать layout): блоки поиска/закрепа просто появляются (opacity). */
-  const isLowPerf = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
 
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<db.MessageRow | null>(null);
@@ -880,9 +879,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       </div>
     ) : item.type === "unread" ? (
       <div key={item.key} className="flex items-center gap-3 my-2.5">
-        <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, transparent, color-mix(in srgb, var(--acc) 50%, transparent))" }} />
-        <span className="text-[11.5px] font-extrabold tracking-wide text-[var(--acc)] glass-soft rounded-full px-3 py-1">НОВЫЕ СООБЩЕНИЯ</span>
-        <span className="h-px flex-1" style={{ background: "linear-gradient(90deg, color-mix(in srgb, var(--acc) 50%, transparent), transparent)" }} />
+        <span className="h-px flex-1 bg-[var(--g-border)]" />
+        <span className="text-[11.5px] font-bold text-[var(--acc)] glass-soft rounded-full px-3 py-1">Новые сообщения</span>
+        <span className="h-px flex-1 bg-[var(--g-border)]" />
       </div>
     ) : (
       <div key={item.m.id} data-msg-id={item.m.id} className="w-full min-w-0" ref={(el) => { if (el) msgEls.current.set(item.m.id, el); }}
@@ -937,15 +936,15 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         </button>
         {isDirect && !saved && meta.other ? (
           <button onClick={() => openUserProfile(meta.other!.id)} className="flex items-center gap-3 min-w-0 cursor-pointer group text-left">
-            <Avatar name={title} avatar={meta.other.avatar} size={42} online={presence[meta.other.id] !== undefined} layoutId={`avatar-${chatId}`} />
+            <Avatar name={title} avatar={meta.other.avatar} size={42} online={presence[meta.other.id] !== undefined} />
             <span className="min-w-0">
-              <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] transition-colors">{title}</span>
+              <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] control-motion">{title}</span>
               <span className={`text-[12.5px] truncate block ${presence[meta.other.id] !== undefined ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-faint)]"}`}>{subtitle}</span>
             </span>
           </button>
         ) : saved ? (
           <div className="flex items-center gap-3 min-w-0">
-            <span className="w-[42px] h-[42px] rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
+            <span className="w-[42px] h-[42px] rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
               <IconPin size={19} />
             </span>
             <span className="min-w-0">
@@ -955,9 +954,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           </div>
         ) : (
           <div className="flex items-center gap-3 min-w-0">
-            <Avatar name={title} avatar={meta.avatar} size={42} layoutId={`avatar-${chatId}`} />
+            <Avatar name={title} avatar={meta.avatar} size={42} />
             <span className="min-w-0">
-              <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] transition-colors">{title}</span>
+              <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] control-motion">{title}</span>
               <span className={`text-[12.5px] truncate block ${presence[meta.members[0]?.id] !== undefined ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-faint)]"}`}>
                 {meta.members.length} {plural(meta.members.length, "участник", "участника", "участников")}
               </span>
@@ -972,7 +971,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             {/* аудиозвонок */}
             <button
               onClick={() => launchCall(false)}
-              className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               title="Аудиозвонок"
             >
               <IconPhone size={20} />
@@ -980,7 +979,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             {/* видеозвонок */}
             <button
               onClick={() => launchCall(true)}
-              className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               title="Видеозвонок"
             >
               <IconVideo size={20} />
@@ -1001,12 +1000,12 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           />
           </span>
           <button onClick={(e) => { e.stopPropagation(); setSearchOpen((v) => !v); }} aria-label="Поиск"
-            className={`p-2.5 rounded-xl transition-colors cursor-pointer ${searchOpen ? "text-[var(--acc)] bg-[rgba(255,255,255,0.07)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)]"}`}>
+            className={`p-2.5 rounded-xl control-motion cursor-pointer ${searchOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
             <IconSearch size={19} />
           </button>
           <div className="relative">
             <button onClick={(e) => { e.stopPropagation(); setHeadMenu((v) => !v); }} aria-label="Меню"
-              className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
+              className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
               <IconDots size={19} />
             </button>
             <AnimatePresence>
@@ -1048,7 +1047,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       {/* поиск по чату */}
       <AnimatePresence>
         {searchOpen && (
-          <motion.div initial={isLowPerf ? { opacity: 0 } : { height: 0, opacity: 0 }} animate={isLowPerf ? { opacity: 1 } : { height: "auto", opacity: 1 }} exit={isLowPerf ? { opacity: 0 } : { height: 0, opacity: 0 }} className="shrink-0 relative">
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="shrink-0 relative">
             <div className="overflow-hidden">
             <div className="mx-3 sm:mx-6 mb-1.5 relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={15} /></span>
@@ -1062,7 +1061,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                   ) : (
                     searchResults.map((r) => (
                       <button key={r.id} onClick={() => scrollToMessage(r.id)}
-                        className="w-full text-left rounded-xl px-3 py-2 hover:bg-[rgba(255,255,255,0.07)] cursor-pointer">
+                        className="w-full text-left rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] cursor-pointer">
                         <span className="block text-[12.5px] text-[var(--tx)] truncate">{r.text || "[вложение]"}</span>
                         <span className="block text-[10.5px] text-[var(--tx-faint)]">{formatDayLabel(r.created_at)}, {formatTime(r.created_at)}</span>
                       </button>
@@ -1077,11 +1076,11 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       {/* ======= Закреплённые ======= */}
       <AnimatePresence>
         {pinnedCur && (
-          <motion.div initial={isLowPerf ? { opacity: 0 } : { height: 0, opacity: 0 }} animate={isLowPerf ? { opacity: 1 } : { height: "auto", opacity: 1 }} exit={isLowPerf ? { opacity: 0 } : { height: 0, opacity: 0 }} className="relative z-10 overflow-hidden shrink-0">
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="relative z-10 overflow-hidden shrink-0">
             <div className="mx-3 sm:mx-6 mb-1.5 glass rounded-2xl px-3.5 py-2 flex items-center gap-2.5">
               <span className="text-[var(--acc)] shrink-0"><IconPin size={16} /></span>
               <button className="flex-1 min-w-0 text-left cursor-pointer" onClick={() => scrollToMessage(pinnedCur.message_id)}>
-                <div className="text-[11px] font-extrabold text-[var(--acc)]">
+                <div className="text-[11px] font-bold text-[var(--acc)]">
                   Закреплено{pinnedMsgs.length > 1 ? ` · ${Math.min(pinnedIndex, pinnedMsgs.length - 1) + 1} из ${pinnedMsgs.length}` : ""}
                 </div>
                 <div className="text-[13px] text-[var(--tx-dim)] truncate">
@@ -1151,7 +1150,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             <div className="glass rounded-2xl px-3.5 py-2.5 flex items-center gap-3">
               <span className="text-[var(--tx-faint)] shrink-0"><IconInfo size={17} /></span>
               <div className="flex-1 min-w-0">
-                <div className="text-[12px] font-extrabold text-[var(--tx-dim)]">Отложено · {pendingScheduled.length}</div>
+                <div className="text-[12px] font-bold text-[var(--tx-dim)]">Отложено · {pendingScheduled.length}</div>
                 <div className="text-[12px] text-[var(--tx-faint)] truncate">
                   Ближайшее — {new Date(Math.min(...pendingScheduled.map((m) => db.parseExtra(m).scheduledAt ?? 0))).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                 </div>
@@ -1170,7 +1169,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             <div className="glass rounded-2xl px-3.5 py-2.5 flex items-center gap-3">
               <span className="text-[var(--acc)]">{editing ? <IconEdit size={17} /> : <IconReply size={17} />}</span>
               <div className="flex-1 min-w-0">
-                <div className="text-[12px] font-extrabold text-[var(--acc)]">{editing ? "Редактирование" : `Ответ: ${memberById.get(replyTo!.sender_id)?.name ?? "…"}`}</div>
+                <div className="text-[12px] font-bold text-[var(--acc)]">{editing ? "Редактирование" : `Ответ: ${memberById.get(replyTo!.sender_id)?.name ?? "…"}`}</div>
                 <div className="text-[13px] text-[var(--tx-dim)] truncate">{(editing ?? replyTo)!.text || "[вложение]"}</div>
               </div>
               {editing && (editing.kind === "image" || editing.kind === "file") && (
@@ -1185,7 +1184,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     </span>
                   ) : (
                     <button onClick={() => { if (editing.kind === "image") replaceImgRef.current?.click(); else replaceDocRef.current?.click(); }}
-                      className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc)] glass-soft rounded-lg px-2 py-1 hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
+                      className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc)] glass-soft rounded-lg px-2 py-1 hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
                       {editing.kind === "image" ? <IconImage size={14} /> : <IconFileText size={14} />} Заменить
                     </button>
                   )}
@@ -1202,13 +1201,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         <div className="absolute right-3 sm:right-5 bottom-[calc(96px+env(safe-area-inset-bottom))] z-30 flex flex-col gap-2">
           {showJumpTop && (
             <button onClick={jumpToTop} aria-label="В начало чата" title="В начало чата"
-              className="w-11 h-11 rounded-full glass-deep flex items-center justify-center text-[var(--acc)] shadow-xl cursor-pointer transition-transform hover:scale-105">
+              className="w-11 h-11 rounded-full glass-deep flex items-center justify-center text-[var(--acc)] cursor-pointer control-motion">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="m6 14 6-6 6 6" /></svg>
             </button>
           )}
           {showJumpBottom && (
             <button onClick={jumpToBottom} aria-label="В конец чата" title="В конец чата"
-              className="w-11 h-11 rounded-full glass-deep flex items-center justify-center text-[var(--acc)] shadow-xl cursor-pointer transition-transform hover:scale-105">
+              className="w-11 h-11 rounded-full glass-deep flex items-center justify-center text-[var(--acc)] cursor-pointer control-motion">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="m6 10 6 6 6-6" /></svg>
             </button>
           )}
@@ -1241,12 +1240,12 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                   <div className="flex gap-1.5 mb-2">
                     <button onClick={() => setPickerTab("emoji")}
                       className={`px-3 py-1 rounded-full text-[12px] font-bold cursor-pointer ${pickerTab === "emoji" ? "text-[var(--acc-ink)]" : "glass-soft text-[var(--tx-dim)]"}`}
-                      style={pickerTab === "emoji" ? { background: "var(--acc-grad)" } : undefined}>
+                      style={pickerTab === "emoji" ? { background: "var(--acc)" } : undefined}>
                       Эмодзи
                     </button>
                     <button onClick={() => setPickerTab("stickers")}
                       className={`px-3 py-1 rounded-full text-[12px] font-bold cursor-pointer ${pickerTab === "stickers" ? "text-[var(--acc-ink)]" : "glass-soft text-[var(--tx-dim)]"}`}
-                      style={pickerTab === "stickers" ? { background: "var(--acc-grad)" } : undefined}>
+                      style={pickerTab === "stickers" ? { background: "var(--acc)" } : undefined}>
                       Стикеры
                     </button>
                   </div>
@@ -1254,7 +1253,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     <div className="grid grid-cols-8 gap-1">
                       {INPUT_EMOJIS.map((e) => (
                         <button key={e} onClick={() => { setText((t) => t + e); taRef.current?.focus(); }}
-                          className="text-[20px] rounded-lg py-1 hover:bg-[rgba(255,255,255,0.1)] transition-colors cursor-pointer">{e}</button>
+                          className="text-[20px] rounded-lg py-1 hover:bg-[var(--g-hover)] control-motion cursor-pointer">{e}</button>
                       ))}
                     </div>
                   ) : (
@@ -1266,7 +1265,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                       )}
                       {pickerEmojiStickers.map((emoji) => (
                         <button key={emoji} onClick={() => sendSticker(emoji)} aria-label={emoji}
-                          className="text-[26px] rounded-xl py-1.5 hover:bg-[rgba(255,255,255,0.1)] transition-colors cursor-pointer">
+                          className="text-[26px] rounded-xl py-1.5 hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                           {emoji}
                         </button>
                       ))}
@@ -1280,15 +1279,15 @@ function ChatViewInner({ chatId }: { chatId: string }) {
               <VoicePreviewPanel src={pendingVoice.src} dur={pendingVoice.dur} onSend={sendVoice} onCancel={() => setPendingVoice(null)}
                 onRerecord={() => { setPendingVoice(null); void startRecording(); }} />
             ) : videoRecording ? (
-              <div className="glass rounded-[22px] p-3 flex items-center gap-3">
-                <motion.span animate={{ scale: [1, 1.3, 1] }} transition={{ repeat: Infinity, duration: 1 }} className="w-3 h-3 rounded-full bg-[#ff5c7a] shrink-0" />
+              <div className="glass rounded-[var(--radius-panel)] p-3 flex items-center gap-3">
+                <motion.span animate={{ opacity: [0.45, 1, 0.45] }} transition={{ repeat: Infinity, duration: 1.2 }} className="w-3 h-3 rounded-full bg-[var(--danger-solid)] shrink-0" />
                 <span className="flex-1 text-[14.5px] text-[var(--tx)] font-semibold">Запись видео… {formatDuration(vidSec)} / 0:30</span>
                 <GlassButton variant="ghost" size="sm" onClick={() => stopVideoRec(false)}>Отмена</GlassButton>
                 <GlassButton variant="primary" size="sm" onClick={() => stopVideoRec(true)}><IconCheck size={15} /> Готово</GlassButton>
               </div>
             ) : recording ? (
-              <div className="glass rounded-[22px] p-3 flex items-center gap-3">
-                <motion.span animate={{ scale: [1, 1.3, 1] }} transition={{ repeat: Infinity, duration: 1 }} className="w-3 h-3 rounded-full bg-[#ff5c7a] shrink-0" />
+              <div className="glass rounded-[var(--radius-panel)] p-3 flex items-center gap-3">
+                <motion.span animate={{ opacity: [0.45, 1, 0.45] }} transition={{ repeat: Infinity, duration: 1.2 }} className="w-3 h-3 rounded-full bg-[var(--danger-solid)] shrink-0" />
                 <span className="flex-1 text-[14.5px] text-[var(--tx)] font-semibold">Запись голосового… {formatDuration(recSec)}</span>
                 <GlassButton variant="ghost" size="sm" onClick={() => stopRecorder(false)}>Отмена</GlassButton>
                 <GlassButton variant="primary" size="sm" onClick={() => stopRecorder(true)}><IconCheck size={15} /> Готово</GlassButton>
@@ -1297,7 +1296,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
               <div className="glass-live rounded-[var(--radius-panel)] p-2 flex items-end gap-1.5">
                 <div className="relative">
                   <button onClick={() => { setEmojiOpen(false); setAttachOpen((v) => !v); }} aria-label="Вложения" title="Вложения"
-                    className={`p-2.5 rounded-xl transition-colors cursor-pointer ${attachOpen ? "text-[var(--acc)] bg-[rgba(255,255,255,0.07)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)]"}`}>
+                    className={`p-2.5 rounded-xl control-motion cursor-pointer ${attachOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
                     <IconAttach size={21} />
                   </button>
                   <AnimatePresence>
@@ -1316,7 +1315,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                   </AnimatePresence>
                 </div>
                 <button onClick={() => setEmojiOpen((v) => !v)} aria-label="Эмодзи"
-                  className={`p-2.5 rounded-xl transition-colors cursor-pointer ${emojiOpen ? "text-[var(--acc)] bg-[rgba(255,255,255,0.07)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)]"}`}>
+                  className={`p-2.5 rounded-xl control-motion cursor-pointer ${emojiOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
                   <IconSmile size={21} />
                 </button>
                 <textarea ref={taRef} rows={1} value={text} placeholder="Сообщение…"
@@ -1389,11 +1388,11 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                 ) : (
                   <div className="flex items-center">
                     <motion.button whileTap={{ scale: 0.86 }} onClick={() => void startRecording()} aria-label="Записать голосовое" title="Голосовое сообщение"
-                      className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
+                      className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                       <IconMic size={21} />
                     </motion.button>
                     <motion.button whileTap={{ scale: 0.86 }} onClick={() => void startVideoRec()} aria-label="Записать видеосообщение" title="Видеосообщение (кружок)"
-                      className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
+                      className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                       <IconVideo size={21} />
                     </motion.button>
                   </div>
@@ -1413,7 +1412,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                 initial={{ opacity: 0, y: -8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
-                className="absolute bottom-full left-0 mb-2 w-[260px] max-w-[calc(100vw-24px)] max-h-[45dvh] overflow-y-auto scroll-slim glass-deep rounded-2xl p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.4)] z-30"
+                className="absolute bottom-full left-0 mb-2 w-[260px] max-w-[calc(100vw-24px)] max-h-[45dvh] overflow-y-auto scroll-slim glass-deep rounded-2xl p-1.5 z-30"
               >
                 {mentionSuggestions.map((m) => (
                   <button
@@ -1428,7 +1427,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                       setMentionSuggestions([]);
                       setTimeout(() => taRef.current?.focus(), 0);
                     }}
-                    className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-[rgba(255,255,255,0.07)] cursor-pointer"
+                    className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-[var(--g-hover)] cursor-pointer"
                   >
                     <Avatar name={m.name} avatar={m.avatar} size={30} />
                     <span className="flex-1 min-w-0">
@@ -1451,9 +1450,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             className="fixed z-50 glass-deep rounded-2xl p-1.5 w-52 max-h-[calc(100dvh-16px)] overflow-y-auto scroll-slim" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between gap-0.5 px-1 pt-1 pb-1.5 mb-1 border-b border-[var(--g-border)]">
               {REACTION_EMOJIS.map((e) => (
-                <motion.button key={e} whileHover={{ scale: 1.3 }} whileTap={{ scale: 0.9 }}
+                <motion.button key={e} whileTap={{ scale: 0.9 }}
                   onClick={() => { db.toggleReaction(menu.msg.id, user.id, e); setMenu(null); }}
-                  className="text-[17px] px-0.5 rounded-lg cursor-pointer hover:bg-[rgba(255,255,255,0.08)]">{e}</motion.button>
+                  className="text-[17px] px-0.5 rounded-lg cursor-pointer hover:bg-[var(--g-hover)]">{e}</motion.button>
               ))}
             </div>
             <MenuRow icon={<IconReply size={16} />} label="Ответить" onClick={() => { setReplyTo(menu.msg); setEditing(null); setMenu(null); window.setTimeout(() => taRef.current?.focus(), 50); }} />
@@ -1529,7 +1528,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           <ModalShell onClose={() => setPendingFile(null)} width={400}>
             <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2"><IconFileText size={19} /> Отправить файл</div>
             <div className="glass-soft rounded-2xl p-4 flex items-center gap-3.5">
-              <span className="w-12 h-12 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
+              <span className="w-12 h-12 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
                 <IconFileText size={22} />
               </span>
               <span className="min-w-0 flex-1">
@@ -1573,9 +1572,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             <div className="text-center">
               <video ref={vidPreviewRef} autoPlay muted playsInline
                 className="w-[260px] h-[260px] rounded-full object-cover mx-auto border-4"
-                style={{ borderColor: "color-mix(in srgb, var(--acc) 60%, transparent)", boxShadow: "0 0 60px rgba(0,0,0,0.6)" }} />
+                style={{ borderColor: "color-mix(in srgb, var(--acc) 60%, transparent)" }} />
               <div className="mt-4 flex items-center justify-center gap-2 text-[15px] font-bold text-white">
-                <motion.span animate={{ scale: [1, 1.3, 1] }} transition={{ repeat: Infinity, duration: 1 }} className="w-3 h-3 rounded-full bg-[#ff5c7a]" />
+                <motion.span animate={{ opacity: [0.45, 1, 0.45] }} transition={{ repeat: Infinity, duration: 1.2 }} className="w-3 h-3 rounded-full bg-[var(--danger-solid)]" />
                 {formatDuration(vidSec)} / 0:30
               </div>
               <div className="flex justify-center gap-3 mt-4">
@@ -1593,13 +1592,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: 0.22, ease: "easeOut" }}
             className="fixed inset-0 z-[66] flex items-center justify-center p-4" style={MODAL_BACKDROP}>
-            <motion.div initial={{ scale: 0.92 }} animate={{ scale: 1 }} className="glass-deep rounded-[24px] p-6 w-full max-w-[300px] text-center">
+            <motion.div initial={{ scale: 0.92 }} animate={{ scale: 1 }} className="glass-deep rounded-[var(--radius-panel)] p-6 w-full max-w-[300px] text-center">
               <Spinner size={30} className="text-[var(--acc)] mx-auto" />
               <div className="font-display font-bold text-[15px] text-[var(--tx)] mt-3">Готовим видео…</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mt-1.5 leading-relaxed">Конвертируем в универсальный формат со звуком</p>
               {videoProgress > 0 && (
-                <div className="mt-3 h-1.5 rounded-full overflow-hidden bg-[rgba(255,255,255,0.08)]">
-                  <motion.div className="h-full rounded-full" style={{ background: "var(--acc-grad)" }} initial={{ width: 0 }} animate={{ width: `${videoProgress}%` }} />
+                <div className="mt-3 h-1.5 rounded-full overflow-hidden bg-[var(--g-hover)]">
+                  <motion.div className="h-full w-full origin-left rounded-full" style={{ background: "var(--acc)" }} initial={{ scaleX: 0 }} animate={{ scaleX: Math.min(1, Math.max(0, videoProgress / 100)) }} transition={{ duration: 0.2, ease: "linear" }} />
                 </div>
               )}
             </motion.div>
@@ -1614,7 +1613,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             <div className="flex items-center justify-between gap-3 mb-3 min-w-0">
               <div className="flex-1 min-w-0 font-display font-bold text-[15px] text-[var(--tx)] truncate">{videoModal.name}</div>
               <button onClick={() => setVideoModal(null)} aria-label="Закрыть"
-                className="glass-soft rounded-xl p-2 text-[var(--tx-dim)] hover:text-[var(--acc)] hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
+                className="glass-soft rounded-xl p-2 text-[var(--tx-dim)] hover:text-[var(--acc)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
                 <IconClose size={18} />
               </button>
             </div>
@@ -1637,7 +1636,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             className="fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"
             style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
             <motion.img initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 26 }} src={lightbox} alt="" className="max-w-full max-h-full rounded-2xl shadow-2xl" />
+              transition={{ type: "spring", stiffness: 300, damping: 26 }} src={lightbox} alt="" className="max-w-full max-h-full rounded-2xl" />
           </motion.div>
         )}
       </AnimatePresence>
@@ -1674,13 +1673,13 @@ function PendingVideoPreview({ src }: { src: string }) {
   return (
     <div className="relative mx-auto w-[200px] h-[200px]">
       <video ref={vref} src={urlRef.current} autoPlay loop muted={muted} playsInline
-        className="w-full h-full rounded-full object-cover border-2 shadow-[0_0_40px_rgba(0,0,0,0.5)]"
+        className="w-full h-full rounded-full object-cover border-2"
         style={{ borderColor: "color-mix(in srgb, var(--acc) 55%, transparent)" }} />
       <button onClick={() => { const v = vref.current; const next = !muted; if (v) v.muted = next; setMuted(next); if (!next && v) void v.play().catch(() => undefined); }}
         aria-label={muted ? "Включить звук" : "Выключить звук"}
         title={muted ? "Включить звук предпросмотра" : "Выключить звук"}
-        className="absolute -bottom-1 -right-1 w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110"
-        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.4)" }}>
+        className="absolute -bottom-1 -right-1 w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion"
+        style={{ background: "var(--acc)" }}>
         {muted ? <IconSmile size={0} className="hidden" /> : null}
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
           <path d="M4 9.5v5h3l4.5 3.7V5.8L7 9.5H4Z" />
@@ -1794,12 +1793,12 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
         </button>
         <input ref={photoRef} type="file" accept="image/*" hidden onChange={(e) => { void pickPhoto(e.target.files?.[0]); e.target.value = ""; }} />
         <div className="flex-1 min-w-0">
-          <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">НАЗВАНИЕ</label>
+          <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Название</label>
           <input className="field" value={name} onChange={(e) => setName(e.target.value)} maxLength={48} />
         </div>
       </div>
 
-      <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ОПИСАНИЕ</label>
+      <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Описание</label>
       <textarea className="field mb-3 resize-none" rows={2} placeholder="О чём этот чат" value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={200} />
       <GlassButton variant="primary" size="md" className="w-full mb-4" onClick={saveInfo} disabled={name.trim().length < 2}>
         <IconCheck size={16} /> Сохранить название и описание
@@ -1811,8 +1810,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
           <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5 mb-4">
             {([["members", `Участники · ${meta.members.length}`], ["media", `Медиа · ${media.length}`], ["invite", "Приглашение"]] as const).map(([t, label]) => (
               <button key={t} onClick={() => setCtab(t)}
-                className={`relative rounded-xl py-2 text-[12.5px] font-bold transition-colors cursor-pointer ${ctab === t ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                {ctab === t && <motion.span layoutId="channel-tab" className="absolute inset-0 rounded-xl" style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+                className={`rounded-[var(--radius-control)] py-2 text-[12.5px] font-bold control-motion cursor-pointer ${ctab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                 <span className="relative z-10">{label}</span>
               </button>
             ))}
@@ -1821,7 +1819,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
           <AnimatePresence mode="wait" initial={false}>
             {ctab === "members" && (
               <motion.div key="members" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">УЧАСТНИКИ · {meta.members.length}</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">УЧАСТНИКИ · {meta.members.length}</label>
                 <div className="space-y-1 mb-4 max-h-[220px] overflow-y-auto scroll-slim">
                   {meta.members.map((m) => (
                     <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
@@ -1838,7 +1836,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                       {isOwner && m.id !== meId && (
                         <button
                           onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", m.name); }}
-                          className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-colors ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
+                          className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
                           title={m.role === "admin" ? "Снять админа" : "Назначить админом"}>
                           {m.role === "admin" ? "админ ✓" : "в админы"}
                         </button>
@@ -1847,17 +1845,17 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                           а не только владелец */}
                       {isManager && m.id !== meId && m.role !== "owner" && (
                         <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Участник удалён", m.name); }}
-                          aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[#ff8aa5] cursor-pointer p-1"><IconTrash size={16} /></button>
+                          aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer p-1"><IconTrash size={16} /></button>
                       )}
                     </div>
                   ))}
                 </div>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ДОБАВИТЬ</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">ДОБАВИТЬ</label>
                 <input className="field mb-2" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
                 <div className="space-y-1 max-h-[160px] overflow-y-auto scroll-slim">
                   {candidates.map((u) => (
                     <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Участник добавлен", u.name); }}
-                      className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+                      className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
                       <Avatar name={u.name} avatar={u.avatar} size={36} />
                       <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{u.name}</span>
                       <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
@@ -1869,7 +1867,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
 
             {ctab === "media" && (
               <motion.div key="gmedia" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">МЕДИА ГРУППЫ · {media.length}</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">МЕДИА ГРУППЫ · {media.length}</label>
                 <MediaGrid items={media} onOpen={(p) => setLightboxSrc(p)}
                   emptyText={<>В группе пока нет фото, видео и файлов.<br />Отправьте первое вложение — оно появится здесь.</>} />
               </motion.div>
@@ -1878,13 +1876,13 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
             {ctab === "invite" && (
               <motion.div key="invite" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
                 {/* Ссылка-приглашение (группы всегда приватные — вход только по ссылке) */}
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ССЫЛКА-ПРИГЛАШЕНИЕ</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">ССЫЛКА-ПРИГЛАШЕНИЕ</label>
                 {meta.inviteLink ? (
                   <>
                     <div className="flex items-center gap-2 mb-2">
                       <div className="field flex-1 !py-2.5 text-[14px] text-[var(--acc)] font-bold truncate select-all">/+{meta.inviteLink}</div>
                       <button onClick={regenLink} title="Создать новую ссылку" aria-label="Новая ссылка"
-                        className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--acc)] transition-colors cursor-pointer"><IconForward size={17} /></button>
+                        className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--acc)] control-motion cursor-pointer"><IconForward size={17} /></button>
                     </div>
                     <div className="flex gap-2 mb-2">
                       <GlassButton variant="soft" size="md" className="flex-1" onClick={copyLink}>
@@ -1913,8 +1911,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
           <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5 mb-4">
             {([["info", "Инфо"], ["subs", `Подписчики · ${meta.members.length}`], ["media", `Медиа · ${media.length}`]] as const).map(([t, label]) => (
               <button key={t} onClick={() => setCtab(t)}
-                className={`relative rounded-xl py-2 text-[12.5px] font-bold transition-colors cursor-pointer ${ctab === t ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                {ctab === t && <motion.span layoutId="channel-tab" className="absolute inset-0 rounded-xl" style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+                className={`rounded-[var(--radius-control)] py-2 text-[12.5px] font-bold control-motion cursor-pointer ${ctab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                 <span className="relative z-10">{label}</span>
               </button>
             ))}
@@ -1924,12 +1921,11 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
             {ctab === "info" && (
               <motion.div key="info" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
                 {/* Приватность */}
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ТИП КАНАЛА</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">ТИП КАНАЛА</label>
                 <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-3">
                   {([["public", "Публичный"], ["private", "Частный"]] as const).map(([v, label]) => (
                     <button key={v} onClick={() => { db.updateChatMeta(chatId, { privacy: v }); pushToast("info", v === "public" ? "Канал стал публичным" : "Канал стал частным", v === "public" ? "Виден в каталоге каналов" : "Вход только по ссылке-приглашению"); }}
-                      className={`relative rounded-xl py-2 text-[12.5px] font-bold transition-colors cursor-pointer ${meta.privacy === v ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                      {meta.privacy === v && <motion.span layoutId="channel-privacy" className="absolute inset-0 rounded-xl" style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+                      className={`rounded-[var(--radius-control)] py-2 text-[12.5px] font-bold control-motion cursor-pointer ${meta.privacy === v ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                       <span className="relative z-10">{label}</span>
                     </button>
                   ))}
@@ -1941,7 +1937,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                 </p>
 
                 {/* Ссылка */}
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">
                   {meta.privacy === "public" ? "ССЫЛКА НА КАНАЛ" : "ССЫЛКА-ПРИГЛАШЕНИЕ"}
                 </label>
                 {meta.privacy === "public" ? (
@@ -1959,9 +1955,9 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                     </div>
                     <div className="text-[11.5px] font-semibold mb-3 min-h-[16px]">
                       {linkState === "checking" && <span className="text-[var(--tx-faint)]">Проверяем…</span>}
-                      {linkState === "free" && <span className="text-[#3ddc97]">Ссылка свободна ✓</span>}
-                      {linkState === "busy" && <span className="text-[#ff8aa5]">Ссылка уже занята</span>}
-                      {linkState === "invalid" && <span className="text-[#ff8aa5]">4–24 символа: латиница, цифры, «_»</span>}
+                      {linkState === "free" && <span className="text-[var(--success)]">Ссылка свободна ✓</span>}
+                      {linkState === "busy" && <span className="text-[var(--danger)]">Ссылка уже занята</span>}
+                      {linkState === "invalid" && <span className="text-[var(--danger)]">4–24 символа: латиница, цифры, «_»</span>}
                       {linkState === "idle" && link === meta.inviteLink && <span className="text-[var(--tx-faint)]">Так вас найдут: /+{meta.inviteLink}</span>}
                     </div>
                   </>
@@ -1969,7 +1965,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                   <div className="flex items-center gap-2 mb-3">
                     <div className="field flex-1 !py-2.5 text-[14px] text-[var(--acc)] font-bold truncate select-all">/+{meta.inviteLink}</div>
                     <button onClick={regenLink} title="Создать новую ссылку" aria-label="Новая ссылка"
-                      className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--acc)] transition-colors cursor-pointer"><IconForward size={17} /></button>
+                      className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--acc)] control-motion cursor-pointer"><IconForward size={17} /></button>
                   </div>
                 )}
                 <div className="flex gap-2 mb-2">
@@ -1988,7 +1984,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
 
             {ctab === "subs" && (
               <motion.div key="subs" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ПОДПИСЧИКИ · {meta.members.length}</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">ПОДПИСЧИКИ · {meta.members.length}</label>
                 <div className="space-y-1 mb-4 max-h-[240px] overflow-y-auto scroll-slim">
                   {meta.members.map((m) => (
                     <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
@@ -2002,26 +1998,26 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                       </span>
                       {isOwner && m.id !== meId && (
                         <button onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", m.name); }}
-                          className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer transition-colors ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
+                          className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
                           title={m.role === "admin" ? "Снять админа" : "Назначить админом (сможет публиковать)"}>
                           {m.role === "admin" ? "админ ✓" : "в админы"}
                         </button>
                       )}
                       {isManager && m.id !== meId && m.role !== "owner" && (
                         <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Подписчик удалён", m.name); }}
-                          aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[#ff8aa5] cursor-pointer p-1"><IconTrash size={16} /></button>
+                          aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer p-1"><IconTrash size={16} /></button>
                       )}
                     </div>
                   ))}
                 </div>
                 {isManager && (
                   <>
-                    <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ДОБАВИТЬ ПОДПИСЧИКА</label>
+                    <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">ДОБАВИТЬ ПОДПИСЧИКА</label>
                     <input className="field mb-2" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
                     <div className="space-y-1 max-h-[140px] overflow-y-auto scroll-slim">
                       {candidates.map((u) => (
                         <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Подписчик добавлен", u.name); }}
-                          className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+                          className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
                           <Avatar name={u.name} avatar={u.avatar} size={36} />
                           <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{u.name}</span>
                           <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
@@ -2038,7 +2034,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
 
             {ctab === "media" && (
               <motion.div key="media" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">МЕДИА КАНАЛА · {media.length}</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">МЕДИА КАНАЛА · {media.length}</label>
                 <MediaGrid items={media} onOpen={(p) => setLightboxSrc(p)}
                   emptyText={<>В канале пока нет фото, видео и файлов.<br />Опубликуйте первый пост с вложением — оно появится здесь.</>} />
               </motion.div>
@@ -2055,11 +2051,11 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
             className="fixed inset-0 z-[80] flex items-center justify-center p-6 cursor-zoom-out"
             style={MODAL_BACKDROP} onClick={() => setLightboxSrc(null)}>
             {lightboxSrc.kind === "video" ? (
-              <video src={lightboxSrc.src} controls autoPlay playsInline className="max-w-full max-h-[80dvh] rounded-2xl shadow-2xl" />
+              <video src={lightboxSrc.src} controls autoPlay playsInline className="max-w-full max-h-[80dvh] rounded-2xl" />
             ) : lightboxSrc.kind === "image" ? (
-              <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightboxSrc.src} alt="" className="max-w-full max-h-[85dvh] rounded-2xl shadow-2xl" />
+              <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightboxSrc.src} alt="" className="max-w-full max-h-[85dvh] rounded-2xl" />
             ) : (
-              <div className="glass-deep rounded-[24px] p-6 max-w-[min(420px,90vw)] text-center" onClick={(e) => e.stopPropagation()}>
+              <div className="glass-deep rounded-[var(--radius-panel)] p-6 max-w-[min(420px,90vw)] text-center" onClick={(e) => e.stopPropagation()}>
                 <div className="font-display font-bold text-[15px] text-[var(--tx)] truncate mb-1">{lightboxSrc.name || "Файл"}</div>
                 <div className="text-[12.5px] text-[var(--tx-dim)] mb-4">Файл можно скачать</div>
                 <a href={lightboxSrc.src} download={lightboxSrc.name ?? "file"} className="glass-soft rounded-xl px-4 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer">Скачать</a>
@@ -2111,9 +2107,9 @@ function ShareChatPicker({ meId, excludeChatId, onClose, onPick }: {
           const name = isSaved ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "Диалог") : c.title;
           return (
             <button key={c.id} onClick={() => onPick(c.id)}
-              className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+              className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
               {isSaved ? (
-                <span className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
+                <span className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
                   <IconCheck size={18} />
                 </span>
               ) : (
@@ -2144,14 +2140,14 @@ function MediaGrid({ items, onOpen, emptyText }: {
   return (
     <div className="grid grid-cols-3 gap-1.5 max-h-[300px] overflow-y-auto scroll-slim">
       {items.map((m) => (
-        <motion.button key={m.id} whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.95 }}
+        <motion.button key={m.id} whileTap={{ scale: 0.95 }}
           onClick={() => { const s = db.attachmentUrl(m); if (s) onOpen({ src: s, kind: m.kind, name: m.file_name }); }}
           className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer group">
           {m.kind === "video" ? (
             <>
               {db.parseExtra(m).poster
                 ? <img src={db.parseExtra(m).poster ?? ""} alt="" loading="lazy" className="w-full h-full object-cover" />
-                : <div className="w-full h-full bg-[rgba(30,50,74,0.6)]" />}
+                : <div className="w-full h-full bg-[var(--bg-1)]" />}
               <span className="absolute inset-0 flex items-center justify-center">
                 <span className="w-8 h-8 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(4,10,19,0.55)", border: "1px solid rgba(255,255,255,0.3)" }}>
                   <IconVideo size={15} />
@@ -2188,7 +2184,7 @@ function PollModal({ onClose, onSend }: { onClose: () => void; onSend: (q: strin
             onChange={(e) => setOpts((arr) => arr.map((x, j) => (j === i ? e.target.value : x)))} />
           {opts.length > 2 && (
             <button onClick={() => setOpts((arr) => arr.filter((_, j) => j !== i))} aria-label="Убрать"
-              className="text-[var(--tx-faint)] hover:text-[#ff8aa5] px-1 cursor-pointer"><IconClose size={17} /></button>
+              className="text-[var(--tx-faint)] hover:text-[var(--danger)] px-1 cursor-pointer"><IconClose size={17} /></button>
           )}
         </div>
       ))}
@@ -2224,12 +2220,12 @@ function ScheduleModal({ text, onClose, onSchedule }: { text: string; onClose: (
       <div className="space-y-1.5 mb-4">
         {presets.map((p) => (
           <button key={p.label} onClick={() => onSchedule(p.ts)}
-            className="w-full glass-soft rounded-xl px-4 py-3 text-left font-bold text-[14px] text-[var(--tx)] hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
+            className="w-full glass-soft rounded-xl px-4 py-3 text-left font-bold text-[14px] text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
             {p.label}
           </button>
         ))}
       </div>
-      <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">СВОЁ ВРЕМЯ</label>
+      <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">СВОЁ ВРЕМЯ</label>
       <input type="datetime-local" className="field mb-4" value={custom} onChange={(e) => setCustom(e.target.value)} />
       <GlassButton variant="primary" size="lg" className="w-full" disabled={!custom || new Date(custom).getTime() <= Date.now()}
         onClick={() => onSchedule(new Date(custom).getTime())}>
@@ -2257,7 +2253,7 @@ function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: stri
       </div>
       {m.sender_id === meId && (
         <>
-          <div className="text-[12px] font-extrabold text-[var(--tx-dim)] tracking-wide mb-1.5">ПРОЧЛИ · {reads.length}</div>
+          <div className="text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Прочли · {reads.length}</div>
           {reads.length === 0 ? (
             <p className="text-[12.5px] text-[var(--tx-faint)] mb-3">Пока никто не прочитал</p>
           ) : (
@@ -2275,7 +2271,7 @@ function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: stri
       )}
       {reactions.length > 0 && (
         <>
-          <div className="text-[12px] font-extrabold text-[var(--tx-dim)] tracking-wide mb-1.5">РЕАКЦИИ</div>
+          <div className="text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Реакции</div>
           <div className="space-y-1">
             {reactions.map((r) => (
               <div key={r.user_id + r.emoji} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5">
@@ -2316,16 +2312,14 @@ export default function ChatView({ chatId }: { chatId: string }) {
   return (
     <ErrorBoundary name="ChatView" fallback={
       <div className="flex-1 flex items-center justify-center p-6">
-        <div className="glass-deep rounded-[26px] p-8 max-w-[400px] text-center">
+        <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
           <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в чате</div>
           <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
             Не удалось загрузить чат. Попробуйте открыть другой чат.
           </p>
-          <button onClick={() => window.location.reload()}
-            className="mt-5 px-6 py-2.5 rounded-2xl font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]"
-            style={{ background: "var(--acc-grad)", boxShadow: "0 6px 20px rgba(0,0,0,0.35)" }}>
+          <GlassButton variant="primary" className="mt-5" onClick={() => window.location.reload()}>
             Перезагрузить
-          </button>
+          </GlassButton>
         </div>
       </div>
     }>

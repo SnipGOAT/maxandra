@@ -50,7 +50,7 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         <div className="px-2">
           <div className="flex items-center gap-2">
-            <IconShield size={18} className="text-red/60" />
+            <IconShield size={18} className="text-[var(--danger)]" />
             <span className="text-[13px] font-medium text-[var(--tx-dim)]">Чаты с таймером самоуничтожения</span>
           </div>
           <div className="text-[11px] text-[var(--tx-dim)] mt-1">
@@ -74,8 +74,8 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
                 key={chat.id}
                 className="glass-flat p-3 rounded-xl flex items-center gap-3 border border-[var(--g-border)]"
               >
-                <div className="w-10 h-10 rounded-lg bg-red/10 flex items-center justify-center shrink-0">
-                  <IconShield size={16} className="text-red/70" />
+                <div className="w-10 h-10 rounded-lg bg-[var(--g-hover)] flex items-center justify-center shrink-0">
+                  <IconShield size={16} className="text-[var(--danger)]" />
                 </div>
                 <button
                   onClick={() => { const cid = db.openDirectChat(userId, chat.peer_id); openChat(cid); onClose(); }}
@@ -91,7 +91,7 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
                 </button>
                 <button
                   onClick={() => deleteSecret(chat.id)}
-                  className="glass p-1.5 rounded hover:bg-red/10 text-[var(--tx-dim)]"
+                  className="glass p-1.5 rounded hover:bg-[var(--g-hover)] text-[var(--tx-dim)]"
                 >
                   <IconTrash size={16} />
                 </button>

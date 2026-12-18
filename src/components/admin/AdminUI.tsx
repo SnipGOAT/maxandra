@@ -55,7 +55,7 @@ export function AdminCard({
   className?: string;
 }) {
   return (
-    <section className={`glass rounded-[22px] p-4 sm:p-5 ${className}`}>
+    <section className={`glass rounded-[var(--radius-panel)] p-4 sm:p-5 ${className}`}>
       {(title || actions) && (
         <div className="flex items-start justify-between gap-3 mb-3">
           <div>
@@ -72,16 +72,16 @@ export function AdminCard({
 
 type BadgeTone = "neutral" | "success" | "warning" | "danger" | "info";
 const BADGE_TONES: Record<BadgeTone, string> = {
-  neutral: "bg-[rgba(255,255,255,0.08)] text-[var(--tx-dim)]",
-  success: "bg-[rgba(61,220,151,0.14)] text-[#3ddc97]",
-  warning: "bg-[rgba(245,158,11,0.14)] text-[#f5a623]",
-  danger: "bg-[rgba(255,92,122,0.14)] text-[#ff5c7a]",
-  info: "bg-[rgba(59,130,246,0.14)] text-[#63a4ff]",
+  neutral: "bg-[var(--g-hover)] text-[var(--tx-dim)]",
+  success: "bg-[color-mix(in_srgb,var(--success)_14%,transparent)] text-[var(--success)]",
+  warning: "bg-[color-mix(in_srgb,var(--warning)_14%,transparent)] text-[var(--warning)]",
+  danger: "bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-[var(--danger)]",
+  info: "bg-[color-mix(in_srgb,var(--info)_14%,transparent)] text-[var(--info)]",
 };
 
 export function AdminBadge({ tone = "neutral", children }: { tone?: BadgeTone; children: ReactNode }) {
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-extrabold ${BADGE_TONES[tone]}`}>
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-bold ${BADGE_TONES[tone]}`}>
       {children}
     </span>
   );
@@ -104,11 +104,11 @@ export function AdminButton({
 }) {
   const cls =
     variant === "primary"
-      ? "text-[var(--acc-ink)]"
+      ? "text-[var(--acc-ink)] bg-[var(--acc)] hover:opacity-90"
       : variant === "danger"
-        ? "text-[#ff5c7a] border border-[rgba(255,92,122,0.25)] hover:bg-[rgba(255,92,122,0.12)]"
+        ? "text-[var(--danger)] border border-[color-mix(in_srgb,var(--danger)_30%,transparent)] hover:bg-[var(--g-hover)]"
         : variant === "ghost"
-          ? "text-[var(--tx-dim)] hover:bg-[rgba(255,255,255,0.06)]"
+          ? "text-[var(--tx-dim)] hover:bg-[var(--g-hover)]"
           : "text-[var(--tx)] border border-[var(--g-border)] hover:border-[var(--g-border-hi)]";
   return (
     <button
@@ -116,8 +116,7 @@ export function AdminButton({
       title={title}
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px] font-bold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${cls}`}
-      style={variant === "primary" ? { background: "var(--acc-grad)" } : undefined}>
+      className={`inline-flex items-center gap-1.5 rounded-[var(--radius-control)] px-3 py-1.5 text-[12px] font-bold control-motion cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${cls}`}>
       {children}
     </button>
   );
@@ -130,7 +129,7 @@ export function AdminTable({ head, children }: { head: string[]; children: React
         <thead>
           <tr>
             {head.map((h) => (
-              <th key={h} className="px-3 py-2 text-[10.5px] font-extrabold uppercase tracking-wide text-[var(--tx-faint)] border-b border-[var(--g-border)]">
+              <th key={h} className="px-3 py-2 text-[10.5px] font-bold text-[var(--tx-faint)] border-b border-[var(--g-border)]">
                 {h}
               </th>
             ))}
@@ -162,7 +161,7 @@ export function AdminLoading({ text = "Загружаем данные…" }: { 
 
 export function AdminError({ text, onRetry }: { text: string; onRetry?: () => void }) {
   return (
-    <div className="rounded-2xl border border-[rgba(255,92,122,0.25)] bg-[rgba(255,92,122,0.08)] px-4 py-3 text-[12.5px] text-[#ff5c7a] flex items-center justify-between gap-3">
+    <div className="rounded-[var(--radius-card)] notice-error px-4 py-3 text-[12.5px] flex items-center justify-between gap-3">
       <span>{text}</span>
       {onRetry && (
         <AdminButton variant="ghost" onClick={onRetry}>

@@ -45,7 +45,7 @@ import AppUpdatePrompt from "./components/AppUpdatePrompt";
 import GlobalPlayerBar from "./components/GlobalPlayerBar";
 import { getWaveSprite } from "./lib/liquidSprites";
 import { NewYearDecorations } from "./components/NewYearDecorations";
-import { IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
+import { GlassButton, IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
    вкладки навигации, а под-экраны раздела «Настройки» (см. SettingsScreen). */
 
@@ -312,107 +312,19 @@ function FadeScreen({ children, className = "" }: { children: ReactNode; classNa
 }
 
 function Splash() {
-  const [reveal, setReveal] = useState(false);
-  const [particles, setParticles] = useState<Array<{x:number; y:number; s:number; d:number}>>([]);
-
-  // Задержка показа splash минимум 1.5 секунды (брендинг), не раздражая пользователя
-  useEffect(() => {
-    const t = setTimeout(() => setReveal(true), 1500);
-    return () => clearTimeout(t);
-  }, []);
-
-  // Генерируем декоративные частицы вокруг логотипа
-  useEffect(() => {
-    const ps: Array<{x:number; y:number; s:number; d:number}> = [];
-    for (let i = 0; i < 12; i++) {
-      ps.push({
-        x: Math.random() * 100 - 50,
-        y: Math.random() * 100 - 50,
-        s: 0.5 + Math.random() * 1.5,
-        d: 0.5 + Math.random() * 2
-      });
-    }
-    setParticles(ps);
-  }, []);
-
   return (
-    <div className="relative z-10 h-full flex flex-col items-center justify-center gap-6 bg-gradient-to-br from-[#0a0f1a] via-[#121b30] to-[#0a0f1a] overflow-hidden">
-      {/* Декоративные свечения */}
-      <div className="absolute top-1/4 left-1/4 w-64 h-64 bg-blue-500/20 blur-[60px] rounded-full animate-pulse" />
-      <div className="absolute bottom-1/4 right-1/4 w-80 h-80 bg-purple-500/15 blur-[80px] rounded-full animate-[pulse_4s_infinite]" />
-      
-      {/* Логотип с эффектом появления */}
+    <div className="relative z-10 h-full flex items-center justify-center px-4">
       <motion.div
-        initial={{ scale: 0.5, opacity: 0, rotate: -10 }}
-        animate={{ scale: 1, opacity: 1, rotate: 0 }}
-        transition={{ type: "spring", stiffness: 400, damping: 25, delay: 0.2 }}
-        style={{ opacity: reveal ? 1 : 0, transition: "opacity 0.8s ease" }}
-      >
-        <div className="relative">
-          <div className="absolute inset-0 bg-black/30 blur-[24px] rounded-full animate-pulse" />
-          <div className="relative z-10">
-            <LogoMark size={88} />
-          </div>
-          {/* Частицы вокруг логотипа */}
-          <div className="absolute inset-0 pointer-events-none">
-            {particles.map((p, i) => (
-              <div
-                key={i}
-                className="absolute rounded-full bg-white"
-                style={{
-                  left: `calc(50% + ${p.x}px)`,
-                  top: `calc(50% + ${p.y}px)`,
-                  width: `${p.s * 4}px`,
-                  height: `${p.s * 4}px`,
-                  opacity: p.d > 1 ? 0.6 : 0.3,
-                  boxShadow: `0 0 ${p.s * 8}px rgba(255,255,255,0.6)`,
-                  animation: `float ${p.d}s ease-in-out infinite alternate`
-                }}
-              />
-            ))}
-          </div>
-          <style>{`
-            @keyframes float { to { transform: translateY(-8px); } }
-          `}</style>
-        </div>
-      </motion.div>
-
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
+        initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6, delay: 0.4 }}
-        style={{ opacity: reveal ? 1 : 0 }}
+        transition={{ duration: 0.3, ease: "easeOut" }}
+        className="glass rounded-[var(--radius-panel)] w-full max-w-[340px] px-8 py-8 flex flex-col items-center gap-4 text-center"
       >
-        <div className="font-display font-extrabold text-[30px] text-white tracking-tight">
-          MAXandra
-        </div>
-      </motion.div>
-
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6, delay: 0.8 }}
-        style={{ opacity: reveal ? 1 : 0 }}
-      >
-        <div className="flex items-center gap-3 text-[14px] text-[var(--tx-dim)] font-medium mt-8">
-          <div className="relative">
-            <div className="w-4 h-4 rounded-full border-2 border-[var(--acc)] border-t-transparent animate-spin" />
-            <div className="absolute inset-0 bg-[var(--acc)] rounded-full blur-md opacity-50 animate-pulse" />
-          </div>
+        <LogoMark size={76} />
+        <div className="font-display font-bold text-[24px] text-[var(--tx)]">MAXandra</div>
+        <div className="flex items-center gap-2.5 text-[13px] text-[var(--tx-dim)]">
+          <Spinner size={16} className="text-[var(--acc)]" />
           <span>Подключаемся к серверу…</span>
-        </div>
-      </motion.div>
-
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6, delay: 1.2 }}
-        style={{ opacity: reveal ? 1 : 0 }}
-      >
-        <div className="w-full max-w-xs mt-8">
-          <div className="h-1 bg-[rgba(255,255,255,0.15)] rounded-full overflow-hidden">
-            <div className="h-full bg-[var(--acc)] rounded-full animate-shimmer" style={{ width: "70%" }} />
-          </div>
         </div>
       </motion.div>
     </div>
@@ -440,7 +352,7 @@ function Shell() {
       paddingRight: "env(safe-area-inset-right)",
     }}>
       {/* левая навигация (desktop) */}
-      <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-1.5 border-r border-[var(--g-border)] glass-soft rounded-none overflow-y-auto scroll-slim">
+      <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-1.5 glass-sidebar rounded-none overflow-y-auto scroll-slim">
         <div className="mb-4"><LogoMark size={42} /></div>
         <NavBtn t="chats" label="Чаты"><IconChats size={20} /></NavBtn>
         <NavBtn t="friends" label="Друзья"><IconUsers size={20} /></NavBtn>
@@ -453,7 +365,7 @@ function Shell() {
       </nav>
 
       {/* список чатов */}
-      <aside className={`${adminOpen ? "hidden" : chatOpen ? "hidden md:flex" : "flex"} w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col border-r border-[var(--g-border)]`}>
+      <aside className={`${adminOpen ? "hidden" : chatOpen ? "hidden md:flex" : "flex"} glass-sidebar w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col`}>
         {tab === "chats" && <ChatsList />}
         {tab === "friends" && (
           <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
@@ -532,13 +444,12 @@ function NavBtn({ t, label, children }: { t: Tab; label: string; children: React
   }, [user, t, tick]);
   return (
     <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))} title={label} aria-label={label}
-      className={`relative w-[64px] min-h-[52px] py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-all duration-200 cursor-pointer ${
-        active ? "text-[var(--acc-ink)] shadow-[0_6px_18px_rgba(0,0,0,0.3)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[rgba(255,255,255,0.06)]"}`}
-      style={active ? { background: "var(--acc-grad)" } : undefined}>
+      className={`relative w-[64px] min-h-[52px] py-1.5 rounded-[var(--radius-card)] flex flex-col items-center justify-center gap-0.5 control-motion cursor-pointer ${
+        active ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[var(--g-hover)]"}`}>
       {children}
       <span className="text-[9px] font-bold leading-tight text-center px-0.5">{label}</span>
       {badge > 0 && (
-        <span className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full text-[9.5px] font-extrabold flex items-center justify-center bg-[#ff5c7a] text-white">
+        <span className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full text-[9.5px] font-bold flex items-center justify-center bg-[var(--danger-solid)] text-[var(--danger-ink)]">
           {badge}
         </span>
       )}
@@ -557,11 +468,11 @@ function MobileTabBtn({ t, label, children }: { t: Tab; label: string; children:
   }, [user, t, tick]);
   return (
     <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))}
-      className={`relative flex-1 py-2.5 flex flex-col items-center gap-0.5 text-[10.5px] font-bold transition-colors cursor-pointer ${active ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}`}>
+      className={`relative flex-1 py-2.5 flex flex-col items-center gap-0.5 text-[10.5px] font-bold control-motion cursor-pointer ${active ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}`}>
       <span className="relative inline-flex">
         {children}
         {badge > 0 && (
-          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-extrabold flex items-center justify-center bg-[#ff5c7a] text-white">
+          <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-bold flex items-center justify-center bg-[var(--danger-solid)] text-[var(--danger-ink)]">
             {badge > 99 ? "99+" : badge}
           </span>
         )}
@@ -610,13 +521,13 @@ function Toasts() {
     <div className="fixed top-4 right-4 z-[90] flex flex-col gap-2 w-[min(330px,calc(100vw-2rem))] pointer-events-none">
       <AnimatePresence>
         {toasts.map((t) => (
-          <motion.button key={t.id} layout
-            initial={{ opacity: 0, x: 40, scale: 0.95 }} animate={{ opacity: 1, x: 0, scale: 1 }} exit={{ opacity: 0, x: 30, scale: 0.95 }}
-            transition={{ type: "spring", stiffness: 420, damping: 32 }}
+          <motion.button key={t.id}
+            initial={{ opacity: 0, x: 28 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             onClick={() => dismissToast(t.id)}
-            className="pointer-events-auto glass-deep rounded-2xl px-4 py-3 text-left cursor-pointer hover:border-[var(--g-border-hi)] transition-colors">
+            className="pointer-events-auto glass-deep rounded-[var(--radius-card)] px-4 py-3 text-left cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <div className="flex items-start gap-2.5">
-              <span className={`mt-0.5 w-2.5 h-2.5 rounded-full shrink-0 ${t.kind === "success" ? "bg-[#3ddc97]" : t.kind === "error" ? "bg-[#ff5c7a]" : "bg-[var(--acc-2)]"}`} />
+              <span className={`mt-0.5 w-2.5 h-2.5 rounded-full shrink-0 ${t.kind === "success" ? "bg-[var(--success)]" : t.kind === "error" ? "bg-[var(--danger)]" : "bg-[var(--acc-2)]"}`} />
               <span>
                 <span className="block text-[13.5px] font-bold text-[var(--tx)]">{t.title}</span>
                 {t.text && <span className="block text-[12.5px] text-[var(--tx-dim)] mt-0.5 leading-snug">{t.text}</span>}
@@ -637,16 +548,14 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
     if (this.state.error) {
       return (
         <div className="relative z-20 h-full flex items-center justify-center p-6">
-          <div className="glass-deep rounded-[26px] p-8 max-w-[400px] text-center">
+          <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
             <div className="font-display font-bold text-[20px] text-[var(--tx)]">Что-то пошло не так</div>
             <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
               Не удалось отобразить интерфейс. Ваши данные в безопасности — попробуйте ещё раз.
             </p>
-            <button onClick={() => window.location.reload()}
-              className="mt-5 px-6 py-2.5 rounded-2xl font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]"
-              style={{ background: "var(--acc-grad)", boxShadow: "0 6px 20px rgba(0,0,0,0.35)" }}>
+            <GlassButton variant="primary" className="mt-5" onClick={() => window.location.reload()}>
               Перезапустить
-            </button>
+            </GlassButton>
           </div>
         </div>
       );

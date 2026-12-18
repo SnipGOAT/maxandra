@@ -1187,3 +1187,11 @@ Method: 4 read-only explore subagents (backend security, frontend features, clie
 
 - Все production-вызовы `Toggle` получили доступные имена; фон и кромки пузырей теперь задаются CSS, поэтому `.no-glass`/`data-glass="0"` fallback применяется; highlight сообщения использует чёткий outline без glow.
 - `.glass-live` теперь имеет плотную базовую заливку, а полупрозрачная включается только вместе с blur 4px в `@supports`.
+
+## 2026-12-18: редизайн всех экранов, сайдбара, модалок и контролов
+
+- Поверхности: добавлены статичные `.glass-sidebar` (боковая навигация и список чатов без blur), `--g-panel`, `--g-hover`; светлая тема получила видимые ink-границы. Семантические токены `--danger/-solid/-ink`, `--success`, `--warning`, `--info` работают во всех темах, ошибки используют общий `.notice-error`.
+- Визуальный стиль: удалён `--acc-grad` и все inline-градиенты/крупные `boxShadow` из экранов, модалок, сторис, профилей, приглашений, плеера, админки и контролов; акценты однотонные. Исключение — двухцветные превью тем в `AuthScreen`/`SettingsScreen`. Удалены inline `backdropFilter`, шумные splash-свечения, shimmer-текст, плавающие анимации и per-row layout-анимации; подписи переведены из tracking-uppercase в обычный регистр, веса выровнены на `font-bold`.
+- Производительность: `.control-motion` анимирует только `opacity`/`transform`; удалены `transition-all/colors/shadow/transform`, анимации `width`/`height` и `layoutId`; прогресс переведён на `scaleX`, поле ввода без transition. Положительный `backdrop-filter` остался только у `.glass-live` (2 места: шапка и композер чата, blur 4px, low-perf/no-glass отключают). Контракт закреплён в `src/test/design-system.test.ts`, включая запрет inline blur, теней, layout-анимаций и лишних переходов во всех production-экранах.
+- Проверка: `npm run typecheck` PASS; `npm test` — 10 файлов / 121 тест PASS; `npm run build` PASS (469 модулей, main 448.71KB/gzip 120.08KB, CSS 59.47KB/gzip 11.89KB). Playwright (Chromium, Vite dev, локальный режим): десктоп 1440px и мобильный 390px, светлая и тёмная темы, чат, настройки, новая модалка чата — `scrollWidth == clientWidth`, визуальных поломок нет; Docker не пересобирался.
+- Известное ограничение: новогодняя гирлянда (не изменялась по требованию) местами проходит поверх верхних заголовков; реальный FPS на устройствах не измерялся.

@@ -125,7 +125,7 @@ export function AdminMessages() {
           <div className="mt-2">
             <AdminTable head={["Сообщение", "Отправитель", "Чат", "Тип", "Дата", ""]}>
               {messages.map((m) => (
-                <tr key={m.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[rgba(255,255,255,0.03)]">
+                <tr key={m.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                   <td className="px-3 py-2.5 max-w-[340px]">
                     <div className="text-[12px] text-[var(--tx)] break-words line-clamp-2">
                       {m.kind === "text" ? m.text || "(пусто)" : `[${m.kind}] ${m.text || ""}`}

@@ -49,7 +49,7 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
               <div
                 key={p.id}
                 onClick={() => setSelectedPack(p.id)}
-                className="relative glass-flat p-3 rounded-xl cursor-pointer hover:border-[var(--acc)] transition-colors border border-transparent"
+                className="relative glass-flat p-3 rounded-xl cursor-pointer hover:border-[var(--acc)] control-motion border border-transparent"
               >
                 <div className="flex items-center gap-2 mb-2 pr-7">
                   <div className="w-8 h-8 rounded-full bg-[var(--acc)] flex items-center justify-center text-[16px]">
@@ -63,7 +63,7 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                 <button
                   onClick={(e) => togglePack(p.id, e)}
                   aria-label={isPackInstalled(p.id) ? "Убрать набор" : "Установить набор"}
-                  className="absolute top-2 right-2 glass-flat w-6 h-6 rounded flex items-center justify-center hover:bg-red/10 text-[13px]"
+                  className="absolute top-2 right-2 glass-flat w-6 h-6 rounded flex items-center justify-center hover:bg-[var(--g-hover)] text-[13px]"
                 >
                   {isPackInstalled(p.id) ? "✕" : "+"}
                 </button>
@@ -99,7 +99,7 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                   <button
                     onClick={(e) => { e.stopPropagation(); toggleFavoriteSticker(emoji); force((v) => v + 1); }}
                     aria-label={favorites.includes(emoji) ? "Убрать из избранного" : "В избранное"}
-                    className="absolute -top-1 -right-1 glass-flat p-1 rounded-full hover:bg-red/10 text-[11px]"
+                    className="absolute -top-1 -right-1 glass-flat p-1 rounded-full hover:bg-[var(--g-hover)] text-[11px]"
                   >
                     {favorites.includes(emoji) ? "★" : "☆"}
                   </button>

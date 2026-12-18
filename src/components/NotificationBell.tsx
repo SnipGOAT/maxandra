@@ -131,7 +131,7 @@ export function NotificationBell({
 
   if (!open && count === 0 && notifications.length === 0) {
     return (
-      <button ref={bellRef} className="relative p-2 rounded-xl glass-soft hover:bg-[rgba(255,255,255,0.08)] transition-colors" onClick={() => setOpen(true)} aria-label="Уведомления">
+      <button ref={bellRef} className="relative p-2 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" onClick={() => setOpen(true)} aria-label="Уведомления">
         <IconBell size={22} sw={2} className="text-[var(--tx-dim)]" />
       </button>
     );
@@ -139,10 +139,10 @@ export function NotificationBell({
 
   return (
     <>
-      <button ref={bellRef} className="relative p-2 rounded-xl glass-soft hover:bg-[rgba(255,255,255,0.08)] transition-colors" onClick={() => setOpen(!open)} aria-label="Уведомления" aria-expanded={open}>
+      <button ref={bellRef} className="relative p-2 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" onClick={() => setOpen(!open)} aria-label="Уведомления" aria-expanded={open}>
         <IconBell size={22} sw={2} className="text-[var(--tx)]" />
         {count > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] rounded-full bg-[var(--acc)] text-[11px] font-bold flex items-center justify-center text-white px-1.5">
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] rounded-full bg-[var(--acc)] text-[11px] font-bold flex items-center justify-center text-[var(--acc-ink)] px-1.5">
             {count > 99 ? '99+' : count}
           </span>
         )}
@@ -152,8 +152,8 @@ export function NotificationBell({
         {open && (
           <motion.div ref={dropdownRef} initial={{ opacity: 0, y: 10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.95 }}
             transition={{ type: "spring", stiffness: 380, damping: 30 }}
-            className="fixed right-4 top-[64px] z-[60] w-[min(360px,calc(100vw-2rem))] max-h-[80dvh] glass-deep rounded-[24px] overflow-hidden flex flex-col"
-            style={{ boxShadow: "0 20px 60px rgba(0,0,0,0.4)" }}>
+            className="fixed right-4 top-[64px] z-[60] w-[min(360px,calc(100vw-2rem))] max-h-[80dvh] glass-deep rounded-[var(--radius-panel)] overflow-hidden flex flex-col"
+>
             
             {/* Header */}
             <div className="flex items-center justify-between p-4 border-b border-[var(--g-border)]">
@@ -186,7 +186,7 @@ export function NotificationBell({
                 <>
                   {Object.entries(grouped).map(([dateKey, items]) => (
                     <div key={dateKey} className="mb-4">
-                      <div className="px-2 py-1 text-[11px] font-semibold text-[var(--tx-faint)] uppercase tracking-wide">
+                      <div className="px-2 py-1 text-[11px] font-semibold text-[var(--tx-faint)]">
                         {dateLabel(dateKey)}
                       </div>
                       {items.map((n) => {
@@ -196,17 +196,15 @@ export function NotificationBell({
                             key={n.id}
                             initial={{ opacity: 0, x: -10 }}
                             animate={{ opacity: 1, x: 0 }}
-                            whileHover={{ x: 4 }}
-                            layout
-                            className={`relative flex items-start gap-3 p-3 rounded-2xl transition-all duration-200 cursor-pointer ${
-                              !n.read ? 'bg-[rgba(69,224,192,0.08)] border border-[rgba(69,224,192,0.15)]' : 'hover:bg-[rgba(255,255,255,0.05)]'
+                            className={`relative flex items-start gap-3 p-3 rounded-2xl control-motion cursor-pointer ${
+                              !n.read ? 'bg-[var(--g-hover)] border border-[var(--g-border-hi)]' : 'hover:bg-[var(--g-hover)]'
                             }`}
                             onMouseEnter={() => setHoveredId(n.id)}
                             onMouseLeave={() => setHoveredId(null)}
                             onClick={() => !n.read && onMarkRead(n.id)}
                           >
                             <div className={`flex-shrink-0 w-9 h-9 rounded-xl flex items-center justify-center ${
-                              !n.read ? 'bg-[rgba(69,224,192,0.2)] text-[var(--acc)]' : 'bg-[rgba(255,255,255,0.08)] text-[var(--tx-dim)]'
+                              !n.read ? 'bg-[var(--g-hover)] text-[var(--acc)]' : 'bg-[var(--g-hover)] text-[var(--tx-dim)]'
                             }`}>
                               {getNotificationIcon(n.type)}
                             </div>
@@ -225,7 +223,7 @@ export function NotificationBell({
                                 <div className="flex items-center gap-1.5 flex-shrink-0">
                                   <span className="text-[11px] text-[var(--tx-faint)] whitespace-nowrap">{formatTime(n.created_at)}</span>
                                   {!n.read && (
-                                    <div className="w-2 h-2 rounded-full bg-[var(--acc)] floaty-slow" />
+                                    <div className="w-2 h-2 rounded-full bg-[var(--acc)]" />
                                   )}
                                 </div>
                               </div>
@@ -247,13 +245,13 @@ export function NotificationBell({
                                   className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
                                   {!n.read && (
                                     <button onClick={(e) => { e.stopPropagation(); onMarkRead(n.id); }}
-                                      className="p-1.5 rounded-xl glass-soft hover:bg-[rgba(255,255,255,0.1)]" aria-label="Отметить прочитанным">
+                                      className="p-1.5 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" aria-label="Отметить прочитанным">
                                       <IconCheck size={14} sw={2.5} className="text-[var(--acc)]" />
                                     </button>
                                   )}
                                   <button onClick={(e) => { e.stopPropagation(); onDelete(n.id); }}
-                                    className="p-1.5 rounded-xl glass-soft hover:bg-[rgba(255,90,130,0.1)]" aria-label="Удалить">
-                                    <IconClose size={14} sw={2.5} className="text-[#ff8aa5]" />
+                                    className="p-1.5 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" aria-label="Удалить">
+                                    <IconClose size={14} sw={2.5} className="text-[var(--danger)]" />
                                   </button>
                                 </motion.div>
                               )}

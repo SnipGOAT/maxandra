@@ -125,7 +125,7 @@ export default function AppUpdatePrompt() {
           {busy !== "idle" && (
             <div className="my-3">
               <div className="h-2 rounded-full glass-soft overflow-hidden" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100}>
-                <div className="h-full bg-[var(--acc)] transition-[width] duration-200" style={{ width: `${Math.round(progress * 100)}%` }} />
+                <div className="h-full w-full origin-left rounded-full bg-[var(--acc)] control-motion" style={{ transform: `scaleX(${Math.min(1, Math.max(0, progress))})` }} />
               </div>
               <div className="text-[12px] text-[var(--tx-dim)] mt-1.5">
                 {busy === "downloading" ? `Скачивание… ${Math.round(progress * 100)}%` : "Установка обновления… приложение перезапустится"}

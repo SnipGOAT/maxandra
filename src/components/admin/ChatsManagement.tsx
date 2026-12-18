@@ -233,7 +233,7 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
                   className={`rounded-xl px-3 py-1.5 text-[12px] font-bold cursor-pointer ${
                     tab === id ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] border border-[var(--g-border)]"
                   }`}
-                  style={tab === id ? { background: "var(--acc-grad)" } : undefined}>
+                  style={tab === id ? { background: "var(--acc)" } : undefined}>
                   {label}
                 </button>
               ))}
@@ -254,7 +254,7 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
           <div className="mt-2">
             <AdminTable head={["Чат", "Тип", "Участники", "Последнее", "Статус", "Действия"]}>
               {chats.map((c) => (
-                <tr key={c.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[rgba(255,255,255,0.03)]">
+                <tr key={c.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                   <td className="px-3 py-2.5">
                     <div className="text-[12.5px] font-bold text-[var(--tx)] truncate max-w-[260px]">{c.title || "Без названия"}</div>
                     <div className="text-[10.5px] text-[var(--tx-faint)] truncate max-w-[260px]">{c.last_text || c.id}</div>
@@ -346,7 +346,7 @@ function ChatDrawer({
   const [publishing, setPublishing] = useState(false);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(0,0,0,0.55)]" onClick={onClose}>
-      <div className="glass-deep rounded-[24px] w-full max-w-[760px] max-h-[85dvh] overflow-y-auto scroll-slim p-5" onClick={(e) => e.stopPropagation()}>
+      <div className="glass-deep rounded-[var(--radius-panel)] w-full max-w-[760px] max-h-[85dvh] overflow-y-auto scroll-slim p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display font-bold text-[19px] text-[var(--tx)] truncate">{chat.title || "Без названия"}</h2>
@@ -369,7 +369,7 @@ function ChatDrawer({
           <AdminLoading text="Загружаем участников и сообщения…" />
         ) : (
           <>
-            <h3 className="text-[12px] font-extrabold uppercase tracking-wide text-[var(--tx-faint)] mt-5">Участники</h3>
+            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">Участники</h3>
             {(detail?.members || []).length === 0 ? (
               <p className="text-[12px] text-[var(--tx-dim)] mt-2">Участников нет.</p>
             ) : (
@@ -396,7 +396,7 @@ function ChatDrawer({
 
             {chat.type === "channel" && (
               <div className="mt-5 rounded-xl border border-[var(--g-border)] p-3">
-                <h3 className="text-[12px] font-extrabold uppercase tracking-wide text-[var(--tx-faint)] mb-2">Публикация в канал</h3>
+                <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mb-2">Публикация в канал</h3>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <textarea value={publishText} onChange={(e) => setPublishText(e.target.value)} rows={2} placeholder="Текст публикации…" className="flex-1 min-w-0 field resize-none" />
                   <AdminButton variant="primary" disabled={!publishText.trim() || publishing} onClick={async () => {
@@ -407,7 +407,7 @@ function ChatDrawer({
               </div>
             )}
 
-            <h3 className="text-[12px] font-extrabold uppercase tracking-wide text-[var(--tx-faint)] mt-5">Последние сообщения</h3>
+            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">Последние сообщения</h3>
             {(detail?.messages || []).length === 0 ? (
               <p className="text-[12px] text-[var(--tx-dim)] mt-2">Сообщений нет.</p>
             ) : (

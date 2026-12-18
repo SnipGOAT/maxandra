@@ -315,10 +315,11 @@ describe("glass surfaces and controls contract", () => {
     const properties = motion["transition-property"].split(",").map((value) => value.trim());
     expect(properties).not.toContain("all");
     for (const property of properties) {
-      expect(["color", "background-color", "border-color", "opacity", "transform"]).toContain(property);
+      expect(["opacity", "transform"]).toContain(property);
     }
     expect(motionRules[0].body).toContain("var(--motion-fast)");
     expect(motionRules[0].body).toContain("var(--motion-ease)");
+    expect(declarationsOf(rulesFor(".field")[0].body)["transition"], ".field animates input properties").toBeUndefined();
 
     const focusRules = rulesFor(".control-motion:focus-visible");
     expect(focusRules.length, "focus-visible rule missing").toBeGreaterThan(0);
@@ -327,6 +328,18 @@ describe("glass surfaces and controls contract", () => {
     expect(cssNoComments).toMatch(
       /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{\s*\.control-motion[\s\S]*?transition\s*:\s*none/
     );
+  });
+
+  it("keeps the new surface and semantic tokens available in all themes", () => {
+    const base = extractTokens(".app-root");
+    for (const token of ["--g-panel", "--g-hover", "--danger", "--danger-solid", "--danger-ink", "--success", "--warning", "--info"]) {
+      expect(base[token], `--${token.replace(/^--/, "")} missing`).toBeTruthy();
+    }
+    expect(css).not.toMatch(/--acc-grad\s*:/);
+    for (const rule of cssRules) {
+      if (rule.selector.includes(".glass-live")) continue;
+      expect(positiveBlurValues(rule.body), `backdrop blur outside .glass-live: "${rule.selector}"`).toEqual([]);
+    }
   });
 });
 
@@ -372,11 +385,43 @@ describe("ChatParts bubble source contract", () => {
     expect(chatPartsSource).toMatch(/style=\{swipeStyle\}/);
   });
 
-  it("keeps transition-all on the VideoCircle mute button outside shared GlassButton/Toggle", () => {
+  it("uses control-motion instead of transition-all on the VideoCircle mute button", () => {
     const muteButtonTag = openingTagWith("onClick={toggleMute}");
     expect(muteButtonTag, "VideoCircle mute button not found").not.toBe("");
-    expect(muteButtonTag).toMatch(/\btransition-all\b/);
-    expect(muteButtonTag).not.toMatch(/\bcontrol-motion\b/);
+    expect(muteButtonTag).toMatch(/\bcontrol-motion\b/);
+    expect(muteButtonTag).not.toMatch(/\btransition-all\b/);
+  });
+});
+
+describe("all production screens follow the glass performance contract", () => {
+  const sources = [
+    ...productionComponentSources("src/components").map((item) => item.source),
+    readFileSync("src/App.tsx", "utf8"),
+  ];
+
+  it("has no inline blur, heavy shadows, layout animations or unsupported transitions", () => {
+    for (const source of sources) {
+      expect(source).not.toMatch(/\bbackdropFilter\b|backdrop-filter\s*:/);
+      expect(source).not.toMatch(/\bboxShadow\s*:/);
+      expect(source).not.toMatch(/\btransition-(?:all|colors|shadow|transform)\b/);
+      expect(source).not.toMatch(/\btransition-\[/);
+      expect(source).not.toMatch(/\blayoutId\s*=/);
+      expect(source).not.toMatch(/\b(?:initial|animate|exit)=\{\{[^}]*(?:width|height)\b/);
+      expect(source).not.toMatch(/(?:group-)?hover:scale-/);
+    }
+  });
+
+  it("does not use inline decorative gradients outside theme previews", () => {
+    for (const source of sources) {
+      const withoutSwatches = source.replace(/const THEME_SWATCHES[\s\S]*?\n\];/, "");
+      expect(withoutSwatches).not.toMatch(/(?:linear|radial)-gradient\(/i);
+      expect(withoutSwatches).not.toMatch(/bg-gradient-to-/);
+    }
+  });
+
+  it("does not reference the removed legacy accent gradient token", () => {
+    for (const source of sources) expect(source).not.toMatch(/--acc-grad/);
+    expect(css).not.toMatch(/--acc-grad/);
   });
 });
 

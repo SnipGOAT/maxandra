@@ -72,7 +72,7 @@ export default function ScheduledScreen({
                 </div>
                 <button
                   onClick={() => deleteScheduled(msg.id)}
-                  className="glass p-1.5 rounded hover:bg-red/10 text-[var(--tx-dim)]"
+                  className="glass p-1.5 rounded hover:bg-[var(--g-hover)] text-[var(--tx-dim)]"
                 >
                   <IconTrash size={16} />
                 </button>
