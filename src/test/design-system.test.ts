@@ -136,3 +136,140 @@ describe("theme palette tokens", () => {
     });
   }
 });
+
+const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+
+interface CssRule {
+  selector: string;
+  body: string;
+}
+
+// Leaf declaration blocks in source order (at-rule wrappers contain braces, so they are skipped).
+const cssRules: CssRule[] = [...cssNoComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+  selector: match[1].replace(/\s+/g, " ").trim(),
+  body: match[2],
+}));
+
+function rulesFor(selector: string): CssRule[] {
+  return cssRules.filter((rule) =>
+    rule.selector
+      .split(",")
+      .map((part) => part.trim())
+      .includes(selector)
+  );
+}
+
+function declarationsOf(body: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const part of body.split(";")) {
+    const colon = part.indexOf(":");
+    if (colon === -1) continue;
+    result[part.slice(0, colon).trim().toLowerCase()] = part.slice(colon + 1).trim();
+  }
+  return result;
+}
+
+function positiveBlurValues(text: string): number[] {
+  return [...text.matchAll(/blur\(\s*([\d.]+)px\s*\)/g)].map((match) => Number(match[1])).filter((value) => value > 0);
+}
+
+describe("glass surfaces and controls contract", () => {
+  it("keeps base glass classes flat: no positive blur and no gradient fills", () => {
+    for (const selector of [".glass", ".glass-soft", ".glass-deep", ".glass-flat"]) {
+      const rules = rulesFor(selector);
+      expect(rules.length, `${selector} rule missing`).toBeGreaterThan(0);
+      for (const rule of rules) {
+        expect(positiveBlurValues(rule.body), `${selector} sets blur`).toEqual([]);
+        expect(rule.body, `${selector} sets backdrop-filter`).not.toMatch(/backdrop-filter/i);
+        expect(rule.body, `${selector} uses gradient`).not.toMatch(/gradient\(/i);
+      }
+    }
+    expect(rulesFor(".glass::after"), ".glass::after highlight should be removed").toHaveLength(0);
+  });
+
+  it("uses static color-mix fills for glass background tokens in dark and light themes", () => {
+    for (const selector of [".app-root", ".app-root.theme-light"]) {
+      const tokens = extractTokens(selector);
+      for (const token of ["--g-bg", "--g-bg-soft", "--g-bg-deep"]) {
+        expect(tokens[token], `${selector} ${token} missing`).toBeTruthy();
+        expect(tokens[token], `${selector} ${token} uses color-mix`).toMatch(/color-mix\(/i);
+        expect(tokens[token], `${selector} ${token} uses gradient`).not.toMatch(/gradient\(/i);
+      }
+    }
+  });
+
+  it("defines an opt-in .glass-live with a static fill and blur of at most 4px", () => {
+    const rules = rulesFor(".glass-live");
+    expect(rules.length, ".glass-live rule missing").toBeGreaterThan(0);
+    const fillRule = rules.find((rule) => /\bbackground\s*:/i.test(rule.body));
+    expect(fillRule, ".glass-live needs a base fill").toBeTruthy();
+    expect(fillRule!.body).not.toMatch(/gradient\(/i);
+    const blurs = rules.flatMap((rule) => positiveBlurValues(rule.body));
+    expect(blurs.length, ".glass-live should declare backdrop blur").toBeGreaterThan(0);
+    for (const blur of blurs) expect(blur).toBeLessThanOrEqual(4);
+  });
+
+  it("disables .glass-live blur under low performance and keeps a dense fill", () => {
+    const rules = rulesFor('html[data-perf="low"] .glass-live');
+    expect(rules.length, "low-perf .glass-live rule missing").toBeGreaterThan(0);
+    const declarations = declarationsOf(rules[rules.length - 1].body);
+    expect(declarations["backdrop-filter"]).toBe("none");
+    expect(declarations["-webkit-backdrop-filter"]).toBe("none");
+    expect(declarations["background"] ?? "").toMatch(/color-mix\(/i);
+  });
+
+  it("disables .glass-live blur for no-glass and data-glass=0 regardless of device", () => {
+    for (const selector of [".no-glass .glass-live", 'html[data-glass="0"] .glass-live']) {
+      const rules = rulesFor(selector);
+      expect(rules.length, `${selector} rule missing`).toBeGreaterThan(0);
+      const declarations = declarationsOf(rules[rules.length - 1].body);
+      expect(declarations["backdrop-filter"], selector).toBe("none");
+      expect(declarations["-webkit-backdrop-filter"], selector).toBe("none");
+    }
+  });
+
+  it("never re-enables positive blur on shared glass classes (including mobile/low-perf)", () => {
+    for (const rule of cssRules) {
+      const mentionsBaseGlass = /\.glass(-soft|-deep|-flat)?(?![\w-])/.test(rule.selector);
+      if (!mentionsBaseGlass || /glass-live/.test(rule.selector)) continue;
+      expect(positiveBlurValues(rule.body), `blur leaked via "${rule.selector}"`).toEqual([]);
+    }
+  });
+
+  it("does not use blur inside bubble rules", () => {
+    const bubbleRules = cssRules.filter((rule) => /\.bubble-(me|other)\b/.test(rule.selector));
+    expect(bubbleRules.length).toBeGreaterThan(0);
+    for (const rule of bubbleRules) {
+      expect(rule.body, `blur in "${rule.selector}"`).not.toMatch(/blur\(/i);
+    }
+  });
+
+  it("defines motion/radius tokens, tokenized control transitions, focus-visible and reduced-motion", () => {
+    const tokens = extractTokens(".app-root");
+    expect(tokens["--motion-ease"]).toBe("cubic-bezier(0.22, 1, 0.36, 1)");
+    expect(tokens["--motion-fast"]).toBe("160ms");
+    expect(tokens["--radius-control"]).toBe("10px");
+    expect(tokens["--radius-card"]).toBe("14px");
+    expect(tokens["--radius-panel"]).toBe("18px");
+
+    const motionRules = rulesFor(".control-motion");
+    expect(motionRules.length, ".control-motion rule missing").toBeGreaterThan(0);
+    const motion = declarationsOf(motionRules[0].body);
+    expect(motion["transition-property"]).toBeTruthy();
+    const properties = motion["transition-property"].split(",").map((value) => value.trim());
+    expect(properties).not.toContain("all");
+    for (const property of properties) {
+      expect(["color", "background-color", "border-color", "opacity", "transform"]).toContain(property);
+    }
+    expect(motionRules[0].body).toContain("var(--motion-fast)");
+    expect(motionRules[0].body).toContain("var(--motion-ease)");
+
+    const focusRules = rulesFor(".control-motion:focus-visible");
+    expect(focusRules.length, "focus-visible rule missing").toBeGreaterThan(0);
+    expect(declarationsOf(focusRules[0].body)["outline"]).toBeTruthy();
+
+    expect(cssNoComments).toMatch(
+      /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{\s*\.control-motion[\s\S]*?transition\s*:\s*none/
+    );
+  });
+});

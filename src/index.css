@@ -115,9 +115,9 @@
   --tx: #EEF5F7;
   --tx-dim: #B0C0C9;
   --tx-faint: #8C9DA6;
-  --g-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.035));
-  --g-bg-soft: linear-gradient(135deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025));
-  --g-bg-deep: linear-gradient(160deg, rgba(16, 34, 56, 0.72), rgba(8, 17, 30, 0.6));
+  --g-bg: color-mix(in srgb, var(--bg-2) 82%, transparent);
+  --g-bg-soft: color-mix(in srgb, var(--bg-2) 66%, transparent);
+  --g-bg-deep: color-mix(in srgb, var(--bg-1) 95%, transparent);
   --g-border: rgba(190, 227, 255, 0.16);
   --g-border-hi: rgba(214, 244, 255, 0.34);
   --g-hi: rgba(255, 255, 255, 0.2);
@@ -134,6 +134,11 @@
   --wave-op: 0.55;
   --wave-blend: screen;
   --font-scale: 1;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-fast: 160ms;
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-panel: 18px;
   font-size: calc(16px * var(--font-scale));
 }
 .app-root[data-theme="emerald"] {
@@ -160,9 +165,9 @@
 .app-root.theme-light {
   --bg-0: #F5F7F8; --bg-1: #EDF1F3; --bg-2: #FFFFFF;
   --tx: #15252D; --tx-dim: #50636B; --tx-faint: #5F7077;
-  --g-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.3));
-  --g-bg-soft: linear-gradient(135deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.22));
-  --g-bg-deep: linear-gradient(160deg, rgba(255, 255, 255, 0.82), rgba(233, 246, 252, 0.66));
+  --g-bg: color-mix(in srgb, #FFFFFF 86%, transparent);
+  --g-bg-soft: color-mix(in srgb, #FFFFFF 74%, transparent);
+  --g-bg-deep: color-mix(in srgb, #FFFFFF 96%, transparent);
   --g-border: rgba(255, 255, 255, 0.75); --g-border-hi: rgba(255, 255, 255, 0.95);
   --g-hi: rgba(255, 255, 255, 0.85);
   --g-shadow: 0 18px 44px rgba(43, 92, 128, 0.18);
@@ -172,36 +177,44 @@
 }
 
 /* ============ СТЕКЛО ============ */
+/* Статичные поверхности: плотная color-mix заливка, тихая кромка, без blur/градиентов/глянца. */
 .glass {
   background: var(--g-bg);
-  /* blur уменьшен (12→8px) ради производительности: backdrop-filter — самый дорогой эффект.
-     will-change убран: он на каждом стеклянном элементе создавал отдельный слой. */
-  -webkit-backdrop-filter: blur(8px) saturate(120%);
-  backdrop-filter: blur(8px) saturate(120%);
   border: 1px solid var(--g-border);
-  box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
+  box-shadow: 0 1px 2px rgba(2, 8, 18, 0.14);
   position: relative;
 }
-.glass::after {
-  content: "";
-  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(135deg, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0) 40%, rgba(255,255,255,0) 70%, rgba(255,255,255,0.12) 100%);
-  mix-blend-mode: screen;
-}
-.theme-light .glass::after { mix-blend-mode: overlay; }
 .glass-soft {
   background: var(--g-bg-soft);
-  -webkit-backdrop-filter: blur(7px) saturate(115%);
-  backdrop-filter: blur(7px) saturate(115%);
   border: 1px solid var(--g-border);
-  box-shadow: inset 0 1px 0 var(--g-hi);
+  box-shadow: 0 1px 2px rgba(2, 8, 18, 0.1);
 }
 .glass-deep {
   background: var(--g-bg-deep);
-  -webkit-backdrop-filter: blur(10px) saturate(120%);
-  backdrop-filter: blur(10px) saturate(120%);
   border: 1px solid var(--g-border);
-  box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
+  box-shadow: 0 2px 6px rgba(2, 8, 18, 0.18);
+}
+/* Opt-in живое стекло: только неподвижные верхние панели чата (шапка/композер), blur <= 4px.
+   Базовая заливка остаётся читаемой без backdrop-filter. */
+.glass-live {
+  background: var(--g-bg);
+  border: 1px solid var(--g-border);
+  box-shadow: 0 1px 2px rgba(2, 8, 18, 0.14);
+  position: relative;
+}
+@supports ((backdrop-filter: blur(4px)) or (-webkit-backdrop-filter: blur(4px))) {
+  .glass-live {
+    -webkit-backdrop-filter: blur(4px) saturate(112%);
+    backdrop-filter: blur(4px) saturate(112%);
+  }
+}
+/* Настройка «Прозрачные панели» и слабое железо: живой blur выключен, заливка плотная. */
+html[data-perf="low"] .glass-live,
+html[data-glass="0"] .glass-live,
+.no-glass .glass-live {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: color-mix(in srgb, var(--bg-1) 94%, transparent);
 }
 .no-glass .glass, .no-glass .glass-soft, .no-glass .glass-deep,
 html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="0"] .glass-deep {
@@ -210,19 +223,7 @@ html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="
 .no-glass .glass, html[data-glass="0"] .glass { background: color-mix(in srgb, var(--bg-1) 94%, transparent); }
 .no-glass .glass-soft, html[data-glass="0"] .glass-soft { background: color-mix(in srgb, var(--bg-1) 90%, transparent); }
 .no-glass .glass-deep, html[data-glass="0"] .glass-deep { background: color-mix(in srgb, var(--bg-1) 97%, transparent); }
-.no-glass .glass::after, html[data-glass="0"] .glass::after { display: none; }
-/* Слабое железо/телефоны (пересмотр после flat-режима): стекло ЖИВОЕ, но
-   радиус блюра снижен. Массовые элементы списков уже на .glass-flat без блюра
-   (фаза A3), модалки — на статичных подложках (A2), поэтому блюр платят только
-   фиксированные панели (шапка, навигация, композер) небольшой площади.
-   Полное отключение блюра на телефонах выглядело пустым интерфейсом и при
-   этом не чинило лаги (они были в JS/import) — возвращаем умеренное стекло. */
-html[data-perf="low"] .glass { -webkit-backdrop-filter: blur(6px) saturate(112%); backdrop-filter: blur(6px) saturate(112%); }
-html[data-perf="low"] .glass-soft { -webkit-backdrop-filter: blur(5px) saturate(110%); backdrop-filter: blur(5px) saturate(110%); }
-html[data-perf="low"] .glass-deep { -webkit-backdrop-filter: blur(7px) saturate(115%); backdrop-filter: blur(7px) saturate(115%); }
-/* На слабом железе пятна-волны статичны (видимы, но не дрейфуют): анимированная
-   подложка заставляла браузер переразмывать backdrop панелей каждый кадр.
-   Анимация снега/гирлянды на канве при этом сохраняется. */
+/* На слабом железе пятна-волны статичны (видимы, но не дрейфуют). */
 html[data-perf="low"] .wave { animation: none; }
 /* Перелив логотипа анимирует background-position по тексту — на слабом железе пауза */
 html[data-perf="low"] .logo-shimmer, html[data-perf="low"] .animate-shimmer { animation: none; }
@@ -231,7 +232,26 @@ html[data-perf="low"] .logo-shimmer, html[data-perf="low"] .animate-shimmer { an
 .glass-flat {
   background: color-mix(in srgb, var(--bg-1) 90%, transparent);
   border: 1px solid var(--g-border);
-  box-shadow: inset 0 1px 0 var(--g-hi);
+  box-shadow: 0 1px 2px rgba(2, 8, 18, 0.1);
+}
+/* ============ КОНТРОЛЫ ============ */
+.control-motion {
+  transition-property: color, background-color, border-color, opacity, transform;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+}
+.control-motion:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+.toggle-knob {
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .control-motion,
+  .toggle-knob {
+    transition: none;
+  }
 }
 /* content-visibility для длинных скроллящихся списков (фаза A6):
    внеэкранные строки/пузыри не рендерятся; размер запоминается после
@@ -481,7 +501,4 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
   .wave { opacity: calc(var(--wave-op) * 0.6); }
   .wave-c, .wave-d { display: none; }
   .sheen { display: none; }
-  .glass { -webkit-backdrop-filter: blur(5px) saturate(110%); backdrop-filter: blur(5px) saturate(110%); }
-  .glass-soft { -webkit-backdrop-filter: blur(4px) saturate(108%); backdrop-filter: blur(4px) saturate(108%); }
-  .glass-deep { -webkit-backdrop-filter: blur(7px) saturate(112%); backdrop-filter: blur(7px) saturate(112%); }
 }

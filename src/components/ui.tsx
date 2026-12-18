@@ -359,18 +359,15 @@ interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 export function GlassButton({ variant = "soft", size = "md", className = "", children, ...rest }: BtnProps) {
   const v = {
-    primary:
-      "text-[var(--acc-ink)] font-bold bg-[image:var(--acc-grad)] border border-[rgba(255,255,255,0.35)] hover:brightness-110 " +
-      "shadow-[0_8px_24px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.5)] [text-shadow:0_1px_2px_rgba(0,0,0,0.18)]",
+    primary: "text-[var(--acc-ink)] font-bold bg-[var(--acc)] border border-transparent hover:opacity-90",
     soft: "glass-soft text-[var(--tx)] font-semibold hover:border-[var(--g-border-hi)]",
     ghost: "text-[var(--tx-dim)] font-semibold hover:text-[var(--tx)] hover:bg-[rgba(255,255,255,0.07)] border border-transparent",
-    danger:
-      "text-[#ffd9e2] font-semibold border border-[rgba(255,122,156,0.4)] bg-[linear-gradient(135deg,rgba(255,90,130,0.28),rgba(220,60,100,0.18))] hover:bg-[linear-gradient(135deg,rgba(255,90,130,0.4),rgba(220,60,100,0.28))]",
+    danger: "text-white font-semibold border border-transparent bg-[#b83a57] hover:bg-[#a3324d]",
   }[variant];
   const s = { sm: "px-3 py-1.5 text-[13px] rounded-xl", md: "px-4 py-2.5 text-[14.5px] rounded-2xl", lg: "px-5 py-3 text-[15.5px] rounded-2xl" }[size];
   return (
     <motion.button whileTap={{ scale: 0.96 }}
-      className={`inline-flex items-center justify-center gap-2 transition-all duration-200 disabled:opacity-50 disabled:pointer-events-none cursor-pointer ${v} ${s} ${className}`}
+      className={`inline-flex items-center justify-center gap-2 control-motion disabled:opacity-50 disabled:pointer-events-none cursor-pointer ${v} ${s} ${className}`}
       {...(rest as Record<string, unknown>)}>
       {children}
     </motion.button>
@@ -380,13 +377,12 @@ export function GlassButton({ variant = "soft", size = "md", className = "", chi
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
-      className="relative w-[52px] h-[30px] rounded-full transition-all duration-300 cursor-pointer shrink-0"
+      className="relative w-[52px] h-[30px] rounded-full control-motion cursor-pointer shrink-0"
       style={{
-        background: checked ? "var(--acc-grad)" : "color-mix(in srgb, var(--tx-faint) 30%, transparent)",
-        boxShadow: checked ? "0 2px 12px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.4)" : "inset 0 1px 3px rgba(0,0,0,0.25)",
+        background: checked ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 30%, transparent)",
       }}>
-      <span className="absolute top-[3px] w-[24px] h-[24px] rounded-full bg-white transition-all duration-300"
-        style={{ left: checked ? "25px" : "3px", boxShadow: "0 2px 6px rgba(0,0,0,0.3)" }} />
+      <span className="toggle-knob absolute top-[3px] left-[3px] w-[24px] h-[24px] rounded-full bg-white"
+        style={{ transform: checked ? "translateX(22px)" : "translateX(0)" }} />
     </button>
   );
 }
