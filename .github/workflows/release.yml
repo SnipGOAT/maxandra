@@ -426,8 +426,27 @@ jobs:
     needs: [web, android, ios, tauri, updater-json]
     runs-on: ubuntu-latest
     steps:
+      # Скачиваем только артефакты-ассеты: docker/build-push-action оставляет
+      # служебный *.dockerbuild, на котором download-artifact падает при распаковке.
       - uses: actions/download-artifact@v4
         with:
+          name: web-dist
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-ipa
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: updater-latest-json
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tauri-*
           path: release-assets
           merge-multiple: true
 
