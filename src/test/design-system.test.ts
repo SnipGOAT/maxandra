@@ -200,6 +200,28 @@ function positiveBlurValues(text: string): number[] {
 }
 
 describe("glass surfaces and controls contract", () => {
+  it("keeps page and app backgrounds visible without color-mix support", () => {
+    const pageBackground = [...rulesFor("html"), ...rulesFor("body")]
+      .map((rule) => declarationsOf(rule.body)["background-color"])
+      .find(Boolean);
+    expect(pageBackground, "page needs an opaque paint-before-app fallback").toBeTruthy();
+    expect(pageBackground).not.toMatch(/transparent/i);
+
+    const appBackground = rulesFor(".app-root")
+      .map((rule) => declarationsOf(rule.body)["background-color"])
+      .find(Boolean);
+    expect(appBackground, "app root must paint its theme background").toBe("var(--bg-0)");
+
+    const liquidFallback = rulesFor(".liquid-bg")
+      .map((rule) => rule.body)
+      .find((body) => /background:\s*linear-gradient\(/i.test(body));
+    expect(liquidFallback, "liquid background needs a simple gradient fallback").toBeTruthy();
+    expect(liquidFallback).not.toMatch(/color-mix\(/i);
+    expect(cssNoComments).toMatch(
+      /@supports\s*\(\s*color:\s*color-mix\(in srgb, black, white\)\s*\)\s*\{[\s\S]*?\.liquid-bg\s*\{[^{}]*radial-gradient\([\s\S]*?color-mix\(/i
+    );
+  });
+
   it("defines lightweight fake-glass surfaces without blur: layered gradients and rim highlights", () => {
     for (const selector of [".glass", ".glass-soft", ".glass-deep", ".glass-flat"]) {
       const rules = rulesFor(selector);

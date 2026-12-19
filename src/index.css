@@ -107,6 +107,11 @@
   --font-body: "Manrope", "Segoe UI", sans-serif;
 }
 
+html,
+body {
+  background-color: #08111B;
+}
+
 /* ============ ТЕМЫ ============ */
 .app-root {
   --bg-0: #08111B;
@@ -145,6 +150,7 @@
   --radius-control: 10px;
   --radius-card: 14px;
   --radius-panel: 18px;
+  background-color: var(--bg-0);
 
   /* Liquid Glass: нейтральные световые грани, стеклянные слои и фолбэк-заливки. */
   --glass-edge-hi: color-mix(in srgb, var(--tx) 46%, transparent);
@@ -709,10 +715,15 @@ html[data-reduced-motion="1"] .liquid-hit::after {
    canvas-спрайты и не заставляет backdrop-filter перерастеризовывать фон. */
 .liquid-bg {
   position: fixed; inset: 0; overflow: hidden; pointer-events: none;
-  background:
-    radial-gradient(112% 84% at 12% -12%, color-mix(in srgb, var(--bg-2) 78%, var(--bg-1)) 0%, transparent 58%),
-    radial-gradient(90% 78% at 100% 100%, color-mix(in srgb, var(--bg-2) 48%, var(--bg-1)) 0%, transparent 62%),
-    linear-gradient(155deg, var(--bg-0) 0%, var(--bg-1) 50%, var(--bg-0) 100%);
+  background: linear-gradient(155deg, var(--bg-0) 0%, var(--bg-1) 50%, var(--bg-0) 100%);
+}
+@supports (color: color-mix(in srgb, black, white)) {
+  .liquid-bg {
+    background:
+      radial-gradient(112% 84% at 12% -12%, color-mix(in srgb, var(--bg-2) 78%, var(--bg-1)) 0%, transparent 58%),
+      radial-gradient(90% 78% at 100% 100%, color-mix(in srgb, var(--bg-2) 48%, var(--bg-1)) 0%, transparent 62%),
+      linear-gradient(155deg, var(--bg-0) 0%, var(--bg-1) 50%, var(--bg-0) 100%);
+  }
 }
 .aurora {
   position: absolute;

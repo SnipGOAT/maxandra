@@ -1297,3 +1297,9 @@ Method: 4 read-only explore subagents (backend security, frontend features, clie
 - Перф на итоговом коде: mobile 4x CPU (Brave) canvas 60 FPS avg 16.7 мс, p95 17.0 мс; desktop full 60 FPS avg 16.7 мс, live blur 3 элемента (новая дизайн-система). `tsc` 0, Vitest 154/154, server tests 3/3, build OK.
 - Тестовый стенд удалён, emulator остановлен, Android config возвращён на 8080 и debug APK пересобран; локальный прод-контейнер `maxandra` пересобран и запущен на 8080.
 - Release workflow `publish`: вместо скачивания всех артефактов (включая нераспаковываемый служебный `*.dockerbuild` от buildx, из-за которого упал первый запуск v2.0.0) скачиваются только `web-dist`, `android`, `ios-ipa`, `updater-latest-json`, `tauri-*`.
+
+## 2026-12-19 (part 88): fallback фона для браузеров без `color-mix()`
+
+- `src/index.css`: `html`/`body` и `.app-root` имеют непрозрачный базовый фон; `.liquid-bg` сначала задаёт простой theme-aware градиент, а морозные ауры с `color-mix()` включает только в браузерах, поддерживающих эту функцию. Панели и пузыри намеренно не менялись.
+- Регрессионный контракт добавлен в `src/test/design-system.test.ts`; дизайн и план: `docs/superpowers/specs/2026-12-19-mobile-background-fallback-design.md` и `docs/superpowers/plans/2026-12-19-mobile-background-fallback.md`.
+- Публичный `VITE_API_URL`, native config и серверные API/CORS не менялись.
