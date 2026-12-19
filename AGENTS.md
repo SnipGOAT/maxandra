@@ -1303,3 +1303,11 @@ Method: 4 read-only explore subagents (backend security, frontend features, clie
 - `src/index.css`: `html`/`body` и `.app-root` имеют непрозрачный базовый фон; `.liquid-bg` сначала задаёт простой theme-aware градиент, а морозные ауры с `color-mix()` включает только в браузерах, поддерживающих эту функцию. Панели и пузыри намеренно не менялись.
 - Регрессионный контракт добавлен в `src/test/design-system.test.ts`; дизайн и план: `docs/superpowers/specs/2026-12-19-mobile-background-fallback-design.md` и `docs/superpowers/plans/2026-12-19-mobile-background-fallback.md`.
 - Публичный `VITE_API_URL`, native config и серверные API/CORS не менялись.
+
+## 2026-12-19 (part 89): короткие переходы без фризов, прогрев экранов
+
+- Переход вкладок `.screen-enter` стал 200 мс и сдвигает на 10 px (только `opacity`/`transform`); модалки (`ModalShell`) выезжают на 12 px за 200 мс. Reduced-motion по-прежнему отключает всё.
+- После входа `App.tsx` через 1.5 с прогревает код экранов «Друзья», «Настройки», «Профиль», «Поиск» (`import()`), чтобы первое открытие не тормозило на догрузке чанка.
+- Замер (изолированный production-контейнер, headless Chromium): кадры p95 6–11 мс на десктопе и мобильном (CPU 4x), переходы и модалка без кадров >50 мс, кроме первого монтирования «Настроек» (~100 мс, один раз за сессию; повторное открытие ≤11 мс). Декор и фон работают (canvas активен, на мобильном `data-perf=low`, blur 0).
+- Нативные сборки: `VITE_API_URL` по умолчанию = `https://maxandra-snipgoat.mia0.amvera.tech` (release.yml), `server.url` в Capacitor не задан; в собранном бандле публичный URL присутствует.
+- Серверные тесты (`server/test`) запускаются в Linux-контейнере Node 22: на Windows-хосте `better-sqlite3` не собран.

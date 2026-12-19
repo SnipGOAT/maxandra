@@ -64,6 +64,18 @@ function Root() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
 
+  /* Прогреваем код частых экранов после входа: первое переключение не тормозит на догрузке чанка. */
+  const loggedIn = !!user;
+  useEffect(() => {
+    if (!loggedIn) return;
+    const t = window.setTimeout(() => {
+      for (const load of [() => import("./components/FriendsScreen"), () => import("./components/SettingsScreen"), () => import("./components/ProfileScreen"), () => import("./components/GlobalSearch")]) {
+        load().catch(() => { /* ленивый экран догрузится при открытии */ });
+      }
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [loggedIn]);
+
   /* «Написать в поддержку» с приветственного экрана: флаг ставится до входа,
      а после логина AuthScreen размонтирован — открываем модалку здесь. */
   useEffect(() => {

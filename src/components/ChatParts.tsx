@@ -136,8 +136,8 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
       transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={MODAL_BACKDROP} onClick={onClose}>
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-        transition={{ duration: 0.18, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8, pointerEvents: "none" }}
+        transition={{ duration: 0.2, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
         role="dialog" aria-modal="true"
         className="glass-panel rounded-[var(--radius-panel)] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
         {children}
