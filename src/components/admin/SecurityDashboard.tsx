@@ -189,7 +189,7 @@ export function AdminSecurity() {
           <div className="mt-2">
             <AdminTable head={["Инцидент", "Важность", "Кто / где", "Когда", "Действия"]}>
               {events.map((e) => (
-                <tr key={e.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[rgba(255,255,255,0.03)]">
+                <tr key={e.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                   <td className="px-3 py-2.5">
                     <div className="text-[12.5px] font-bold text-[var(--tx)]">{EVENT_TYPE_LABEL[e.type] || e.type}</div>
                     <div className="text-[10.5px] text-[var(--tx-faint)] truncate max-w-[320px]">{e.details || e.id}</div>
@@ -232,11 +232,11 @@ export function AdminSecurity() {
 
 function SecurityStat({ label, value, tone }: { label: string; value: string; tone: "danger" | "warning" | "info" | "neutral" }) {
   const icon = tone === "danger" ? <IconWarning size={18} /> : tone === "warning" ? <IconShield size={18} /> : <IconActivity size={18} />;
-  const color = tone === "danger" ? "text-[#ff5c7a]" : tone === "warning" ? "text-[#f5a623]" : tone === "info" ? "text-[#63a4ff]" : "text-[var(--acc)]";
+  const color = tone === "danger" ? "text-[var(--danger)]" : tone === "warning" ? "text-[var(--warning)]" : tone === "info" ? "text-[var(--info)]" : "text-[var(--acc)]";
   return (
     <div className="glass rounded-[18px] p-4">
       <div className="flex items-center justify-between">
-        <span className="text-[10.5px] font-extrabold uppercase tracking-wide text-[var(--tx-faint)]">{label}</span>
+        <span className="text-[10.5px] font-bold text-[var(--tx-faint)]">{label}</span>
         <span className={color}>{icon}</span>
       </div>
       <div className="font-display font-bold text-[25px] text-[var(--tx)] mt-1 leading-none truncate" title={String(value)}>{value}</div>

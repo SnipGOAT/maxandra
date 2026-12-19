@@ -124,7 +124,7 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
                     <button
                       onClick={() => void deleteFolder(folder.id)}
                       aria-label="Удалить папку"
-                      className="glass p-1.5 rounded hover:bg-red/10 text-[var(--tx-dim)] shrink-0"
+                      className="glass p-1.5 rounded hover:bg-[var(--g-hover)] text-[var(--tx-dim)] shrink-0"
                     >
                       <IconTrash size={16} />
                     </button>
@@ -135,7 +135,7 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
                         <span key={cid} className="glass-flat rounded-full pl-2.5 pr-1 py-1 text-[12px] text-[var(--tx)] inline-flex items-center gap-1 max-w-full">
                           <span className="truncate">{chatTitle(cid)}</span>
                           <button onClick={() => void removeChat(folder.id, cid)} aria-label="Убрать чат из папки"
-                            className="w-4 h-4 rounded-full hover:bg-red/15 text-[11px] leading-none shrink-0">✕</button>
+                            className="w-4 h-4 rounded-full hover:bg-[var(--g-hover)] text-[11px] leading-none shrink-0">✕</button>
                         </span>
                       ))}
                     </div>

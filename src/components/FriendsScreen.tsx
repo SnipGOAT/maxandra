@@ -118,7 +118,7 @@ export default function FriendsScreen() {
       <div className="px-4 pb-3">
         <div className="relative">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={17} /></span>
-          <input className="field pl-10" placeholder="Поиск по имени, логину или номеру телефона" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="field pl-10" placeholder="Имя, логин или телефон" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
       </div>
 
@@ -126,10 +126,10 @@ export default function FriendsScreen() {
         <AnimatePresence>
           {query.trim() ? (
             <motion.div key="search" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-1">
-              <div className="px-3 pt-1 pb-2 text-[11.5px] font-extrabold tracking-wide text-[var(--tx-faint)]">РЕЗУЛЬТАТЫ ПОИСКА</div>
+              <div className="px-3 pt-1 pb-2 text-[11.5px] font-bold text-[var(--tx-faint)]">Результаты поиска</div>
               {people.length === 0 && isPhoneQuery && !searching ? (
                 /* Номер не зарегистрирован: предлагаем пригласить человека по этому номеру */
-                <div className="mx-1 rounded-[22px] glass p-4">
+                <div className="mx-1 rounded-[var(--radius-panel)] glass p-4">
                   <div className="font-bold text-[14.5px] text-[var(--tx)]">Номер {qTrim} ещё не в MAXandra</div>
                   <p className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed mt-1">
                     Пригласите владельца номера — после регистрации он сможет найти вас по вашему номеру в контактах.
@@ -137,11 +137,11 @@ export default function FriendsScreen() {
                   <div className="flex flex-wrap gap-2 mt-3">
                     <GlassButton variant="primary" size="sm" onClick={() => void shareInvite()}>Поделиться</GlassButton>
                     <a href={`sms:+${qDigits}?&body=${encodeURIComponent(inviteText)}`}
-                      className="glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--tx)] hover:text-[var(--acc)] transition-colors inline-flex items-center">
+                      className="glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--tx)] hover:text-[var(--acc)] control-motion inline-flex items-center">
                       SMS
                     </a>
                     <a href={`https://wa.me/${qDigits}?text=${encodeURIComponent(inviteText)}`} target="_blank" rel="noopener noreferrer"
-                      className="glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--tx)] hover:text-[var(--acc)] transition-colors inline-flex items-center">
+                      className="glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--tx)] hover:text-[var(--acc)] control-motion inline-flex items-center">
                       WhatsApp
                     </a>
                     <GlassButton variant="soft" size="sm" onClick={() => void copyInvite()}>Копировать ссылку</GlassButton>
@@ -157,7 +157,7 @@ export default function FriendsScreen() {
                   /* скрывший время входа не отображается «в сети» */
                   const online = presence[p.id] !== undefined && !db.getSettings(p.id).prefs.hideLastSeen;
                   return (
-                    <div key={p.id} className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.06)] transition-colors">
+                    <div key={p.id} className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion">
                       <button onClick={() => openUserProfile(p.id)} className="cursor-pointer shrink-0">
                         <Avatar name={cname ?? p.name} avatar={p.avatar} size={44} online={online} />
                       </button>
@@ -184,12 +184,12 @@ export default function FriendsScreen() {
           ) : (
             <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               {/* Приглашение друзей: ссылка на регистрацию с реферальным логином */}
-              <div className="mx-1 mb-3 rounded-[22px] glass p-4">
+              <div className="mx-1 mb-3 rounded-[var(--radius-panel)] glass p-4">
                 <div className="flex items-center gap-3">
                   <span className="glass-soft rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconUsers size={19} /></span>
                   <div className="flex-1 min-w-0">
-                    <div className="font-bold text-[14px] text-[var(--tx)] truncate">Пригласить в MAXandra</div>
-                    <div className="text-[12px] text-[var(--tx-faint)] truncate">Друг найдёт вас по номеру телефона после регистрации</div>
+                    <div className="font-bold text-[14px] text-[var(--tx)]">Пригласить в MAXandra</div>
+                    <div className="text-[12px] text-[var(--tx-faint)] leading-snug mt-0.5">Друг найдёт вас по номеру телефона после регистрации</div>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 mt-3">
@@ -200,11 +200,11 @@ export default function FriendsScreen() {
 
               {incoming.length > 0 && (
                 <div className="space-y-1 mb-3">
-                  <div className="px-3 pt-1 pb-2 text-[11.5px] font-extrabold tracking-wide text-[var(--tx-faint)]">ВХОДЯЩИЕ ЗАЯВКИ</div>
+                  <div className="px-3 pt-1 pb-2 text-[11.5px] font-bold text-[var(--tx-faint)]">Входящие заявки</div>
                   {incoming.map((f) => {
                     const cname = db.getContactName(f.id);
                     return (
-                      <div key={f.id} className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.06)] transition-colors">
+                      <div key={f.id} className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion">
                         <button onClick={() => openUserProfile(f.id)} className="cursor-pointer shrink-0">
                           <Avatar name={cname ?? f.name} avatar={f.avatar} size={44} />
                         </button>
@@ -226,14 +226,13 @@ export default function FriendsScreen() {
                   text="Найдите человека через поиск сверху — добавьте в друзья, и его истории с пометкой «для друзей» станут видны вам." />
               ) : (
                 <div className="space-y-1">
-                  {friends.map((f, i) => {
+                  {friends.map((f) => {
                     /* скрывший время входа не отображается «в сети» */
                     const online = presence[f.id] !== undefined && !db.getSettings(f.id).prefs.hideLastSeen;
                     const cname = db.getContactName(f.id);
                     return (
-                      <motion.div key={f.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: Math.min(i * 0.04, 0.3), duration: 0.3, ease: "easeOut" }}
-                        className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.06)] transition-colors group">
+                      <div key={f.id}
+                        className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion group">
                         <button onClick={() => openUserProfile(f.id)} className="cursor-pointer shrink-0">
                           <Avatar name={cname ?? f.name} avatar={f.avatar} size={46} online={online} />
                         </button>
@@ -244,18 +243,18 @@ export default function FriendsScreen() {
                           </span>
                         </button>
                         <button onClick={() => setRenameFor({ id: f.id, name: cname ?? f.name })} title="Переименовать"
-                          className="p-2 rounded-xl text-[var(--tx-faint)] opacity-0 group-hover:opacity-100 max-md:opacity-100 hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-all cursor-pointer">
+                          className="p-2 rounded-xl text-[var(--tx-faint)] opacity-0 group-hover:opacity-100 max-md:opacity-100 hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                           <IconEdit size={16} />
                         </button>
                         <button onClick={() => write(f.id)} title="Написать"
-                          className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
+                          className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                           <IconChats size={18} />
                         </button>
                         <button onClick={() => setRemoveFor({ id: f.id, name: cname ?? f.name })} title="Удалить из друзей"
-                          className="p-2 rounded-xl text-[var(--tx-faint)] opacity-0 group-hover:opacity-100 max-md:opacity-100 hover:text-[#ff8aa5] hover:bg-[rgba(255,255,255,0.07)] transition-all cursor-pointer">
+                          className="p-2 rounded-xl text-[var(--tx-faint)] opacity-0 group-hover:opacity-100 max-md:opacity-100 hover:text-[var(--danger)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                           <IconTrash size={17} />
                         </button>
-                      </motion.div>
+                      </div>
                     );
                   })}
                   <div className="px-3 pt-3">
@@ -322,11 +321,12 @@ function RenameModal({ open, title, currentName, realName, placeholder, confirmL
   if (!open) return null;
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-[75] flex items-center justify-center p-6"
       style={MODAL_BACKDROP} onClick={onCancel}>
-      <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.94, opacity: 0 }}
-        transition={{ type: "spring", stiffness: 360, damping: 30 }}
-        className="glass-deep rounded-[26px] p-6 w-full max-w-[380px]" onClick={(e) => e.stopPropagation()}>
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+        transition={{ duration: 0.16, ease: "easeOut" }}
+        className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[380px]" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">{title}</h3>
         {realName && realName !== currentName && (
           <p className="text-[12px] text-[var(--tx-faint)] mb-3">Реальное имя: {realName}</p>

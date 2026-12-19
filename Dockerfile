@@ -34,6 +34,10 @@ COPY server/package.json ./server/package.json
 COPY server/index.js ./server/index.js
 COPY server/admin-core.cjs ./server/admin-core.cjs
 COPY server/realtime-audience.cjs ./server/realtime-audience.cjs
+COPY server/upload-quota.cjs ./server/upload-quota.cjs
+COPY server/runtime-guards.cjs ./server/runtime-guards.cjs
+COPY server/search-index.cjs ./server/search-index.cjs
+COPY server/snapshot-query.cjs ./server/snapshot-query.cjs
 # service-account-key.json НЕ копируется в образ — используйте Docker secrets или переменные окружения
 # COPY server/service-account-key.json ./server/service-account-key.json
 COPY --from=web /web/dist ./dist

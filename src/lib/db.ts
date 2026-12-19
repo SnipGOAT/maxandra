@@ -2,13 +2,14 @@
  * Слой данных MAXandra.
  * Настоящая SQLite (sql.js — официальный SQLite в WASM).
  * Режимы: облачный (сервер — авторитетная копия, снапшот + WebSocket) и
- * автономный (localStorage + BroadcastChannel между окнами).
+ * автономный (IndexedDB + BroadcastChannel между окнами).
  */
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
 import { b64decode, b64encode, uid, sanitizeDisplayName } from "./utils";
 import { onlyVisibleReads, groupAllRead } from "./realtime";
 import { hashPassword, randomSaltHex } from "./crypto";
+import { createLocalDbPersistence } from "./localDbPersistence";
 import * as net from "./net";
 
 const DB_KEY = "maxandra.db.v1";
@@ -164,23 +165,86 @@ export function setCurrentUser(id: string | null) {
 }
 export function getCurrentUser(): string | null { return currentUser; }
 
-/* Экспорт всей базы в localStorage — дорогая операция (сериализация всего
-   sql.js): коалесируем пачку мутаций в один экспорт раз в 1.2с. В серверном
-   режиме не нужен вообще (данные на сервере; раньше heavyDoneHandler писал
-   экспорт впустую после каждой загрузки файла). */
+/* Локальная база — в IndexedDB (без лимита localStorage ~5 МБ). Ошибки записи
+   не глотаем: показываем пользователю событие, чтобы он знал о потере данных. */
+const LOCAL_DB_NAME = "maxandra-local";
+const LOCAL_DB_STORE = "kv";
+const CORRUPT_BACKUP_PREFIX = DB_KEY + ".corrupt.";
+let localDbPromise: Promise<IDBDatabase> | null = null;
+function openLocalKvDb(): Promise<IDBDatabase> {
+  if (localDbPromise) return localDbPromise;
+  localDbPromise = new Promise((resolve, reject) => {
+    const r = indexedDB.open(LOCAL_DB_NAME, 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore(LOCAL_DB_STORE); };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+  return localDbPromise;
+}
+async function idbLocalGet(key: string): Promise<Uint8Array | null> {
+  const d = await openLocalKvDb();
+  return await new Promise((resolve, reject) => {
+    const rq = d.transaction(LOCAL_DB_STORE, "readonly").objectStore(LOCAL_DB_STORE).get(key);
+    rq.onsuccess = () => {
+      const v = rq.result;
+      if (v instanceof Uint8Array) resolve(v);
+      else if (v instanceof ArrayBuffer) resolve(new Uint8Array(v));
+      else if (v instanceof Blob) void v.arrayBuffer().then((b) => resolve(new Uint8Array(b)), reject);
+      else resolve(null);
+    };
+    rq.onerror = () => reject(rq.error);
+  });
+}
+async function idbLocalPut(key: string, bytes: Uint8Array): Promise<void> {
+  const d = await openLocalKvDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = d.transaction(LOCAL_DB_STORE, "readwrite");
+    tx.objectStore(LOCAL_DB_STORE).put(bytes, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("transaction aborted"));
+  });
+}
+async function localKvGet(key: string): Promise<Uint8Array | null> {
+  if (typeof indexedDB !== "undefined") return idbLocalGet(key);
+  const raw = localStorage.getItem(key);
+  return raw ? b64decode(raw) : null;
+}
+async function localKvPut(key: string, bytes: Uint8Array): Promise<void> {
+  if (typeof indexedDB !== "undefined") return idbLocalPut(key, bytes);
+  localStorage.setItem(key, b64encode(bytes));
+}
+let lastStorageErrorAt = 0;
+function reportStorageError(title: string, detail?: unknown): void {
+  const text = typeof detail === "string" ? detail : detail instanceof Error ? detail.message : undefined;
+  console.error("[storage]", title, detail ?? "");
+  if (typeof window === "undefined") return;
+  const now = Date.now();
+  if (now - lastStorageErrorAt < 4000) return;
+  lastStorageErrorAt = now;
+  try { window.dispatchEvent(new CustomEvent("maxandra:storage-error", { detail: { title, text } })); } catch { /* noop */ }
+}
+const localPersistence = createLocalDbPersistence(
+  (bytes) => localKvPut(DB_KEY, bytes),
+  (err) => reportStorageError("Локальные данные не сохранены", err)
+);
+/* Экспорт всей базы — дорогая операция (сериализация всего sql.js); очередь
+   коалесит частые мутации в последнее состояние. В серверном режиме не нужен. */
 let persistTimer: number | null = null;
-function persistNow() {
-  if (!db) return;
-  try { localStorage.setItem(DB_KEY, b64encode(db.export())); } catch { /* переполнение */ }
+function persistNow(): Promise<void> {
+  if (!db || serverMode) return Promise.resolve();
+  let bytes: Uint8Array;
+  try { bytes = db.export(); } catch (e) { reportStorageError("Не удалось экспортировать локальную базу", e); return Promise.resolve(); }
+  return localPersistence.schedule(bytes);
 }
 function flushPersist() {
   if (persistTimer) { window.clearTimeout(persistTimer); persistTimer = null; }
-  if (db && !serverMode) persistNow();
+  if (db && !serverMode) void persistNow();
 }
 function persist() {
   if (!db || serverMode) return;
   if (persistTimer) return;
-  persistTimer = window.setTimeout(() => { persistTimer = null; persistNow(); }, 1200);
+  persistTimer = window.setTimeout(() => { persistTimer = null; void persistNow(); }, 1200);
 }
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPersist(); });
@@ -327,11 +391,54 @@ function schema(d: Database) {
   } catch { /* FTS5 не поддерживается или таблица пуста */ }
 }
 
-function openLocal(): Database {
+async function loadLocalDbBytes(): Promise<Uint8Array | null> {
+  if (typeof indexedDB !== "undefined") {
+    const saved = await idbLocalGet(DB_KEY);
+    if (saved) return saved;
+    /* Разовая миграция старой базы из localStorage; удаляем её только после
+       успешной записи в IndexedDB. */
+    let legacy: string | null = null;
+    try { legacy = localStorage.getItem(DB_KEY); } catch { /* нет доступа */ }
+    if (!legacy) return null;
+    const bytes = b64decode(legacy);
+    try {
+      await idbLocalPut(DB_KEY, bytes);
+      try { localStorage.removeItem(DB_KEY); } catch { /* noop */ }
+    } catch (e) {
+      reportStorageError("Не удалось перенести локальную базу в IndexedDB", e);
+    }
+    return bytes;
+  }
+  const raw = localStorage.getItem(DB_KEY);
+  return raw ? b64decode(raw) : null;
+}
+async function openLocal(): Promise<Database> {
   if (!SQL) throw new Error("SQLite ещё не инициализирован");
-  const saved = localStorage.getItem(DB_KEY);
+  let saved: Uint8Array | null = null;
+  try {
+    saved = await loadLocalDbBytes();
+  } catch (e) {
+    reportStorageError("Не удалось прочитать локальную базу", e);
+    throw e;
+  }
   if (saved) {
-    try { return new SQL.Database(b64decode(saved)); } catch { /* пересоздаём */ }
+    try { return new SQL.Database(saved); }
+    catch (e) {
+      /* Повреждённые байты не затираем: сохраняем резервную копию под отдельным
+         ключом и явно сообщаем, что создана новая база. */
+      const backupKey = `${CORRUPT_BACKUP_PREFIX}${Date.now()}`;
+      let backedUp = false;
+      try { await localKvPut(backupKey, saved); backedUp = true; } catch { /* best effort */ }
+      reportStorageError(
+        "Локальная база повреждена",
+        backedUp
+          ? `Повреждённая копия сохранена (${backupKey}), создана новая база.`
+          : "Не удалось сохранить копию повреждённой базы; создана новая база."
+      );
+      const fresh = new SQL.Database();
+      schema(fresh);
+      return fresh;
+    }
   }
   const fresh = new SQL.Database();
   schema(fresh);
@@ -391,7 +498,7 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
       await net.waitForSnapshot(8000);
     }
   } else {
-    db = openLocal();
+    db = await openLocal();
     /* Догоняем схему для уже сохранённой локальной базы: иначе новые таблицы
        (например, message_deliveries) появлялись бы только у новых установок. */
     schema(db);
@@ -409,10 +516,11 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
     } else {
       // Fallback: use localStorage + custom events for same-tab + cross-tab
       const LOCAL_STORAGE_EVENT = "maxandra-db-change";
+      const LOCAL_STORAGE_SIGNAL = "maxandra.db.signal";
       
       // Listen for storage events from OTHER tabs
       window.addEventListener("storage", (e) => {
-        if (e.key === DB_KEY) reloadRemote();
+        if (e.key === DB_KEY || e.key === LOCAL_STORAGE_SIGNAL) reloadRemote();
       });
       
       // Listen for custom events from SAME tab (when we trigger persist)
@@ -422,8 +530,10 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
       // same-tab слушатель reloadRemote прочитал уже актуальный localStorage)
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (window as any).__maxandraPersist = () => {
-        persistNow();
-        window.dispatchEvent(new Event(LOCAL_STORAGE_EVENT));
+        void persistNow().then(() => {
+          try { localStorage.setItem(LOCAL_STORAGE_SIGNAL, String(Date.now())); } catch { /* noop */ }
+          window.dispatchEvent(new Event(LOCAL_STORAGE_EVENT));
+        });
       };
     }
   }
@@ -434,12 +544,11 @@ export async function initDatabase(rt?: RtHandlers): Promise<void> {
 
 export function reloadRemote(): void {
   if (!SQL || serverMode) return;
-  try {
-    const fresh = openLocal();
+  void openLocal().then((fresh) => {
     db?.close();
     db = fresh;
     emit();
-  } catch { /* игнорируем */ }
+  }).catch((e) => reportStorageError("Не удалось перечитать локальную базу", e));
 }
 
 export function mutate<T>(fn: (d: Database) => T, info?: MsgInfo): T {
@@ -449,9 +558,10 @@ export function mutate<T>(fn: (d: Database) => T, info?: MsgInfo): T {
      пишем сразу и только потом уведомляем другие вкладки. */
   const res = fn(db);
   if (!serverMode) {
-    persistNow();
     if (typeof BroadcastChannel !== "undefined" && channel) {
-      try { channel.postMessage({ t: "db", src: net.getClientId() }); } catch { /* игнорируем */ }
+      void persistNow().then(() => {
+        try { channel?.postMessage({ t: "db", src: net.getClientId() }); } catch { /* игнорируем */ }
+      });
     } else {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (window as any).__maxandraPersist?.();

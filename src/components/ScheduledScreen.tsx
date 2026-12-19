@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
-import { IconBack, IconClock, IconTrash } from "./ui";
+import { IconBack, IconClock, IconTrash, Spinner } from "./ui";
 
 /* Экран запланированных сообщений для конкретного чата.
    Реальная схема — extra.scheduledAt в таблице messages (табличная
@@ -48,7 +48,7 @@ export default function ScheduledScreen({
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {loading ? (
           <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
-            <IconClock size={32} className="animate-spin mb-2" />
+            <Spinner size={24} className="text-[var(--acc)] mb-2" />
             <div>Загрузка…</div>
           </div>
         ) : scheduled.length === 0 ? (
@@ -72,7 +72,7 @@ export default function ScheduledScreen({
                 </div>
                 <button
                   onClick={() => deleteScheduled(msg.id)}
-                  className="glass p-1.5 rounded hover:bg-red/10 text-[var(--tx-dim)]"
+                  className="glass p-1.5 rounded hover:bg-[var(--g-hover)] text-[var(--tx-dim)]"
                 >
                   <IconTrash size={16} />
                 </button>

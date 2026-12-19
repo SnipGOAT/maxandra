@@ -170,7 +170,7 @@ export function AdminSupport() {
                 className={`rounded-xl px-2.5 py-1 text-[11.5px] font-bold cursor-pointer ${
                   filter === id ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] border border-[var(--g-border)]"
                 }`}
-                style={filter === id ? { background: "var(--acc-grad)" } : undefined}>
+                style={filter === id ? { background: "var(--acc)" } : undefined}>
                 {label}
               </button>
             ))}
@@ -187,8 +187,8 @@ export function AdminSupport() {
                 <li key={t.chat_id}>
                   <button
                     onClick={() => void openTicket(t)}
-                    className={`w-full text-left rounded-xl px-3 py-2.5 border transition-colors cursor-pointer ${
-                      selected?.chat_id === t.chat_id ? "border-[var(--acc)] bg-[rgba(255,255,255,0.06)]" : "border-[var(--g-border)] hover:bg-[rgba(255,255,255,0.04)]"
+                    className={`w-full text-left rounded-xl px-3 py-2.5 border control-motion cursor-pointer ${
+                      selected?.chat_id === t.chat_id ? "border-[var(--acc)] bg-[var(--g-hover)]" : "border-[var(--g-border)] hover:bg-[var(--g-hover)]"
                     }`}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[12.5px] font-bold text-[var(--tx)] truncate">{t.user_name || t.user_username || "Пользователь"}</span>
@@ -221,7 +221,7 @@ export function AdminSupport() {
                       className={`rounded-lg px-2 py-1 text-[10.5px] font-bold cursor-pointer ${
                         selected.status === s ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] border border-[var(--g-border)]"
                       }`}
-                      style={selected.status === s ? { background: "var(--acc-grad)" } : undefined}>
+                      style={selected.status === s ? { background: "var(--acc)" } : undefined}>
                       {STATUS_LABEL[s]}
                     </button>
                   ))}
@@ -239,7 +239,7 @@ export function AdminSupport() {
                       <div
                         key={m.id}
                         className={`rounded-xl px-3 py-2 max-w-[80%] ${
-                          m.sender_id === selected.user_id ? "bg-[rgba(255,255,255,0.06)]" : "bg-[rgba(59,130,246,0.12)] ml-auto"
+                          m.sender_id === selected.user_id ? "bg-[var(--g-hover)]" : "bg-[rgba(59,130,246,0.12)] ml-auto"
                         }`}>
                         <div className="text-[10px] text-[var(--tx-faint)]">{m.sender_name || m.sender_id} · {adminDate(m.created_at)}</div>
                         <div className="text-[12.5px] text-[var(--tx)] break-words">{m.kind === "text" ? m.text : `[${m.kind}]`}</div>

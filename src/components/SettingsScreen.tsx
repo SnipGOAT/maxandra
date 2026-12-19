@@ -1,6 +1,5 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode-generator";
-import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useApp } from "../state/store";
@@ -10,26 +9,17 @@ import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, MODAL_BACKDROP } from "./ui";
+import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import StickersScreen from "./StickersScreen";
 import SecretChatsScreen from "./SecretChatsScreen";
 import ChatFoldersScreen from "./ChatFoldersScreen";
 import BlockedUsersScreen from "./BlockedUsersScreen";
 import ScheduledScreen from "./ScheduledScreen";
-import type { ThemeId } from "../lib/db";
-
-const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
-  { id: "midnight", label: "Полночь", bg: "linear-gradient(160deg,#0a1626,#040a13)" },
-  { id: "light", label: "Светлая", bg: "linear-gradient(160deg,#f2fafd,#d9ecf5)" },
-  { id: "emerald", label: "Изумруд", bg: "linear-gradient(160deg,#07231a,#03110c)" },
-  { id: "sunset", label: "Закат", bg: "linear-gradient(160deg,#261210,#150a08)" },
-  { id: "amethyst", label: "Аметист", bg: "linear-gradient(160deg,#1a0f2e,#0d0716)" },
-  { id: "auto", label: "Как в системе", bg: "linear-gradient(115deg,#0a1626 50%,#f2fafd 50%)" },
-];
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="glass rounded-[26px] p-2.5">
-      <div className="px-4 pt-3 pb-1 text-[12px] font-extrabold text-[var(--tx-faint)] tracking-wide">{title.toUpperCase()}</div>
+    <div className="glass rounded-[var(--radius-panel)] p-2.5">
+      <div className="px-4 pt-3 pb-1 text-[12px] font-bold text-[var(--tx-faint)]">{title}</div>
       {children}
     </div>
   );
@@ -39,13 +29,13 @@ function SettingRow({ icon, title, sub, children, last = false }: {
   icon: React.ReactNode; title: string; sub: string; children: React.ReactNode; last?: boolean;
 }) {
   return (
-    <div className={`flex items-center gap-3.5 px-4 py-3.5 ${last ? "" : "border-b border-[var(--g-border)]"}`}>
+    <div className={`flex flex-wrap items-center gap-x-3.5 gap-y-2 px-4 py-3.5 ${last ? "" : "border-b border-[var(--g-border)]"}`}>
       <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0">{icon}</span>
-      <span className="flex-1 min-w-0">
+      <span className="flex-1 min-w-[150px]">
         <span className="block font-bold text-[14px] text-[var(--tx)]">{title}</span>
         <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">{sub}</span>
       </span>
-      {children}
+      <div className="ml-auto max-w-full flex flex-wrap items-center justify-end gap-1.5">{children}</div>
     </div>
   );
 }
@@ -94,7 +84,7 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
                 <div className="min-w-0">
                   <div className="font-bold text-[14px] text-[var(--tx)] truncate">
                     {s.device || "Неизвестное устройство"}
-                    {s.current && <span className="ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-bold align-middle" style={{ background: "var(--acc-grad)", color: "var(--acc-ink)" }}>текущая</span>}
+                    {s.current && <span className="ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-bold align-middle" style={{ background: "var(--acc)", color: "var(--acc-ink)" }}>текущая</span>}
                   </div>
                   <div className="text-[12px] text-[var(--tx-faint)] truncate">
                     {s.app ? `${s.app} · ` : ""}{new Date(s.created_at).toLocaleString("ru-RU")}
@@ -242,8 +232,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
                   onKeyDown={(e) => { if (e.key === "Enter" && !busy && disablePassword) void disable(); }}
                   autoComplete="current-password" autoFocus />
                 {error && (
-                  <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
-                    style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                  <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold notice-error">
                     {error}
                   </div>
                 )}
@@ -271,7 +260,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
               </div>
             )}
             <div className="glass-soft rounded-2xl p-3.5 mb-3 text-center">
-              <span className="font-mono font-bold text-[15px] tracking-wider text-[var(--tx)] break-all">{secret}</span>
+              <span className="font-mono font-bold text-[15px]r text-[var(--tx)] break-all">{secret}</span>
             </div>
             <input className="field mb-3" type="password" placeholder="Пароль аккаунта" value={enablePassword}
               onChange={(e) => setEnablePassword(e.target.value)}
@@ -280,8 +269,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
               onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
               autoComplete="one-time-code" autoFocus maxLength={6} inputMode="numeric" />
             {error && (
-              <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
-                style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+              <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold notice-error">
                 {error}
               </div>
             )}
@@ -301,8 +289,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
               </span>
             </div>
             {error && (
-              <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
-                style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+              <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold notice-error">
                 {error}
               </div>
             )}
@@ -346,7 +333,7 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
   return (
     <ModalShell onClose={onClose} width={440}>
       <div className="p-5">
-        <div className="font-display font-bold text-[18px] text-[#ffb3c4] mb-1">Удалить аккаунт?</div>
+        <div className="font-display font-bold text-[18px] text-[var(--danger)] mb-1">Удалить аккаунт?</div>
         <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mb-4">
           Действие <b className="text-[var(--tx)]">необратимо</b>: аккаунт, все сообщения, медиа и настройки будут удалены без возможности восстановления. Введите пароль, чтобы подтвердить.
         </p>
@@ -355,8 +342,7 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
           onKeyDown={(e) => { if (e.key === "Enter" && !busy) void confirm(); }}
           autoComplete="current-password" autoFocus />
         {error && (
-          <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
-            style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+          <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold notice-error">
             {error}
           </div>
         )}
@@ -417,6 +403,12 @@ function SettingsScreenInner() {
   useEffect(() => () => {
     if (fontTimerRef.current) window.clearTimeout(fontTimerRef.current);
   }, []);
+  useEffect(() => {
+    if (!phoneModalOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPhoneModalOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [phoneModalOpen]);
 
   const userConsent = user ? db.getUser(user.id) : null;
   const termsAccepted = userConsent?.terms_accepted === 1;
@@ -457,7 +449,7 @@ function SettingsScreenInner() {
   if (subView && user) {
     const back = () => { setSubView(null); setScheduledChatId(null); };
     return (
-      <div className="h-full flex flex-col overflow-hidden">
+      <div key={subView} className="screen-enter h-full flex flex-col overflow-hidden">
         {subView === "stickers" && <StickersScreen onClose={back} />}
         {subView === "secret" && <SecretChatsScreen onClose={back} userId={user.id} />}
         {subView === "folders" && <ChatFoldersScreen onClose={back} userId={user.id} />}
@@ -477,7 +469,7 @@ function SettingsScreenInner() {
                 <div className="text-[12.5px] text-[var(--tx-faint)] px-1 pb-1">Выберите чат, чтобы посмотреть запланированные сообщения:</div>
                 {db.listChats(user.id).map((c) => (
                   <button key={c.id} onClick={() => setScheduledChatId(c.id)}
-                    className="w-full text-left glass rounded-2xl px-4 py-3 cursor-pointer hover:bg-[rgba(255,255,255,0.06)] transition-colors">
+                    className="w-full text-left glass rounded-2xl px-4 py-3 cursor-pointer hover:bg-[var(--g-hover)] control-motion">
                     <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{c.title}</span>
                     <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">{c.type === "channel" ? "Канал" : c.type === "group" ? "Группа" : "Личный чат"}</span>
                   </button>
@@ -497,49 +489,48 @@ function SettingsScreenInner() {
   }
 
   return (
-    <div className="h-full overflow-y-auto scroll-slim">
+    <div className="screen-enter h-full overflow-y-auto scroll-slim">
       <div className="space-y-5 p-4 pt-2">
         <div className="flex items-center justify-between glass-flat rounded-2xl px-3 py-2">
           <div>
-            <div className="font-display font-extrabold text-[24px] text-[var(--tx)]">Настройки</div>
+            <div className="font-display font-bold text-[24px] text-[var(--tx)]">Настройки</div>
             <div className="text-[13px] text-[var(--tx-dim)] mt-0.5">Оформление, чаты, уведомления, приватность, устройства</div>
           </div>
-          <GlassButton variant="ghost" size="sm" onClick={() => navigate("/chats")}>
+          <GlassButton variant="ghost" size="sm" onClick={() => navigate("/chats")} aria-label="К чатам" title="К чатам">
             <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
           </GlassButton>
         </div>
 
         <Section title="Оформление">
-          <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>}
-            title="Тема"
-            sub="Цветовая схема интерфейса"
-            last={false}
-          >
-            <div className="flex flex-wrap gap-2">
-              {THEME_SWATCHES.map((t) => (
-                <button
+          <div className="px-4 py-4 border-b border-[var(--g-border)]">
+            <div className="flex items-start gap-3.5">
+              <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0">
+                <svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+              </span>
+              <span className="min-w-0">
+                <span className="block font-bold text-[14px] text-[var(--tx)]">Тема</span>
+                <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">Цветовая схема и настроение стекла</span>
+              </span>
+            </div>
+            <div className="theme-grid theme-grid--compact mt-3">
+              {THEME_OPTIONS.map((t) => (
+                <ThemePreview
                   key={t.id}
-                  onClick={() => updateSettings({ ...settings, theme: t.id as ThemeId })}
-                  className={`relative rounded-2xl p-2.5 transition-all duration-200 border-2 ${
-                    settings.theme === t.id ? "border-[var(--acc)] scale-105" : "border-transparent hover:border-[var(--g-border-hi)]"
-                  }`}
-                  style={{ background: t.bg }}
-                  aria-label={t.label}
-                  aria-pressed={settings.theme === t.id}
-                >
-                  {settings.theme === t.id && <IconCheck size={16} sw={2.5} className="absolute top-1 right-1 text-[var(--acc)]" />}
-                </button>
+                  option={t}
+                  compact
+                  active={settings.theme === t.id}
+                  onSelect={(id) => updateSettings({ ...settings, theme: id })}
+                />
               ))}
             </div>
-          </SettingRow>
+          </div>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2.25a10 10 0 1 0 10 10 10 10 0 0 0-10-10z" /></svg>}
             title="Эффект стекла"
-            sub="Прозрачность и размытие панелей"
+            sub="Живое размытие панелей; на слабом устройстве заменяется плотным стеклом"
             last={true}
           >
-            <Toggle checked={settings.glass === 100} onChange={(v) => updateSettings({ ...settings, glass: v ? 100 : 0 })} />
+            <Toggle checked={settings.glass > 0} onChange={(v) => updateSettings({ ...settings, glass: v ? 100 : 0 })} label="Эффект стекла" />
           </SettingRow>
         </Section>
 
@@ -553,7 +544,7 @@ function SettingsScreenInner() {
             </div>
             <div className="flex flex-wrap items-center gap-3 min-w-0 mt-2.5">
               <span className="text-[12px] text-[var(--tx-faint)]">Мелкий</span>
-              <input type="range" min="0.8" max="1.4" step="0.05"
+              <input type="range" min="0.8" max="1.4" step="0.05" aria-label="Размер шрифта"
                 value={fontDraft ?? prefs.fontScale ?? 1}
                 onChange={(e) => onFontChange(parseFloat(e.target.value))}
                 onPointerUp={(e) => { if (fontDraft !== null) flushFontDraft(parseFloat((e.target as HTMLInputElement).value)); }}
@@ -562,7 +553,7 @@ function SettingsScreenInner() {
               <span className="text-[12px] text-[var(--tx-faint)]">Крупный</span>
             </div>
             {/* Живая превью-строка: масштаб виден сразу, без ухода в чат */}
-            <p className="text-[var(--tx-dim)] leading-snug mt-1.5" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
+            <p className="text-[var(--tx-dim)] leading-snug mt-2" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
               Пример текста сообщения
             </p>
           </div>
@@ -572,7 +563,7 @@ function SettingsScreenInner() {
             sub="Всплывающие push-уведомления о новых сообщениях"
             last={false}
           >
-            <Toggle checked={settings.notifications} onChange={(v) => updateSettings({ ...settings, notifications: v })} />
+            <Toggle checked={settings.notifications} onChange={(v) => updateSettings({ ...settings, notifications: v })} label="Уведомления" />
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M11 5 6 9H3v6h3l5 4V5z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /></svg>}
@@ -580,7 +571,7 @@ function SettingsScreenInner() {
             sub="Звуковой сигнал при входящем сообщении"
             last={false}
           >
-            <Toggle checked={settings.sound} onChange={(v) => updateSettings({ ...settings, sound: v })} />
+            <Toggle checked={settings.sound} onChange={(v) => updateSettings({ ...settings, sound: v })} label="Звук уведомлений" />
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" /></svg>}
@@ -588,7 +579,7 @@ function SettingsScreenInner() {
             sub="Показывать превью текста сообщения в push (иначе — «Новое сообщение»)"
             last={false}
           >
-            <Toggle checked={prefs.notifPreview} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifPreview: v } })} />
+            <Toggle checked={prefs.notifPreview} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifPreview: v } })} label="Текст в уведомлениях" />
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>}
@@ -596,7 +587,7 @@ function SettingsScreenInner() {
             sub="Сообщать собеседникам, когда вы прочитали их сообщения"
             last={false}
           >
-            <Toggle checked={prefs.readReceipts} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, readReceipts: v } })} />
+            <Toggle checked={prefs.readReceipts} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, readReceipts: v } })} label="Отчёты о прочтении" />
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>}
@@ -604,7 +595,7 @@ function SettingsScreenInner() {
             sub="Проверять новые версии при входе и предлагать установку (только в приложении для компьютера/Android/iOS; веб-версия обновляется сама)"
             last={false}
           >
-            <Toggle checked={prefs.autoUpdate !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, autoUpdate: v } })} />
+            <Toggle checked={prefs.autoUpdate !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, autoUpdate: v } })} label="Автообновление приложения" />
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>}
@@ -620,7 +611,7 @@ function SettingsScreenInner() {
             sub="Если выключено, Enter будет начинать новую строку"
             last={false}
           >
-            <Toggle checked={prefs.enterSend} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, enterSend: v } })} />
+            <Toggle checked={prefs.enterSend} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, enterSend: v } })} label="Enter — отправить сообщение" />
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="7" y="2" width="10" height="20" rx="2" /><path d="M12 18h.01" /></svg>}
@@ -628,27 +619,24 @@ function SettingsScreenInner() {
             sub="Вибрация телефона при входящих сообщениях и звонках"
             last={false}
           >
-            <Toggle checked={prefs.vibration} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, vibration: v } })} />
+            <Toggle checked={prefs.vibration} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, vibration: v } })} label="Вибрация" />
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></svg>}
-            title="Анимация фона"
-            sub="Живой фон и новогодние декорации"
+            title="Новогодний декор"
+            sub="Снег, гирлянда и интерактивный зимний эффект"
             last={false}
           >
             <div className="flex flex-wrap items-center gap-1.5">
               {(["off", "calm", "lively"] as const).map((v) => (
                 <button
                   key={v}
+                  type="button"
                   onClick={() => updateSettings({ ...settings, prefs: { ...prefs, bgMotion: v } })}
                   aria-pressed={prefs.bgMotion === v}
-                  className={`px-2.5 py-1 rounded-md text-[12px] font-bold transition-all cursor-pointer ${
-                    prefs.bgMotion === v
-                      ? "text-[var(--acc-ink)] bg-[var(--acc)]"
-                      : "glass-soft text-[var(--tx-dim)] hover:text-[var(--tx)]"
-                  }`}
+                  className={`liquid-segment control-motion ${prefs.bgMotion === v ? "is-active" : "glass-soft"}`}
                 >
-                  {v === "off" ? "Выкл" : v === "calm" ? "Спокойная" : "Живая"}
+                  {v === "off" ? "Выкл" : v === "calm" ? "Спокойный" : "Живой"}
                 </button>
               ))}
             </div>
@@ -659,7 +647,7 @@ function SettingsScreenInner() {
             sub="Уменьшить движение интерфейса"
             last={true}
           >
-            <Toggle checked={prefs.reducedMotion} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, reducedMotion: v } })} />
+            <Toggle checked={prefs.reducedMotion} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, reducedMotion: v } })} label="Уменьшить движение интерфейса" />
           </SettingRow>
         </Section>
 
@@ -684,7 +672,7 @@ function SettingsScreenInner() {
             sub={prefs.hideLastSeen ? "Собеседники видят «был(а) недавно» вместо точного времени" : "Кто видит время вашего выхода из сети"}
             last={false}
           >
-            <Toggle checked={prefs.hideLastSeen} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, hideLastSeen: v } })} />
+            <Toggle checked={prefs.hideLastSeen} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, hideLastSeen: v } })} label="Скрывать «был(а) в сети»" />
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>}
@@ -747,12 +735,9 @@ function SettingsScreenInner() {
               ] as const).map(([v, label]) => (
                 <button
                   key={v}
+                  type="button"
                   onClick={() => updateSettings({ ...settings, prefs: { ...prefs, autoDeleteTimer: v } })}
-                  className={`px-2.5 py-1 rounded-md text-[12px] font-bold transition-all ${
-                    (prefs.autoDeleteTimer ?? 0) === v
-                      ? "text-[var(--acc-ink)] bg-[var(--acc)]"
-                      : "glass-soft text-[var(--tx-dim)] hover:text-[var(--tx)]"
-                  }`}
+                  className={`liquid-segment control-motion ${(prefs.autoDeleteTimer ?? 0) === v ? "is-active" : "glass-soft"}`}
                   aria-pressed={(prefs.autoDeleteTimer ?? 0) === v}
                 >
                   {label}
@@ -794,13 +779,10 @@ function SettingsScreenInner() {
               {(["wifi", "mobile", "never"] as const).map((v) => (
                 <button
                   key={v}
+                  type="button"
                   aria-pressed={prefs.autoDownloadMedia === v}
                   onClick={() => updateSettings({ ...settings, prefs: { ...prefs, autoDownloadMedia: v } })}
-                  className={`px-2.5 py-1 rounded-md text-[12px] font-bold transition-all ${
-                    prefs.autoDownloadMedia === v
-                      ? "text-[var(--acc-ink)]"
-                      : "text-[var(--tx-dim)] hover:text-[var(--tx)]"
-                  } ${prefs.autoDownloadMedia === v ? "bg-[var(--acc)]" : "glass-soft"}`}
+                  className={`liquid-segment control-motion ${prefs.autoDownloadMedia === v ? "is-active" : "glass-soft"}`}
                 >
                   {v === "wifi" ? "Wi-Fi" : v === "mobile" ? "Всегда" : "Никогда"}
                 </button>
@@ -840,12 +822,12 @@ function SettingsScreenInner() {
         <DeleteAccountModal open={deleteOpen} onClose={() => setDeleteOpen(false)} />
         {/* Номер телефона: простая установка без SMS (только для поиска контактов) */}
         {phoneModalOpen && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[80] flex items-center justify-center p-6"
+          <div
+            className="screen-fade fixed inset-0 z-[80] flex items-center justify-center p-6"
             style={MODAL_BACKDROP} onClick={() => setPhoneModalOpen(false)}>
-            <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.94, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 360, damping: 30 }}
-              className="glass-deep rounded-[26px] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
+            <div
+              role="dialog" aria-modal="true"
+              className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
               <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Номер телефона</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
                 Номер сохраняется на аккаунте и используется только для того, чтобы вас могли найти в поиске контактов. Подтверждение по SMS не требуется и вход по телефону не даёт.
@@ -857,11 +839,9 @@ function SettingsScreenInner() {
                 }}
                 autoComplete="tel" autoFocus maxLength={20} />
               {phoneError && (
-                <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                  className="rounded-xl px-3.5 py-2.5 mt-3 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
-                  style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                <div className="rounded-xl px-3.5 py-2.5 mt-3 mb-3 text-[13px] font-semibold notice-error">
                   {phoneError}
-                </motion.div>
+                </div>
               )}
               <div className="flex gap-2">
                 <GlassButton variant="soft" className="flex-1" onClick={() => setPhoneModalOpen(false)}>Отмена</GlassButton>
@@ -887,8 +867,8 @@ function SettingsScreenInner() {
                   {phoneBusy ? <Spinner size={16} /> : "Сохранить"}
                 </GlassButton>
               </div>
-            </motion.div>
-          </motion.div>
+            </div>
+          </div>
         )}
       </div>
     </div>
@@ -899,16 +879,14 @@ export default function SettingsScreen() {
   return (
     <ErrorBoundary name="SettingsScreen" fallback={
       <div className="flex-1 flex items-center justify-center p-6">
-        <div className="glass-deep rounded-[26px] p-8 max-w-[400px] text-center">
+        <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
           <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в настройках</div>
           <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
             Не удалось загрузить настройки. Попробуйте перезагрузить приложение.
           </p>
-          <button onClick={() => window.location.reload()}
-            className="mt-5 px-6 py-2.5 rounded-2xl font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]"
-            style={{ background: "var(--acc-grad)", boxShadow: "0 6px 20px rgba(0,0,0,0.35)" }}>
+          <GlassButton variant="primary" className="mt-5" onClick={() => window.location.reload()}>
             Перезагрузить
-          </button>
+          </GlassButton>
         </div>
       </div>
     }>

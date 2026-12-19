@@ -226,10 +226,10 @@ export function AdminUsers() {
               {users.map((u) => {
                 const banned = isBanned(u);
                 return (
-                  <tr key={u.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[rgba(255,255,255,0.03)]">
+                  <tr key={u.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                     <td className="px-3 py-2.5">
                       <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-8 h-8 rounded-full bg-[rgba(255,255,255,0.08)] flex items-center justify-center text-[11px] font-bold text-[var(--tx-dim)] shrink-0">
+                        <div className="w-8 h-8 rounded-full bg-[var(--g-hover)] flex items-center justify-center text-[11px] font-bold text-[var(--tx-dim)] shrink-0">
                           {u.name.slice(0, 1).toUpperCase()}
                         </div>
                         <div className="min-w-0">
@@ -314,7 +314,7 @@ function UserDrawer({
   const banned = isBanned(user);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[rgba(0,0,0,0.55)]" onClick={onClose}>
-      <div className="glass-deep rounded-[24px] w-full max-w-[640px] max-h-[85dvh] overflow-y-auto scroll-slim p-5" onClick={(e) => e.stopPropagation()}>
+      <div className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[640px] max-h-[85dvh] overflow-y-auto scroll-slim p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display font-bold text-[19px] text-[var(--tx)] truncate">{user.name}</h2>
@@ -341,7 +341,7 @@ function UserDrawer({
               <SmallStat label="Блокировка" value={detail?.user?.locked_until ? adminDate(detail.user.locked_until) : "нет"} />
             </div>
 
-            <h3 className="text-[12px] font-extrabold uppercase tracking-wide text-[var(--tx-faint)] mt-5">Сессии и устройства</h3>
+            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">Сессии и устройства</h3>
             {(detail?.sessions || []).length === 0 ? (
               <p className="text-[12px] text-[var(--tx-dim)] mt-2">Активных сессий нет.</p>
             ) : (
@@ -357,7 +357,7 @@ function UserDrawer({
               </ul>
             )}
 
-            <h3 className="text-[12px] font-extrabold uppercase tracking-wide text-[var(--tx-faint)] mt-5">Последние действия с аккаунтом</h3>
+            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">Последние действия с аккаунтом</h3>
             {(detail?.audit || []).length === 0 ? (
               <p className="text-[12px] text-[var(--tx-dim)] mt-2">История пуста.</p>
             ) : (
@@ -396,7 +396,7 @@ function UserDrawer({
 function SmallStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl border border-[var(--g-border)] p-2.5">
-      <div className="text-[10px] uppercase tracking-wide text-[var(--tx-faint)] font-extrabold">{label}</div>
+      <div className="text-[10px] text-[var(--tx-faint)] font-bold">{label}</div>
       <div className="text-[14px] font-bold text-[var(--tx)] mt-0.5 truncate">{value}</div>
     </div>
   );

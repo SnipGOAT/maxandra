@@ -1,22 +1,12 @@
 import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
 import { useApp } from "../state/store";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { navigate } from "../lib/router";
-import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, MODAL_BACKDROP, Spinner, Toggle } from "./ui";
-import type { ThemeId } from "../lib/db";
+import { GlassButton, IconBack, IconChats, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, MODAL_BACKDROP, Spinner, Toggle } from "./ui";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
+import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import SupportChat from "./SupportChat";
-
-const THEME_SWATCHES: Array<{ id: ThemeId; label: string; bg: string }> = [
-  { id: "midnight", label: "Полночь", bg: "linear-gradient(160deg,#0a1626,#040a13)" },
-  { id: "light", label: "Светлая", bg: "linear-gradient(160deg,#f2fafd,#d9ecf5)" },
-  { id: "emerald", label: "Изумруд", bg: "linear-gradient(160deg,#07231a,#03110c)" },
-  { id: "sunset", label: "Закат", bg: "linear-gradient(160deg,#261210,#150a08)" },
-  { id: "amethyst", label: "Аметист", bg: "linear-gradient(160deg,#1a0f2e,#0d0716)" },
-  { id: "auto", label: "Как в системе", bg: "linear-gradient(115deg,#0a1626 50%,#f2fafd 50%)" },
-];
 
 const FEATURES = [
   { icon: <IconChats size={19} />, t: "Реальные аккаунты и чаты", d: "Безопасный вход, «Избранное», папки и поиск" },
@@ -27,8 +17,6 @@ const FEATURES = [
 
 export default function AuthScreen() {
   const { login, register, verifyTotp, cancelTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
-  /* Слабому железу — без layout-анимации высоты блока регистрации (height 0<->auto): только opacity. */
-  const isLowPerf = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
   /* Стартовый шаг/режим могут предвыбрать с страницы подтверждения email
      (флаги в sessionStorage, читаются один раз и сразу очищаются) */
   const [step, setStep] = useState(() => {
@@ -39,7 +27,6 @@ export default function AuthScreen() {
     return 0;
   }); // 0 — приветствие, 1 — оформление, 2 — вход
   const [supportOpen, setSupportOpen] = useState(false);
-  const [dir, setDir] = useState(1);
   const [mode, setMode] = useState<"login" | "register">(() => {
     try {
       const v = sessionStorage.getItem("maxandra.authMode");
@@ -75,7 +62,7 @@ export default function AuthScreen() {
   const [totpBusy, setTotpBusy] = useState(false);
   const { user } = useApp();
 
-  const go = (n: number) => { setDir(n > step ? 1 : -1); setStep(n); };
+  const go = (n: number) => setStep(n);
 
   const handleSupport = async () => {
     if (!user) {
@@ -129,94 +116,77 @@ export default function AuthScreen() {
     }
   };
 
-  const variants = {
-    enter: (d: number) => ({ opacity: 0, x: d * 56, scale: 0.98 }),
-    center: { opacity: 1, x: 0, scale: 1 },
-    exit: (d: number) => ({ opacity: 0, x: d * -56, scale: 0.98 }),
-  };
-
   return (
     <div className="min-h-full flex flex-col items-center justify-center px-4 py-8">
       {/* ===== Индикатор шагов ===== */}
-      <div className="flex items-center gap-0 mb-7">
-        {["Знакомство", "Оформление", "Вход"].map((label, i) => (
-          <div key={label} className="flex items-center">
-            {i > 0 && (
-              <div className="w-8 sm:w-14 h-[2px] mx-1.5 rounded-full overflow-hidden bg-[rgba(255,255,255,0.12)]">
-                <motion.div
-                  className="h-full"
-                  style={{ background: "var(--acc-grad)" }}
-                  initial={false}
-                  animate={{ width: step >= i ? "100%" : "0%" }}
-                  transition={{ duration: 0.4, ease: "easeInOut" }}
-                />
-              </div>
-            )}
-            <button onClick={() => i < step && go(i)} className="flex flex-col items-center gap-1.5 group">
-              <span
-                className={`w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-bold transition-all duration-300 border ${
-                  step === i
-                    ? "text-[var(--acc-ink)] border-transparent scale-110"
-                    : step > i
-                      ? "text-[var(--acc-ink)] border-transparent"
-                      : "text-[var(--tx-dim)] border-[rgba(255,255,255,0.16)] group-hover:border-[var(--acc)]"
-                }`}
-                style={step >= i ? { background: "var(--acc-grad)", boxShadow: "0 4px 16px rgba(0,0,0,0.35)" } : undefined}
+      <div className="relative mb-7">
+        <div className="flex items-start">
+          {["Знакомство", "Оформление", "Вход"].map((label, i) => (
+            <div key={label} className="flex items-start">
+              {i > 0 && (
+                <div className="w-8 sm:w-14 h-[2px] mx-2 mt-2 rounded-full overflow-hidden bg-[var(--g-border)]">
+                  <div
+                    className="h-full w-full origin-left step-progress"
+                    style={{ background: "var(--acc)", transform: step >= i ? "scaleX(1)" : "scaleX(0)" }}
+                  />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => i < step && go(i)}
+                aria-label={`Шаг ${i + 1}: ${label}`}
+                aria-current={step === i ? "step" : undefined}
+                className={`flex flex-col items-center gap-1.5 ${i < step ? "cursor-pointer" : "cursor-default"}`}
               >
-                {step > i ? <IconCheck size={16} sw={3} /> : i + 1}
-              </span>
-              <span className={`text-[10.5px] font-bold tracking-wide transition-colors hidden sm:block ${step === i ? "text-[var(--tx)]" : "text-[var(--tx-faint)]"}`}>
-                {label}
-              </span>
-            </button>
-          </div>
-        ))}
+                <span
+                  className={`step-digit control-motion font-display text-[17px] font-bold leading-none ${
+                    step === i
+                      ? "is-current text-[var(--acc)]"
+                      : step > i
+                        ? "text-[var(--tx)]"
+                        : "text-[var(--tx-dim)]"
+                  }`}
+                >
+                  {i + 1}
+                </span>
+                <span className={`text-[10.5px] font-bold control-motion hidden sm:block ${step === i ? "text-[var(--tx)]" : "text-[var(--tx-faint)]"}`}>
+                  {label}
+                </span>
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* ===== Карточка шага ===== */}
-      <div className="w-full max-w-[560px] relative">
-        <AnimatePresence mode="wait" custom={dir} initial={false}>
-          <motion.div
-            key={step}
-            custom={dir}
-            variants={variants}
-            initial="enter"
-            animate="center"
-            exit="exit"
-            transition={{ duration: 0.34, ease: [0.32, 0.72, 0, 1] }}
-            className="glass rounded-[30px] p-7 sm:p-9 relative overflow-hidden"
-          >
-            <div className="sheen" style={{ animationDuration: "70s" }} />
-
+      <div className="w-full max-w-[620px] relative">
+        <div
+          key={step}
+          className="auth-step screen-enter glass rounded-[var(--radius-panel)] p-7 sm:p-9 relative overflow-hidden"
+        >
             {/* ---------- ШАГ 0: приветствие ---------- */}
             {step === 0 && (
               <div className="relative">
                 <div className="flex flex-col items-center text-center">
-                  <motion.div initial={{ scale: 0.6, opacity: 0, rotate: -8 }} animate={{ scale: 1, opacity: 1, rotate: 0 }} transition={{ type: "spring", stiffness: 260, damping: 18 }}>
+                  <div>
                     <LogoMark size={72} />
-                  </motion.div>
-                  <div className="font-display font-extrabold text-[30px] logo-shimmer mt-4 leading-none">MAXandra</div>
-                  <div className="text-[11px] text-[var(--tx-dim)] font-bold tracking-[0.24em] mt-2">LIQUID GLASS MESSENGER</div>
+                  </div>
+                  <div className="font-display font-bold text-[30px] text-[var(--tx)] mt-4 leading-none">MAXandra</div>
+                  <div className="text-[12px] text-[var(--tx-dim)] font-medium mt-2">Мессенджер</div>
                   <p className="text-[14.5px] text-[var(--tx-dim)] mt-4 leading-relaxed max-w-[420px]">
                     Личные и групповые чаты, каналы, истории и видеосообщения-кружки.
                     Сообщения надёжно хранятся и мгновенно синхронизируются между вашими устройствами.
                   </p>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3 mt-7">
-                  {FEATURES.map((f, i) => (
-                    <motion.div
-                      key={f.t}
-                      initial={{ opacity: 0, y: 16 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: 0.12 + i * 0.07, duration: 0.4, ease: "easeOut" }}
-                      className="glass-soft rounded-2xl p-3.5 flex items-start gap-3"
-                    >
+                  {FEATURES.map((f) => (
+                    <div key={f.t} className="glass-soft rounded-2xl p-3.5 flex items-start gap-3">
                       <span className="text-[var(--acc)] shrink-0 mt-0.5">{f.icon}</span>
                       <span>
                         <span className="block font-bold text-[13px] text-[var(--tx)]">{f.t}</span>
                         <span className="block text-[11.5px] text-[var(--tx-dim)] mt-0.5 leading-snug">{f.d}</span>
                       </span>
-                    </motion.div>
+                    </div>
                   ))}
                 </div>
                 <GlassButton variant="primary" size="lg" className="w-full mt-7" onClick={() => go(1)}>
@@ -237,30 +207,15 @@ export default function AuthScreen() {
                 </div>
 
                 <div className="mt-6">
-                  <div className="text-[12px] font-extrabold text-[var(--tx-faint)] tracking-wide mb-2.5">ТЕМА</div>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {THEME_SWATCHES.map((t, i) => (
-                      <motion.button
+                  <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-2.5">Тема</div>
+                  <div className="theme-grid grid-cols-2 sm:grid-cols-3">
+                    {THEME_OPTIONS.map((t) => (
+                      <ThemePreview
                         key={t.id}
-                        initial={{ opacity: 0, y: 12 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: 0.05 + i * 0.04, duration: 0.3 }}
-                        onClick={() => updateSettings({ theme: t.id })}
-                        className={`rounded-2xl overflow-hidden border-2 transition-all duration-200 cursor-pointer group ${
-                          settings.theme === t.id ? "!border-[var(--acc)] scale-[1.02]" : "border-[rgba(255,255,255,0.14)] hover:border-[rgba(255,255,255,0.4)]"
-                        }`}
-                      >
-                        <span className="block h-12 relative" style={{ background: t.bg }}>
-                          {settings.theme === t.id && (
-                            <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} className="absolute inset-0 flex items-center justify-center text-[var(--acc)]">
-                              <IconCheck size={20} sw={3} />
-                            </motion.span>
-                          )}
-                        </span>
-                        <span className="block text-[10.5px] font-bold py-1.5 text-[var(--tx-dim)] glass-soft border-0 group-hover:text-[var(--tx)] transition-colors">
-                          {t.label}
-                        </span>
-                      </motion.button>
+                        option={t}
+                        active={settings.theme === t.id}
+                        onSelect={(id) => updateSettings({ theme: id })}
+                      />
                     ))}
                   </div>
                 </div>
@@ -268,17 +223,16 @@ export default function AuthScreen() {
                 <div className="glass-soft rounded-2xl p-4 mt-5 flex items-center gap-4">
                   <span className="text-[var(--acc)] shrink-0"><IconGlass size={26} /></span>
                   <div className="flex-1 min-w-0">
-                    <div className="font-bold text-[14.5px] text-[var(--tx)]">Liquid Glass</div>
+                    <div className="font-bold text-[14.5px] text-[var(--tx)]">Эффект стекла</div>
                     <div className="text-[12px] text-[var(--tx-dim)] mt-0.5 leading-snug">
-                      Почувствуйте современность мессенджера. Если у вас слабое устройство — отключите данную функцию.
+                      Живые панели с мягким размытием. На слабом устройстве автоматически включается плотное стекло.
                     </div>
                   </div>
-                  <div className="flex items-center gap-4 w-[140px]">
-                    <Toggle
-                      checked={settings.glass > 0}
-                      onChange={(v) => updateSettings({ glass: v ? 100 : 0 })}
-                    />
-                  </div>
+                  <Toggle
+                    checked={settings.glass > 0}
+                    onChange={(v) => updateSettings({ glass: v ? 100 : 0 })}
+                    label="Эффект стекла"
+                  />
                 </div>
 
                 <div className="flex gap-3 mt-7">
@@ -297,26 +251,22 @@ export default function AuthScreen() {
               <div className="relative">
                 <div className="flex md:hidden flex-col items-center mb-5">
                   <LogoMark size={52} />
-                  <div className="font-display font-extrabold text-[22px] logo-shimmer mt-2">MAXandra</div>
+                  <div className="font-display font-bold text-[22px] text-[var(--tx)] mt-2">MAXandra</div>
                 </div>
 
                 <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-5">
                   {([["login", "Вход"], ["register", "Регистрация"]] as const).map(([m, label]) => (
-                    <button key={m} onClick={() => { setMode(m); setError(null); }}
-                      className={`relative rounded-xl py-2.5 text-[14px] font-bold transition-colors cursor-pointer ${mode === m ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                      {mode === m && (
-                        <motion.span layoutId="auth-tab" className="absolute inset-0 rounded-xl"
-                          style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />
-                      )}
-                      <span className="relative z-10 [text-shadow:0_1px_2px_rgba(0,0,0,0.15)]">{label}</span>
+                    <button key={m} type="button" onClick={() => { setMode(m); setError(null); }}
+                      className={`liquid-segment control-motion py-2.5 text-[14px] font-bold cursor-pointer ${mode === m ? "is-active" : ""}`}>
+                      <span className="relative z-10">{label}</span>
                     </button>
                   ))}
                 </div>
 
                 <div className="space-y-3.5">
-                  <AnimatePresence initial={false}>
+                  <>
                     {mode === "register" && (
-                      <motion.div initial={isLowPerf ? { opacity: 0 } : { opacity: 0, height: 0 }} animate={isLowPerf ? { opacity: 1 } : { opacity: 1, height: "auto" }} exit={isLowPerf ? { opacity: 0 } : { opacity: 0, height: 0 }} className="overflow-hidden">
+                      <div className="space-y-3">
                         <input className="field" placeholder="Имя и фамилия" value={name} maxLength={40}
                           onChange={(e) => setName(e.target.value)} autoComplete="name" />
                         <input className="field" placeholder="Логин" value={username} maxLength={24}
@@ -333,7 +283,7 @@ export default function AuthScreen() {
                           onChange={(e) => setPassword(e.target.value)}
                           autoComplete="new-password"
                           onKeyDown={(e) => e.key === "Enter" && void submit()} />
-                      </motion.div>
+                      </div>
                     )}
                     {mode === "login" && (
                       <>
@@ -346,14 +296,14 @@ export default function AuthScreen() {
                         onKeyDown={(e) => e.key === "Enter" && void submit()} />
                       </>
                     )}
-                  </AnimatePresence>
+                  </>
 
                   {mode === "register" && (
-                    <div className="space-y-2 pt-1 animate-in fade-in slide-in-from-top-2 duration-300">
+                    <div className="space-y-2 pt-1">
                       <label className="flex items-start gap-3 cursor-pointer select-none">
                         <button type="button" role="checkbox" aria-checked={termsAccepted} onClick={() => setTermsAccepted((v) => !v)}
-                          className={`w-[22px] h-[22px] rounded-md flex items-center justify-center transition-all cursor-pointer shrink-0 mt-0.5 ${termsAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
-                          style={termsAccepted ? { background: "var(--acc-grad)", boxShadow: "0 2px 10px rgba(0,0,0,0.3)" } : undefined}>
+                          className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer shrink-0 mt-0.5 ${termsAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
+                          style={termsAccepted ? { background: "var(--acc)" } : undefined}>
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
                         </button>
                         <span className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
@@ -362,8 +312,8 @@ export default function AuthScreen() {
                       </label>
                       <label className="flex items-start gap-3 cursor-pointer select-none">
                         <button type="button" role="checkbox" aria-checked={privacyAccepted} onClick={() => setPrivacyAccepted((v) => !v)}
-                          className={`w-[22px] h-[22px] rounded-md flex items-center justify-center transition-all cursor-pointer shrink-0 mt-0.5 ${privacyAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
-                          style={privacyAccepted ? { background: "var(--acc-grad)", boxShadow: "0 2px 10px rgba(0,0,0,0.3)" } : undefined}>
+                          className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer shrink-0 mt-0.5 ${privacyAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
+                          style={privacyAccepted ? { background: "var(--acc)" } : undefined}>
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
                         </button>
                         <span className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
@@ -375,8 +325,8 @@ export default function AuthScreen() {
 
                   <label className="flex items-center gap-3 cursor-pointer select-none pt-1">
                     <button type="button" role="checkbox" aria-checked={remember} onClick={() => setRemember((v) => !v)}
-                      className={`w-[22px] h-[22px] rounded-md flex items-center justify-center transition-all cursor-pointer ${remember ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
-                      style={remember ? { background: "var(--acc-grad)", boxShadow: "0 2px 10px rgba(0,0,0,0.3)" } : undefined}>
+                      className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer ${remember ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
+                      style={remember ? { background: "var(--acc)" } : undefined}>
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
                     </button>
                     <span className="text-[13.5px] text-[var(--tx-dim)] font-medium">Запомнить меня на этом устройстве</span>
@@ -389,26 +339,22 @@ export default function AuthScreen() {
                     </button>
                   )}
 
-                  <AnimatePresence>
-                    {error && (
-                      <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                        className="rounded-xl px-3.5 py-2.5 text-[13px] font-semibold text-[#ffb3c4]"
-                        style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
-                        {error}
-                        {mode === "login" && /подтверд/i.test(error) && (
-                          <button type="button"
-                            className="mt-2 block text-[12px] font-semibold text-[var(--acc)] underline cursor-pointer"
-                            onClick={() => {
-                              void net.authRequestVerification(username)
-                                .then(() => pushToast("info", "Письмо отправлено", "Проверьте почту"))
-                                .catch((e) => pushToast("error", "Не удалось отправить письмо", e instanceof Error ? e.message : undefined));
-                            }}>
-                            Отправить письмо повторно
-                          </button>
-                        )}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                  {error && (
+                    <div className="rounded-xl px-3.5 py-2.5 text-[13px] font-semibold notice-error">
+                      {error}
+                      {mode === "login" && /подтверд/i.test(error) && (
+                        <button type="button"
+                          className="mt-2 block text-[12px] font-semibold text-[var(--acc)] underline cursor-pointer"
+                          onClick={() => {
+                            void net.authRequestVerification(username)
+                              .then(() => pushToast("info", "Письмо отправлено", "Проверьте почту"))
+                              .catch((e) => pushToast("error", "Не удалось отправить письмо", e instanceof Error ? e.message : undefined));
+                          }}>
+                          Отправить письмо повторно
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex gap-3 pt-1">
                     <>
@@ -423,13 +369,12 @@ export default function AuthScreen() {
                   </div>
 
                   <p className="text-[12.5px] text-[var(--tx-faint)] leading-relaxed mt-3 text-center">
-                    Добро пожаловать в MAXandra — общение, которое течёт как стекло.
+                    Сообщения синхронизируются между вашими устройствами.
                   </p>
                 </div>
               </div>
             )}
-          </motion.div>
-        </AnimatePresence>
+        </div>
       </div>
 
       {/* ===== Кнопка поддержки на приветственном экране (шаг 0) ===== */}
@@ -440,14 +385,11 @@ export default function AuthScreen() {
       )}
 
       {/* ===== Сброс пароля ===== */}
-      <AnimatePresence>
-        {resetOpen && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[80] flex items-center justify-center p-6"
+      {resetOpen && (
+          <div className="screen-fade fixed inset-0 z-[80] flex items-center justify-center p-6"
             style={MODAL_BACKDROP} onClick={() => setResetOpen(false)}>
-            <motion.div initial={{ scale: 0.92, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.94, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 360, damping: 30 }}
-              className="glass-deep rounded-[26px] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
               <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Восстановление пароля</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
                 Введите логин и новый пароль — все устройства будут разлогинены, войдите заново.
@@ -470,15 +412,11 @@ export default function AuthScreen() {
                   </div>
                   <input className="field mb-3" placeholder="Логин" value={resetUser} maxLength={24}
                     onChange={(e) => setResetUser(e.target.value)} autoComplete="username" autoFocus />
-                  <AnimatePresence>
-                    {resetError && (
-                      <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                        className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
-                        style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
-                        {resetError}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                  {resetError && (
+                    <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold notice-error">
+                      {resetError}
+                    </div>
+                  )}
                   <div className="flex gap-2">
                     <GlassButton variant="soft" className="flex-1" onClick={() => setResetOpen(false)}>Отмена</GlassButton>
                     <GlassButton variant="primary" className="flex-1" onClick={() => void doReset()} disabled={resetBusy || !resetUser}>
@@ -497,15 +435,11 @@ export default function AuthScreen() {
                     value={resetPass} onChange={(e) => setResetPass(e.target.value)}
                     autoComplete="new-password"
                     onKeyDown={(e) => e.key === "Enter" && void doReset()} />
-                  <AnimatePresence>
-                    {resetError && (
-                      <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                        className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold text-[#ffb3c4]"
-                        style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
-                        {resetError}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                  {resetError && (
+                    <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold notice-error">
+                      {resetError}
+                    </div>
+                  )}
                   <div className="flex gap-2">
                     <GlassButton variant="soft" className="flex-1" onClick={() => { setResetStep("request"); setResetError(null); }}>Назад</GlassButton>
                     <GlassButton variant="primary" className="flex-1" onClick={() => void doReset()} disabled={resetBusy || !resetToken || !resetPass}>
@@ -514,27 +448,19 @@ export default function AuthScreen() {
                   </div>
                 </>
               )}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </div>
+          </div>
+      )}
 
       {/* 2FA подтверждение кода */}
       {pendingTotpUser && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[80] flex items-center justify-center p-6"
+        <div
+          className="screen-fade fixed inset-0 z-[80] flex items-center justify-center p-6"
           style={MODAL_BACKDROP}
           onClick={() => { setTotpCode(""); cancelTotp(); }}
         >
-          <motion.div
-            initial={{ scale: 0.92, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.94, opacity: 0 }}
-            transition={{ type: "spring", stiffness: 360, damping: 30 }}
-            className="glass-deep rounded-[26px] p-6 w-full max-w-[400px]"
+          <div
+            className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Подтверждение 2FA</div>
@@ -551,9 +477,9 @@ export default function AuthScreen() {
               autoFocus
             />
             {totpCode.length !== 6 && (
-              <div className="text-[11px] text-[#ffb3c4] mb-3">Введите все 6 цифр кода</div>
+              <div className="text-[11px] text-[var(--danger)] mb-3">Введите все 6 цифр кода</div>
             )}
-            {error && <div className="text-[12px] text-[#ffb3c4] mb-3">{error}</div>}
+            {error && <div className="text-[12px] text-[var(--danger)] mb-3">{error}</div>}
             <div className="flex gap-2">
               <GlassButton variant="soft" className="flex-1" onClick={() => { setTotpCode(""); cancelTotp(); }}>Отмена</GlassButton>
               <GlassButton
@@ -576,8 +502,8 @@ export default function AuthScreen() {
                 {totpBusy ? <Spinner size={16} /> : "Подтвердить"}
               </GlassButton>
             </div>
-          </motion.div>
-        </motion.div>
+          </div>
+        </div>
       )}
       {/* ===== Модалки документов ===== */}
       <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />

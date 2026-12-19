@@ -5,7 +5,7 @@ import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel, formatLastSeen, formatTime } from "../lib/utils";
 import { StoryViewer } from "./Stories";
 import * as net from "../lib/net";
-import { Avatar, GlassButton, IconBan, IconBookmark, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconShield, IconUsers, IconVideo, IconWarning, MODAL_BACKDROP, Spinner } from "./ui";
+import { Avatar, GlassButton, IconBan, IconBookmark, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconShield, IconUsers, IconVideo, IconWarning, MODAL_BACKDROP } from "./ui";
 import { ReportModal } from "./ReportModal";
 
 type PTab = "media" | "files" | "stories";
@@ -17,7 +17,6 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
   const [viewerOpen, setViewerOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; kind: string } | null>(null);
   const [viewerStoryId, setViewerStoryId] = useState<string | null>(null);
-  const [imgLoading, setImgLoading] = useState(true);
   const [calling, setCalling] = useState(false); // состояние вызова
   const [reportOpen, setReportOpen] = useState(false);
 
@@ -63,43 +62,33 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-[70] flex items-stretch justify-end"
       style={MODAL_BACKDROP} onClick={onClose}>
-      <motion.div initial={{ x: "6%", opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: "5%", opacity: 0, pointerEvents: "none" }}
-        transition={{ type: "spring", stiffness: 340, damping: 34 }} onClick={(e) => e.stopPropagation()}
-        className="glass-deep h-full w-full sm:w-[430px] sm:rounded-l-[28px] flex flex-col overflow-hidden">
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+        transition={{ duration: 0.18, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
+        className="glass-panel h-full w-full sm:w-[430px] sm:rounded-l-[28px] flex flex-col overflow-hidden">
         {/* шапка профиля */}
-        <div className="relative shrink-0 overflow-hidden">
-          {person.avatar ? (
-            <img src={person.avatar} alt="" onLoad={() => setImgLoading(false)}
-              className="absolute inset-0 w-full h-full object-cover"
-              style={{ filter: "blur(42px) saturate(140%)", transform: "scale(1.35)", opacity: 0.5 }} />
-          ) : (
-            <div className="absolute inset-0" style={{ background: "linear-gradient(135deg, color-mix(in srgb, var(--acc) 30%, transparent), color-mix(in srgb, var(--acc-2) 22%, transparent))" }} />
-          )}
-          {person.avatar && imgLoading && <div className="absolute inset-0" />}
-          <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(4,10,19,0.15), rgba(4,10,19,0.72))" }} />
-          <div className="relative px-5 pt-4 pb-5">
+        <div className="relative shrink-0 border-b border-[var(--g-border)] bg-[var(--g-bg)] px-5 pt-4 pb-5">
             <div className="flex items-center justify-between">
-              <button onClick={onClose} aria-label="Закрыть" className="glass-soft rounded-xl p-2 text-[var(--tx)] hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
+              <button onClick={onClose} aria-label="Закрыть" className="glass-soft rounded-[var(--radius-control)] p-2 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
                 <IconClose size={18} />
               </button>
-              <span className="text-[11px] font-extrabold tracking-[0.14em] text-[rgba(255,255,255,0.55)]">ПРОФИЛЬ</span>
+              <span className="text-[12px] font-bold text-[var(--tx-faint)]">Профиль</span>
               <span className="w-[34px]" />
             </div>
             <div className="mt-5 flex flex-col items-center text-center">
-              <motion.div initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 300, damping: 22 }}>
+              <div>
                 <Avatar name={person.name} avatar={person.avatar} size={92} online={online} />
-              </motion.div>
-              <h2 className="font-display font-bold text-[21px] text-white mt-3 leading-tight [overflow-wrap:anywhere]">{db.displayName(person)}</h2>
+              </div>
+              <h2 className="font-display font-bold text-[21px] text-[var(--tx)] mt-3 leading-tight [overflow-wrap:anywhere]">{db.displayName(person)}</h2>
               {db.getContactName(person.id) && db.getContactName(person.id) !== person.name && (
-                <div className="text-[11px] text-[rgba(255,255,255,0.45)] mt-0.5">{person.name}</div>
+                <div className="text-[11px] text-[var(--tx-faint)] mt-0.5">{person.name}</div>
               )}
-              <div className="text-[13px] font-semibold text-[rgba(126,240,212,0.95)]">@{person.username}</div>
-              <div className={`text-[12.5px] mt-1 font-medium ${online ? "text-[#3ddc97]" : "text-[rgba(255,255,255,0.55)]"}`}>{subtitle}</div>
+              <div className="text-[13px] font-semibold text-[var(--acc)]">@{person.username}</div>
+              <div className={`text-[12.5px] mt-1 font-medium ${online ? "text-[var(--success)]" : "text-[var(--tx-faint)]"}`}>{subtitle}</div>
               {person.status && (
-                <div className="glass-soft rounded-full px-3.5 py-1.5 mt-3 text-[13px] text-[rgba(255,255,255,0.85)] max-w-[320px] [overflow-wrap:anywhere]">{person.status}</div>
+                <div className="glass-soft rounded-full px-3.5 py-1.5 mt-3 text-[13px] text-[var(--tx)] max-w-[320px] [overflow-wrap:anywhere]">{person.status}</div>
               )}
               <div className="flex gap-2 mt-4 w-full max-w-[320px]">
                 <GlassButton variant="primary" size="md" className="flex-1" onClick={writeMessage}>
@@ -174,7 +163,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
               {user && user.id !== person.id && (
                 <button
                   onClick={() => setReportOpen(true)}
-                  className="mt-2 text-[12px] font-bold text-[#ff9f43] hover:underline cursor-pointer">
+                  className="mt-2 text-[12px] font-bold text-[var(--warning)] hover:underline cursor-pointer">
                   <IconWarning size={13} /> Пожаловаться на пользователя
                 </button>
               )}
@@ -196,7 +185,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                         pushToast("error", "Не удалось выполнить действие", e instanceof Error ? e.message : undefined);
                       }
                     }}
-                    className="text-[12px] font-bold text-[#ff8aa5] hover:underline cursor-pointer">
+                    className="text-[12px] font-bold text-[var(--danger)] hover:underline cursor-pointer">
                     <IconBan size={13} /> {isBlockedByMe ? "Разблокировать" : "Заблокировать"}
                   </button>
                   <button
@@ -217,7 +206,6 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                 </div>
               )}
             </div>
-          </div>
         </div>
 
         {/* вкладки */}
@@ -225,8 +213,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
           <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5">
             {([["media", `Медиа · ${media.length}`], ["files", `Файлы · ${files.length}`], ["stories", `Истории · ${stories.length}`]] as const).map(([t, label]) => (
               <button key={t} onClick={() => setPtab(t)}
-                className={`relative rounded-xl py-2 text-[12px] font-bold transition-colors cursor-pointer ${ptab === t ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                {ptab === t && <motion.span layoutId="uprofile-tab" className="absolute inset-0 rounded-xl" style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+                className={`rounded-[var(--radius-control)] py-2 text-[12px] font-bold control-motion cursor-pointer ${ptab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                 <span className="relative z-10">{label}</span>
               </button>
             ))}
@@ -235,23 +222,22 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
 
         {/* контент */}
         <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-5 py-4">
-          <AnimatePresence mode="wait" initial={false}>
             {ptab === "media" && (
-              <motion.div key="media" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
+              <div>
                 {media.length === 0 ? (
                   <EmptyTab icon={<IconImage size={26} />} title="Общих медиа пока нет"
                     text={sharedChatId ? "Фото и видеосообщения из вашего чата появятся здесь." : "Начните переписку — медиа из чата появятся здесь."} />
                 ) : (
                   <div className="grid grid-cols-3 gap-1.5">
                     {media.map((m) => (
-                      <motion.button key={m.id} whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }}
+                      <button type="button" key={m.id}
                         onClick={() => { const s = db.attachmentUrl(m); if (s) setLightbox({ src: s, kind: m.kind }); }}
                         className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer">
                         {m.kind === "video" ? (
                           <>
                             {db.parseExtra(m).poster
                               ? <img src={db.parseExtra(m).poster ?? ""} alt="" className="w-full h-full object-cover" loading="lazy" />
-                              : <div className="w-full h-full bg-[rgba(30,50,74,0.6)]" />}
+                              : <div className="w-full h-full bg-[var(--bg-1)]" />}
                             <span className="absolute inset-0 flex items-center justify-center">
                               <span className="w-9 h-9 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(4,10,19,0.55)", border: "1px solid rgba(255,255,255,0.3)" }}>
                                 <IconVideo size={17} />
@@ -261,22 +247,22 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                         ) : (
                           <img src={db.attachmentUrl(m) ?? ""} alt={m.text || "Фото"} loading="lazy" className="w-full h-full object-cover" />
                         )}
-                      </motion.button>
+                      </button>
                     ))}
                   </div>
                 )}
-              </motion.div>
+              </div>
             )}
             {ptab === "files" && (
-              <motion.div key="files" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
+              <div>
                 {files.length === 0 ? (
                   <EmptyTab icon={<IconFileText size={26} />} title="Файлов пока нет" text="Документы и файлы из вашего чата появятся здесь." />
                 ) : (
                   <div className="space-y-2">
                     {files.map((f) => (
                       <a key={f.id} href={db.attachmentUrl(f) ?? "#"} download={f.file_name ?? "file"}
-                        className="glass-soft rounded-2xl px-3.5 py-3 flex items-center gap-3 hover:border-[var(--g-border-hi)] transition-colors cursor-pointer">
-                        <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
+                        className="glass-soft rounded-2xl px-3.5 py-3 flex items-center gap-3 hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+                        <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
                           <IconFileText size={18} />
                         </span>
                         <span className="min-w-0 flex-1">
@@ -290,10 +276,10 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                     ))}
                   </div>
                 )}
-              </motion.div>
+              </div>
             )}
             {ptab === "stories" && (
-              <motion.div key="stories" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
+              <div>
                 {stories.length === 0 ? (
                   <EmptyTab icon={<IconImage size={26} />} title="Историй нет" text="У пользователя нет доступных вам историй." />
                 ) : (
@@ -303,11 +289,11 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                       {stories.map((s) => {
                         const expired = s.created_at + s.duration_h * 3600000 <= Date.now();
                         return (
-                          <motion.button key={s.id} whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }}
+                          <button type="button" key={s.id}
                             onClick={() => { setViewerStoryId(s.id); setViewerOpen(true); }}
                             className="relative aspect-[3/4] rounded-2xl overflow-hidden border border-[var(--g-border)] cursor-pointer text-left">
                             <img src={s.data} alt={s.caption ?? ""} loading="lazy" className="w-full h-full object-cover" />
-                            <div className="absolute inset-x-0 bottom-0 p-2.5" style={{ background: "linear-gradient(transparent, rgba(2,6,12,0.8))" }}>
+                            <div className="absolute inset-x-0 bottom-0 p-2.5 bg-[rgba(2,6,12,0.72)]">
                               <div className="flex items-center gap-1.5">
                                 {s.saved && <span className="text-[var(--acc)]"><IconBookmark size={13} sw={2.4} /></span>}
                                 <span className="text-[11px] font-bold text-white">{formatDayLabel(s.created_at)}, {formatTime(s.created_at)}</span>
@@ -315,20 +301,18 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                               {s.caption && <div className="text-[11.5px] text-[rgba(255,255,255,0.8)] truncate mt-0.5">{s.caption}</div>}
                             </div>
                             {expired && (
-                              <span className="absolute top-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white"
-                                style={{ background: "rgba(4,10,19,0.6)", backdropFilter: "blur(6px)", border: "1px solid rgba(255,255,255,0.25)" }}>
+                              <span className="absolute top-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-bold text-white bg-[rgba(4,10,19,0.72)] border border-[rgba(255,255,255,0.25)]">
                                 В профиле
                               </span>
                             )}
-                          </motion.button>
+                          </button>
                         );
                       })}
                     </div>
                   </div>
                 )}
-              </motion.div>
+              </div>
             )}
-          </AnimatePresence>
         </div>
       </motion.div>
 
@@ -348,9 +332,9 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
             <motion.div initial={{ scale: 0.88, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.92, opacity: 0 }}
               transition={{ type: "spring", stiffness: 300, damping: 26 }} className="max-w-full max-h-full">
               {lightbox.kind === "video" ? (
-                <video src={lightbox.src} controls autoPlay playsInline className="max-w-full max-h-[85dvh] rounded-2xl shadow-2xl" />
+                <video src={lightbox.src} controls autoPlay playsInline className="max-w-full max-h-[85dvh] rounded-2xl" />
               ) : (
-                <img src={lightbox.src} alt="" className="max-w-full max-h-[85dvh] rounded-2xl shadow-2xl" />
+                <img src={lightbox.src} alt="" className="max-w-full max-h-[85dvh] rounded-2xl" />
               )}
             </motion.div>
           </motion.div>

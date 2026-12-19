@@ -19,8 +19,6 @@ interface CustomFolder { id: string; title: string; emoji: string; chat_ids: str
 export default function ChatsList() {
   const { user, tick, chatId, presence, typing, unreadNotificationsCount, notifications } = useAppState();
   const { openChat, pushToast, setTab, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications } = useAppActions();
-  /* Слабому железу — без layout-анимации высоты архива (height 0<->auto): только opacity. */
-  const isLowPerf = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState<Folder>("all");
   /* Пользовательские папки (сервер): вкладки в списке чатов + фильтр по chat_ids. */
@@ -109,11 +107,11 @@ export default function ChatsList() {
       {/* Шапка */}
       <div className="px-5 pt-5 pb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <motion.button whileTap={{ scale: 0.92 }} onClick={() => setTab("profile")}
+          <button type="button" onClick={() => setTab("profile")}
             aria-label="Мой профиль" title="Мой профиль"
-            className="shrink-0 rounded-full cursor-pointer transition-shadow hover:shadow-[0_0_0_2.5px_var(--acc)]">
+            className="shrink-0 rounded-full cursor-pointer control-motion hover:opacity-90">
             <Avatar name={user.name} avatar={user.avatar} size={34} />
-          </motion.button>
+          </button>
           <h2 className="font-display font-bold text-[21px] text-[var(--tx)] truncate">Чаты</h2>
         </div>
         <div className="flex items-center gap-1.5">
@@ -126,16 +124,16 @@ export default function ChatsList() {
             onClearAll={clearAllNotifications}
             onOpenChat={(cid) => openChat(cid)}
           />
-          <motion.button whileTap={{ scale: 0.92 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
+          <button type="button"
             onClick={() => window.dispatchEvent(new CustomEvent("maxandra:open-search"))} aria-label="Глобальный поиск" title="Глобальный поиск (Ctrl+K)"
-            className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer hover:border-[var(--g-border-hi)]">
+            className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <IconSearch size={20} sw={2} />
-          </motion.button>
-          <motion.button whileTap={{ scale: 0.92 }} whileHover={{ rotate: 90 }} transition={{ type: "spring", stiffness: 380, damping: 22 }}
+          </button>
+          <button type="button"
             onClick={() => setShowNew(true)} aria-label="Новый чат"
-            className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)]">
+            className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <IconPlus size={20} sw={2.2} />
-          </motion.button>
+          </button>
         </div>
       </div>
 
@@ -151,11 +149,11 @@ export default function ChatsList() {
       <div className="px-4 pb-2 flex gap-1.5 overflow-x-auto scroll-slim">
         {folders.map((f) => (
           <button key={f.id} onClick={() => setFolder(f.id)}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-bold transition-all cursor-pointer border ${
+            className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-bold control-motion cursor-pointer border ${
               folder === f.id
-                ? "text-[var(--acc-ink)] border-transparent [text-shadow:0_1px_2px_rgba(0,0,0,0.15)]"
+                ? "text-[var(--acc-ink)] border-transparent"
                 : "glass-flat text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}
-            style={folder === f.id ? { background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.3)" } : undefined}>
+            style={folder === f.id ? { background: "var(--acc)" } : undefined}>
             {f.label}{f.count > 0 && <span className="ml-1.5 opacity-70">{f.count}</span>}
           </button>
         ))}
@@ -180,11 +178,10 @@ export default function ChatsList() {
         ) : (
           <div className="space-y-1">
             <AnimatePresence initial={false}>
-              {filtered.map((c, i) => (
+              {filtered.map((c) => (
                 <ChatRow key={c.id} c={c} meId={user.id} active={chatId === c.id}
                   online={c.type === "direct" && !!c.other && presence[c.other.id] !== undefined && !hiddenSeen.has(c.other.id)}
                   typists={typing[c.id] ? Object.values(typing[c.id]) : undefined}
-                  index={i}
                   onOpen={() => openChat(c.id)}
                   onMenu={(x, y) => openMenuFor(c, x, y)} />
               ))}
@@ -196,15 +193,15 @@ export default function ChatsList() {
         {archived.length > 0 && (
           <div className="mt-2">
             <button onClick={() => setArchiveOpen((v) => !v)}
-              className="w-full flex items-center gap-2.5 rounded-2xl px-3 py-2.5 text-[13px] font-bold text-[var(--tx-dim)] hover:bg-[rgba(255,255,255,0.06)] transition-colors cursor-pointer">
+              className="w-full flex items-center gap-2.5 rounded-2xl px-3 py-2.5 text-[13px] font-bold text-[var(--tx-dim)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
               <IconArchive size={17} /> Архив · {archived.length}
               <span className="ml-auto text-[11px]">{archiveOpen ? "свернуть" : "показать"}</span>
             </button>
             <AnimatePresence>
               {archiveOpen && (
-                <motion.div initial={isLowPerf ? { opacity: 0 } : { opacity: 0, height: 0 }} animate={isLowPerf ? { opacity: 1 } : { opacity: 1, height: "auto" }} exit={isLowPerf ? { opacity: 0 } : { opacity: 0, height: 0 }} className="overflow-hidden">
+                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                   {archived.map((c) => (
-                    <ChatRow key={c.id} c={c} meId={user.id} active={chatId === c.id} dimmed index={0}
+                    <ChatRow key={c.id} c={c} meId={user.id} active={chatId === c.id} dimmed
                       online={c.type === "direct" && !!c.other && presence[c.other.id] !== undefined && !hiddenSeen.has(c.other.id)}
                       typists={typing[c.id] ? Object.values(typing[c.id]) : undefined}
                       onOpen={() => openChat(c.id)}
@@ -262,8 +259,8 @@ export default function ChatsList() {
 }
 
 /* ================= СТРОКА ЧАТА ================= */
-function ChatRow({ c, meId, active, online, typists, index, onOpen, onMenu, dimmed = false }: {
-  c: db.ChatListItem; meId: string; active: boolean; online: boolean; typists?: TypingInfo[]; index: number;
+function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = false }: {
+  c: db.ChatListItem; meId: string; active: boolean; online: boolean; typists?: TypingInfo[];
   onOpen: () => void; onMenu: (x: number, y: number) => void; dimmed?: boolean;
 }) {
   const longPress = useRef<number | null>(null);
@@ -285,9 +282,7 @@ function ChatRow({ c, meId, active, online, typists, index, onOpen, onMenu, dimm
         : "Нет сообщений");
 
   return (
-    <motion.button
-      initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96 }}
-      transition={{ delay: Math.min(index * 0.03, 0.25), duration: 0.3, ease: "easeOut" }}
+    <button
       onClick={() => { if (!moved.current) onOpen(); }}
       onContextMenu={(e) => { e.preventDefault(); onMenu(Math.min(e.clientX, window.innerWidth - 230), Math.min(e.clientY, window.innerHeight - 190)); }}
       onPointerDown={(e) => {
@@ -302,15 +297,15 @@ function ChatRow({ c, meId, active, online, typists, index, onOpen, onMenu, dimm
       }}
       onPointerMove={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; moved.current = true; } }}
       onPointerUp={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; } }}
-      className={`cv-row w-full text-left rounded-2xl px-3 py-3 flex items-center gap-3 transition-all duration-200 cursor-pointer select-none touch-none ${
-        active ? "glass-flat" : "hover:bg-[rgba(255,255,255,0.06)]"} ${dimmed ? "opacity-70" : ""}`}>
+      className={`cv-row w-full text-left rounded-2xl px-3 py-3 flex items-center gap-3 control-motion cursor-pointer select-none touch-none ${
+        active ? "glass-flat" : "hover:bg-[var(--g-hover)]"} ${dimmed ? "opacity-70" : ""}`}>
       {saved ? (
-        <span className="w-[50px] h-[50px] rounded-full flex items-center justify-center text-white shrink-0"
-          style={{ background: "var(--acc-grad)", border: "1.5px solid rgba(255,255,255,0.35)", boxShadow: "0 4px 14px rgba(0,0,0,0.3)" }}>
+        <span className="w-[50px] h-[50px] rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0"
+          style={{ background: "var(--acc)" }}>
           <IconBookmark size={22} sw={2} />
         </span>
       ) : (
-        <Avatar name={name} avatar={avatar} size={50} online={online} layoutId={active ? `avatar-${c.id}` : undefined} />
+        <Avatar name={name} avatar={avatar} size={50} online={online} />
       )}
       <span className="flex-1 min-w-0 block">
           <span className="flex items-baseline justify-between gap-2">
@@ -337,16 +332,16 @@ function ChatRow({ c, meId, active, online, typists, index, onOpen, onMenu, dimm
           <span className="flex items-center gap-1.5 shrink-0">
             {c.muted && <IconBellOff size={14} className="text-[var(--tx-faint)]" />}
             {c.unread > 0 && (
-              <motion.span initial={{ scale: 0.6 }} animate={{ scale: 1 }}
-                className={`min-w-[22px] h-[22px] px-1.5 rounded-full text-[11.5px] font-extrabold flex items-center justify-center ${c.muted ? "bg-[rgba(255,255,255,0.14)] text-[var(--tx-dim)]" : "text-[var(--acc-ink)]"}`}
-                style={c.muted ? undefined : { background: "var(--acc-grad)", boxShadow: "0 2px 10px rgba(0,0,0,0.3)" }}>
+              <span
+                className={`min-w-[22px] h-[22px] px-1.5 rounded-full text-[11.5px] font-bold flex items-center justify-center ${c.muted ? "bg-[var(--g-hover)] text-[var(--tx-dim)]" : "text-[var(--acc-ink)]"}`}
+                style={c.muted ? undefined : { background: "var(--acc)" }}>
                 {c.unread}
-              </motion.span>
+              </span>
             )}
           </span>
         </span>
       </span>
-    </motion.button>
+    </button>
   );
 }
 
@@ -429,27 +424,23 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={MODAL_BACKDROP} onClick={onClose}>
-      <motion.div initial={{ opacity: 0, y: 26, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 18, scale: 0.96, pointerEvents: "none" }}
-        transition={{ type: "spring", stiffness: 380, damping: 32 }} onClick={(e) => e.stopPropagation()}
-        className="glass-deep rounded-[26px] w-full max-w-[440px] max-h-[85dvh] flex flex-col overflow-hidden">
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+        transition={{ duration: 0.18, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
+        className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[440px] max-h-[85dvh] flex flex-col overflow-hidden">
         <div className="px-6 pt-5 pb-4 flex items-center justify-between">
           <h3 className="font-display font-bold text-[18px] text-[var(--tx)]">Новое сообщение</h3>
-          <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-faint)] hover:text-[var(--tx)] transition-colors cursor-pointer"><IconClose size={20} /></button>
+          <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-faint)] hover:text-[var(--tx)] control-motion cursor-pointer"><IconClose size={20} /></button>
         </div>
 
         <div className="px-6">
           <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5">
             {([["direct", "Чат"], ["group", "Группа"], ["channel", "Канал"]] as const).map(([m, label]) => (
               <button key={m} onClick={() => setMode(m)}
-                className={`relative rounded-xl py-2 text-[13.5px] font-bold transition-colors cursor-pointer ${mode === m ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                {mode === m && (
-                  <motion.span layoutId="newchat-tab" className="absolute inset-0 rounded-xl"
-                    style={{ background: "var(--acc-grad)" }} transition={{ type: "spring", stiffness: 420, damping: 34 }} />
-                )}
-                <span className="relative z-10 [text-shadow:0_1px_2px_rgba(0,0,0,0.15)]">{label}</span>
+                className={`rounded-[var(--radius-control)] py-2 text-[13.5px] font-bold control-motion cursor-pointer ${mode === m ? "text-[var(--acc-ink)] bg-[var(--acc)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                <span className="relative z-10">{label}</span>
               </button>
             ))}
           </div>
@@ -472,29 +463,29 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
               ) : (
                 <div className="space-y-1">
                   {people.map((p) => (
-                    <motion.button key={p.id} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }}
+                    <button key={p.id}
                       onClick={() => startDirect(p.id)}
-                      className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+                      className="w-full flex items-center gap-3 rounded-[var(--radius-card)] px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
                       <Avatar name={p.name} avatar={p.avatar} size={42} />
                       <span className="flex-1 min-w-0">
                         <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{p.name}</span>
                         <span className="block text-[12.5px] text-[var(--tx-faint)]">@{p.username}{p.status ? ` · ${p.status}` : ""}</span>
                       </span>
-                    </motion.button>
+                    </button>
                   ))}
                 </div>
               )}
             </>
           ) : mode === "group" ? (
             <>
-              <label className="block text-[12.5px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">НАЗВАНИЕ ГРУППЫ</label>
+              <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Название группы</label>
               <input autoFocus className="field mb-3" placeholder="Например, Команда мечты" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
               <label className="flex items-center gap-2 mb-4 text-[12.5px] text-[var(--tx-dim)] cursor-pointer">
                 <input type="checkbox" checked={groupPublic} onChange={(e) => setGroupPublic(e.target.checked)} />
                 Публичная группа — видна в глобальном поиске
               </label>
-              <label className="block text-[12.5px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">
-                УЧАСТНИКИ {picked.length > 0 && <span className="text-[var(--acc)]">· {picked.length}</span>}
+              <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">
+                Участники {picked.length > 0 && <span className="text-[var(--acc)]">· {picked.length}</span>}
               </label>
               {people.length === 0 ? (
                 <p className="text-[13.5px] text-[var(--tx-dim)] text-center py-6">Нет пользователей для добавления.</p>
@@ -504,14 +495,14 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
                     const on = picked.includes(p.id);
                     return (
                       <button key={p.id} onClick={() => setPicked((arr) => (on ? arr.filter((x) => x !== p.id) : [...arr, p.id]))}
-                        className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+                        className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
                         <Avatar name={p.name} avatar={p.avatar} size={40} />
                         <span className="flex-1 min-w-0">
                           <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{p.name}</span>
                           <span className="block text-[12.5px] text-[var(--tx-faint)]">@{p.username}</span>
                         </span>
-                        <span className={`w-[22px] h-[22px] rounded-md flex items-center justify-center transition-all ${on ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
-                          style={on ? { background: "var(--acc-grad)" } : undefined}>
+                        <span className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion ${on ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
+                          style={on ? { background: "var(--acc)" } : undefined}>
                           <IconCheck size={14} sw={3} />
                         </span>
                       </button>
@@ -531,7 +522,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
               </div>
               {/* Вход по ссылке-приглашению */}
               <div className="glass-soft rounded-2xl p-3.5 mb-4">
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">ЕСТЬ ССЫЛКА НА КАНАЛ?</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Есть ссылка на канал?</label>
                 <div className="flex gap-2">
                   <div className="field flex items-center gap-1 !py-2.5 flex-1">
                     <span className="text-[var(--tx-faint)] font-bold text-[14px] shrink-0">/+</span>
@@ -544,18 +535,18 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
 
-              <label className="block text-[12.5px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">НАЗВАНИЕ КАНАЛА</label>
+              <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Название канала</label>
               <input autoFocus className="field" placeholder="Например, Новости MAXandra" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
               <p className="text-[12.5px] text-[var(--tx-faint)] mt-3 leading-relaxed">
                 В канале писать можете только вы и админы. Подписчики найдут канал в каталоге ниже или по вашей ссылке.
               </p>
               {channels.length > 0 && (
                 <div className="mt-4">
-                  <label className="block text-[12.5px] font-bold text-[var(--tx-dim)] mb-1.5 tracking-wide">КАТАЛОГ КАНАЛОВ</label>
+                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Каталог каналов</label>
                   <div className="space-y-1">
                     {channels.map((ch) => (
                       <div key={ch.id} className="flex items-center gap-3 rounded-2xl px-3 py-2.5 glass-soft">
-                        <span className="w-10 h-10 rounded-full flex items-center justify-center text-white shrink-0" style={{ background: "var(--acc-grad)" }}>
+                        <span className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
                           <IconMegaphone size={18} />
                         </span>
                         <span className="flex-1 font-bold text-[14px] text-[var(--tx)] truncate">{ch.title}</span>

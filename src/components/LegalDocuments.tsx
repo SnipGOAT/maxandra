@@ -205,18 +205,22 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
   return (
     <motion.div
       initial={false}
-      animate={{ opacity: open ? 1 : 0, scale: open ? 1 : 0.95 }}
+      animate={{ opacity: open ? 1 : 0 }}
       className={`fixed inset-0 z-[100] flex items-center justify-center p-4 ${open ? "" : "pointer-events-none"}`}
       style={{ background: open ? MODAL_BACKDROP.background : "transparent" }}
       onClick={onClose}
-      transition={{ duration: 0.2 }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
     >
       <motion.div
         initial={false}
-        animate={{ scale: open ? 1 : 0.92, opacity: open ? 1 : 0 }}
-        className="glass-deep rounded-[28px] w-full max-w-[720px] max-h-[85dvh] flex flex-col"
+        animate={{ opacity: open ? 1 : 0 }}
+        role={open ? "dialog" : undefined}
+        aria-modal={open ? "true" : undefined}
+        aria-label={open ? title : undefined}
+        aria-hidden={!open}
+        className={`${open ? "glass-panel" : "glass-deep"} rounded-[var(--radius-panel)] w-full max-w-[720px] max-h-[85dvh] flex flex-col`}
         onClick={(e) => e.stopPropagation()}
-        transition={{ type: "spring", stiffness: 360, damping: 30 }}
+        transition={{ duration: 0.16, ease: "easeOut" }}
       >
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--g-border)] sticky top-0 z-10 glass-deep rounded-t-[28px]">
@@ -235,7 +239,7 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
                   <div className="text-[11.5px] text-[var(--tx-dim)]">MAXandra — мессенджер</div>
                 </div>
               </div>
-              <button onClick={onClose} className="glass-soft rounded-xl p-2 text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[rgba(255,255,255,0.08)] transition-colors" aria-label="Закрыть">
+              <button onClick={onClose} className="glass-soft rounded-xl p-2 text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[var(--g-hover)] control-motion" aria-label="Закрыть">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="m14.5 5.5-6.5 6.5 6.5 6.5" />
                 </svg>
@@ -254,9 +258,9 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
                   Закрыть
                 </button>
                 {onAccept && (
-                  <button onClick={onAccept} className="rounded-xl px-5 py-2.5 text-[13px] font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]" style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.3)" }}>
+                  <GlassButton variant="primary" size="sm" onClick={onAccept}>
                     {acceptLabel}
-                  </button>
+                  </GlassButton>
                 )}
               </div>
             )}
@@ -333,12 +337,12 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
     <>
     <motion.div
       initial={false}
-      animate={{ opacity: open ? 1 : 0, y: open ? 0 : 20 }}
+      animate={{ opacity: open ? 1 : 0 }}
       className={`fixed ${bottomOffset} left-4 right-4 md:bottom-6 md:left-auto md:right-6 md:w-[420px] z-[95] pointer-events-auto ${open ? "" : "pointer-events-none"}`}
-      transition={{ duration: 0.2 }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
     >
       {open && (
-        <div className="glass-deep rounded-[24px] border border-[var(--g-border)] overflow-hidden">
+        <div className="glass-deep rounded-[var(--radius-panel)] border border-[var(--g-border)] overflow-hidden">
         <div className="p-4 sm:p-5 space-y-4">
           {/* Compact view */}
           {!expanded && (

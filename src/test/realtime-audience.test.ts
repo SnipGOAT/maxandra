@@ -13,6 +13,13 @@ let audience: {
   opAudience: (op: Op, lookup: Lookup) => string[] | null;
   visibleOnlineFor: (online: string[], contacts: Set<string>, hiddenSeen?: Set<string>) => string[];
   visibleLastSeenFor: (lastSeen: Record<string, number>, contacts: Set<string>, hiddenSeen?: Set<string>, extraLastSeen?: Record<string, number> | null) => Record<string, number>;
+  presenceForContacts: (
+    contacts: Set<string>,
+    online: Set<string>,
+    lastSeen: Record<string, number>,
+    hiddenSeen?: Set<string>,
+    extraLastSeen?: Record<string, number> | null
+  ) => { online: string[]; lastSeen: Record<string, number> };
 };
 
 beforeAll(async () => {
@@ -90,5 +97,17 @@ describe("real-time: видимость «в сети» и last seen", () => {
   it("extraLastSeen попадает в карту только для контактов", () => {
     const ls = audience.visibleLastSeenFor({}, contacts, undefined, { u1: 111, u9: 999 });
     expect(ls).toEqual({ u1: 111 });
+  });
+
+  it("presence собирается по контактам получателя, а не перебором всех онлайн", () => {
+    const payload = audience.presenceForContacts(
+      contacts,
+      new Set(["u1", "u2", "u9"]),
+      { u1: 100, u2: 200, u9: 300 },
+      new Set(["u2"]),
+      { u3: 400, u9: 500 }
+    );
+    expect(payload.online.sort()).toEqual(["u1"]);
+    expect(payload.lastSeen).toEqual({ u1: 100, u3: 400 });
   });
 });

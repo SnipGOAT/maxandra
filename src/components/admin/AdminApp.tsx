@@ -2,7 +2,7 @@ import { useApp } from "../../state/store";
 import { useRoute, navigate } from "../../lib/router";
 import { ADMIN_NAV, adminSectionForRoute } from "../../lib/adminNav";
 import type { AdminSectionId } from "../../lib/adminNav";
-import { IconShield, IconBack, ErrorBoundary } from "../ui";
+import { GlassButton, IconShield, IconBack, ErrorBoundary } from "../ui";
 import { AdminDashboard } from "./Dashboard";
 import { AdminUsers } from "./UsersManagement";
 import { AdminChats } from "./ChatsManagement";
@@ -22,20 +22,17 @@ function AdminAppInner() {
   if (!allowed) {
     return (
       <div className="h-full flex items-center justify-center p-6" data-testid="admin-forbidden">
-        <div className="glass-deep rounded-[26px] p-8 max-w-[380px] text-center">
-          <div className="flex justify-center mb-3 text-[#ff5c7a]">
+        <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[380px] text-center">
+          <div className="flex justify-center mb-3 text-[var(--danger)]">
             <IconShield size={44} />
           </div>
           <h1 className="font-display font-bold text-[20px] text-[var(--tx)]">Доступ запрещён</h1>
           <p className="text-[13.5px] text-[var(--tx-dim)] mt-2 leading-relaxed">
             Эта страница доступна только администраторам. Обратитесь к владельцу мессенджера, если вам нужны права.
           </p>
-          <button
-            onClick={() => navigate("/", true)}
-            className="mt-5 px-5 py-2.5 rounded-2xl font-bold text-[13px] text-[var(--acc-ink)] cursor-pointer"
-            style={{ background: "var(--acc-grad)" }}>
+          <GlassButton variant="primary" className="mt-5" onClick={() => navigate("/", true)}>
             Вернуться в чаты
-          </button>
+          </GlassButton>
         </div>
       </div>
     );
@@ -43,7 +40,7 @@ function AdminAppInner() {
 
   return (
     <div className="h-full flex min-h-0" data-testid="admin-app">
-      <aside className="hidden lg:flex w-[236px] shrink-0 flex-col border-r border-[var(--g-border)] glass-soft rounded-none min-h-0">
+      <aside className="hidden lg:flex w-[236px] shrink-0 flex-col glass-panel glass-panel--side min-h-0">
         <div className="px-4 pt-5 pb-3 flex items-center gap-2.5">
           <span className="text-[var(--acc)]">
             <IconShield size={22} />
@@ -60,7 +57,7 @@ function AdminAppInner() {
         </nav>
         <button
           onClick={() => navigate("/", true)}
-          className="m-2 flex items-center gap-2 rounded-xl px-3 py-2 text-[12px] font-bold text-[var(--tx-dim)] hover:bg-[rgba(255,255,255,0.06)] cursor-pointer">
+          className="m-2 flex items-center gap-2 rounded-xl px-3 py-2 text-[12px] font-bold text-[var(--tx-dim)] hover:bg-[var(--g-hover)] cursor-pointer">
           <IconBack size={16} />
           Выйти из админки
         </button>
@@ -72,10 +69,9 @@ function AdminAppInner() {
             <button
               key={item.id}
               onClick={() => navigate(item.path)}
-              className={`shrink-0 rounded-xl px-3 py-1.5 text-[12px] font-bold cursor-pointer ${
-                section === item.id ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] bg-[rgba(255,255,255,0.05)]"
-              }`}
-              style={section === item.id ? { background: "var(--acc-grad)" } : undefined}>
+              className={`shrink-0 rounded-[var(--radius-control)] px-3 py-1.5 text-[12px] font-bold control-motion cursor-pointer ${
+                section === item.id ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] bg-[var(--g-hover)]"
+              }`}>
               {item.label}
             </button>
           ))}
@@ -105,8 +101,8 @@ function SidebarItem({
     <button
       data-nav={id}
       onClick={onClick}
-      className={`w-full text-left rounded-xl px-3 py-2 transition-colors cursor-pointer ${
-        active ? "bg-[rgba(255,255,255,0.09)] text-[var(--tx)]" : "text-[var(--tx-dim)] hover:bg-[rgba(255,255,255,0.05)]"
+      className={`w-full text-left rounded-xl px-3 py-2 control-motion cursor-pointer ${
+        active ? "bg-[var(--g-hover)] text-[var(--tx)]" : "text-[var(--tx-dim)] hover:bg-[var(--g-hover)]"
       }`}>
       <div className="text-[13px] font-bold leading-tight">{label}</div>
       <div className="text-[10.5px] text-[var(--tx-faint)] leading-tight mt-0.5">{hint}</div>
@@ -146,16 +142,14 @@ export function AdminApp() {
   return (
     <ErrorBoundary name="AdminPanel" fallback={
       <div className="flex-1 flex items-center justify-center p-6">
-        <div className="glass-deep rounded-[26px] p-8 max-w-[400px] text-center">
+        <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
           <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в админ-панели</div>
           <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
             Не удалось загрузить админ-панель. Попробуйте перезагрузить.
           </p>
-          <button onClick={() => window.location.reload()}
-            className="mt-5 px-6 py-2.5 rounded-2xl font-bold text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-[1.03]"
-            style={{ background: "var(--acc-grad)", boxShadow: "0 6px 20px rgba(0,0,0,0.35)" }}>
+          <GlassButton variant="primary" className="mt-5" onClick={() => window.location.reload()}>
             Перезагрузить
-          </button>
+          </GlassButton>
         </div>
       </div>
     }>

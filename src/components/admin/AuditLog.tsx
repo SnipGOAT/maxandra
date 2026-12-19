@@ -174,7 +174,7 @@ export function AdminAudit() {
           <div className="mt-2">
             <AdminTable head={["Время", "Администратор", "Действие", "Цель", "IP"]}>
               {logs.map((l) => (
-                <tr key={l.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[rgba(255,255,255,0.03)]">
+                <tr key={l.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                   <td className="px-3 py-2.5 text-[11px] text-[var(--tx-dim)] whitespace-nowrap">{adminDate(l.created_at)}</td>
                   <td className="px-3 py-2.5 text-[11.5px] text-[var(--tx-dim)] truncate max-w-[160px]">@{l.admin_username || l.admin_id}</td>
                   <td className="px-3 py-2.5">

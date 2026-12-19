@@ -2,7 +2,7 @@
  * MAXandra Server — постоянный бэкенд мессенджера (24/7).
  *  - Настоящая SQLite на диске (better-sqlite3): файл DATA_DIR/maxandra.db
  *    создаётся автоматически при первом запуске и переживает перезапуски.
- *  - REST: регистрация/вход (scrypt), снапшот базы, поиск, статистика, синхронизация.
+ *  - REST: регистрация/вход (PBKDF2-SHA256), снапшот базы, поиск, статистика, синхронизация.
  *  - WebSocket: presence, «печатает…», мгновенная рассылка операций, дозапрос больших сообщений.
  *  - Push-уведомления: Web Push (VAPID) для браузера, FCM/APN через Capacitor для мобильных.
  * Большие вложения (фото/видео/файлы) клиент шлёт отдельным HTTP-запросом,
@@ -251,6 +251,9 @@ function invalidateUserChats(userId) {
 
 const adminCore = require("./admin-core.cjs");
 const realtimeAudience = require("./realtime-audience.cjs");
+const searchIndex = require("./search-index.cjs");
+const snapshotQuery = require("./snapshot-query.cjs");
+let searchIndexAvailable = false;
 
 // Инициализация Firebase Admin SDK
 // Ключи берутся из переменных окружения (настраиваются в панели Amvera)
@@ -314,6 +317,15 @@ const DIST_DIR = process.env.DIST_DIR || path.join(__dirname, "..", "dist");
 const DB_FILE = path.join(DATA_DIR, "maxandra.db");
 const BACKUP_DIR = path.join(DATA_DIR, "backups");
 const SHARD_COUNT = Math.max(1, Number(process.env.SHARD_COUNT) || 1);
+{
+  const { validateRuntimeConfig } = require("./runtime-guards.cjs");
+  const cfg = validateRuntimeConfig({ shardCount: SHARD_COUNT, redisUrl: process.env.REDIS_URL });
+  for (const w of cfg.warnings) console.warn("⚠️", w);
+  if (cfg.fatalErrors.length) {
+    for (const e of cfg.fatalErrors) console.error("❌", e);
+    process.exit(1);
+  }
+}
 let shardDbs = new Map();
 /** Вложения (фото, видео, голосовые, файлы любого типа и размера) хранятся
  *  отдельными файлами на постоянном томе — это снимает любые ограничения на размер. */
@@ -753,6 +765,7 @@ try {
 try {
   db.exec("UPDATE messages SET scheduled_ts=CAST(json_extract(CASE WHEN json_valid(extra) THEN extra ELSE '{}' END,'$.scheduledAt') AS INTEGER) WHERE scheduled_ts IS NULL AND extra LIKE '%scheduledAt%'");
 } catch (e) { console.warn("⚠️ Бэкфилл scheduled_ts не выполнен:", e.message); }
+searchIndexAvailable = searchIndex.ensureSearchIndex(db);
 
 /* Триггеры для отслеживания времени последнего изменения (нужны для инкрементальной синхронизации). */
 /* Триггеры updated_at: в AFTER UPDATE SQLite отдаёт в NEW.updated_at старое
@@ -2188,6 +2201,7 @@ function initializeDatabase() {
   for (const sql of migrations) {
     try { db.exec(sql); } catch { /* колонка уже есть */ }
   }
+  searchIndexAvailable = searchIndex.ensureSearchIndex(db);
 }
 
 function forceRecoverDatabase() {
@@ -4654,7 +4668,10 @@ function userUploadsReservedBytes(userId) {
    (их .meta/.part подберёт таймер чистки через 30 мин) — это осознанный компромисс. */
 const activeUploadsByUser = new Map(); /* userId -> число активных загрузок */
 const activeUploadOwners = new Map(); /* uploadId -> userId */
-function trackActiveUpload(id, userId) {
+const { createUploadQuota, quotaAllows } = require("./upload-quota.cjs");
+const activeUploadQuota = createUploadQuota();
+function trackActiveUpload(id, userId, size) {
+  activeUploadQuota.track(id, userId, size);
   activeUploadOwners.set(id, userId);
   activeUploadsByUser.set(userId, (activeUploadsByUser.get(userId) || 0) + 1);
 }
@@ -4662,6 +4679,7 @@ function releaseActiveUpload(id, expectedUserId) {
   const owner = activeUploadOwners.get(id);
   if (!owner) return false;
   if (expectedUserId && owner !== expectedUserId) return false;
+  activeUploadQuota.release(id, expectedUserId);
   activeUploadOwners.delete(id);
   const n = (activeUploadsByUser.get(owner) || 0) - 1;
   if (n <= 0) activeUploadsByUser.delete(owner);
@@ -4684,7 +4702,7 @@ app.post("/api/upload/init", (req, res) => {
   if (sz > MAX_UPLOAD_BYTES) {
     return res.status(413).json({ error: "Файл слишком большой (максимум 10 ГБ)" });
   }
-  if (userStorageUsed(me) + userUploadsReservedBytes(me) + sz > USER_STORAGE_QUOTA_BYTES) {
+  if (!quotaAllows(userStorageUsed(me), activeUploadQuota.reservedFor(me), sz, USER_STORAGE_QUOTA_BYTES)) {
     return res.status(413).json({ error: "Исчерпана квота хранилища пользователя" });
   }
   if (dangerousExtension(name)) {
@@ -4697,7 +4715,7 @@ app.post("/api/upload/init", (req, res) => {
   fs.writeFileSync(path.join(UPLOADS_TMP, id + ".meta"), JSON.stringify({
     name: String(name).slice(0, 255), mime: String(mime).slice(0, 127), size: sz, owner: me,
   }));
-  trackActiveUpload(id, me);
+  trackActiveUpload(id, me, sz);
   res.json({ id });
 });
 
@@ -4750,7 +4768,7 @@ app.post("/api/upload/finish", async (req, res) => {
       releaseActiveUpload(id, me);
       return res.status(400).json({ error: `Файл получен не полностью (${got} из ${meta.size} байт)` });
     }
-    if (userStorageUsed(me) + userUploadsReservedBytes(me) > USER_STORAGE_QUOTA_BYTES) {
+    if (!quotaAllows(userStorageUsed(me), activeUploadQuota.reservedFor(me, id), got, USER_STORAGE_QUOTA_BYTES)) {
       fs.rm(part, { force: true }, () => {});
       fs.rm(metaPath, { force: true }, () => {});
       releaseActiveUpload(id, me);
@@ -6520,55 +6538,56 @@ app.get("/api/snapshot", (req, res) => {
   const userArgs = visibleIds.length ? [...visibleIds, ...(isIncremental ? [sinceTs] : [])] : [];
   const chatArgs = isIncremental ? [me, sinceTs] : [me];
   const memberArgs = isIncremental ? [me, sinceTs] : [me];
-  const snapNow = now();
-  const messageArgs = isIncremental ? [me, sinceTs, sinceTs, me, snapNow] : [me, me, snapNow];
-  const readsArgs = isIncremental ? [me, me, snapNow, sinceTs] : [me, me, snapNow];
-  const reactionsArgs = isIncremental ? [me, me, snapNow, sinceTs] : [me, me, snapNow];
-  const pinnedArgs = isIncremental ? [me, sinceTs] : [me];
-  const draftArgs = isIncremental ? [me, sinceTs] : [me];
-  const votesArgs = isIncremental ? [me, me, snapNow, sinceTs] : [me, me, snapNow];
   const pinnedMsgArgs = isIncremental ? [me, sinceTs] : [me];
-  const archivedArgs = isIncremental ? [me, sinceTs] : [me];
-  const mutedArgs = isIncremental ? [me, sinceTs] : [me];
   const friendsArgs = isIncremental ? [me, me, sinceTs] : [me, me];
   const storiesArgs = isIncremental ? [me, me, sinceTs, now()] : [me, me, now()];
   const storyViewsArgs = isIncremental ? [me, sinceTs] : [me];
   const deliveriesArgs = isIncremental ? [me, sinceTs] : [me];
-  /* Те же последние 500 сообщений на чат — скоуп для reads/reactions/votes в полном снапшоте */
-  const cappedMessageIds = `SELECT id FROM (SELECT id, sender_id, scheduled_ts, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats})) WHERE rn <= 500 AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)`;
+  const snapNow = now();
+  const chatRows = db.prepare(`SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=?${incChats}`)
+    .all(...chatArgs);
+  let messages;
+  let reads;
+  let reactions;
+  let votes;
+  if (isIncremental) {
+    messages = db.prepare(
+      `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND (created_at > ? OR updated_at > ?) AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
+    ).all(me, sinceTs, sinceTs, me, snapNow);
+    const msgChildArgs = [me, me, snapNow, sinceTs];
+    reads = db.prepare(`SELECT r.* FROM message_reads r WHERE r.message_id IN (${myMessages})${incReads}`)
+      .all(...msgChildArgs).filter((r) => r.user_id === me || !receiptOff.has(r.user_id));
+    reactions = db.prepare(`SELECT r.* FROM reactions r WHERE r.message_id IN (${myMessages})${incReactions}`)
+      .all(...msgChildArgs);
+    votes = db.prepare(`SELECT v.* FROM poll_votes v WHERE v.message_id IN (${myMessages})${incVotes}`)
+      .all(...msgChildArgs);
+  } else {
+    /* Полный снапшот: последние 500 сообщений на чат берём индексными запросами
+       по каждому чату, не ранжируя всю историю пользователя через ROW_NUMBER(). */
+    messages = snapshotQuery.loadFullSnapshotMessages(db, chatRows.map((c) => c.id), me, snapNow, 500);
+    const fullIds = messages.map((m) => String(m.id));
+    reads = snapshotQuery.loadRowsForMessageIds(db, "message_reads", fullIds)
+      .filter((r) => r.user_id === me || !receiptOff.has(r.user_id));
+    reactions = snapshotQuery.loadRowsForMessageIds(db, "reactions", fullIds);
+    votes = snapshotQuery.loadRowsForMessageIds(db, "poll_votes", fullIds);
+  }
 
   res.json({
     users: db.prepare(`SELECT u.* FROM users u WHERE u.id IN (${visibleIds.map(() => "?").join(",")})${incUsers}`)
       .all(...userArgs).map((u) => publicUser(u, snapshotHiddenSeen)),
-    chats: db.prepare(`SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=?${incChats}`)
-      .all(...chatArgs),
+    chats: chatRows,
     members: db.prepare(`SELECT * FROM chat_members WHERE chat_id IN (${myChats})${incMembers}`)
       .all(...memberArgs),
-    /* Полный снапшот: не тащим ВСЮ историю — последние 500 сообщений на чат
-       (окно ленты клиента; старая история догружается точечно). B6: тот же кап
-       500/чат и в инкременте — среди строк новее since_ts (при длинном офлайне
-       объём не взрывается; недоставленные старые приедут полным снапшотом при
-       следующем логине). Порядок плейсхолдеров: myChats (?) затем created_at > ?
-       совпадает с messageArgs [me, sinceTs]. */
-    messages: db.prepare(isIncremental
-      ? `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND (created_at > ? OR updated_at > ?) AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
-      : `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
-    ).all(...messageArgs),
-    reads: db.prepare(
-      `SELECT r.* FROM message_reads r WHERE r.message_id IN (${isIncremental ? myMessages : cappedMessageIds})${incReads}`
-    ).all(...readsArgs).filter((r) => r.user_id === me || !receiptOff.has(r.user_id)),
-    reactions: db.prepare(
-      `SELECT r.* FROM reactions r WHERE r.message_id IN (${isIncremental ? myMessages : cappedMessageIds})${incReactions}`
-    ).all(...reactionsArgs),
+    messages,
+    reads,
+    reactions,
     settings: [
       ...(ownSettings ? (isIncremental && ownSettings.updated_at <= sinceTs ? [] : [ownSettings]) : []),
       ...peerSettings.filter((r) => !isIncremental || r.updated_at > sinceTs).map(reducedSettingsRow),
     ],
     pinned: db.prepare("SELECT * FROM pinned_chats WHERE user_id=?").all(me).filter(p => !isIncremental || p.pinned_at > sinceTs),
     drafts: db.prepare("SELECT * FROM drafts WHERE user_id=?").all(me).filter(d => !isIncremental || d.updated_at > sinceTs),
-    votes: db.prepare(
-      `SELECT v.* FROM poll_votes v WHERE v.message_id IN (${isIncremental ? myMessages : cappedMessageIds})${incVotes}`
-    ).all(...votesArgs),
+    votes,
     pinnedMessages: db.prepare(
       `SELECT pm.* FROM pinned_messages pm WHERE pm.chat_id IN (${myChats})${incPinnedMsgs}`
     ).all(...pinnedMsgArgs),
@@ -6638,15 +6657,25 @@ app.get("/api/chats/:id/messages/search", (req, res) => {
     if (!me) return res.status(401).json({ error: "unauthorized" });
     const chatId = String(req.params.id || "");
     if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(chatId, me)) return res.status(403).json({ error: "not a member" });
-    const q = String(req.query.q || "").trim().toLowerCase().slice(0, 200);
+    const q = searchIndex.normalizeSearchQuery(req.query.q);
     if (!q) return res.json({ messages: [] });
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
-    const messages = db.prepare(
-      `SELECT * FROM messages WHERE chat_id=? AND kind IN ('text','image')
-         AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
-         AND instr(ulower(COALESCE(text,'')), ?) > 0
-       ORDER BY created_at DESC, rowid DESC LIMIT ?`
-    ).all(chatId, me, now(), q, limit);
+    const phrase = searchIndexAvailable ? searchIndex.ftsPhraseFor(q) : null;
+    const messages = phrase
+      ? db.prepare(
+          `SELECT m.* FROM messages m
+           JOIN messages_fts ON messages_fts.rowid = m.rowid
+           WHERE m.chat_id=? AND m.kind IN ('text','image')
+             AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+             AND messages_fts MATCH ?
+           ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`
+        ).all(chatId, me, now(), phrase, limit)
+      : db.prepare(
+          `SELECT * FROM messages WHERE chat_id=? AND kind IN ('text','image')
+             AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
+             AND instr(ulower(COALESCE(text,'')), ?) > 0
+           ORDER BY created_at DESC, rowid DESC LIMIT ?`
+        ).all(chatId, me, now(), q, limit);
     res.json({ messages });
   } catch (e) {
     console.error("Chat search error:", e);
@@ -6659,9 +6688,12 @@ app.get("/api/messages/search", (req, res) => {
   try {
     const me = auth(req);
     if (!me) return res.status(401).json({ error: "unauthorized" });
-    const q = String(req.query.q || "").trim().toLowerCase().slice(0, 200);
+    const q = searchIndex.normalizeSearchQuery(req.query.q);
     if (!q) return res.json({ messages: [] });
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
+    const phrase = searchIndexAvailable ? searchIndex.ftsPhraseFor(q) : null;
+    const matchClause = phrase ? "messages_fts MATCH ?" : "instr(ulower(COALESCE(m.text,'')), ?) > 0";
+    const matchArg = phrase || q;
     const messages = db.prepare(`
       SELECT m.id, m.chat_id, m.text, m.kind, m.created_at,
         CASE WHEN c.type='direct' THEN COALESCE((
@@ -6670,13 +6702,14 @@ app.get("/api/messages/search", (req, res) => {
         ), 'Избранное') ELSE c.title END AS chat_title,
         c.type AS chat_type
       FROM messages m
+      ${phrase ? "JOIN messages_fts ON messages_fts.rowid = m.rowid" : ""}
       JOIN chat_members cm ON cm.chat_id=m.chat_id
       JOIN chats c ON c.id=m.chat_id
       WHERE cm.user_id=? AND m.kind IN ('text','image')
         AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
-        AND instr(ulower(COALESCE(m.text,'')), ?) > 0
+        AND ${matchClause}
       ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?
-    `).all(me, me, me, now(), q, limit);
+    `).all(me, me, me, now(), matchArg, limit);
     res.json({ messages });
   } catch (e) {
     console.error("Global message search error:", e);
@@ -7706,12 +7739,12 @@ async function sendPresenceAll(extraLastSeen = null) {
   /* Итерируем карту локального presence (userId → сокеты), а не всех wss.clients:
      O(онлайн-пользователи) вместо O(все сокеты) на каждый 15-секундный тик. */
   const recipients = [...localPresence.keys()];
+  const onlineSet = new Set(online);
   for (const uid of recipients) {
     if (payloads.has(uid)) continue;
     const contacts = presenceContactsOf(uid);
-    const visibleOnline = realtimeAudience.visibleOnlineFor(online, contacts, hiddenSeen);
-    const visibleLastSeen = realtimeAudience.visibleLastSeenFor(lastSeen, contacts, hiddenSeen, extraLastSeen);
-    payloads.set(uid, JSON.stringify({ t: "presence-all", online: visibleOnline, lastSeen: visibleLastSeen }));
+    const visible = realtimeAudience.presenceForContacts(contacts, onlineSet, lastSeen, hiddenSeen, extraLastSeen);
+    payloads.set(uid, JSON.stringify({ t: "presence-all", online: visible.online, lastSeen: visible.lastSeen }));
   }
   for (const uid of recipients) {
     const payload = payloads.get(uid);

@@ -55,7 +55,7 @@ export default function ResetPasswordScreen() {
 
   return (
     <div className="h-full flex items-center justify-center p-4 overflow-y-auto scroll-slim">
-      <div className="glass-deep rounded-[28px] w-full max-w-[420px] p-8 flex flex-col items-center text-center my-auto">
+      <div className="glass-deep rounded-[var(--radius-panel)] w-full max-w-[420px] p-8 flex flex-col items-center text-center my-auto">
         <LogoMark size={44} festive />
         {state.kind === "loading" && (
           <>
@@ -87,8 +87,7 @@ export default function ResetPasswordScreen() {
                 autoComplete="new-password"
               />
               {formError && (
-                <div className="rounded-xl px-3.5 py-2.5 text-[13px] font-semibold text-[#ffb3c4] text-left"
-                  style={{ background: "rgba(255,90,130,0.14)", border: "1px solid rgba(255,122,156,0.35)" }}>
+                <div className="rounded-xl px-3.5 py-2.5 text-[13px] font-semibold notice-error text-left">
                   {formError}
                 </div>
               )}
@@ -100,7 +99,7 @@ export default function ResetPasswordScreen() {
         )}
         {state.kind === "success" && (
           <>
-            <span className="mt-5 w-16 h-16 rounded-full flex items-center justify-center text-[var(--acc-ink)]" style={{ background: "var(--acc-grad)", boxShadow: "0 10px 30px rgba(0,0,0,0.35)" }}>
+            <span className="mt-5 w-16 h-16 rounded-full flex items-center justify-center text-[var(--acc-ink)]" style={{ background: "var(--acc)" }}>
               <IconCheck size={30} sw={2.6} />
             </span>
             <h1 className="font-display font-bold text-[20px] text-[var(--tx)] mt-4">Пароль изменён</h1>
@@ -112,7 +111,7 @@ export default function ResetPasswordScreen() {
         )}
         {state.kind === "error" && (
           <>
-            <span className="mt-5 w-16 h-16 rounded-full flex items-center justify-center text-[#ffb3c4]" style={{ background: "rgba(255,90,130,0.16)", border: "1px solid rgba(255,90,130,0.4)" }}>
+            <span className="mt-5 w-16 h-16 rounded-full flex items-center justify-center notice-error">
               <IconAlert size={30} sw={2.2} />
             </span>
             <h1 className="font-display font-bold text-[20px] text-[var(--tx)] mt-4">Ошибка</h1>

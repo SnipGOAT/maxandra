@@ -8,7 +8,7 @@ import { useApp } from "../state/store";
 import { globalPlayer } from "../lib/globalPlayer";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
 import {
-  GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
+  Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
   IconMicOff, IconPin, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, MenuRow, MODAL_BACKDROP, Spinner,
 } from "./ui";
 
@@ -38,10 +38,10 @@ function LinkPreview({ url }: { url: string }) {
   const img = p.image_url && /^https:\/\//i.test(p.image_url) ? p.image_url : null;
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
-      className="block mt-1.5 rounded-xl overflow-hidden border border-[var(--g-border)] bg-[rgba(255,255,255,0.04)] max-w-[320px] no-underline">
+      className="block mt-1.5 rounded-xl overflow-hidden border border-[var(--g-border)] bg-[var(--g-hover)] max-w-[320px] no-underline">
       {img && <img src={img} alt="" loading="lazy" decoding="async" className="w-full max-h-[140px] object-cover" />}
       <div className="px-2.5 py-1.5 min-w-0">
-        {p.site_name && <div className="text-[10px] uppercase tracking-wide text-[var(--tx-faint)] truncate">{p.site_name}</div>}
+        {p.site_name && <div className="text-[11px] text-[var(--tx-faint)] truncate">{p.site_name}</div>}
         {p.title && <div className="text-[12px] font-semibold text-[var(--tx)] truncate">{p.title}</div>}
         {p.description && <div className="text-[11px] text-[var(--tx-dim)] truncate">{p.description}</div>}
       </div>
@@ -78,14 +78,14 @@ export function renderLinked(text: string): ReactNode {
         return (
           <a key={i} href={internal}
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); router.navigate(internal); }}
-            className="text-[var(--acc)] font-semibold underline decoration-[var(--acc)] decoration-1 underline-offset-2 break-all hover:opacity-80 transition-opacity cursor-pointer">
+            className="text-inherit font-semibold underline decoration-current decoration-1 underline-offset-2 break-all hover:opacity-80 transition-opacity cursor-pointer">
             {part}
           </a>
         );
       }
       return (
         <a key={i} href={href} target="_blank" rel="noopener noreferrer"
-          className="text-[var(--acc)] underline decoration-[var(--acc)] decoration-1 underline-offset-2 break-all hover:opacity-80 transition-opacity">
+          className="text-inherit underline decoration-current decoration-1 underline-offset-2 break-all hover:opacity-80 transition-opacity">
           {part}
         </a>
       );
@@ -102,7 +102,7 @@ function highlightMentions(text: string): ReactNode {
     if (i % 2 === 1) {
       // This is a mention (username)
       return (
-        <span key={i} className="text-[var(--acc)] font-semibold cursor-pointer hover:underline transition-colors"
+        <span key={i} className="text-inherit font-semibold underline decoration-current decoration-1 underline-offset-2 cursor-pointer hover:opacity-80 control-motion"
           onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent("maxandra:open-mention", { detail: { username: part } })); }}>
           @{part}
         </span>
@@ -133,13 +133,13 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
     /* pointerEvents:"none" при выходе гарантирует, что даже если exit-анимация
        «подвиснет», подложка сразу перестанет перехватывать клики по интерфейсу. */
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.2, ease: "easeOut" }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={MODAL_BACKDROP} onClick={onClose}>
-      <motion.div initial={{ scale: 0.92, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 14, opacity: 0, pointerEvents: "none" }}
-        transition={{ type: "spring", stiffness: 360, damping: 30 }} onClick={(e) => e.stopPropagation()}
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
+        transition={{ duration: 0.18, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
         role="dialog" aria-modal="true"
-        className="glass-deep rounded-[26px] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
+        className="glass-panel rounded-[var(--radius-panel)] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
         {children}
       </motion.div>
     </motion.div>
@@ -179,8 +179,8 @@ export function VoicePlayer({ src, dur, title }: { src: string; dur: number; tit
   return (
     <div className="relative flex items-center gap-2.5 py-1 min-w-0 w-full max-w-[300px]">
       <button onClick={toggle} aria-label={playing ? "Пауза" : "Слушать"}
-        className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer transition-transform hover:scale-105"
-        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.35)" }}>
+        className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer control-motion"
+        style={{ background: "var(--acc)" }}>
         {playing ? <span className="flex gap-[3px]"><span className="w-[3px] h-3.5 bg-current rounded-sm" /><span className="w-[3px] h-3.5 bg-current rounded-sm" /></span> : <IconMic size={16} sw={2.2} />}
       </button>
       <div
@@ -212,20 +212,20 @@ export function VoicePlayer({ src, dur, title }: { src: string; dur: number; tit
           })}
         </div>
         {/* прогресс — плавная анимация */}
-        <div className="absolute inset-0 flex items-center gap-[2.5px] overflow-hidden" style={{ transition: "width 0.1s linear", willChange: "width" }}>
+        <div className="absolute inset-0 flex items-center gap-[2.5px] overflow-hidden">
           {Array.from({ length: bars }).map((_, i) => {
             const h = 6 + ((i * 7919) % 18);
             const on = i / bars <= prog;
-            return <span key={i} className="w-[3px] rounded-full transition-all duration-75" style={{ height: h, background: on ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
+            return <span key={i} className="w-[3px] rounded-full" style={{ height: h, background: on ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
           })}
         </div>
       </div>
       <span className="text-[11px] font-bold text-[var(--tx-faint)] w-8 text-right">{formatDuration(Math.round(dur))}</span>
-      {error && <span className="text-[11px] font-bold text-[#ff8aa5] shrink-0">Не&nbsp;воспроизводится</span>}
+      {error && <span className="text-[11px] font-bold text-[var(--danger)] shrink-0">Не&nbsp;воспроизводится</span>}
       {/* кнопка скачивания голосового */}
       <a href={url} download="voice.webm" onClick={(e) => e.stopPropagation()}
-        className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110 opacity-90"
-        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.4)" }} aria-label="Скачать" title="Скачать голосовое">
+        className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion opacity-90"
+        style={{ background: "var(--acc)" }} aria-label="Скачать" title="Скачать голосовое">
         <IconDownload size={14} sw={2.2} />
       </a>
     </div>
@@ -330,8 +330,8 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
 
   return (
     <div className="relative w-[128px] h-[128px] my-0.5" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
-      <button onClick={toggle} className="relative w-full h-full rounded-xl overflow-hidden cursor-pointer block border-2 border-[color-mix(in_srgb,var(--acc)_45%,transparent)] shadow-[0_6px_24px_rgba(0,0,0,0.4)]" aria-label="Видеосообщение">
-        {poster && <img src={poster} alt="" className={`absolute inset-0 w-full h-full object-cover ${playing ? "opacity-0" : "opacity-100"} transition-opacity duration-150`} />}
+      <button onClick={toggle} className="relative w-full h-full rounded-xl overflow-hidden cursor-pointer block border-2 border-[color-mix(in_srgb,var(--acc)_45%,transparent)]" aria-label="Видеосообщение">
+        {poster && <img src={poster} alt="" className={`absolute inset-0 w-full h-full object-cover ${playing ? "opacity-0" : "opacity-100"} transition-opacity`} />}
         <video ref={ref} src={url} playsInline preload="metadata" muted={muted}
           className="w-full h-full object-cover"
           onTimeUpdate={(e) => { if (!dragRef.current) setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }}
@@ -340,7 +340,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
           onProgress={(e) => { const v = e.currentTarget; if (v.buffered.length && v.duration) setBuffered(v.buffered.end(v.buffered.length - 1) / v.duration); }} />
         {!playing && !failed && (
           <span className="absolute inset-0 flex items-center justify-center" style={{ background: "rgba(2,6,12,0.32)" }}>
-            <span className="w-10 h-10 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(2,6,12,0.5)", backdropFilter: "blur(6px)", border: "1px solid rgba(255,255,255,0.35)" }}>
+            <span className="w-10 h-10 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(2,6,12,0.68)", border: "1px solid rgba(255,255,255,0.35)" }}>
               <span className="ml-0.5 w-0 h-0" style={{ borderLeft: "12px solid white", borderTop: "7px solid transparent", borderBottom: "7px solid transparent" }} />
             </span>
           </span>
@@ -372,7 +372,6 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
           strokeLinejoin="round"
           strokeDasharray={PERIMETER}
           strokeDashoffset={progressOffset}
-          style={{ transition: "stroke-dashoffset 0.1s linear", willChange: "stroke-dashoffset" }}
         />
         {/* невидимый толстый ободок — ловит pointer-события только по периметру */}
         <rect x="0" y="0" width={SIZE} height={SIZE} rx="12" fill="none" stroke="transparent" strokeWidth="20" pointerEvents="stroke"
@@ -387,13 +386,13 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
           onPointerCancel={() => { dragRef.current = false; }}
         />
       </svg>
-      <span className="absolute bottom-1.5 right-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ background: "rgba(2,6,12,0.6)", backdropFilter: "blur(4px)" }}>
+      <span className="absolute bottom-1.5 right-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ background: "rgba(2,6,12,0.74)" }}>
         {formatDuration(Math.round(dur))}
       </span>
       {/* кнопка звука — появляется при наведении или если видео играет с звуком */}
       {(hovered || (!muted && playing)) && (
-        <button onClick={toggleMute} className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer transition-all"
-          style={{ background: "rgba(2,6,12,0.6)", backdropFilter: "blur(4px)", border: "1px solid rgba(255,255,255,0.2)" }} aria-label={muted ? "Включить звук" : "Выключить звук"}>
+        <button onClick={toggleMute} className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
+          style={{ background: "rgba(2,6,12,0.74)", border: "1px solid rgba(255,255,255,0.2)" }} aria-label={muted ? "Включить звук" : "Выключить звук"}>
           {muted ? (
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
@@ -409,8 +408,8 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
         </button>
       )}
       <a href={url} download="videomessage.mp4" onClick={(e) => e.stopPropagation()}
-        className="absolute -top-1 -right-1 w-8 h-8 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110"
-        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.4)" }} aria-label="Скачать" title="Скачать видео">
+        className="absolute -top-1 -right-1 w-8 h-8 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion"
+        style={{ background: "var(--acc)" }} aria-label="Скачать" title="Скачать видео">
         <IconDownload size={15} sw={2.2} />
       </a>
       {failed && (
@@ -439,8 +438,8 @@ export function PollBubble({ m, meId, votes, onVote }: { m: db.MessageRow; meId:
           const mineV = myVote === o.id;
           return (
             <button key={o.id} onClick={() => onVote(o.id)}
-              className={`relative w-full rounded-xl overflow-hidden text-left px-3 py-2 transition-all cursor-pointer border ${mineV ? "!border-[color-mix(in_srgb,var(--acc)_60%,transparent)]" : "border-[var(--g-border)] hover:border-[var(--g-border-hi)]"}`}>
-              <span className="absolute inset-y-0 left-0 transition-all duration-500" style={{ width: `${pct}%`, background: "color-mix(in srgb, var(--acc) 22%, transparent)" }} />
+              className={`relative w-full rounded-xl overflow-hidden text-left px-3 py-2 control-motion cursor-pointer border ${mineV ? "!border-[color-mix(in_srgb,var(--acc)_60%,transparent)]" : "border-[var(--g-border)] hover:border-[var(--g-border-hi)]"}`}>
+              <span className="absolute inset-y-0 left-0 w-full origin-left control-motion" style={{ transform: `scaleX(${pct / 100})`, background: "color-mix(in srgb, var(--acc) 22%, transparent)" }} />
               <span className="relative flex items-center justify-between gap-2 min-w-0">
                 <span className="text-[13.5px] font-semibold text-[var(--tx)] truncate min-w-0">{o.text}</span>
                 <span className="text-[12px] font-bold text-[var(--tx-dim)] shrink-0">{mineV ? "✓ " : ""}{pct}%</span>
@@ -508,7 +507,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
   if (failed) {
     return (
       <div className="flex items-center gap-3 py-1 pr-2 cursor-pointer" onClick={() => onOpenModal(src, m.file_name ?? "video.mp4", poster)}>
-        <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
+        <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
           <IconVideo size={19} sw={2.1} />
         </span>
         <span className="min-w-0">
@@ -533,7 +532,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
         </div>
         <div className="absolute inset-0 flex items-center justify-center">
           <span className="w-14 h-14 rounded-full flex items-center justify-center text-white"
-            style={{ background: "rgba(2,6,12,0.5)", backdropFilter: "blur(8px)", border: "1px solid rgba(255,255,255,0.2)" }}>
+            style={{ background: "rgba(2,6,12,0.68)", border: "1px solid rgba(255,255,255,0.2)" }}>
             <span className="ml-1 w-0 h-0 border-l-[14px] border-l-solid border-t-[8px] border-t-transparent border-b-[8px] border-b-transparent" />
           </span>
         </div>
@@ -541,7 +540,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
       <div className="flex items-center gap-2 mt-1.5 px-1">
         <span className="text-[11.5px] text-[var(--tx-dim)] truncate flex-1 min-w-0">{m.file_name ?? "видео"}{size ? ` · ${formatBytes(size)}` : ""}</span>
         <a href={src} download={m.file_name ?? "video.mp4"} onClick={(e) => e.stopPropagation()} className="p-1.5 rounded-lg text-[var(--acc-ink)] cursor-pointer shrink-0"
-          style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.3)" }} aria-label="Скачать" title="Скачать">
+          style={{ background: "var(--acc)" }} aria-label="Скачать" title="Скачать">
           <IconDownload size={14} sw={2.2} />
         </a>
       </div>
@@ -580,8 +579,8 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
   return (
     <div className="relative flex items-center gap-2.5 py-1 min-w-0 w-full max-w-[300px]">
       <button onClick={toggle} aria-label={playing ? "Пауза" : "Слушать"}
-        className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer transition-transform hover:scale-105"
-        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 12px rgba(0,0,0,0.35)" }}>
+        className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer control-motion"
+        style={{ background: "var(--acc)" }}>
         {playing ? <span className="flex gap-[3px]"><span className="w-[3px] h-3.5 bg-current rounded-sm" /><span className="w-[3px] h-3.5 bg-current rounded-sm" /></span> : <IconPlay size={16} sw={2.2} />}
       </button>
       <div className="flex-1 min-w-0">
@@ -607,11 +606,11 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
               return <span key={i} className="w-[3px] rounded-full" style={{ height: h, background: on ? "var(--acc)" : "transparent" }} />;
             })}
           </div>
-          <div className="absolute inset-0 flex items-center gap-[2.5px] overflow-hidden" style={{ transition: "width 0.1s linear", willChange: "width" }}>
+          <div className="absolute inset-0 flex items-center gap-[2.5px] overflow-hidden">
             {Array.from({ length: bars }).map((_, i) => {
               const h = 6 + (((seed + i * 7919) % 18) + 18) % 18;
               const on = i / bars <= prog;
-              return <span key={i} className="w-[3px] rounded-full transition-all duration-75" style={{ height: h, background: on ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
+              return <span key={i} className="w-[3px] rounded-full" style={{ height: h, background: on ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
             })}
           </div>
         </div>
@@ -619,8 +618,8 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
       </div>
       <span className="text-[11px] font-bold text-[var(--tx-faint)] w-8 text-right shrink-0">{isCurrent && pstate.duration ? formatDuration(Math.round(pstate.duration)) : ""}</span>
       <a href={url} download={title} onClick={(e) => e.stopPropagation()} aria-label="Скачать"
-        className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer transition-transform hover:scale-110 opacity-90"
-        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 10px rgba(0,0,0,0.35)" }}>
+        className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion opacity-90"
+        style={{ background: "var(--acc)" }}>
         <IconDownload size={14} sw={2.2} />
       </a>
     </div>
@@ -724,9 +723,7 @@ function BubbleInner(p: BubbleProps) {
   /* --- конец свайп --- */
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 14, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.26, ease: "easeOut" }}
+    <div
       className={`cv-bubble flex w-full min-w-0 ${mine ? "justify-end" : "justify-start"} group`}
       onContextMenu={onContextMenu}
       onPointerDown={(e) => {
@@ -766,7 +763,7 @@ function BubbleInner(p: BubbleProps) {
             <IconReply size={14} /> Ответить
           </div>
         )}
-        <div className={`min-w-0 max-w-full ${m.kind === "sticker" ? "px-1 py-0.5" : `px-3.5 py-2.5 ${mine ? "bubble-me rounded-2xl rounded-br-md" : "bubble-other rounded-2xl rounded-bl-md"}`} transition-shadow ${highlighted ? "!shadow-[0_0_0_2px_var(--acc),0_0_24px_color-mix(in_srgb,var(--acc)_50%,transparent)]" : ""}`}>
+        <div className={`min-w-0 max-w-full ${m.kind === "sticker" ? "px-1 py-0.5" : `px-4 py-2 ${mine ? "bubble-me rounded-[20px] rounded-br-[8px]" : "bubble-other rounded-[20px] rounded-bl-[8px]"}`} ${highlighted ? "message-highlight" : ""}`}>
           {m.forwarded_from && (
             <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc-2)] mb-1 min-w-0 max-w-full">
               <span className="shrink-0"><IconForward size={12} /></span> <span className="truncate min-w-0">Переслано от {m.forwarded_from}</span>
@@ -775,18 +772,18 @@ function BubbleInner(p: BubbleProps) {
           {showSender && !m.forwarded_from && (
             onSenderClick ? (
               <button onClick={(e) => { e.stopPropagation(); onSenderClick(m.sender_id); }}
-                className="block max-w-full truncate text-left text-[12px] font-extrabold mb-0.5 hover:underline cursor-pointer" style={{ color: c1 }}>
+                className="block max-w-full truncate text-left text-[12px] font-bold mb-0.5 hover:underline cursor-pointer" style={{ color: c1 }}>
                 {senderName}
               </button>
             ) : (
-              <div className="max-w-full truncate text-[12px] font-extrabold mb-0.5" style={{ color: c1 }}>{senderName}</div>
+              <div className="max-w-full truncate text-[12px] font-bold mb-0.5" style={{ color: c1 }}>{senderName}</div>
             )
           )}
           {replyToMsg && (
             <button onClick={(e) => { e.stopPropagation(); onReplyClick?.(); }}
               className="block w-full text-left rounded-lg border-l-2 pl-2.5 pr-2 py-1 mb-1.5 cursor-pointer hover:opacity-80 transition-opacity"
               style={{ borderColor: "var(--acc)", background: "color-mix(in srgb, var(--acc) 10%, transparent)" }}>
-              <span className="block max-w-full truncate text-[11.5px] font-extrabold" style={{ color: c1 }}>{replyToSender}</span>
+              <span className="block max-w-full truncate text-[11.5px] font-bold" style={{ color: c1 }}>{replyToSender}</span>
               <span className="block max-w-full text-[12px] text-[var(--tx-dim)] truncate">{replyToMsg.text || "[вложение]"}</span>
             </button>
           )}
@@ -827,7 +824,7 @@ function BubbleInner(p: BubbleProps) {
               : isPlayableAudioFile(m) ? <InlineAudio m={m} src={attUrl} subtitle={mine ? "Вы" : senderName} />
               : (
               <a href={attUrl} download={m.file_name ?? "file"} onClick={(e) => e.stopPropagation()} className="flex items-center gap-3 py-1 pr-2 cursor-pointer">
-                <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc-grad)" }}>
+                <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
                   <IconDownload size={19} sw={2.1} />
                 </span>
                 <span className="min-w-0">
@@ -867,14 +864,14 @@ function BubbleInner(p: BubbleProps) {
               })()}
             </div>
           )}
-          <div className="flex items-center gap-1 justify-end mt-0.5">
+          <div className="flex items-center gap-1 justify-end mt-1">
             {pinned && <span className="text-[var(--acc)]"><IconPin size={11} sw={2.4} /></span>}
             {m.edited === 1 && <span className="text-[10.5px] text-[var(--tx-faint)]">изменено</span>}
             <span className="text-[10.5px] text-[var(--tx-faint)] font-medium">{formatTime(m.created_at)}</span>
             {mine && (
               sendState === "failed" ? (
                 <button onClick={(e) => { e.stopPropagation(); onRetry(); }} title="Не отправлено — нажмите, чтобы повторить"
-                  className="text-[#ff7a9c] cursor-pointer transition-transform hover:scale-110" aria-label="Повторить отправку">
+                  className="text-[var(--danger)] cursor-pointer control-motion" aria-label="Повторить отправку">
                   <IconAlert size={14} sw={2.4} />
                 </button>
               ) : sendState === "sending" ? (
@@ -898,42 +895,39 @@ function BubbleInner(p: BubbleProps) {
         {grouped.size > 0 && (
           <div className={`flex flex-wrap gap-1 mt-1 ${mine ? "justify-end" : "justify-start"}`}>
             {[...grouped.entries()].map(([emoji, count]) => (
-              <motion.button key={emoji} initial={{ scale: 0.5 }} animate={{ scale: 1 }} onClick={(e) => { e.stopPropagation(); onReact(emoji); }}
+              <button type="button" key={emoji} onClick={(e) => { e.stopPropagation(); onReact(emoji); }}
                 className={`glass-soft rounded-full px-2 py-0.5 text-[12.5px] font-bold flex items-center gap-1 cursor-pointer hover:border-[var(--g-border-hi)] ${myReaction === emoji ? "!border-[color-mix(in_srgb,var(--acc)_60%,transparent)] text-[var(--acc)]" : "text-[var(--tx-dim)]"}`}>
                 <span>{emoji}</span> {count}
-              </motion.button>
+              </button>
             ))}
           </div>
         )}
 
-        {/* кнопка удаления — для своих сообщений, всегда доступна */}
+        {/* кнопка удаления — для своих сообщений; показывается при наведении/фокусе, на тач доступна через долгое нажатие */}
         {mine && (
           <button onClick={(e) => { e.stopPropagation(); onDelete(); }}
             aria-label="Удалить сообщение" title="Удалить"
-            className={`absolute top-1 ${mine ? "-left-8" : "-right-8"} p-1.5 rounded-full transition-all cursor-pointer opacity-50 hover:opacity-100 text-[var(--tx-faint)] hover:text-[#ff8aa5]`}>
+            className={`absolute top-1.5 ${mine ? "-left-8" : "-right-8"} p-1.5 rounded-full control-motion cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto text-[var(--tx-faint)] hover:text-[var(--danger)]`}>
             <IconTrash size={16} />
           </button>
         )}
 
         {/* быстрый выбор реакции */}
-        <AnimatePresence>
-          {pickerOpen && (
-            <motion.div initial={{ opacity: 0, scale: 0.8, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.85, y: 4 }}
-              transition={{ type: "spring", stiffness: 420, damping: 28 }}
-              className={`absolute z-20 -top-11 ${mine ? "right-0" : "left-0"} glass-deep rounded-full px-2 py-1.5 flex gap-0.5`}
-              onClick={(e) => e.stopPropagation()}>
-              {REACTION_EMOJIS.map((e) => (
-                <motion.button key={e} whileHover={{ scale: 1.35, y: -2 }} whileTap={{ scale: 0.9 }}
-                  onClick={() => { onReact(e); onTogglePicker(); }}
-                  className={`text-[19px] px-1 rounded-lg cursor-pointer ${myReaction === e ? "bg-[rgba(126,240,212,0.2)]" : ""}`}>
-                  {e}
-                </motion.button>
-              ))}
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {pickerOpen && (
+          <div
+            className={`screen-fade absolute z-20 -top-11 ${mine ? "right-0" : "left-0"} glass-deep rounded-full px-2 py-1.5 flex gap-0.5`}
+            onClick={(e) => e.stopPropagation()}>
+            {REACTION_EMOJIS.map((e) => (
+              <button key={e} type="button"
+                onClick={() => { onReact(e); onTogglePicker(); }}
+                className={`text-[19px] px-1 rounded-lg cursor-pointer ${myReaction === e ? "bg-[var(--g-hover)]" : ""}`}>
+                {e}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
-    </motion.div>
+    </div>
   );
 }
 function bubbleEqual(a: BubbleProps, b: BubbleProps): boolean {
@@ -983,31 +977,31 @@ export function VoicePreviewPanel({ src, dur, onSend, onCancel, onRerecord }: {
   };
   return (
     <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}
-      className="glass rounded-[22px] p-3 flex items-center gap-3">
+      className="glass rounded-[var(--radius-panel)] p-3 flex items-center gap-3">
       <audio ref={audioRef} src={urlRef.current ?? src}
         onTimeUpdate={(e) => setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)}
         onEnded={() => { setPlaying(false); setProg(0); }}
         onError={() => setError(true)} />
       <button onClick={toggle} aria-label={playing ? "Пауза" : "Прослушать"}
-        className="w-11 h-11 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer transition-transform hover:scale-105"
-        style={{ background: "var(--acc-grad)", boxShadow: "0 3px 14px rgba(0,0,0,0.35)" }}>
+        className="w-11 h-11 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer control-motion"
+        style={{ background: "var(--acc)" }}>
         {playing ? <span className="flex gap-[3.5px]"><span className="w-[4px] h-4 bg-current rounded-sm" /><span className="w-[4px] h-4 bg-current rounded-sm" /></span> : <IconVolume size={19} sw={2.1} />}
       </button>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-[2.5px] h-7">
           {Array.from({ length: 30 }).map((_, i) => {
             const h = 6 + ((i * 7919) % 16);
-            return <span key={i} className="w-[3px] rounded-full transition-colors" style={{ height: h, background: i / 30 <= prog ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
+            return <span key={i} className="w-[3px] rounded-full control-motion" style={{ height: h, background: i / 30 <= prog ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
           })}
         </div>
-        <div className={`text-[11px] font-bold mt-0.5 ${error ? "text-[#ff8aa5]" : "text-[var(--tx-faint)]"}`}>{error ? "Не удалось воспроизвести запись — перезапишите" : `${formatDuration(Math.round(dur))} · переслушайте перед отправкой`}</div>
+        <div className={`text-[11px] font-bold mt-0.5 ${error ? "text-[var(--danger)]" : "text-[var(--tx-faint)]"}`}>{error ? "Не удалось воспроизвести запись — перезапишите" : `${formatDuration(Math.round(dur))} · переслушайте перед отправкой`}</div>
       </div>
       <button onClick={onRerecord} aria-label="Перезаписать" title="Перезаписать"
-        className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
+        className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
         <IconMic size={19} />
       </button>
       <button onClick={onCancel} aria-label="Удалить запись" title="Удалить"
-        className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[#ff8aa5] hover:bg-[rgba(255,255,255,0.07)] transition-colors cursor-pointer">
+        className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--danger)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
         <IconTrash size={19} />
       </button>
       <GlassButton variant="primary" size="sm" onClick={onSend} disabled={error}>Отправить</GlassButton>
@@ -1034,7 +1028,7 @@ export function ForwardModal({ meId, onClose, onPick }: { meId: string; onClose:
           const name = savedRow ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "Диалог") : c.title;
           return (
             <button key={c.id} onClick={() => onPick(c.id)}
-              className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[rgba(255,255,255,0.07)] transition-colors text-left cursor-pointer">
+              className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
               <ChatMiniAvatar saved={savedRow} type={c.type} name={name} avatar={c.type === "direct" ? c.other?.avatar : c.avatar} />
               <span className="font-bold text-[14px] text-[var(--tx)] truncate flex-1 min-w-0">{name}</span>
               {savedRow && <span className="text-[11px] font-bold text-[var(--acc)]">сохранить</span>}
@@ -1045,25 +1039,15 @@ export function ForwardModal({ meId, onClose, onPick }: { meId: string; onClose:
     </ModalShell>
   );
 }
-export function ChatMiniAvatar({ saved, type, name, avatar }: { saved: boolean; type: string; name: string; avatar: string | null | undefined }) {
+export function ChatMiniAvatar({ saved, name, avatar }: { saved: boolean; type: string; name: string; avatar: string | null | undefined }) {
   if (saved) {
     return (
-      <span className="w-10 h-10 rounded-full flex items-center justify-center text-white shrink-0" style={{ background: "var(--acc-grad)" }}>
+      <span className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
         <IconImage size={18} />
       </span>
     );
   }
-  return <AvatarMini name={name} avatar={avatar ?? null} />;
-}
-function AvatarMini({ name, avatar }: { name: string; avatar: string | null }) {
-  const [c1, c2] = gradientFor(name || "?");
-  return avatar ? (
-    <img src={avatar} alt="" className="w-10 h-10 rounded-full object-cover shrink-0" />
-  ) : (
-    <span className="w-10 h-10 rounded-full flex items-center justify-center text-white text-[13px] font-bold shrink-0" style={{ background: `linear-gradient(135deg, ${c1}, ${c2})` }}>
-      {name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
-    </span>
-  );
+  return <Avatar name={name} avatar={avatar ?? null} size={40} />;
 }
 
 /* ---------- подтверждение с текстом ---------- */
@@ -1074,11 +1058,12 @@ export function DangerConfirm({ open, title, text, confirmLabel, onCancel, onCon
     <AnimatePresence>
       {open && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          transition={{ duration: 0.16, ease: "easeOut" }}
           className="fixed inset-0 z-[80] flex items-center justify-center p-4"
           style={MODAL_BACKDROP} onClick={onCancel}>
-          <motion.div initial={{ scale: 0.92, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.94, y: 10 }}
-            transition={{ type: "spring", stiffness: 380, damping: 30 }} onClick={(e) => e.stopPropagation()}
-            className="glass-deep rounded-[24px] p-6 w-full max-w-[360px]">
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
+            className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[360px]">
             <div className="font-display font-bold text-[17px] text-[var(--tx)]">{title}</div>
             <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">{text}</p>
             <div className="flex gap-2 mt-5">

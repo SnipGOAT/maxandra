@@ -109,278 +109,705 @@
 
 /* ============ ТЕМЫ ============ */
 .app-root {
-  --bg-0: #040a13;
-  --bg-1: #0a1626;
-  --bg-2: #10233c;
-  --tx: #eaf6ff;
-  --tx-dim: #93aac4;
-  /* faint поднят brightness: #5d7691 давал лишь 3.4:1 на bg-2 (мелкий текст меток не читался) */
-  --tx-faint: #798da4;
-  --g-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.035));
-  --g-bg-soft: linear-gradient(135deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025));
-  --g-bg-deep: linear-gradient(160deg, rgba(16, 34, 56, 0.72), rgba(8, 17, 30, 0.6));
+  --bg-0: #08111B;
+  --bg-1: #0D1927;
+  --bg-2: #152436;
+  --tx: #EEF5F7;
+  --tx-dim: #B0C0C9;
+  --tx-faint: #8C9DA6;
+  --g-bg: color-mix(in srgb, var(--bg-2) 82%, transparent);
+  --g-bg-soft: color-mix(in srgb, var(--bg-2) 66%, transparent);
+  --g-bg-deep: color-mix(in srgb, var(--bg-1) 95%, transparent);
+  --g-panel: color-mix(in srgb, var(--bg-1) 88%, transparent);
+  --g-hover: color-mix(in srgb, var(--tx) 7%, transparent);
   --g-border: rgba(190, 227, 255, 0.16);
   --g-border-hi: rgba(214, 244, 255, 0.34);
   --g-hi: rgba(255, 255, 255, 0.2);
   --g-shadow: 0 18px 50px rgba(2, 8, 18, 0.5);
-  --acc: #45e0c0;
-  --acc-2: #38b6e8;
+  --acc: #38D1B9;
+  --acc-2: #39B4D3;
   --acc-3: #ff7a9c;
-  --acc-grad: linear-gradient(135deg, var(--acc), var(--acc-2));
-  --acc-ink: #04241c;
-  --wave-a: #1fd9b0;
-  --wave-b: #2e9fe8;
-  --wave-c: #b8508f;
-  --wave-d: #d9a13c;
-  --wave-op: 0.55;
-  --wave-blend: screen;
+  --acc-ink: #06241F;
+  --danger: #ff8aa5;
+  --danger-solid: #b83a57;
+  --danger-ink: #ffffff;
+  --success: #3ddc97;
+  --warning: #f5a623;
+  --info: #63a4ff;
+  --wave-a: #1FD7B8;
+  --wave-b: #2E9FE8;
+  --wave-c: #1A6A80;
+  --wave-d: #D8A24A;
+  --wave-op: 0.44;
   --font-scale: 1;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-fast: 160ms;
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-panel: 18px;
+
+  /* Liquid Glass: нейтральные световые грани, стеклянные слои и фолбэк-заливки. */
+  --glass-edge-hi: color-mix(in srgb, var(--tx) 46%, transparent);
+  --glass-edge-mid: color-mix(in srgb, var(--tx) 16%, transparent);
+  --glass-edge-lo: color-mix(in srgb, var(--tx) 5%, transparent);
+  --glass-specular: color-mix(in srgb, var(--tx) 13%, transparent);
+  --glass-specular-strong: color-mix(in srgb, var(--tx) 34%, transparent);
+  --glass-inset: color-mix(in srgb, var(--tx) 22%, transparent);
+  --glass-inner-glow: color-mix(in srgb, var(--tx) 7%, transparent);
+  --glass-shadow: rgba(2, 8, 18, 0.24);
+  --glass-shadow-hover: rgba(2, 8, 18, 0.34);
+  --glass-panel-tint-a: color-mix(in srgb, var(--bg-2) 74%, transparent);
+  --glass-panel-tint-b: color-mix(in srgb, var(--bg-1) 80%, transparent);
+  --glass-panel-tint-c: color-mix(in srgb, var(--bg-0) 70%, transparent);
+  --liq-surface-a: color-mix(in srgb, var(--bg-2) 68%, transparent);
+  --liq-surface-b: color-mix(in srgb, var(--bg-1) 80%, transparent);
+  --liq-surface-c: color-mix(in srgb, var(--bg-0) 62%, transparent);
+  --liq-soft-a: color-mix(in srgb, var(--bg-2) 52%, transparent);
+  --liq-soft-b: color-mix(in srgb, var(--bg-1) 60%, transparent);
+  --liq-deep-a: color-mix(in srgb, var(--bg-1) 92%, transparent);
+  --liq-deep-b: color-mix(in srgb, var(--bg-0) 90%, transparent);
+  --liq-flat-a: color-mix(in srgb, var(--bg-2) 54%, transparent);
+  --liq-flat-b: color-mix(in srgb, var(--bg-1) 64%, transparent);
+  --liq-other-base: color-mix(in srgb, var(--bg-1) 74%, transparent);
+  --liq-other-a: color-mix(in srgb, var(--bg-2) 84%, transparent);
+  --liq-other-b: color-mix(in srgb, var(--bg-1) 78%, transparent);
+  --liq-other-c: color-mix(in srgb, var(--bg-0) 64%, transparent);
+  --liq-me-base: color-mix(in srgb, var(--bg-1) 66%, transparent);
+  --liq-me-a: color-mix(in srgb, var(--acc) 48%, transparent);
+  --liq-me-b: color-mix(in srgb, var(--acc-2) 18%, transparent);
+  --liq-dense-a: color-mix(in srgb, var(--bg-2) 94%, transparent);
+  --liq-dense-b: color-mix(in srgb, var(--bg-1) 96%, transparent);
+  --liq-dense-c: color-mix(in srgb, var(--bg-0) 94%, transparent);
   font-size: calc(16px * var(--font-scale));
 }
 .app-root[data-theme="emerald"] {
-  --bg-0: #03110c; --bg-1: #07231a; --bg-2: #0c3325;
-  --tx: #e6fff4; --tx-dim: #8fbfa8; --tx-faint: #779d8b;
+  --bg-0: #071712; --bg-1: #0B241B; --bg-2: #143527;
+  --tx: #EEF5F7; --tx-dim: #B0C0C9; --tx-faint: #8C9DA6;
   --g-border: rgba(150, 255, 210, 0.16); --g-border-hi: rgba(190, 255, 226, 0.34);
-  --acc: #34e39b; --acc-2: #2ec9c0; --acc-3: #ffd166; --acc-ink: #03211a;
-  --wave-a: #17c97d; --wave-b: #14b8a6; --wave-c: #0e9f6e; --wave-d: #84cc16;
+  --acc: #34C98B; --acc-2: #26AFA8; --acc-3: #ffd166; --acc-ink: #03211A;
+  --wave-a: #1FD08A; --wave-b: #18B6A0; --wave-c: #0D7A62; --wave-d: #D6DE9A;
 }
 .app-root[data-theme="sunset"] {
-  --bg-0: #150a08; --bg-1: #261210; --bg-2: #3a1c14;
-  --tx: #ffece4; --tx-dim: #c9a08f; --tx-faint: #a68577;
+  --bg-0: #17100D; --bg-1: #261711; --bg-2: #392318;
+  --tx: #EEF5F7; --tx-dim: #B0C0C9; --tx-faint: #8C9DA6;
   --g-border: rgba(255, 200, 170, 0.17); --g-border-hi: rgba(255, 224, 200, 0.36);
-  --acc: #ff8a5c; --acc-2: #ff5c8a; --acc-3: #ffc86b; --acc-ink: #2b0d06;
-  --wave-a: #ff7a45; --wave-b: #e84393; --wave-c: #fdcb6e; --wave-d: #ff6b6b;
+  --acc: #F08B68; --acc-2: #E17D9B; --acc-3: #ffc86b; --acc-ink: #2B0D06;
+  --wave-a: #F08A66; --wave-b: #D9667F; --wave-c: #8C3B3B; --wave-d: #E5B467;
 }
 .app-root[data-theme="amethyst"] {
-  --bg-0: #0d0716; --bg-1: #1a0f2e; --bg-2: #291a45;
-  --tx: #f0e9ff; --tx-dim: #a99cc9; --tx-faint: #9186aa;
+  --bg-0: #100D1A; --bg-1: #1B1530; --bg-2: #2C2147;
+  --tx: #EEF5F7; --tx-dim: #B0C0C9; --tx-faint: #8C9DA6;
   --g-border: rgba(210, 190, 255, 0.17); --g-border-hi: rgba(228, 214, 255, 0.36);
-  --acc: #b07aff; --acc-2: #7a5cff; --acc-3: #ff7ad9; --acc-ink: #0a0413;
-  --wave-a: #9b5cf6; --wave-b: #7c3aed; --wave-c: #d946ef; --wave-d: #6366f1;
+  --acc: #B39AE8; --acc-2: #9B8DE5; --acc-3: #ff7ad9; --acc-ink: #0A0413;
+  --wave-a: #A98BEB; --wave-b: #7F7FEA; --wave-c: #4E3F9C; --wave-d: #D8B3D8;
 }
 .app-root.theme-light {
-  --bg-0: #d9ecf5; --bg-1: #e6f3f8; --bg-2: #f2fafd;
-  --tx: #0c2136; --tx-dim: #486581; --tx-faint: #526a80;
-  --g-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.3));
-  --g-bg-soft: linear-gradient(135deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.22));
-  --g-bg-deep: linear-gradient(160deg, rgba(255, 255, 255, 0.82), rgba(233, 246, 252, 0.66));
-  --g-border: rgba(255, 255, 255, 0.75); --g-border-hi: rgba(255, 255, 255, 0.95);
+  --bg-0: #F5F7F8; --bg-1: #EDF1F3; --bg-2: #FFFFFF;
+  --tx: #15252D; --tx-dim: #50636B; --tx-faint: #5F7077;
+  --g-bg: color-mix(in srgb, #FFFFFF 86%, transparent);
+  --g-bg-soft: color-mix(in srgb, #FFFFFF 74%, transparent);
+  --g-bg-deep: color-mix(in srgb, #FFFFFF 96%, transparent);
+  --g-border: rgba(21, 37, 45, 0.14); --g-border-hi: rgba(21, 37, 45, 0.26);
   --g-hi: rgba(255, 255, 255, 0.85);
   --g-shadow: 0 18px 44px rgba(43, 92, 128, 0.18);
-  /* Акценты затемнены: белый acc-ink на исходных #0aa884/#0e86c4 давал лишь 3.0–4.0:1 */
-  --acc: #088166; --acc-2: #0d79b0; --acc-3: #e04e76; --acc-ink: #eafff7;
-  --wave-a: #37d3ae; --wave-b: #4aa8e0; --wave-c: #e27ba4; --wave-d: #e8b45e;
-  --wave-op: 0.5; --wave-blend: multiply;
+  --acc: #087A67; --acc-2: #176E8E; --acc-3: #e04e76; --acc-ink: #FFFFFF;
+  --danger: #b83a57; --success: #157a55; --warning: #8a5a00; --info: #1a5fa8;
+  --wave-a: #7ADFCB; --wave-b: #80C0E8; --wave-c: #C8DDE5; --wave-d: #EBD7B7;
+  --wave-op: 0.38;
+
+  /* Светлая тема: морозное стекло, белые спекулярные грани и мягкие тени. */
+  --glass-edge-hi: rgba(255, 255, 255, 0.98);
+  --glass-edge-mid: rgba(21, 37, 45, 0.16);
+  --glass-edge-lo: rgba(21, 37, 45, 0.05);
+  --glass-specular: rgba(255, 255, 255, 0.62);
+  --glass-specular-strong: rgba(255, 255, 255, 0.9);
+  --glass-inset: rgba(255, 255, 255, 0.92);
+  --glass-inner-glow: rgba(255, 255, 255, 0.42);
+  --glass-shadow: rgba(22, 59, 86, 0.14);
+  --glass-shadow-hover: rgba(22, 59, 86, 0.22);
+  --glass-panel-tint-a: color-mix(in srgb, #FFFFFF 76%, transparent);
+  --glass-panel-tint-b: color-mix(in srgb, var(--bg-1) 76%, transparent);
+  --glass-panel-tint-c: color-mix(in srgb, #FFFFFF 68%, transparent);
+  --liq-surface-a: color-mix(in srgb, #FFFFFF 82%, transparent);
+  --liq-surface-b: color-mix(in srgb, var(--bg-1) 80%, transparent);
+  --liq-surface-c: color-mix(in srgb, #FFFFFF 70%, transparent);
+  --liq-soft-a: color-mix(in srgb, #FFFFFF 66%, transparent);
+  --liq-soft-b: color-mix(in srgb, var(--bg-1) 62%, transparent);
+  --liq-deep-a: color-mix(in srgb, #FFFFFF 94%, transparent);
+  --liq-deep-b: color-mix(in srgb, var(--bg-1) 90%, transparent);
+  --liq-flat-a: color-mix(in srgb, #FFFFFF 66%, transparent);
+  --liq-flat-b: color-mix(in srgb, var(--bg-1) 60%, transparent);
+  --liq-other-base: color-mix(in srgb, #FFFFFF 80%, transparent);
+  --liq-other-a: color-mix(in srgb, #FFFFFF 86%, transparent);
+  --liq-other-b: color-mix(in srgb, var(--bg-1) 82%, transparent);
+  --liq-other-c: color-mix(in srgb, #FFFFFF 70%, transparent);
+  --liq-me-base: color-mix(in srgb, #FFFFFF 78%, transparent);
+  --liq-me-a: color-mix(in srgb, var(--acc) 22%, transparent);
+  --liq-me-b: color-mix(in srgb, var(--acc-2) 10%, transparent);
+  --liq-dense-a: color-mix(in srgb, #FFFFFF 96%, transparent);
+  --liq-dense-b: color-mix(in srgb, var(--bg-1) 96%, transparent);
+  --liq-dense-c: color-mix(in srgb, #FFFFFF 94%, transparent);
 }
 
-/* ============ СТЕКЛО ============ */
-.glass {
-  background: var(--g-bg);
-  /* blur уменьшен (12→8px) ради производительности: backdrop-filter — самый дорогой эффект.
-     will-change убран: он на каждом стеклянном элементе создавал отдельный слой. */
-  -webkit-backdrop-filter: blur(8px) saturate(120%);
-  backdrop-filter: blur(8px) saturate(120%);
-  border: 1px solid var(--g-border);
-  box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
-  position: relative;
+/* ============ СТЕКЛО (Liquid Glass) ============ */
+.notice-error {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 34%, transparent);
 }
-.glass::after {
-  content: "";
-  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(135deg, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0) 40%, rgba(255,255,255,0) 70%, rgba(255,255,255,0.12) 100%);
-  mix-blend-mode: screen;
+
+/* Классы стекла лежат в components-слое: Tailwind-утилиты (border-0, rounded-*,
+   hover:border-*) по-прежнему могут точечно переопределять их без !important. */
+@layer components {
+  /* Единственный класс с настоящим backdrop-filter: крупные закреплённые панели. */
+  .glass-panel {
+    position: relative;
+    border: 1px solid transparent;
+    background:
+      radial-gradient(125% 130% at 12% -8%, var(--glass-specular-strong) 0%, transparent 42%) padding-box,
+      linear-gradient(135deg, var(--glass-panel-tint-a) 0%, var(--glass-panel-tint-b) 48%, var(--glass-panel-tint-c) 100%) padding-box,
+      linear-gradient(140deg, var(--glass-edge-hi) 0%, var(--glass-edge-mid) 42%, var(--glass-edge-lo) 100%) border-box;
+    box-shadow:
+      inset 0 1px 0 var(--glass-inset),
+      inset 0 0 26px var(--glass-inner-glow),
+      0 10px 28px var(--glass-shadow);
+  }
+  @supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+    .glass-panel {
+      -webkit-backdrop-filter: blur(12px) saturate(132%);
+      backdrop-filter: blur(12px) saturate(132%);
+    }
+  }
+  .glass-panel--top {
+    border-width: 0 0 1px 0;
+    border-radius: 0;
+    box-shadow: inset 0 1px 0 var(--glass-inset), 0 4px 16px var(--glass-shadow);
+  }
+  .glass-panel--side {
+    border-width: 0 1px 0 0;
+    border-radius: 0;
+    box-shadow: inset 1px 0 0 var(--glass-inset), 1px 0 0 var(--glass-edge-lo);
+  }
+  .glass-panel--bar {
+    border-width: 1px 0 0 0;
+    border-radius: 0;
+    box-shadow: inset 0 1px 0 var(--glass-inset), 0 -4px 16px var(--glass-shadow);
+  }
+
+  /* Fake Liquid Glass: многослойные градиенты, спекулярная кайма и inset-свечение.
+     Ни одного backdrop-filter — безопасно для длинных списков и десятков пузырей. */
+  .glass {
+    position: relative;
+    border: 1px solid transparent;
+    background:
+      radial-gradient(130% 110% at 12% -10%, var(--glass-specular-strong) 0%, transparent 45%) padding-box,
+      linear-gradient(135deg, var(--liq-surface-a) 0%, var(--liq-surface-b) 52%, var(--liq-surface-c) 100%) padding-box,
+      linear-gradient(140deg, var(--glass-edge-hi) 0%, var(--glass-edge-mid) 46%, var(--glass-edge-lo) 100%) border-box;
+    box-shadow:
+      inset 0 1px 0 var(--glass-inset),
+      inset 0 0 18px var(--glass-inner-glow),
+      0 3px 10px var(--glass-shadow);
+  }
+  .glass-soft {
+    border: 1px solid transparent;
+    background:
+      radial-gradient(120% 100% at 10% 0%, var(--glass-specular) 0%, transparent 46%) padding-box,
+      linear-gradient(140deg, var(--liq-soft-a) 0%, var(--liq-soft-b) 100%) padding-box,
+      linear-gradient(140deg, var(--glass-edge-hi) 0%, var(--glass-edge-mid) 46%, var(--glass-edge-lo) 100%) border-box;
+    box-shadow:
+      inset 0 1px 0 var(--glass-inset),
+      inset 0 0 10px var(--glass-inner-glow),
+      0 1px 3px var(--glass-shadow);
+  }
+  .glass-deep {
+    border: 1px solid transparent;
+    background:
+      radial-gradient(120% 100% at 12% 0%, var(--glass-specular) 0%, transparent 42%) padding-box,
+      linear-gradient(145deg, var(--liq-deep-a) 0%, var(--liq-deep-b) 100%) padding-box,
+      linear-gradient(140deg, var(--glass-edge-hi) 0%, var(--glass-edge-mid) 44%, var(--glass-edge-lo) 100%) border-box;
+    box-shadow:
+      inset 0 1px 0 var(--glass-inset),
+      inset 0 0 14px var(--glass-inner-glow),
+      0 5px 14px var(--glass-shadow);
+  }
+  .glass-flat {
+    border: 1px solid transparent;
+    background:
+      linear-gradient(140deg, var(--liq-flat-a) 0%, var(--liq-flat-b) 100%) padding-box,
+      linear-gradient(140deg, var(--glass-edge-hi) 0%, var(--glass-edge-mid) 50%, var(--glass-edge-lo) 100%) border-box;
+    box-shadow: inset 0 1px 0 var(--glass-inset);
+  }
 }
-.theme-light .glass::after { mix-blend-mode: overlay; }
-.glass-soft {
-  background: var(--g-bg-soft);
-  -webkit-backdrop-filter: blur(7px) saturate(115%);
-  backdrop-filter: blur(7px) saturate(115%);
-  border: 1px solid var(--g-border);
-  box-shadow: inset 0 1px 0 var(--g-hi);
+
+/* Слабые GPU, отключённые панели и системный reduced-transparency получают плотные
+   градиентные заливки и работают без backdrop-filter. */
+html[data-perf="low"] .app-root,
+html[data-glass="0"] .app-root,
+.app-root.no-glass {
+  --glass-panel-tint-a: var(--bg-2);
+  --glass-panel-tint-b: var(--bg-1);
+  --glass-panel-tint-c: var(--bg-0);
+  --liq-surface-a: var(--bg-2);
+  --liq-surface-b: var(--bg-1);
+  --liq-surface-c: var(--bg-0);
+  --liq-soft-a: var(--bg-2);
+  --liq-soft-b: var(--bg-1);
+  --liq-deep-a: var(--bg-1);
+  --liq-deep-b: var(--bg-0);
+  --liq-flat-a: var(--bg-2);
+  --liq-flat-b: var(--bg-1);
+  --liq-other-base: var(--bg-1);
+  --liq-other-a: var(--bg-2);
+  --liq-other-b: var(--bg-1);
+  --liq-other-c: var(--bg-0);
+  --liq-me-base: color-mix(in srgb, var(--acc) 16%, var(--bg-1));
+  --liq-me-a: color-mix(in srgb, var(--acc) 26%, var(--bg-1));
+  --liq-me-b: color-mix(in srgb, var(--acc-2) 10%, var(--bg-1));
 }
-.glass-deep {
-  background: var(--g-bg-deep);
-  -webkit-backdrop-filter: blur(10px) saturate(120%);
-  backdrop-filter: blur(10px) saturate(120%);
-  border: 1px solid var(--g-border);
-  box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-hi);
-}
-.no-glass .glass, .no-glass .glass-soft, .no-glass .glass-deep,
-html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="0"] .glass-deep {
-  -webkit-backdrop-filter: none; backdrop-filter: none;
-}
-.no-glass .glass, html[data-glass="0"] .glass { background: color-mix(in srgb, var(--bg-1) 94%, transparent); }
-.no-glass .glass-soft, html[data-glass="0"] .glass-soft { background: color-mix(in srgb, var(--bg-1) 90%, transparent); }
-.no-glass .glass-deep, html[data-glass="0"] .glass-deep { background: color-mix(in srgb, var(--bg-1) 97%, transparent); }
-.no-glass .glass::after, html[data-glass="0"] .glass::after { display: none; }
-/* Слабое железо/телефоны (пересмотр после flat-режима): стекло ЖИВОЕ, но
-   радиус блюра снижен. Массовые элементы списков уже на .glass-flat без блюра
-   (фаза A3), модалки — на статичных подложках (A2), поэтому блюр платят только
-   фиксированные панели (шапка, навигация, композер) небольшой площади.
-   Полное отключение блюра на телефонах выглядело пустым интерфейсом и при
-   этом не чинило лаги (они были в JS/import) — возвращаем умеренное стекло. */
-/* На слабом железе за стеклянными панелями анимируется канвас гирлянды/снега.
-   Живой blur заставлял бы переразмывать панели каждый кадр (в эмуляторе ~53 мс
-   на кадр против ~32 мс без blur). Оставляем полупрозрачную заливку и рамку
-   стекла, но убираем дорогой backdrop-filter — анимация остаётся плавной. */
-html[data-perf="low"] .glass,
-html[data-perf="low"] .glass-soft,
-html[data-perf="low"] .glass-deep {
+html[data-perf="low"] .glass-panel,
+html[data-glass="0"] .glass-panel,
+.no-glass .glass-panel {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-html[data-perf="low"] .glass::after { display: none; }
-/* Волны — запечённые спрайты и двигаются только transform (compositor), а blur
-   панелей на слабом железе уже отключён выше, поэтому анимация волн и перелива
-   логотипа остаётся включённой на всех устройствах. На слабом железе оставляем
-   одну дрейфующую волну: три анимированных слоя + canvas на сложных экранах
-   (Настройки) изредка не укладывались в 16.7 мс (эмулятор: ~20→3 slow/5с). */
-html[data-perf="low"] .wave-b,
-html[data-perf="low"] .wave-c,
-html[data-perf="low"] .wave-d { display: none; }
-/* Плоская полупрозрачная панель без блюра — для строк/чипсов в скроллящихся списках
-   (фаза A3): визуально близко к стеклу, не платит за пересэмплирование фона. */
-.glass-flat {
-  background: color-mix(in srgb, var(--bg-1) 90%, transparent);
-  border: 1px solid var(--g-border);
-  box-shadow: inset 0 1px 0 var(--g-hi);
+/* На слабом устройстве blur и так отключён; при выключенном эффекте стекла
+   убираем и спекулярные градиенты, чтобы переключатель давал видимый результат. */
+html[data-perf="low"] .app-root.no-glass .glass-panel,
+html[data-perf="low"] .app-root.no-glass .glass,
+html[data-perf="low"] .app-root.no-glass .glass-soft,
+html[data-perf="low"] .app-root.no-glass .glass-deep,
+html[data-perf="low"] .app-root.no-glass .glass-flat {
+  background: var(--bg-1);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .app-root,
+  .app-root[data-theme],
+  .app-root.theme-light {
+    --glass-panel-tint-a: var(--bg-2);
+    --glass-panel-tint-b: var(--bg-1);
+    --glass-panel-tint-c: var(--bg-0);
+    --liq-surface-a: var(--bg-2);
+    --liq-surface-b: var(--bg-1);
+    --liq-surface-c: var(--bg-0);
+    --liq-soft-a: var(--bg-2);
+    --liq-soft-b: var(--bg-1);
+    --liq-deep-a: var(--bg-1);
+    --liq-deep-b: var(--bg-0);
+    --liq-flat-a: var(--bg-2);
+    --liq-flat-b: var(--bg-1);
+    --liq-other-base: var(--bg-1);
+    --liq-other-a: var(--bg-2);
+    --liq-other-b: var(--bg-1);
+    --liq-other-c: var(--bg-0);
+    --liq-me-base: color-mix(in srgb, var(--acc) 16%, var(--bg-1));
+    --liq-me-a: color-mix(in srgb, var(--acc) 26%, var(--bg-1));
+    --liq-me-b: color-mix(in srgb, var(--acc) 10%, var(--bg-1));
+  }
+  .glass-panel {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .app-root,
+  .app-root[data-theme],
+  .app-root.theme-light {
+    --glass-panel-tint-a: var(--bg-2);
+    --glass-panel-tint-b: var(--bg-1);
+    --glass-panel-tint-c: var(--bg-0);
+    --liq-surface-a: var(--bg-2);
+    --liq-surface-b: var(--bg-1);
+    --liq-surface-c: var(--bg-0);
+    --liq-soft-a: var(--bg-2);
+    --liq-soft-b: var(--bg-1);
+    --liq-deep-a: var(--bg-1);
+    --liq-deep-b: var(--bg-0);
+    --liq-flat-a: var(--bg-2);
+    --liq-flat-b: var(--bg-1);
+    --liq-other-base: var(--bg-1);
+    --liq-other-a: var(--bg-2);
+    --liq-other-b: var(--bg-1);
+    --liq-other-c: var(--bg-0);
+    --liq-me-base: color-mix(in srgb, var(--acc) 16%, var(--bg-1));
+    --liq-me-a: color-mix(in srgb, var(--acc) 26%, var(--bg-1));
+    --liq-me-b: color-mix(in srgb, var(--acc) 10%, var(--bg-1));
+  }
+  .glass-panel {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ============ КОНТРОЛЫ ============ */
+.control-motion {
+  transition-property: opacity, transform, color, background-color, border-color;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+}
+.control-motion:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+.toggle-knob {
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+/* Спекулярный блик на гранях кнопок: анимируется только opacity псевдоэлемента,
+   геометрия и фон не перерисовываются. */
+@layer components {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  .liquid-hit,
+  a:where(.glass, .glass-soft, .glass-deep, .glass-flat):not([aria-disabled="true"]) {
+    position: relative;
+  }
+  button:not(:disabled)::after,
+  [role="button"]:not([aria-disabled="true"])::after,
+  a:where(.glass, .glass-soft, .glass-deep, .glass-flat):not([aria-disabled="true"])::after,
+  .liquid-hit::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow:
+      inset 0 1px 0 var(--glass-specular-strong),
+      inset 1px 0 0 var(--glass-edge-hi),
+      inset 0 -1px 0 var(--glass-edge-lo);
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--motion-ease);
+  }
+  button:not(:disabled):hover::after,
+  button:not(:disabled):focus-visible::after,
+  [role="button"]:not([aria-disabled="true"]):hover::after,
+  [role="button"]:not([aria-disabled="true"]):focus-visible::after,
+  a:where(.glass, .glass-soft, .glass-deep, .glass-flat):not([aria-disabled="true"]):hover::after,
+  a:where(.glass, .glass-soft, .glass-deep, .glass-flat):not([aria-disabled="true"]):focus-visible::after,
+  .liquid-hit:hover::after,
+  .liquid-hit:focus-visible::after {
+    opacity: 0.85;
+  }
+  button:not(:disabled):active::after,
+  [role="button"]:not([aria-disabled="true"]):active::after,
+  a:where(.glass, .glass-soft, .glass-deep, .glass-flat):not([aria-disabled="true"]):active::after,
+  .liquid-hit:active::after {
+    opacity: 1;
+  }
+}
+.liquid-btn:not(:disabled):active { transform: translateY(1px) scale(0.985); }
+.liquid-btn--primary {
+  background-color: var(--acc);
+  color: var(--acc-ink);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 36%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--bg-0) 22%, transparent),
+    0 6px 16px -10px color-mix(in srgb, var(--acc) 55%, transparent);
+}
+.liquid-btn--danger {
+  background-color: var(--danger-solid);
+  color: var(--danger-ink);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 30%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, #000 18%, transparent);
+}
+.liquid-btn--ghost { border: 1px solid transparent; }
+.liquid-btn--ghost:not(:disabled):hover { background: var(--g-hover); }
+.liquid-toggle {
+  width: 52px; height: 30px; padding: 0; border-radius: 999px;
+  border: 1px solid var(--glass-edge-mid);
+  background-color: color-mix(in srgb, var(--bg-0) 56%, transparent);
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--tx) 9%, transparent), transparent);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24), inset 0 0 0 1px color-mix(in srgb, var(--tx) 4%, transparent);
+  cursor: pointer;
+}
+.liquid-toggle.is-on {
+  border-color: transparent;
+  background-color: var(--acc);
+  background-image: linear-gradient(180deg, color-mix(in srgb, #fff 22%, transparent), transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 32%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--acc-ink) 12%, transparent);
+}
+.liquid-toggle-knob {
+  position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 28%, #fff 0%, #eef3f4 72%, #dce5e8 100%);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.34), inset 0 1px 0 #fff;
+  transform: translateX(0);
+}
+.liquid-toggle.is-on .liquid-toggle-knob { transform: translateX(22px); }
+.liquid-segment {
+  border-radius: var(--radius-control);
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--tx-dim);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.liquid-segment:not(:disabled):hover { color: var(--tx); }
+.liquid-segment.is-active {
+  color: var(--acc-ink);
+  background-color: var(--acc);
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 36%, transparent);
+}
+.screen-fade { animation: screenFade 180ms var(--motion-ease) both; }
+/* Без fill-mode: после 220ms transform снимается, чтобы не ломать position:fixed у модалок внутри. */
+.screen-enter { animation: screenEnter 220ms var(--motion-ease); }
+.step-progress { transition: transform 220ms var(--motion-ease); }
+.step-digit {
+  text-shadow: 0 1px 3px var(--bg-0), 0 0 10px var(--bg-0);
+}
+.step-digit.is-current { transform: translateY(-1px); }
+@keyframes screenFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes screenEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .control-motion,
+  .toggle-knob,
+  .screen-fade,
+  .screen-enter,
+  .step-progress,
+  .typing-dot,
+  button::after,
+  [role="button"]::after,
+  a::after,
+  .liquid-hit::after {
+    transition: none;
+    animation: none;
+  }
+}
+/* Ручной тумблер «Уменьшить движение интерфейса» в Настройках действует сразу,
+   не только через системную настройку prefers-reduced-motion. */
+html[data-reduced-motion="1"] .control-motion,
+html[data-reduced-motion="1"] .toggle-knob,
+html[data-reduced-motion="1"] .screen-fade,
+html[data-reduced-motion="1"] .screen-enter,
+html[data-reduced-motion="1"] .step-progress,
+html[data-reduced-motion="1"] .typing-dot,
+html[data-reduced-motion="1"] button::after,
+html[data-reduced-motion="1"] [role="button"]::after,
+html[data-reduced-motion="1"] a::after,
+html[data-reduced-motion="1"] .liquid-hit::after {
+  transition: none !important;
+  animation: none !important;
 }
 /* content-visibility для длинных скроллящихся списков (фаза A6):
    внеэкранные строки/пузыри не рендерятся; размер запоминается после
-   первого рендера («auto» в contain-intrinsic-size), цифры — стартовые оценки. */
+   первого рендера («auto» в contain-intrinsic-size), цифры — стартовые оценки.
+   У строки сообщения только layout/style containment: reaction-picker и меню
+   выходят за её границы, а paint-containment на самой стеклянной поверхности
+   сообщения (.bubble-me/.bubble-other) уже включён. */
 .cv-row { content-visibility: auto; contain-intrinsic-size: auto 68px; }
-.cv-bubble { content-visibility: auto; contain-intrinsic-size: auto 52px; }
-/* На телефонах волны живого фона — запечённые спрайты без filter (см. .wave
-   ниже): ради производительности просто прячем две волны из четырёх. */
-@media (max-width: 768px) {
-  .wave-c, .wave-d { display: none; }
+.cv-bubble { content-visibility: auto; contain: layout style; contain-intrinsic-size: auto 52px; }
+.nav-item {
+  color: var(--tx-dim);
+  border: 1px solid transparent;
+  background: transparent;
+}
+.nav-item:hover { color: var(--tx); background: var(--g-hover); }
+.nav-item.is-active {
+  color: var(--tx);
+  background: color-mix(in srgb, var(--acc) 14%, transparent);
+  border-color: color-mix(in srgb, var(--acc) 32%, transparent);
+  box-shadow: inset 0 1px 0 var(--glass-inset);
+}
+.nav-item.is-active svg { color: var(--acc); }
+.mobile-tab { color: var(--tx-faint); }
+.mobile-tab.is-active { color: var(--acc); }
+
+/* ============ ПРЕВЬЮ ТЕМ ============ */
+.theme-grid { display: grid; gap: 10px; }
+.theme-grid--compact { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+[data-theme-preview="midnight"] { --pv-0: #08111B; --pv-1: #152436; --pv-acc: #38D1B9; --pv-acc2: #39B4D3; --pv-ink: #EEF5F7; }
+[data-theme-preview="light"] { --pv-0: #F5F7F8; --pv-1: #FFFFFF; --pv-acc: #087A67; --pv-acc2: #176E8E; --pv-ink: #15252D; }
+[data-theme-preview="emerald"] { --pv-0: #071712; --pv-1: #143527; --pv-acc: #34C98B; --pv-acc2: #26AFA8; --pv-ink: #EEF5F7; }
+[data-theme-preview="sunset"] { --pv-0: #17100D; --pv-1: #392318; --pv-acc: #F08B68; --pv-acc2: #E17D9B; --pv-ink: #EEF5F7; }
+[data-theme-preview="amethyst"] { --pv-0: #100D1A; --pv-1: #2C2147; --pv-acc: #B39AE8; --pv-acc2: #9B8DE5; --pv-ink: #EEF5F7; }
+[data-theme-preview="auto"] { --pv-0: #08111B; --pv-1: #F5F7F8; --pv-acc: #38D1B9; --pv-acc2: #39B4D3; --pv-ink: #EEF5F7; }
+.theme-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px;
+  text-align: left;
+  color: var(--tx);
+  border: 1px solid var(--glass-edge-mid);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-1) 58%, transparent);
+  cursor: pointer;
+}
+.theme-card:hover { border-color: var(--glass-edge-hi); }
+.theme-card.is-active {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 1px var(--acc), inset 0 1px 0 var(--glass-inset);
+}
+.theme-card-preview {
+  position: relative;
+  display: block;
+  height: 56px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--pv-ink) 12%, transparent);
+  background: linear-gradient(135deg, var(--pv-1) 0%, var(--pv-0) 100%);
+}
+.theme-card-preview[data-theme-preview="auto"] {
+  background: linear-gradient(115deg, var(--pv-0) 0 50%, var(--pv-1) 50% 100%);
+}
+.theme-card-preview::before {
+  content: "";
+  position: absolute;
+  width: 70%; height: 90%;
+  left: -20%; top: -35%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--pv-acc) 55%, transparent), transparent);
+  opacity: 0.62;
+}
+.theme-card-bubble {
+  position: absolute;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--pv-ink) 28%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--pv-ink) 38%, transparent);
+}
+.theme-card-bubble--a {
+  width: 48%; height: 30%; right: 7%; bottom: 16%;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--pv-acc) 58%, transparent), color-mix(in srgb, var(--pv-acc2) 22%, transparent));
+}
+.theme-card-bubble--b {
+  width: 28%; height: 18%; left: 8%; top: 22%;
+  background: color-mix(in srgb, var(--pv-1) 62%, transparent);
+}
+.theme-card-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 0 2px 1px; }
+.theme-card-label { font-size: 12px; font-weight: 700; color: var(--tx); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.theme-card-desc { font-size: 10.5px; line-height: 1.25; color: var(--tx-faint); }
+.theme-card--compact .theme-card-preview { height: 44px; }
+.theme-card--compact .theme-card-label { font-size: 11px; }
+.theme-card-check {
+  position: absolute;
+  top: 9px; right: 9px;
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--acc-ink);
+  background: var(--acc);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
 }
 .hairline { border: 1px solid var(--g-border); }
 .hi-top { box-shadow: inset 0 1px 0 var(--g-hi); }
 
-/* ============ ЖИВОЙ ФОН ============ */
+/* ============ СТАТИЧНЫЙ ЗИМНИЙ ФОН ============ */
+/* Никаких анимированных blur-обёрток и тяжёлых пятен под стеклом: три
+   статичные морозные ауры вокруг палитры логотипа перекрашиваются только
+   CSS-переменными темы. Поэтому переключение темы/вкладок не пересчитывает
+   canvas-спрайты и не заставляет backdrop-filter перерастеризовывать фон. */
 .liquid-bg {
-  position: fixed; inset: 0; overflow: hidden;
+  position: fixed; inset: 0; overflow: hidden; pointer-events: none;
   background:
-    radial-gradient(120% 90% at 85% -10%, var(--bg-2) 0%, transparent 55%),
-    radial-gradient(120% 100% at 0% 110%, var(--bg-2) 0%, transparent 50%),
-    linear-gradient(160deg, var(--bg-0) 0%, var(--bg-1) 55%, var(--bg-0) 100%);
+    radial-gradient(112% 84% at 12% -12%, color-mix(in srgb, var(--bg-2) 78%, var(--bg-1)) 0%, transparent 58%),
+    radial-gradient(90% 78% at 100% 100%, color-mix(in srgb, var(--bg-2) 48%, var(--bg-1)) 0%, transparent 62%),
+    linear-gradient(155deg, var(--bg-0) 0%, var(--bg-1) 50%, var(--bg-0) 100%);
 }
-.wave {
-  position: absolute; border-radius: 50%;
-  --wave-op: 0.6;
-  /* Волны — запечённые спрайты (src/lib/liquidSprites.ts): мягкость края и
-     прозрачность зашиты в градиент спрайта, поэтому filter/mix-blend-mode
-     не нужны, и каждый кадр drift-анимации стоит только transform.
-     Background в .wave-a..d ниже — CSS-фолбэк до инлайна спрайта. */
+.aurora {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  will-change: auto;
   opacity: var(--wave-op);
-  will-change: transform;
-  animation-fill-mode: both;
 }
-.wave-a { width: 52vmax; height: 52vmax; left: -14vmax; top: -16vmax;
-  background: radial-gradient(circle at 40% 40%, var(--wave-a) 0%, transparent 55%);
-  animation: drift-a calc(28s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
-.wave-b { width: 58vmax; height: 58vmax; right: -18vmax; top: -6vmax;
-  background: radial-gradient(circle at 55% 45%, var(--wave-b) 0%, transparent 55%);
-  animation: drift-b calc(36s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
-.wave-c { width: 48vmax; height: 48vmax; left: 8vmax; bottom: -20vmax;
-  background: radial-gradient(circle at 50% 50%, var(--wave-c) 0%, transparent 55%);
-  animation: drift-c calc(44s * var(--wave-speed, 1)) ease-in-out infinite alternate; }
-.wave-d { width: 34vmax; height: 34vmax; right: 6vmax; bottom: -8vmax;
-  background: radial-gradient(circle at 50% 50%, var(--wave-d) 0%, transparent 55%);
-  animation: drift-a calc(32s * var(--wave-speed, 1)) ease-in-out infinite alternate-reverse; }
-[data-motion="calm"] { --wave-speed: 2.2; }
-[data-motion="lively"] { --wave-speed: 0.95; }
-[data-motion="off"] .wave, [data-motion="off"] .sheen { animation-play-state: paused; }
-/* Заморозка живого фона (фаза A4): на время скролла ленты и при открытой
-   модалке волны не анимируются — стекло под ними не перерастеризовывается. */
-html[data-bg-frozen="1"] .wave, html[data-bg-frozen="1"] .sheen { animation-play-state: paused; }
-[data-motion="off"] .wave { opacity: calc(var(--wave-op) * 0.65); }
-@keyframes drift-a {
-  0% { transform: translate3d(0,0,0) scale(1); }
-  50% { transform: translate3d(2vmax,2vmax,0) scale(1.03); }
-  100% { transform: translate3d(-1vmax,3vmax,0) scale(0.98); }
+.aurora-a {
+  width: 72vmax; height: 56vmax; left: -22vmax; top: -26vmax;
+  background: radial-gradient(closest-side, var(--wave-a) 0%, transparent 72%);
+  opacity: calc(var(--wave-op) * 0.9);
 }
-@keyframes drift-b {
-  0% { transform: translate3d(0,0,0) scale(1.03); }
-  50% { transform: translate3d(-2vmax,2vmax,0) scale(0.96); }
-  100% { transform: translate3d(2vmax,-2vmax,0) scale(1.04); }
+.aurora-b {
+  width: 64vmax; height: 58vmax; right: -22vmax; top: -16vmax;
+  background: radial-gradient(closest-side, var(--wave-b) 0%, transparent 74%);
+  opacity: calc(var(--wave-op) * 0.72);
 }
-@keyframes drift-c {
-  0% { transform: translate3d(0,0,0) scale(1); }
-  50% { transform: translate3d(3vmax,-2vmax,0) scale(1.05); }
-  100% { transform: translate3d(-2vmax,-1vmax,0) scale(0.97); }
+.aurora-c {
+  width: 58vmax; height: 46vmax; right: 8vmax; bottom: -26vmax;
+  background: radial-gradient(closest-side, var(--wave-d) 0%, transparent 76%);
+  opacity: calc(var(--wave-op) * 0.44);
 }
-/* Статичный мягкий диагональный блик без анимации: вращающийся слой на 160%
-   экрана перерастеризовывал фон под стеклом каждый кадр (фаза A1). */
-.sheen {
-  position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(115deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.03) 40%, rgba(255,255,255,0) 80%);
+[data-motion="calm"] .aurora,
+[data-motion="off"] .aurora { opacity: calc(var(--wave-op) * 0.7); }
+@media (max-width: 768px) {
+  .aurora-b { opacity: calc(var(--wave-op) * 0.56); }
+  .aurora-c { display: none; }
 }
 
-/* ============ ЛОГО / ТЕКСТ ============ */
-.logo-shimmer {
-  background: linear-gradient(100deg, var(--tx) 20%, var(--acc) 40%, var(--acc-2) 50%, var(--tx) 70%);
-  background-size: 220% 100%;
-  -webkit-background-clip: text; background-clip: text; color: transparent;
-  animation: shimmer 5.5s ease-in-out infinite;
-  /* background-position перерисовывает текст каждый кадр; отдельный слой с
-     contain:paint не даёт перерисовке задеть остальной экран (эмулятор: 22→17 мс). */
-  transform: translateZ(0);
-  will-change: background-position;
-  contain: paint;
+/* ============ ПУЗЫРИ (Fake Liquid Glass, без blur) ============ */
+@layer components {
+  .bubble-me,
+  .bubble-other {
+    position: relative;
+    border: 1px solid transparent;
+    box-shadow:
+      inset 0 1px 0 var(--glass-inset),
+      inset 1px 0 0 color-mix(in srgb, var(--glass-edge-hi) 55%, transparent),
+      inset 0 -1px 0 var(--glass-edge-lo),
+      inset 0 0 18px var(--glass-inner-glow),
+      0 5px 14px -10px var(--glass-shadow);
+    contain: layout style paint;
+  }
+  .bubble-other {
+    background-color: var(--liq-other-base);
+    background-image:
+      radial-gradient(130% 115% at 14% -10%, var(--glass-specular-strong) 0%, transparent 44%),
+      linear-gradient(160deg, transparent 42%, color-mix(in srgb, var(--bg-0) 22%, transparent) 100%),
+      linear-gradient(145deg, var(--liq-other-a) 0%, var(--liq-other-b) 56%, var(--liq-other-c) 100%),
+      linear-gradient(140deg, var(--glass-edge-hi) 0%, var(--glass-edge-mid) 46%, var(--glass-edge-lo) 100%);
+    background-origin: padding-box, padding-box, padding-box, border-box;
+    background-clip: padding-box, padding-box, padding-box, border-box;
+    background-repeat: no-repeat;
+  }
+  .bubble-me {
+    background-color: var(--liq-me-base);
+    background-image:
+      radial-gradient(130% 115% at 14% -10%, var(--glass-specular-strong) 0%, transparent 44%),
+      linear-gradient(160deg, transparent 42%, color-mix(in srgb, var(--bg-0) 20%, transparent) 100%),
+      linear-gradient(145deg, var(--liq-me-a) 0%, var(--liq-me-b) 54%, transparent 100%),
+      linear-gradient(140deg, color-mix(in srgb, var(--acc) 62%, var(--glass-edge-hi)) 0%, color-mix(in srgb, var(--acc-2) 28%, var(--glass-edge-mid)) 48%, var(--glass-edge-lo) 100%);
+    background-origin: padding-box, padding-box, padding-box, border-box;
+    background-clip: padding-box, padding-box, padding-box, border-box;
+    background-repeat: no-repeat;
+  }
 }
-@keyframes shimmer { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
-
-.animate-shimmer {
-  animation: shimmer 2s linear infinite;
-  transform: translateZ(0);
-  will-change: background-position;
-  contain: paint;
-}
-
-/* ============ ПУЗЫРИ ============ */
-.bubble-me {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--acc) 26%, transparent), color-mix(in srgb, var(--acc-2) 20%, transparent));
-  border: 1px solid color-mix(in srgb, var(--acc) 34%, transparent);
-  box-shadow: 0 6px 20px rgba(0,0,0,0.24), inset 0 1px 0 rgba(255,255,255,0.2);
-  /* Без backdrop-filter: blur на каждом пузыре тормозил скролл длинных чатов.
-     Градиентная заливка даёт «стеклянный» вид без живой дорогой обработки. */
-}
-.bubble-other {
-  background: var(--g-bg-soft);
-  border: 1px solid var(--g-border);
-  box-shadow: 0 6px 18px rgba(4,12,24,0.22), inset 0 1px 0 var(--g-hi);
+.message-highlight {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
 }
 /* Текст внутри пузырей никогда не вылезает за контейнер:
    длинные URL/слова/имена переносятся где угодно */
 .bubble-me, .bubble-other { overflow-wrap: anywhere; min-width: 0; }
 .bubble-me img, .bubble-other img, .bubble-me video, .bubble-other video,
 .bubble-me audio, .bubble-other audio { max-width: 100%; }
-.no-glass .bubble-me, .no-glass .bubble-other,
-html[data-glass="0"] .bubble-me, html[data-glass="0"] .bubble-other { -webkit-backdrop-filter: none; backdrop-filter: none; }
-.no-glass .bubble-me, html[data-glass="0"] .bubble-me { background: color-mix(in srgb, var(--acc) 30%, var(--bg-1)); }
-.no-glass .bubble-other, html[data-glass="0"] .bubble-other { background: color-mix(in srgb, var(--bg-1) 92%, transparent); }
 
 /* «Снег на стекле» (::before/::after белые полоски на пузырях и панелях) удалён:
-   выглядел как снег, лежащий на сообщениях и кнопках, и добавлял blend-слоёв.
-   Блик .glass::after выше остаётся. */
+   выглядел как снег, лежащий на сообщениях и кнопках, и добавлял blend-слоёв. */
 .typing-dot { animation: tdot 1.2s ease-in-out infinite; }
 .typing-dot:nth-child(2) { animation-delay: 0.15s; }
 .typing-dot:nth-child(3) { animation-delay: 0.3s; }
 @keyframes tdot { 0%,60%,100% { transform: translateY(0); opacity: 0.45; } 30% { transform: translateY(-4px); opacity: 1; } }
-.floaty { animation: floaty 7s ease-in-out infinite; }
-@keyframes floaty { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
 
 input, textarea, button { font-family: var(--font-body); }
 .field {
-  width: 100%; border-radius: 14px; padding: 12px 14px;
+  width: 100%; border-radius: var(--radius-control); padding: 12px 14px;
   color: var(--tx);
-  background: color-mix(in srgb, var(--bg-0) 42%, transparent);
-  border: 1px solid var(--g-border);
-  box-shadow: inset 0 1px 0 var(--g-hi);
+  border: 1px solid transparent;
+  background:
+    radial-gradient(120% 100% at 10% 0%, var(--glass-specular) 0%, transparent 46%) padding-box,
+    linear-gradient(145deg, var(--liq-deep-a) 0%, var(--liq-deep-b) 100%) padding-box,
+    linear-gradient(140deg, var(--glass-edge-hi) 0%, var(--glass-edge-mid) 46%, var(--glass-edge-lo) 100%) border-box;
+  box-shadow: inset 0 1px 0 var(--glass-inset), inset 0 0 12px var(--glass-inner-glow);
   outline: none;
-  transition: border-color 0.2s, box-shadow 0.2s;
   font-size: 15px;
 }
 .field::placeholder { color: var(--tx-faint); }
@@ -391,7 +818,8 @@ input, textarea, button { font-family: var(--font-body); }
 }
 .field:focus {
   border-color: color-mix(in srgb, var(--acc) 65%, transparent);
-  box-shadow: inset 0 1px 0 var(--g-hi), 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--acc) 55%, transparent);
+  outline-offset: 1px;
 }
 .scroll-slim::-webkit-scrollbar { width: 6px; height: 6px; }
 .scroll-slim::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--tx-faint) 40%, transparent); border-radius: 99px; }
@@ -406,102 +834,24 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 9999;
+  z-index: 1;
   overflow: hidden;
-  touch-action: none;
 }
 
 .ny-canvas {
   position: absolute;
   inset: 0;
-  z-index: 9999;
+  z-index: 0;
   pointer-events: none;
   display: block;
   width: 100%;
   height: 100%;
 }
 
-.garland-interaction-layer {
-  position: absolute;
-  top: 20px;
-  left: 0;
-  width: 100%;
-  height: 140px;
-  /* Декорация не перехватывает клики по интерфейсу */
-  pointer-events: none;
-  z-index: 1;
-  touch-action: none;
-  cursor: pointer;
-}
-
-.garland-interaction-layer:hover {
-  /* Visual feedback handled by canvas */
-}
-
-.snow-pile-interaction {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 30%;
-  min-height: 100px;
-  max-height: 300px;
-  /* Декорация не перехватывает клики по интерфейсу (иначе блокируется весь низ экрана) */
-  pointer-events: none;
-  touch-action: none;
-  z-index: 2;
-  cursor: grab;
-}
-
-.snow-pile-interaction:active {
-  cursor: grabbing;
-}
-
-/* Responsive adjustments */
-@media (max-width: 768px) {
-  .new-year-decorations {
-    z-index: 4;
-  }
-  
-  .garland-interaction-layer {
-    display: none;
-  }
-  
-  .snow-pile-interaction {
-    height: 25%;
-    min-height: 80px;
-    max-height: 200px;
-  }
-}
-
-@media (max-width: 480px) {
-  .snow-pile-interaction {
-    height: 20%;
-    min-height: 60px;
-    max-height: 150px;
-  }
-}
-
-[data-motion="off"] .new-year-decorations,
-[data-reduced-motion="true"] .new-year-decorations {
+[data-motion="off"] .new-year-decorations {
   display: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .new-year-decorations {
-    display: none;
-  }
 }
 
 /* ============ МОБИЛЬНАЯ ОПТИМИЗАЦИЯ ============
    На телефонах blur и blend-режимы — самые тяжёлые операции.
-   Волны — запечённые спрайты без filter/blend (см. .wave): здесь просто
-   приглушаем их по opacity; две волны и блик прячем ниже полностью. */
-@media (max-width: 768px) {
-  .wave { opacity: calc(var(--wave-op) * 0.6); }
-  .wave-c, .wave-d { display: none; }
-  .sheen { display: none; }
-  .glass { -webkit-backdrop-filter: blur(5px) saturate(110%); backdrop-filter: blur(5px) saturate(110%); }
-  .glass-soft { -webkit-backdrop-filter: blur(4px) saturate(108%); backdrop-filter: blur(4px) saturate(108%); }
-  .glass-deep { -webkit-backdrop-filter: blur(7px) saturate(112%); backdrop-filter: blur(7px) saturate(112%); }
-}
+   Ауры фона статичны, лишние слои скрыты в блоке .liquid-bg выше. */
