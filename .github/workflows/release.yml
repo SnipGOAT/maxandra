@@ -70,16 +70,6 @@ jobs:
           path: maxandra-web-*.zip
           retention-days: 30
 
-      - name: Attach web zip to Release
-        if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: MAXandra ${{ github.ref_name }}
-          generate_release_notes: true
-          fail_on_unmatched_files: false
-          files: maxandra-web-*.zip
-
       - uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
@@ -207,14 +197,6 @@ jobs:
           path: release-assets/*
           retention-days: 30
 
-      - name: Attach Android artifacts to Release
-        if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          fail_on_unmatched_files: false
-          files: release-assets/*
-
   # ---------------- iOS (Capacitor, unsigned IPA) ----------------
   ios:
     name: iOS unsigned IPA
@@ -297,14 +279,6 @@ jobs:
           path: maxandra-ios-*.ipa
           retention-days: 30
 
-      - name: Attach IPA to Release
-        if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          fail_on_unmatched_files: false
-          files: maxandra-ios-*.ipa
-
   # ---------------- Desktop (Tauri): Windows / macOS / Linux ----------------
   tauri:
     name: Tauri (${{ matrix.os }})
@@ -315,24 +289,10 @@ jobs:
         include:
           - os: windows-latest
             bundles: nsis,msi
-            asset_globs: |
-              src-tauri/target/release/bundle/nsis/*.exe
-              src-tauri/target/release/bundle/nsis/*.exe.sig
-              src-tauri/target/release/bundle/msi/*.msi
-              src-tauri/target/release/bundle/msi/*.msi.sig
           - os: macos-latest
             bundles: dmg,app
-            asset_globs: |
-              src-tauri/target/release/bundle/dmg/*.dmg
-              src-tauri/target/release/bundle/dmg/*.dmg.sig
-              src-tauri/target/release/bundle/macos/*.app.tar.gz
-              src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
           - os: ubuntu-24.04
             bundles: appimage,deb
-            asset_globs: |
-              src-tauri/target/release/bundle/appimage/*.AppImage
-              src-tauri/target/release/bundle/appimage/*.AppImage.sig
-              src-tauri/target/release/bundle/deb/*.deb
     steps:
       - uses: actions/checkout@v4
         with:
@@ -419,16 +379,8 @@ jobs:
         with:
           name: tauri-${{ matrix.os }}
           path: release-assets/*
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
-
-      - name: Attach desktop installers to Release
-        if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          fail_on_unmatched_files: false
-          files: ${{ matrix.asset_globs }}
 
   # ---------------- Единый latest.json для Tauri updater ----------------
   # Запускается после всех Tauri-сборок, мержит подписанные артефакты в один
@@ -437,7 +389,6 @@ jobs:
   updater-json:
     name: Updater latest.json
     needs: tauri
-    if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -466,10 +417,65 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Attach latest.json to Release
-        if: github.event_name == 'push'
+  # ---------------- Публикация единого релиза ----------------
+  # Аттач к GitHub Release только после успешной сборки ВСЕХ платформ:
+  # отменённый/упавший job (например, macOS runner) не оставит частичный релиз.
+  publish:
+    name: Publish GitHub Release
+    if: github.event_name == 'push'
+    needs: [web, android, ios, tauri, updater-json]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify release artifacts are complete
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          missing=()
+          require() { compgen -G "release-assets/$1" > /dev/null || missing+=("$1"); }
+          require "maxandra-web-$V.zip"
+          require "maxandra-ios-$V-unsigned.ipa"
+          require "*.apk"
+          require "*.exe"
+          require "*.msi"
+          require "*.dmg"
+          require "*.AppImage"
+          require "*.deb"
+          require "*.app.tar.gz"
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Release incomplete: missing ${missing[*]}"
+            ls -lh release-assets
+            exit 1
+          fi
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            require "latest.json"
+            if [ ${#missing[@]} -gt 0 ]; then
+              echo "::error::Release incomplete: missing ${missing[*]}"
+              exit 1
+            fi
+            node -e '
+              const j = require("./release-assets/latest.json");
+              const need = ["windows-x86_64", "darwin-aarch64", "linux-x86_64"];
+              const lack = need.filter((p) => !j.platforms || !j.platforms[p] || !j.platforms[p].signature);
+              if (lack.length) { console.error("latest.json missing platforms: " + lack.join(", ")); process.exit(1); }
+              console.log("latest.json platforms OK:", Object.keys(j.platforms).join(", "));
+            '
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set — latest.json is not required"
+          fi
+          ls -lh release-assets
+
+      - name: Create GitHub Release and attach all assets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          fail_on_unmatched_files: false
-          files: latest.json
+          name: MAXandra ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: release-assets/*

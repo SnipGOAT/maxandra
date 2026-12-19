@@ -499,7 +499,7 @@ function SettingsScreenInner() {
   return (
     <div className="h-full overflow-y-auto scroll-slim">
       <div className="space-y-5 p-4 pt-2">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between glass-flat rounded-2xl px-3 py-2">
           <div>
             <div className="font-display font-extrabold text-[24px] text-[var(--tx)]">Настройки</div>
             <div className="text-[13px] text-[var(--tx-dim)] mt-0.5">Оформление, чаты, уведомления, приватность, устройства</div>

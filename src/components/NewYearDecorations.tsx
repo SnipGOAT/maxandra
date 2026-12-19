@@ -46,17 +46,24 @@ interface GarlandNeedle {
   length: number;
 }
 
-/* Масштаб канваса: DPR≤2 и суммарно ≤ ~3.5 мегапикселей backing store,
-   на слабом железе (data-perf=low) — ≤2 мегапикселей: украшения остаются,
-   но канва дешевле. */
+/* Масштаб канваса: декорации мягкие, поэтому DPR выше 1.5 не нужен.
+   На слабом железе (data-perf=low) — ≤0.45 мегапикселя: снежинки и гирлянда
+   остаются читаемыми, но обновление полноэкранного слоя дешевле в разы. */
 function canvasPixelScale(w: number, h: number): number {
-  const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
+  const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 1.5);
   if (w <= 0 || h <= 0) return dpr;
   const isLow = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
-  const maxPx = isLow ? 2_000_000 : 3_500_000;
+  const maxPx = isLow ? 450_000 : 2_500_000;
   const byArea = Math.sqrt(maxPx / (w * h));
   return Math.min(dpr, byArea);
 }
+const GARLAND_STRIP_HEIGHT = 360;
+const GARLAND_STRIP_HEIGHT_MOBILE = 180;
+const BULB_SPRITE_W = 48;
+const BULB_SPRITE_H = 64;
+const BULB_SPRITE_AX = 24;
+const BULB_SPRITE_AY = 36;
+const BULB_SPRITE_SCALE = 2;
 
 const SNOWFLAKE_TYPES = 6;
 /* Спрайты снежинок запекаются при размере REF (canvas 2*HALF, центр в HALF);
@@ -187,21 +194,9 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   /* Кеш спрайтов свечения лампочек по цвету: shadowBlur каждый кадр — самая
      дорогая операция канваса; спрайт рисуется drawImage в разы дешевле. */
   const glowSpriteRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
-  /* Адаптивное качество: EMA интервала кадров → tier 0/1/2 (30/15/10 fps).
-     На слабом железе анимация сама сбавляет обороты вместо лагов; стартовая
-     ступень — сразу 1 при малом числе ядер / объёме памяти устройства. */
-  const perfTierRef = useRef((() => {
-    try {
-      const cores = navigator.hardwareConcurrency || 8;
-      const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
-      const coarseSmall = window.matchMedia("(pointer: coarse)").matches && window.innerWidth < 900;
-      /* Телефоны сразу на tier 2 (10 fps): анимация видна, но кадр канвы
-         втрое реже провоцирует переразмытие backdrop панелей. */
-      if (coarseSmall) return 2;
-      return cores <= 4 || mem <= 4 ? 1 : 0;
-    } catch { return 0; }
-  })());
-  const frameGapEmaRef = useRef(33);
+  /* Готовый спрайт корпуса лампочки (колпачок, стекло, блик): без создания
+     градиентов и Path2D на каждый кадр. */
+  const bulbSpriteRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   
   // Refs for render loop (avoid React batching delays)
   const snowflakesRef = useRef<Snowflake[]>([]);
@@ -449,9 +444,9 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   // Render loop for canvas - combines physics + drawing in single RAF
   useEffect(() => {
     if (prefersReducedMotion || settings.prefs.bgMotion === "off") return;
-    /* Украшения работают и на слабом железе: там их удешевляют стартовый
-       perf-tier (15 fps), кап канваса 2 Мп и заморозка кадров при скролле
-       (data-bg-frozen) — см. canvasPixelScale и render(). */
+    /* Украшения работают и на слабом железе без искусственного снижения FPS:
+       канвас меньше (см. canvasPixelScale), статичный слой — только верхняя
+       полоса, спрайты лампочек кешируются. Кадры замораживаются при скролле. */
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -461,6 +456,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     
     const dpr = canvasPixelScale(windowSize.width, windowSize.height);
     const { width, height } = windowSize;
+    const stripHeight = Math.min(height, isMobile ? GARLAND_STRIP_HEIGHT_MOBILE : GARLAND_STRIP_HEIGHT);
     const calm = settings.prefs.bgMotion === "calm";
     /* Двухканвасный режим: статика гирлянды — отдельная видимая канва под основной;
        на кадр не делается полноэкранный drawImage (на слабом железе с софтверным
@@ -479,7 +475,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     }
     
     let lastFrameTime = 0;
-    const currentInterval = () => (perfTierRef.current === 2 ? 100 : perfTierRef.current === 1 ? 66 : 1000 / 30);
+    /* Плавность: всегда 60 FPS (на 120/180 Гц мониторах лишние кадры не нужны).
+       Стоимость кадра снижена разрешением, полосой статики и спрайтами лампочек,
+       поэтому даже слабые устройства должны держать ровные 60 FPS. */
+    const FRAME_INTERVAL = 1000 / 60 - 1;
 
     /* Статичный слой гирлянды: фоновая «хвоя», иголки, провод и сокеты.
        Рисование 1:1 как раньше, но в offscreen canvas: в calm/сплеше точки
@@ -577,24 +576,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         return;
       }
 
-      /* Троттлинг до 30 FPS (на слабом железе — адаптивно 15/10 FPS по EMA
-         интервала кадров). При возврате на видимую вкладку timestamp даёт большой
-         разрыв — deltaTime ниже клампится, а lastFrameTime сбрасывается, чтобы
-         снежинки не «замирали» и не прыгали после переключения вкладок. */
-      const rawGap = timestamp - lastFrameTime;
-      if (lastFrameTime > 0 && rawGap < 600) {
-        frameGapEmaRef.current = frameGapEmaRef.current * 0.95 + rawGap * 0.05;
-        const ema = frameGapEmaRef.current;
-        if (ema > 55 && perfTierRef.current < 2) perfTierRef.current += 1;
-      }
-      if (timestamp - lastFrameTime < currentInterval()) {
-        animationFrameRef.current = requestAnimationFrame(render);
-        return;
-      }
-      /* Заморозка при скролле ленты/модалке (data-bg-frozen ставит ChatView/ModalShell):
-         кадры пропускаем, чтобы канва не инвалидировала backdrop панелей во время жеста */
-      if (document.documentElement.dataset.bgFrozen === "1") {
-        lastFrameTime = timestamp;
+      /* Ограничение только сверху (60 FPS): при возврате на видимую вкладку
+         timestamp даёт большой разрыв — deltaTime ниже клампится, чтобы снежинки
+         не прыгали после переключения вкладок. */
+      if (lastFrameTime > 0 && timestamp - lastFrameTime < FRAME_INTERVAL) {
         animationFrameRef.current = requestAnimationFrame(render);
         return;
       }
@@ -616,6 +601,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       // Update snowflakes with physics
       /* Мутируем снежинки на месте (без map+spread на каждый кадр) */
       const speedFactor = calm ? 0.45 : 1;
+      const mouse = !calm && mousePosRef.current.x >= 0 && mousePosRef.current.y >= 0 ? mousePosRef.current : null;
       for (const flake of snowflakesRef.current) {
         let newY = flake.y + flake.speedY * deltaTime * 20 * speedFactor;
         let newX = flake.x + flake.speedX * deltaTime * 20 * speedFactor;
@@ -624,13 +610,15 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         // Sway motion (в «спокойном» режиме — едва заметное)
         newX += Math.sin((timestamp * 0.001 + flake.swayOffset) * flake.sway) * 0.8 * deltaTime * (calm ? 0.25 : 1);
         
-        // Mouse interaction (в «спокойном» режиме отключено)
-        const mouseDist = Math.hypot(mousePosRef.current.x - newX, mousePosRef.current.y - newY);
-        if (!calm && mouseDist < 120 && mouseDist > 0) {
-          const force = (120 - mouseDist) / 120 * 3;
-          const angle = Math.atan2(newY - mousePosRef.current.y, newX - mousePosRef.current.x);
-          newX += Math.cos(angle) * force * deltaTime;
-          newY += Math.sin(angle) * force * deltaTime;
+        // Mouse interaction (в «спокойном» режиме и без мыши отключено)
+        if (mouse) {
+          const mouseDist = Math.hypot(mouse.x - newX, mouse.y - newY);
+          if (mouseDist < 120 && mouseDist > 0) {
+            const force = (120 - mouseDist) / 120 * 3;
+            const angle = Math.atan2(newY - mouse.y, newX - mouse.x);
+            newX += Math.cos(angle) * force * deltaTime;
+            newY += Math.sin(angle) * force * deltaTime;
+          }
         }
 
         // Interaction force from snow drag
@@ -729,29 +717,22 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
 
         garlandPointsRef.current = newGarlandPoints;
 
-        // Update bulbs
-        const newBulbs = bulbsRef.current.map((bulb, i) => {
-          const points = garlandPointsRef.current;
-          if (!points || points.length === 0) return bulb;
-          
-          /* Точки упорядочены по X — индекс пропорционально позиции лампочки
-             вместо перебора всех точек с hypot на каждую лампочку */
-          const bulbIdx = Math.min(bulbsRef.current.length - 1, Math.max(0, i));
-          const pi = Math.round(((bulbIdx + 1) / (bulbsRef.current.length + 1)) * (points.length - 1));
-          const closestPoint = points[Math.min(points.length - 1, Math.max(0, pi))];
-          
-          const sway = Math.sin(timestamp * 0.002 + bulb.phase) * 0.15;
-          const pulse = 1 + Math.sin(timestamp * 0.003 + bulb.phase * 1.5) * 0.08;
-          
-          return {
-            ...bulb,
-            x: closestPoint.x,
-            y: closestPoint.y + 8,
-            rotation: closestPoint.vx * 0.5 + sway,
-            scale: pulse,
-          };
-        });
-        bulbsRef.current = newBulbs;
+        // Update bulbs (мутируем на месте — без map/spread на каждый кадр)
+        const currentBulbs = bulbsRef.current;
+        const points = garlandPointsRef.current;
+        if (points && points.length > 0) {
+          for (let i = 0; i < currentBulbs.length; i++) {
+            const bulb = currentBulbs[i];
+            /* Точки упорядочены по X — индекс пропорционально позиции лампочки
+               вместо перебора всех точек с hypot на каждую лампочку */
+            const pi = Math.round(((i + 1) / (currentBulbs.length + 1)) * (points.length - 1));
+            const closestPoint = points[Math.min(points.length - 1, Math.max(0, pi))];
+            bulb.x = closestPoint.x;
+            bulb.y = closestPoint.y + 8;
+            bulb.rotation = closestPoint.vx * 0.5 + Math.sin(timestamp * 0.002 + bulb.phase) * 0.15;
+            bulb.scale = 1 + Math.sin(timestamp * 0.003 + bulb.phase * 1.5) * 0.08;
+          }
+        }
 
         // (no ground snow anymore)
 
@@ -780,26 +761,29 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         const points = garlandPointsRef.current;
         let st = staticGarlandRef.current;
         const moved = !!st && st.points.length === points.length && points.some((p, i) => Math.abs(p.x - st!.points[i].x) > 2 || Math.abs(p.y - st!.points[i].y) > 2);
-        if (!st || st.width !== width || st.height !== height || st.dpr !== dpr || st.points.length !== points.length || moved) {
+        if (!st || st.width !== width || st.height !== stripHeight || st.dpr !== dpr || st.points.length !== points.length || moved || (twoCanvas && staticCanvasRef.current && st.canvas !== staticCanvasRef.current)) {
           if (!st) st = { canvas: document.createElement("canvas"), points: [], width: 0, height: 0, dpr: 0 };
           const target = twoCanvas && staticCanvasRef.current ? staticCanvasRef.current : st.canvas;
           target.width = width * dpr;
-          target.height = height * dpr;
+          target.height = stripHeight * dpr;
+          target.style.width = width + "px";
+          target.style.height = stripHeight + "px";
           const octx = target.getContext("2d");
           if (octx) {
             octx.save();
             octx.scale(dpr, dpr);
+            octx.clearRect(0, 0, width, stripHeight);
             paintStaticGarland(octx, points);
             octx.restore();
           }
           st.canvas = target;
           st.points = points.map(p => ({ x: p.x, y: p.y }));
           st.width = width;
-          st.height = height;
+          st.height = stripHeight;
           st.dpr = dpr;
           staticGarlandRef.current = st;
         }
-        if (!twoCanvas) ctx.drawImage(st.canvas, 0, 0, width, height);
+        if (!twoCanvas) ctx.drawImage(st.canvas, 0, 0, width, stripHeight);
 
         // Draw bulbs
         for (const bulb of bulbsRef.current) {
@@ -808,9 +792,8 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       }
       
       // Draw snowflakes (foreground layer, fall on top of garland);
-      // в «спокойном» режиме рисуется только часть (физика остальных дёшева, но рисовать не нужно);
-      // на самом слабом tier адаптивного качества — половина
-      const flakeLimit = Math.ceil(snowflakesRef.current.length * (calm ? 0.4 : perfTierRef.current === 2 ? 0.5 : 1));
+      // в «спокойном» режиме рисуется только часть (физика остальных дёшева, но рисовать не нужно)
+      const flakeLimit = Math.ceil(snowflakesRef.current.length * (calm ? 0.4 : 1));
       for (let i = 0; i < flakeLimit; i++) {
         const flake = snowflakesRef.current[i];
         const sprite = getSnowSprite(flake.type);
@@ -839,7 +822,7 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     return () => {
       cancelAnimationFrame(animationFrameRef.current);
     };
-  }, [windowSize, splashOnly, prefersReducedMotion, isLowPerformance, settings.prefs.bgMotion]);
+  }, [windowSize, splashOnly, prefersReducedMotion, isLowPerformance, isMobile, settings.prefs.bgMotion]);
 
   /* Спрайт снежинки по типу (ленивый кеш): геометрия пути и радиальный градиент
      запекаются один раз при размере REF_SIZE; на кадр — только rotate + drawImage
@@ -899,23 +882,9 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     return s;
   };
 
-  function drawBulb(ctx: CanvasRenderingContext2D, bulb: Bulb) {
-    const size = 11 * bulb.scale;
-    const { x, y, rotation, color, capColor, glowColor, type, phase, pulseSpeed, pulseOffset } = bulb;
-    
-    // Pulsing glow intensity (sin wave from 0.6 to 1.0); в «спокойном» режиме — ровное свечение
-    const pulse = bgCalm ? 0.85 : Math.sin(timestampRef.current * pulseSpeed + pulseOffset) * 0.2 + 0.8;
-    const pulseBlur = size * (0.8 + pulse * 0.6);
-    const pulseAlpha = 0.4 + pulse * 0.6;
-    
+  function paintBulbBody(ctx: CanvasRenderingContext2D, type: string, color: string, capColor: string) {
+    const size = 11;
     ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rotation);
-    
-    // Pulsing outer glow — спрайтом (без shadowBlur)
-    ctx.globalAlpha = pulseAlpha;
-    const glowSize = pulseBlur * 2.6;
-    ctx.drawImage(getGlowSprite(glowColor), -glowSize / 2, -glowSize / 2, glowSize, glowSize);
     
     // Cap (lantern top)
     const capHeight = 9;
@@ -1012,9 +981,9 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     ctx.fill();
     ctx.restore();
     
-    // Pulsing inner light (core glow)
+    // Inner light (core glow) — статичный, пульсирует внешнее свечение спрайтом
     ctx.save();
-    ctx.globalAlpha = pulse * 0.8;
+    ctx.globalAlpha = 0.45;
     const lightGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, panelSize * 0.5);
     lightGrad.addColorStop(0, "rgba(255, 255, 255, 0.9)");
     lightGrad.addColorStop(0.4, color);
@@ -1037,6 +1006,46 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     ctx.restore();
   }
 
+  function getBulbSprite(bulb: Bulb): HTMLCanvasElement | null {
+    const key = `${bulb.type}|${bulb.color}|${bulb.capColor}`;
+    const cached = bulbSpriteRef.current.get(key);
+    if (cached) return cached;
+    const s = document.createElement("canvas");
+    s.width = BULB_SPRITE_W * BULB_SPRITE_SCALE;
+    s.height = BULB_SPRITE_H * BULB_SPRITE_SCALE;
+    const c = s.getContext("2d");
+    if (c) {
+      c.scale(BULB_SPRITE_SCALE, BULB_SPRITE_SCALE);
+      c.translate(BULB_SPRITE_AX, BULB_SPRITE_AY);
+      paintBulbBody(c, bulb.type, bulb.color, bulb.capColor);
+    }
+    bulbSpriteRef.current.set(key, s);
+    return s;
+  }
+
+  function drawBulb(ctx: CanvasRenderingContext2D, bulb: Bulb) {
+    const { x, y, rotation, glowColor, pulseSpeed, pulseOffset } = bulb;
+    /* Пульсирует только дешёвый спрайт свечения; корпус лампочки — готовый
+       кешированный спрайт (drawImage), без Path2D и градиентов на каждый кадр. */
+    const pulse = bgCalm ? 0.85 : Math.sin(timestampRef.current * pulseSpeed + pulseOffset) * 0.2 + 0.8;
+    const size = 11 * bulb.scale;
+    const pulseBlur = size * (0.8 + pulse * 0.6);
+    const pulseAlpha = 0.4 + pulse * 0.6;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    ctx.globalAlpha = pulseAlpha;
+    const glowSize = pulseBlur * 2.6;
+    ctx.drawImage(getGlowSprite(glowColor), -glowSize / 2, -glowSize / 2, glowSize, glowSize);
+    ctx.globalAlpha = 1;
+    const sprite = getBulbSprite(bulb);
+    if (sprite) {
+      ctx.scale(bulb.scale, bulb.scale);
+      ctx.drawImage(sprite, -BULB_SPRITE_AX, -BULB_SPRITE_AY, BULB_SPRITE_W, BULB_SPRITE_H);
+    }
+    ctx.restore();
+  }
+
   function shadeColor(color: string, percent: number): string {
     const num = parseInt(color.replace("#", ""), 16);
     const amt = Math.round(2.55 * percent);
@@ -1051,9 +1060,9 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
   }
 
   /* На слабом железе украшения НЕ отключаются (раньше гейт возвращал null —
-     пользователь жаловался на пропавшие анимации): их удешевляют малый кап
-     канваса, стартовый tier 15 fps, меньше снежинок (isLowPerformance)
-     и заморозка кадров при скролле в render(). */
+     пользователь жаловался на пропавшие анимации): их удешевляют меньший кап
+     канваса, меньше снежинок (isLowPerformance), кеш спрайтов и заморозка
+     кадров при скролле в render(). */
 
     return (
     <div className="new-year-decorations" aria-hidden="true" style={{ 
@@ -1070,7 +1079,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
           className="ny-canvas"
           style={{
             position: 'absolute',
-            inset: 0,
+            top: 0,
+            left: 0,
+            width: '100%',
+            height: Math.min(windowSize.height || 0, isMobile ? GARLAND_STRIP_HEIGHT_MOBILE : GARLAND_STRIP_HEIGHT) + 'px',
             zIndex: style?.zIndex ?? 0,
             pointerEvents: 'none',
             display: 'block'

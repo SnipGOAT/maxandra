@@ -39,13 +39,16 @@ function capacitorPlatform(): 'android' | 'ios' | null {
   const c = capacitorGlobal();
   try { const p = c?.getPlatform?.(); return p === "android" || p === "ios" ? p : null; } catch { return null; }
 }
+/* Capacitor-плагины — Proxy, отвечающий на любой доступ к свойству, включая `.then`.
+   Возврат такого Proxy прямо из async-функции Promise воспринимает как thenable
+   и вызывает plugin.then() → «not implemented on android». Оборачиваем в объект. */
 async function loadCapacitorPush(): Promise<any> {
   const m: any = await import("@capacitor/push-notifications");
-  return m.PushNotifications;
+  return { plugin: m.PushNotifications };
 }
 async function loadCapacitorLocal(): Promise<any> {
   const m: any = await import("@capacitor/local-notifications");
-  return m.LocalNotifications;
+  return { plugin: m.LocalNotifications };
 }
 
 export async function getPlatform(): Promise<'web' | 'android' | 'ios' | 'mobile'> {
@@ -152,7 +155,7 @@ let capacitorPushListenersBound = false;
 let capacitorPushHandles: Array<{ remove?: () => Promise<void> }> = [];
 export async function initCapacitorPush(): Promise<boolean> {
   try {
-    const PushNotifications = await loadCapacitorPush();
+    const { plugin: PushNotifications } = await loadCapacitorPush();
     if (!capacitorPushListenersBound) {
       const hs: Array<{ remove?: () => Promise<void> }> = [];
       hs.push(await PushNotifications.addListener("registration", (token: any) => {
@@ -310,7 +313,7 @@ export async function initLocalNotifications(): Promise<void> {
   if (localNotifsInitialized) return;
   if (isCapacitorPlatform()) {
     try {
-      const LocalNotifications = await loadCapacitorLocal();
+      const { plugin: LocalNotifications } = await loadCapacitorLocal();
       let perm = await LocalNotifications.checkPermissions();
       if (perm.display === "prompt") perm = await LocalNotifications.requestPermissions();
       await LocalNotifications.createChannel({ id: "messages", name: "Сообщения", description: "Уведомления о новых сообщениях", importance: 5, sound: "notification_sound", vibration: true });
@@ -330,7 +333,7 @@ export async function initLocalNotifications(): Promise<void> {
 export async function showLocalNotification(data: { title: string; body: string; notification_id?: number; channel_id?: string; sound?: string; extra?: any; ongoing?: boolean; auto_cancel?: boolean }): Promise<number> {
   if (!localNotifsInitialized) await initLocalNotifications();
   if (isCapacitorPlatform()) {
-    const LocalNotifications = await loadCapacitorLocal();
+    const { plugin: LocalNotifications } = await loadCapacitorLocal();
     const id = data.notification_id ?? (Math.floor(Math.random() * 2000000000) + 1);
     await LocalNotifications.schedule({ notifications: [{ id, title: data.title, body: data.body, channelId: data.channel_id || "messages", sound: data.sound, extra: data.extra ?? undefined, ongoing: !!data.ongoing }] });
     return id;
@@ -340,7 +343,7 @@ export async function showLocalNotification(data: { title: string; body: string;
 
 export async function cancelNotification(id: number): Promise<void> {
   if (isCapacitorPlatform()) {
-    try { const LocalNotifications = await loadCapacitorLocal(); await LocalNotifications.cancel({ notifications: [{ id }] }); } catch { /* noop */ }
+    try { const { plugin: LocalNotifications } = await loadCapacitorLocal(); await LocalNotifications.cancel({ notifications: [{ id }] }); } catch { /* noop */ }
     return;
   }
   await invoke('cancel_notification', { notification_id: id });
@@ -350,7 +353,7 @@ export async function cancelCallNotification(callId: string): Promise<void> {
   let id = 0; for (let i=0;i<callId.length;i++) id = (id*31 + callId.charCodeAt(i))|0; id = id & 0x7fffffff; if (id===0) id = 1;
   const nid = callNotifId(callId);
   if (isCapacitorPlatform()) {
-    try { const LocalNotifications = await loadCapacitorLocal(); await LocalNotifications.cancel({ notifications: [{ id: nid }] }); } catch (e) { console.warn('[Notifications] Capacitor cancel failed:', e); }
+    try { const { plugin: LocalNotifications } = await loadCapacitorLocal(); await LocalNotifications.cancel({ notifications: [{ id: nid }] }); } catch (e) { console.warn('[Notifications] Capacitor cancel failed:', e); }
     return;
   }
   try { await invoke('cancel_notification', { notification_id: nid }); } catch (e) { console.warn('[Notifications] Cancel failed:', e); }
@@ -402,7 +405,7 @@ export async function showCallNotification(fromName: string, callId: string, fro
   if (isCapacitorPlatform()) {
     try {
       if (!localNotifsInitialized) await initLocalNotifications();
-      const LocalNotifications = await loadCapacitorLocal();
+      const { plugin: LocalNotifications } = await loadCapacitorLocal();
       await LocalNotifications.schedule({ notifications: [{ id: callNotifId(callId), title: "📹 Входящий видеозвонок", body: `От ${fromName}. Нажмите, чтобы принять.`, channelId: "calls", sound: "default", ongoing: true, autoCancel: false, extra: { callId, fromUserId, type: "call" } }] });
     } catch (e) { console.warn("[Call Notifications] Capacitor show failed:", e); }
     return;

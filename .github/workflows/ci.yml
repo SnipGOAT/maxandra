@@ -37,6 +37,14 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Install server dependencies
+        run: npm ci
+        working-directory: server
+
+      - name: Server regression tests
+        run: npm test
+        working-directory: server
+
       - name: Web build
         run: npm run build
 

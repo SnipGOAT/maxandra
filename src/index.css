@@ -219,15 +219,25 @@ html[data-glass="0"] .glass, html[data-glass="0"] .glass-soft, html[data-glass="
    фиксированные панели (шапка, навигация, композер) небольшой площади.
    Полное отключение блюра на телефонах выглядело пустым интерфейсом и при
    этом не чинило лаги (они были в JS/import) — возвращаем умеренное стекло. */
-html[data-perf="low"] .glass { -webkit-backdrop-filter: blur(6px) saturate(112%); backdrop-filter: blur(6px) saturate(112%); }
-html[data-perf="low"] .glass-soft { -webkit-backdrop-filter: blur(5px) saturate(110%); backdrop-filter: blur(5px) saturate(110%); }
-html[data-perf="low"] .glass-deep { -webkit-backdrop-filter: blur(7px) saturate(115%); backdrop-filter: blur(7px) saturate(115%); }
-/* На слабом железе пятна-волны статичны (видимы, но не дрейфуют): анимированная
-   подложка заставляла браузер переразмывать backdrop панелей каждый кадр.
-   Анимация снега/гирлянды на канве при этом сохраняется. */
-html[data-perf="low"] .wave { animation: none; }
-/* Перелив логотипа анимирует background-position по тексту — на слабом железе пауза */
-html[data-perf="low"] .logo-shimmer, html[data-perf="low"] .animate-shimmer { animation: none; }
+/* На слабом железе за стеклянными панелями анимируется канвас гирлянды/снега.
+   Живой blur заставлял бы переразмывать панели каждый кадр (в эмуляторе ~53 мс
+   на кадр против ~32 мс без blur). Оставляем полупрозрачную заливку и рамку
+   стекла, но убираем дорогой backdrop-filter — анимация остаётся плавной. */
+html[data-perf="low"] .glass,
+html[data-perf="low"] .glass-soft,
+html[data-perf="low"] .glass-deep {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-perf="low"] .glass::after { display: none; }
+/* Волны — запечённые спрайты и двигаются только transform (compositor), а blur
+   панелей на слабом железе уже отключён выше, поэтому анимация волн и перелива
+   логотипа остаётся включённой на всех устройствах. На слабом железе оставляем
+   одну дрейфующую волну: три анимированных слоя + canvas на сложных экранах
+   (Настройки) изредка не укладывались в 16.7 мс (эмулятор: ~20→3 slow/5с). */
+html[data-perf="low"] .wave-b,
+html[data-perf="low"] .wave-c,
+html[data-perf="low"] .wave-d { display: none; }
 /* Плоская полупрозрачная панель без блюра — для строк/чипсов в скроллящихся списках
    (фаза A3): визуально близко к стеклу, не платит за пересэмплирование фона. */
 .glass-flat {
@@ -314,11 +324,19 @@ html[data-bg-frozen="1"] .wave, html[data-bg-frozen="1"] .sheen { animation-play
   background-size: 220% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent;
   animation: shimmer 5.5s ease-in-out infinite;
+  /* background-position перерисовывает текст каждый кадр; отдельный слой с
+     contain:paint не даёт перерисовке задеть остальной экран (эмулятор: 22→17 мс). */
+  transform: translateZ(0);
+  will-change: background-position;
+  contain: paint;
 }
 @keyframes shimmer { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
 
 .animate-shimmer {
   animation: shimmer 2s linear infinite;
+  transform: translateZ(0);
+  will-change: background-position;
+  contain: paint;
 }
 
 /* ============ ПУЗЫРИ ============ */

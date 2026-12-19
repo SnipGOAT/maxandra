@@ -1846,6 +1846,8 @@ function validateProfileFields(r, me) {
 }
 
 function applyOp(op) {
+  const deferredFileCleanup = [];
+  const applyTransaction = db.transaction(() => {
   try {
     switch (op.kind) {
     case "user.upsert": {
@@ -1897,11 +1899,11 @@ function applyOp(op) {
       db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(id);
       db.prepare("DELETE FROM messages WHERE id=?").run(id);
       if (msg && msg.file_ref && !db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(msg.file_ref)) {
-        deleteFileRef(msg.file_ref);
+        deleteFileRef(msg.file_ref, deferredFileCleanup);
       }
       try {
         const thumbId = String(parseExtraSafe(msg && msg.extra).thumbFileId || "");
-        if (/^[0-9a-f-]{36}$/.test(thumbId) && !db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId);
+        if (/^[0-9a-f-]{36}$/.test(thumbId) && !db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId, deferredFileCleanup);
       } catch { /* thumb cleanup best effort */ }
       break;
     }
@@ -1982,10 +1984,10 @@ function applyOp(op) {
       }
       db.prepare("DELETE FROM chats WHERE id=?").run(cid);
       for (const ref of refs) {
-        if (!db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(ref)) deleteFileRef(ref);
+        if (!db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(ref)) deleteFileRef(ref, deferredFileCleanup);
       }
       for (const thumbId of thumbs) {
-        if (!db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId);
+        if (!db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId, deferredFileCleanup);
       }
       break;
     }
@@ -2089,6 +2091,11 @@ function applyOp(op) {
       console.error(`⚠️ База данных повреждена при применении операции ${op.kind}`);
     }
     throw e;
+  }
+  });
+  applyTransaction();
+  for (const [id, isS3] of deferredFileCleanup) {
+    try { unlinkFileRef(id, isS3); } catch (e) { console.warn("File cleanup failed:", e.message); }
   }
 }
 
@@ -2460,7 +2467,7 @@ app.use(helmet({
       scriptSrc: ["'self'", "'unsafe-eval'", "'wasm-eval'", "blob:"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       imgSrc: ["'self'", "data:", "blob:"],
-      connectSrc: ["'self'", "ws:", "wss:"],
+      connectSrc: ["'self'", "ws:", "wss:", "https://api.github.com"],
       fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
       objectSrc: ["'none'"],
       mediaSrc: ["'self'", "blob:", "data:"],
@@ -4624,6 +4631,21 @@ function userStorageUsed(userId) {
   } catch { /* каталога ещё нет */ }
   return total;
 }
+/* Резерв квоты под незавершённые загрузки: учитываем заявленный размер из tmp/meta,
+   иначе параллельные init/finish проходят проверку по одному и тому же остатку. */
+function userUploadsReservedBytes(userId) {
+  let total = 0;
+  try {
+    for (const f of fs.readdirSync(UPLOADS_TMP)) {
+      if (!f.endsWith(".meta")) continue;
+      try {
+        const m = JSON.parse(fs.readFileSync(path.join(UPLOADS_TMP, f), "utf8"));
+        if (String(m.owner || "") === userId) total += Math.max(0, Number(m.size) || 0);
+      } catch { /* битый meta пропускаем */ }
+    }
+  } catch { /* каталога ещё нет */ }
+  return total;
+}
 
 /* In-memory учёт параллельных загрузок (B4): раньше каждый init читал все *.meta
    из tmp. Теперь счётчик по пользователю + карта uploadId→owner, чтобы release
@@ -4662,7 +4684,7 @@ app.post("/api/upload/init", (req, res) => {
   if (sz > MAX_UPLOAD_BYTES) {
     return res.status(413).json({ error: "Файл слишком большой (максимум 10 ГБ)" });
   }
-  if (userStorageUsed(me) + sz > USER_STORAGE_QUOTA_BYTES) {
+  if (userStorageUsed(me) + userUploadsReservedBytes(me) + sz > USER_STORAGE_QUOTA_BYTES) {
     return res.status(413).json({ error: "Исчерпана квота хранилища пользователя" });
   }
   if (dangerousExtension(name)) {
@@ -4728,7 +4750,7 @@ app.post("/api/upload/finish", async (req, res) => {
       releaseActiveUpload(id, me);
       return res.status(400).json({ error: `Файл получен не полностью (${got} из ${meta.size} байт)` });
     }
-    if (userStorageUsed(me) + got > USER_STORAGE_QUOTA_BYTES) {
+    if (userStorageUsed(me) + userUploadsReservedBytes(me) > USER_STORAGE_QUOTA_BYTES) {
       fs.rm(part, { force: true }, () => {});
       fs.rm(metaPath, { force: true }, () => {});
       releaseActiveUpload(id, me);
@@ -5693,15 +5715,8 @@ function purgeUserAccountData(userId) {
   }
 }
 
-function deleteFileRef(fileRef) {
-  const id = String(fileRef || "");
-  if (!/^[0-9a-f-]{36}$/.test(id)) return;
+function unlinkFileRef(id, isS3) {
   const metaPath = path.join(UPLOADS_DIR, id + ".meta");
-  let isS3 = false;
-  try {
-    const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
-    isS3 = !!meta.s3;
-  } catch { /* мета отсутствует — считаем локальным */ }
   /* Локальное удаление */
   for (const p of [path.join(UPLOADS_DIR, id), metaPath]) {
     try { fs.unlinkSync(p); } catch { /* файла уже нет */ }
@@ -5714,7 +5729,22 @@ function deleteFileRef(fileRef) {
     });
     s3Client.send(cmd).catch(() => { /* игнорируем ошибки удаления из S3 */ });
   }
+}
+
+/** Удаляет вложение с диска/S3 и из таблицы files, если на него больше нет ссылок.
+ *  deferredCleanup — отложить удаление файлов до коммита транзакции. */
+function deleteFileRef(fileRef, deferredCleanup) {
+  const id = String(fileRef || "");
+  if (!/^[0-9a-f-]{36}$/.test(id)) return;
+  const metaPath = path.join(UPLOADS_DIR, id + ".meta");
+  let isS3 = false;
+  try {
+    const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    isS3 = !!meta.s3;
+  } catch { /* мета отсутствует — считаем локальным */ }
   db.prepare("DELETE FROM files WHERE id=?").run(id);
+  if (deferredCleanup) deferredCleanup.push([id, isS3]);
+  else unlinkFileRef(id, isS3);
 }
 
 /* Retention: старые аудит/инциденты/жалобы не храним бесконечно. */
@@ -7358,6 +7388,10 @@ app.post("/api/sync", async (req, res) => {
     /* Новое ли сообщение и не отложено ли оно на будущее — считаем ДО applyOp:
        редактирование (msg.upsert по существующему id) не должно повторно слать
        пуши/уведомления, а будущее отложенное не должно утекать получателям. */
+    let storedExtraForUpdate = null;
+    if (op.kind === "msg.update" && op.extra == null) {
+      storedExtraForUpdate = db.prepare("SELECT extra FROM messages WHERE id=?").get(op.id)?.extra ?? null;
+    }
     if (op.kind === "msg.upsert" || op.kind === "msg.update") {
       const target = op.kind === "msg.upsert" ? opRow : op;
       const se = normalizeScheduledExtra(target.extra);
@@ -7366,9 +7400,10 @@ app.post("/api/sync", async (req, res) => {
     }
     const msgUpsertIsNew = op.kind === "msg.upsert" ? !db.prepare("SELECT 1 FROM messages WHERE id=?").get(opRow.id) : false;
     /* Отложенное на будущее не должно утекать получателям и через msg.update
-       (автор мог бы прислать текст + extra.scheduledAt будущим в msg.update). */
+       (автор мог бы прислать текст + extra.scheduledAt будущим в msg.update,
+       а без extra сервер обязан учитывать сохранённое расписание). */
     const futureScheduled = (op.kind === "msg.upsert" && isFutureScheduledRow(opRow))
-      || (op.kind === "msg.update" && isFutureScheduledRow({ extra: op.extra ?? null }));
+      || (op.kind === "msg.update" && isFutureScheduledRow({ extra: op.extra ?? storedExtraForUpdate }));
     audience = audienceFor(op);
     /* Отложенное на будущее: рассылаем только отправителю (его устройствам),
        получатели получат сообщение от планировщика в срок. */

@@ -6,7 +6,8 @@
   "description": "MAXandra — сервер мессенджера: SQLite (better-sqlite3), REST + WebSocket, Push-уведомления",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "test": "node --test test/regressions.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.600.0",

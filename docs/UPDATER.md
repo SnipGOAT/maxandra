@@ -19,8 +19,9 @@
 ## Пайплайн релиза (`.github/workflows/release.yml`)
 
 1. Tauri-сборки подписывают updater-артефакты (`.sig`) приватным ключом из секрета `TAURI_SIGNING_PRIVATE_KEY` (`createUpdaterArtifacts: true` в `tauri.conf.json`).
-2. Отдельный job `updater-json` скачивает артефакты всех ОС и мержит их в единый `latest.json` (`scripts/merge-updater-json.cjs`), который прикрепляется к GitHub Release.
-3. Публичный ключ вшит в `tauri.conf.json` (`plugins.updater.pubkey`) и в собранное приложение — плагин сверяет подпись скачанного установщика именно по нему.
+2. Отдельный job `updater-json` скачивает артефакты всех ОС и мержит их в единый `latest.json` (`scripts/merge-updater-json.cjs`).
+3. Финальный job `publish` запускается только после успешной сборки всех платформ, проверяет обязательные артефакты и платформы в `latest.json`, затем одним шагом создаёт GitHub Release и прикрепляет все файлы. Отменённая сборка одной ОС не публикует частичный релиз.
+4. Публичный ключ вшит в `tauri.conf.json` (`plugins.updater.pubkey`) и в собранное приложение — плагин сверяет подпись скачанного установщика именно по нему.
 
 ## Секреты и первое обновление
 
