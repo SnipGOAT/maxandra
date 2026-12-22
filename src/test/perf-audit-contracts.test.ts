@@ -8,6 +8,7 @@ describe("performance audit contracts", () => {
     expect(src).toContain("prevRects = nextRects");
     expect(src).toContain("lateSkip");
     expect(src).not.toContain("ctx.clearRect(0, 0, width * dpr, height * dpr)");
+    expect(src).not.toContain("desynchronized: true");
     expect(src).toContain("ny-canvas-static");
   });
 

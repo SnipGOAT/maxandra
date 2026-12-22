@@ -424,7 +424,9 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const ctx = canvas.getContext("2d", { alpha: true, desynchronized: true });
+    /* desynchronized на Android-браузерах даёт чёрный непрозрачный слой канваса
+       поверх фона (проверено на реальном устройстве) — обычный 2d-контекст. */
+    const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
     const dpr = canvasPixelScale(windowSize.width, windowSize.height);
