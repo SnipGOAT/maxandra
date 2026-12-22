@@ -115,9 +115,12 @@ let capacitorPushListenersBound = false;
 /* Хендлы нативных слушателей Capacitor: при повторном входе их нужно снимать,
    иначе каждый init добавляет ещё один набор и уведомления дублируются. */
 let capacitorPushHandles: Array<{ remove?: () => Promise<void> }> = [];
+let capacitorPushInitInFlight: Promise<boolean> | null = null;
 export async function initCapacitorPush(): Promise<boolean> {
-  try {
-    const { plugin: PushNotifications } = await loadCapacitorPush();
+  if (capacitorPushInitInFlight) return capacitorPushInitInFlight;
+  capacitorPushInitInFlight = (async () => {
+    try {
+      const { plugin: PushNotifications } = await loadCapacitorPush();
     if (!capacitorPushListenersBound) {
       const hs: Array<{ remove?: () => Promise<void> }> = [];
       hs.push(await PushNotifications.addListener("registration", (token: any) => {
@@ -149,15 +152,17 @@ export async function initCapacitorPush(): Promise<boolean> {
       capacitorPushListenersBound = true;
     }
 
-    let perm = await PushNotifications.checkPermissions();
-    if (perm.receive === "prompt") perm = await PushNotifications.requestPermissions();
-    if (perm.receive === "granted") { await PushNotifications.register(); return true; }
-    console.warn("[Capacitor Push] permission not granted:", perm.receive);
-    return false;
-  } catch (e) {
-    console.error("[Capacitor Push] Init error:", e);
-    return false;
-  }
+      let perm = await PushNotifications.checkPermissions();
+      if (perm.receive === "prompt") perm = await PushNotifications.requestPermissions();
+      if (perm.receive === "granted") { await PushNotifications.register(); return true; }
+      console.warn("[Capacitor Push] permission not granted:", perm.receive);
+      return false;
+    } catch (e) {
+      console.error("[Capacitor Push] Init error:", e);
+      return false;
+    }
+  })().finally(() => { capacitorPushInitInFlight = null; });
+  return capacitorPushInitInFlight;
 }
 
 // ============================================================================
@@ -271,29 +276,39 @@ export function resetPushInitialization(): void {
 
 let localNotifsInitialized = false;
 let localNotifActionBound = false;
+let localNotifInitInFlight: Promise<void> | null = null;
 
 export async function initLocalNotifications(): Promise<void> {
   if (localNotifsInitialized) return;
-  if (isCapacitorPlatform()) {
-    try {
-      const { plugin: LocalNotifications } = await loadCapacitorLocal();
-      let perm = await LocalNotifications.checkPermissions();
-      if (perm.display === "prompt") perm = await LocalNotifications.requestPermissions();
-      await LocalNotifications.createChannel({ id: "messages", name: "Сообщения", description: "Уведомления о новых сообщениях", importance: 5, sound: "notification_sound", vibration: true });
-      await LocalNotifications.createChannel({ id: "calls", name: "Звонки", description: "Входящие звонки", importance: 5, sound: "default", vibration: true, bypassDnd: true });
-      if (!localNotifActionBound) {
-        localNotifActionBound = true;
-        void LocalNotifications.addListener("localNotificationActionPerformed", (a: any) => {
-          const extra = a?.notification?.extra || {};
-          const chatId = extra.chatId ? String(extra.chatId) : "";
-          if (chatId) navigateToChat(chatId, extra.messageId ? String(extra.messageId) : undefined);
-        });
-      }
-      localNotifsInitialized = true;
-    } catch (e) { console.error('[Local Notifications] Capacitor init error:', e); }
-    return;
-  }
-  localNotifsInitialized = true;
+  if (localNotifInitInFlight) return localNotifInitInFlight;
+  localNotifInitInFlight = (async () => {
+    if (isCapacitorPlatform()) {
+      try {
+        const { plugin: LocalNotifications } = await loadCapacitorLocal();
+        const perm = await LocalNotifications.checkPermissions();
+        /* Android: POST_NOTIFICATIONS запрашивает MainActivity/ PushNotifications при входе;
+           запрос отсюда совпадал с запросом разрешений камеры/микрофона в onCreate и терялся
+           («Can request only one set of permissions at a time»). На iOS запрашиваем как раньше. */
+        if (perm.display === "prompt" && capacitorPlatform() !== "android") {
+          await LocalNotifications.requestPermissions();
+        }
+        await LocalNotifications.createChannel({ id: "messages", name: "Сообщения", description: "Уведомления о новых сообщениях", importance: 5, sound: "notification_sound", vibration: true });
+        await LocalNotifications.createChannel({ id: "calls", name: "Звонки", description: "Входящие звонки", importance: 5, sound: "default", vibration: true, bypassDnd: true });
+        if (!localNotifActionBound) {
+          localNotifActionBound = true;
+          void LocalNotifications.addListener("localNotificationActionPerformed", (a: any) => {
+            const extra = a?.notification?.extra || {};
+            const chatId = extra.chatId ? String(extra.chatId) : "";
+            if (chatId) navigateToChat(chatId, extra.messageId ? String(extra.messageId) : undefined);
+          });
+        }
+        localNotifsInitialized = true;
+      } catch (e) { console.error('[Local Notifications] Capacitor init error:', e); }
+      return;
+    }
+    localNotifsInitialized = true;
+  })().finally(() => { localNotifInitInFlight = null; });
+  return localNotifInitInFlight;
 }
 
 export async function showLocalNotification(data: { title: string; body: string; notification_id?: number; channel_id?: string; sound?: string; extra?: any; ongoing?: boolean; auto_cancel?: boolean }): Promise<number> {

@@ -176,6 +176,8 @@ export function CallUI() {
               variant="danger"
               size="lg"
               onClick={() => calls.rejectCall()}
+              title="Отклонить звонок"
+              aria-label="Отклонить звонок"
               className="w-16 h-16 rounded-full flex items-center justify-center"
             >
               <IconClose size={28} />
@@ -184,6 +186,8 @@ export function CallUI() {
               variant="primary"
               size="lg"
               onClick={() => calls.acceptCall()}
+              title="Принять звонок"
+              aria-label="Принять звонок"
               className="w-16 h-16 rounded-full flex items-center justify-center"
             >
               <IconPhone size={28} />
@@ -199,6 +203,9 @@ export function CallUI() {
                 const m = calls.toggleMute();
                 setMuted(m);
               }}
+              title={muted ? "Включить микрофон" : "Выключить микрофон"}
+              aria-label={muted ? "Включить микрофон" : "Выключить микрофон"}
+              aria-pressed={muted}
               className={`w-14 h-14 rounded-full flex items-center justify-center ${muted ? "bg-[var(--g-hover)] text-[var(--danger)]" : ""}`}
             >
               {muted ? <IconMicOff size={24} /> : <IconMic size={24} />}
@@ -213,6 +220,9 @@ export function CallUI() {
                   const v = calls.toggleVideo();
                   setVideoOff(v);
                 }}
+                title={videoOff ? "Включить камеру" : "Выключить камеру"}
+                aria-label={videoOff ? "Включить камеру" : "Выключить камеру"}
+                aria-pressed={videoOff}
                 className={`w-14 h-14 rounded-full flex items-center justify-center ${videoOff ? "bg-[var(--g-hover)] text-[var(--danger)]" : ""}`}
               >
                 {videoOff ? <IconVideoOff size={24} /> : <IconVideo size={24} />}

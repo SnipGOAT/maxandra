@@ -54,8 +54,14 @@ export interface PushNotificationPayload {
  * мог заново зарегистрировать свою push-подписку.
  */
 export function resetPushInitialization(): void {
+  pushInitInFlight = null;
   tauriResetInit();
 }
+
+/* Один запрос инициализации на пользователя: App и store вызывают init одновременно
+   (эффект после boot + login/register), иначе два requestPermissions/register
+   конкурируют за системный диалог и регистрируют токен дважды. */
+let pushInitInFlight: { userId?: string; promise: Promise<PushSubscriptionInfo | null> } | null = null;
 
 /**
  * Инициализация push-уведомлений.
@@ -63,16 +69,23 @@ export function resetPushInitialization(): void {
  * Если уже инициализировано для этого же пользователя — возвращает существующую подписку.
  */
 export async function initPushNotifications(userId?: string): Promise<PushSubscriptionInfo | null> {
+  if (pushInitInFlight && pushInitInFlight.userId === userId) return pushInitInFlight.promise;
+  const promise = (async () => {
+    try {
+      // Инициализируем локальные уведомления для звонков
+      await initLocalNotifications();
+      // Инициализируем push уведомления
+      return await tauriInitPush(userId);
+    } catch (error) {
+      console.error('[MAXandra Push] Initialization error:', error);
+      return null;
+    }
+  })();
+  pushInitInFlight = { userId, promise };
   try {
-    // Инициализируем локальные уведомления для звонков
-    await initLocalNotifications();
-    
-    // Инициализируем push уведомления
-    const info = await tauriInitPush(userId);
-    return info;
-  } catch (error) {
-    console.error('[MAXandra Push] Initialization error:', error);
-    return null;
+    return await promise;
+  } finally {
+    if (pushInitInFlight?.promise === promise) pushInitInFlight = null;
   }
 }
 
