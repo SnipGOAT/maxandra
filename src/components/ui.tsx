@@ -7,6 +7,15 @@ import * as net from "../lib/net";
 /** Статичная тёмная подложка полноэкранных оверлеев (без живого backdrop-filter — дешевле на телефонах). */
 export const MODAL_BACKDROP: { background: string } = { background: "rgba(2,6,12,0.82)" };
 
+export function useEscapeClose(active: boolean, onClose: () => void) {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, onClose]);
+}
+
 /* ================= ИКОНКИ ================= */
 interface IconProps extends SVGProps<SVGSVGElement> { size?: number; sw?: number }
 function base({ size = 22, sw = 1.8, ...rest }: IconProps) {

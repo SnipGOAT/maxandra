@@ -738,8 +738,14 @@ function BubbleInner(p: BubbleProps) {
       onContextMenu={onContextMenu}
       onPointerDown={(e) => {
         if (e.pointerType === "mouse") return;
+        const el = e.currentTarget as HTMLElement;
         longPress.current = window.setTimeout(() => {
-          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          longPress.current = null;
+          const r = el.getBoundingClientRect();
+          // тач-отпускная синтетическая click не должна попадать в только что открытое меню
+          const suppress = (ev: MouseEvent) => { ev.preventDefault(); ev.stopPropagation(); window.removeEventListener("click", suppress, true); };
+          window.addEventListener("click", suppress, true);
+          window.setTimeout(() => window.removeEventListener("click", suppress, true), 400);
           onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.left + 40, clientY: Math.min(r.top, window.innerHeight - 360) } as unknown as React.MouseEvent);
           if (vibration) { try { navigator.vibrate?.(30); } catch { /* нет вибрации */ } }
         }, 460);

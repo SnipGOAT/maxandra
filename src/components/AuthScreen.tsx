@@ -301,7 +301,7 @@ export default function AuthScreen() {
                   {mode === "register" && (
                     <div className="space-y-2 pt-1">
                       <label className="flex items-start gap-3 cursor-pointer select-none">
-                        <button type="button" role="checkbox" aria-checked={termsAccepted} onClick={() => setTermsAccepted((v) => !v)}
+                        <button type="button" role="checkbox" aria-checked={termsAccepted} aria-label="Согласен с Пользовательским соглашением" onClick={() => setTermsAccepted((v) => !v)}
                           className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer shrink-0 mt-0.5 ${termsAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
                           style={termsAccepted ? { background: "var(--acc)" } : undefined}>
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
@@ -311,7 +311,7 @@ export default function AuthScreen() {
                         </span>
                       </label>
                       <label className="flex items-start gap-3 cursor-pointer select-none">
-                        <button type="button" role="checkbox" aria-checked={privacyAccepted} onClick={() => setPrivacyAccepted((v) => !v)}
+                        <button type="button" role="checkbox" aria-checked={privacyAccepted} aria-label="Согласен с Политикой конфиденциальности" onClick={() => setPrivacyAccepted((v) => !v)}
                           className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer shrink-0 mt-0.5 ${privacyAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
                           style={privacyAccepted ? { background: "var(--acc)" } : undefined}>
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
@@ -324,7 +324,7 @@ export default function AuthScreen() {
                   )}
 
                   <label className="flex items-center gap-3 cursor-pointer select-none pt-1">
-                    <button type="button" role="checkbox" aria-checked={remember} onClick={() => setRemember((v) => !v)}
+                    <button type="button" role="checkbox" aria-checked={remember} aria-label="Запомнить меня на этом устройстве" onClick={() => setRemember((v) => !v)}
                       className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer ${remember ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
                       style={remember ? { background: "var(--acc)" } : undefined}>
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>

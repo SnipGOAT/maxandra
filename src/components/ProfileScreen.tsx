@@ -5,7 +5,7 @@ import { formatBytes, formatDayLabel } from "../lib/utils";
 import { StoryViewer } from "./Stories";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import {
-  Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconImage, IconLogout, IconVideo, MODAL_BACKDROP, Spinner,
+  Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconImage, IconLogout, IconVideo, MODAL_BACKDROP, Spinner, useEscapeClose,
 } from "./ui";
 
 /** Страница профиля: карточка аккаунта, «Мой контент» и выход. Настройки мессенджера — на отдельной странице. */
@@ -19,6 +19,7 @@ export default function ProfileScreen() {
   const [ctab, setCtab] = useState<"media" | "files" | "stories">("media");
   const [viewerOpen, setViewerOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
+  useEscapeClose(!!lightbox, () => setLightbox(null));
   const [showTerms, setShowTerms] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
   const avatarRef = useRef<HTMLInputElement>(null);

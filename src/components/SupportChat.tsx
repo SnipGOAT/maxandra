@@ -103,10 +103,10 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
             onKeyDown={(e) => { if (e.key === "Enter") send(); }}
             disabled={sending || !user}
           />
-          <GlassButton variant="primary" size="sm" onClick={send} disabled={sending || !input.trim() || !user}>
+          <GlassButton variant="primary" size="sm" onClick={send} disabled={sending || !input.trim() || !user} aria-label="Отправить сообщение" title="Отправить">
             <IconSend size={18} />
           </GlassButton>
-          <GlassButton variant="soft" size="sm" onClick={onClose}>
+          <GlassButton variant="soft" size="sm" onClick={onClose} aria-label="Закрыть поддержку" title="Закрыть">
             <IconClose size={18} />
           </GlassButton>
         </div>

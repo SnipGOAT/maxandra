@@ -11,7 +11,7 @@ import {
   Avatar, GlassButton, IconAttach, IconBack, IconCamera, IconCheck, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
   IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconPhone, IconPin, IconPoll, IconReply, IconSearch,
   IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconWarning, IconLogout, MenuRow, Spinner,
-  ErrorBoundary, MODAL_BACKDROP,
+  ErrorBoundary, MODAL_BACKDROP, useEscapeClose,
 } from "./ui";
 import { Bubble, DangerConfirm, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
 import { NotificationBell } from "./NotificationBell";
@@ -121,6 +121,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [attachOpen, setAttachOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [videoModal, setVideoModal] = useState<{ src: string; name: string; poster: string | null } | null>(null);
+  useEscapeClose(!!lightbox, () => setLightbox(null));
+  useEscapeClose(!!videoModal, () => setVideoModal(null));
   const [pendingImage, setPendingImage] = useState<{ b64: string; name: string; mime?: string; thumbFileId?: string } | null>(null);
   const [caption, setCaption] = useState("");
   const [sendingFile, setSendingFile] = useState(false);
@@ -1746,6 +1748,7 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
   const [link, setLink] = useState(meta?.inviteLink ?? "");
   const [linkState, setLinkState] = useState<"idle" | "checking" | "free" | "busy" | "invalid">("idle");
   const [lightboxSrc, setLightboxSrc] = useState<{ src: string; kind: string; name: string | null } | null>(null);
+  useEscapeClose(!!lightboxSrc, () => setLightboxSrc(null));
   const isOwner = meta?.myRole === "owner";
   const isManager = meta?.myRole === "owner" || meta?.myRole === "admin";
   const media = useMemo(() => db.chatMedia(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps

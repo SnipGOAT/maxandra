@@ -40,7 +40,7 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
   return (
     <div className="flex-1 flex flex-col bg-[var(--g-bg)]">
       <header className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] glass-soft">
-        <button onClick={onClose} className="glass p-2 rounded-lg hover:bg-[var(--g-hover)]">
+        <button onClick={onClose} aria-label="Назад в настройки" title="Назад в настройки" className="glass p-2 rounded-lg hover:bg-[var(--g-hover)] cursor-pointer">
           <IconBack size={20} />
         </button>
         <div className="flex-1"><div className="font-medium text-[var(--tx)]">Стикеры</div></div>

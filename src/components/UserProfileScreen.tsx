@@ -5,7 +5,7 @@ import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel, formatLastSeen, formatTime } from "../lib/utils";
 import { StoryViewer } from "./Stories";
 import * as net from "../lib/net";
-import { Avatar, GlassButton, IconBan, IconBookmark, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconShield, IconUsers, IconVideo, IconWarning, MODAL_BACKDROP } from "./ui";
+import { Avatar, GlassButton, IconBan, IconBookmark, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconShield, IconUsers, IconVideo, IconWarning, MODAL_BACKDROP, useEscapeClose } from "./ui";
 import { ReportModal } from "./ReportModal";
 
 type PTab = "media" | "files" | "stories";
@@ -16,6 +16,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
   const [ptab, setPtab] = useState<PTab>("media");
   const [viewerOpen, setViewerOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; kind: string } | null>(null);
+  useEscapeClose(!!lightbox, () => setLightbox(null));
   const [viewerStoryId, setViewerStoryId] = useState<string | null>(null);
   const [calling, setCalling] = useState(false); // состояние вызова
   const [reportOpen, setReportOpen] = useState(false);
