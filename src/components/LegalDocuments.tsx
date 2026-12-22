@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import { GlassButton, IconFileText, IconCheck, IconBack, Toggle, MODAL_BACKDROP } from "./ui";
 import { ModalShell } from "./ChatParts";
 import { useApp } from "../state/store";
@@ -203,24 +203,27 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
   return (
+    <AnimatePresence>
+      {open && (
     <motion.div
-      initial={false}
-      animate={{ opacity: open ? 1 : 0 }}
-      className={`fixed inset-0 z-[100] flex items-center justify-center p-4 ${open ? "" : "pointer-events-none"}`}
-      style={{ background: open ? MODAL_BACKDROP.background : "transparent" }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0, pointerEvents: "none" }}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+      style={MODAL_BACKDROP}
       onClick={onClose}
-      transition={{ duration: 0.16, ease: "easeOut" }}
+      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
     >
       <motion.div
-        initial={false}
-        animate={{ opacity: open ? 1 : 0 }}
-        role={open ? "dialog" : undefined}
-        aria-modal={open ? "true" : undefined}
-        aria-label={open ? title : undefined}
-        aria-hidden={!open}
-        className={`${open ? "glass-panel" : "glass-deep"} rounded-[var(--radius-panel)] w-full max-w-[720px] max-h-[85dvh] flex flex-col`}
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 8, pointerEvents: "none" }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[720px] max-h-[85dvh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
-        transition={{ duration: 0.16, ease: "easeOut" }}
+        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
       >
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--g-border)] sticky top-0 z-10 glass-deep rounded-t-[28px]">
@@ -266,6 +269,8 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
             )}
           </motion.div>
         </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 

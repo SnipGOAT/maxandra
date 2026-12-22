@@ -7311,6 +7311,9 @@ if (fs.existsSync(path.join(DIST_DIR, "index.html"))) {
         res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       } else if (p.endsWith("/index.html")) {
         res.setHeader("Cache-Control", "no-cache");
+      } else if (p.includes("/fonts/") || p.includes("/stickers/") || /\.(?:png|ico|svg|webp|jpg|jpeg|mp3|wav)$/i.test(base)) {
+        /* Шрифты, стикеры, иконки и звуки — статика без хэша: кешируем на 30 дней. */
+        res.setHeader("Cache-Control", "public, max-age=2592000");
       }
     },
   }));

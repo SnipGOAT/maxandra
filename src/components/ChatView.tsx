@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
@@ -139,7 +139,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [confirmDel, setConfirmDel] = useState<db.MessageRow | null>(null);
   const [pinnedIndex, setPinnedIndex] = useState(0);
   const [highlightId, setHighlightId] = useState<string | null>(null);
-  const [dividerId, setDividerId] = useState<string | null>(null);
+  const [dividerId, setDividerId] = useState<string | null>(() => (user ? db.firstUnreadId(chatId, user.id) : null));
   const [infoMsg, setInfoMsg] = useState<db.MessageRow | null>(null);
   const [replyCache, setReplyCache] = useState<Map<string, db.MessageRow>>(() => new Map());
   const replyFetchedRef = useRef<Set<string>>(new Set());
@@ -160,9 +160,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   /* ---------- окно ленты: последние N сообщений, догрузка вверх наращивает окно ----------
    * Раньше было «первые 50 за всё время» (ORDER ASC LIMIT 50 OFFSET) — в чатах
    * длиннее 50 новые сообщения не появлялись никогда. Теперь окно растёт от конца. */
-  const [loadedCount, setLoadedCount] = useState(50);
+  /* Первый кадр чата рисует только последние 12 сообщений — остальные до 30
+     догружаются маленькими порциями после отрисовки, чтобы открытие чата
+     не блокировало главный поток на телефоне. */
+  const FIRST_PAINT_LIMIT = 12;
+  const [loadedCount, setLoadedCount] = useState(FIRST_PAINT_LIMIT);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const initialLimit = 50;
+  const initialLimit = 30;
   const preserveScrollRef = useRef<{ h: number; t: number } | null>(null);
   const lastRenderedIdRef = useRef<string | null>(null);
   const renderedChatRef = useRef<string | null>(null);
@@ -183,7 +187,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (!el) return;
     if (loadedCount < totalMsgCount) {
       jumpTopPendingRef.current = true;
-      setLoadedCount(totalMsgCount);
+      startTransition(() => setLoadedCount(totalMsgCount));
     } else {
       el.scrollTo({ top: 0 });
       if (net.isServer() && historyHasMoreRef.current) void loadOlderHistory();
@@ -309,21 +313,23 @@ function ChatViewInner({ chatId }: { chatId: string }) {
 
   /* ---------- эффекты ---------- */
   useEffect(() => {
-    if (!user) return;
-    /* Разделитель «НОВЫЕ» — перед первым непрочитанным МНОЙ сообщением (не «прочли все») */
-    setDividerId(db.firstUnreadId(chatId, user.id));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId]);
-  useEffect(() => {
     /* Отметка «прочитано» только для видимой вкладки: в фоне не отправляем
-       read-чек отправителю, пока пользователь реально не открыл чат. */
+       read-чек. Небольшая задержка — сначала кадр открытого чата, потом запись
+       в БД и рассылка read.add, иначе открытие делает второй синхронный рендер. */
     if (!user) return;
+    let timer = 0;
     const mark = () => {
       if (document.visibilityState !== "hidden" && db.hasUnread(chatId, user.id)) db.markChatRead(chatId, user.id);
     };
-    mark();
-    document.addEventListener("visibilitychange", mark);
-    return () => document.removeEventListener("visibilitychange", mark);
+    timer = window.setTimeout(mark, 80);
+    const onVisibility = () => {
+      if (document.visibilityState !== "hidden") {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(mark, 80);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisibility); };
   }, [chatId, user, tick]);
   /* Цитаты ответов на старые сообщения вне локального окна: подгружаем
      родителя с сервера и показываем в блоке ответа. */
@@ -417,7 +423,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         if (added > 0) {
           const el = scrollRef.current;
           if (el) preserveScrollRef.current = { h: el.scrollHeight, t: el.scrollTop };
-          setLoadedCount((c) => c + added);
+          startTransition(() => setLoadedCount((c) => c + added));
         }
       } else {
         historyHasMoreRef.current = false;
@@ -425,21 +431,35 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     } catch { /* сеть недоступна — повторим при следующей прокрутке */ }
     finally { historyLoadingRef.current = false; setLoadingOlder(false); }
   }, [chatId]);
+  const showJumpTopRef = useRef(false);
+  const showJumpBottomRef = useRef(false);
+  const growGuardRef = useRef(false);
+  const growTimerRef = useRef<number | null>(null);
   const handleFeedScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    /* Стрелки быстрой навигации: в начало/конец чата */
-    setShowJumpTop(el.scrollTop > 350);
-    setShowJumpBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 350);
+    /* Стрелки быстрой навигации: в начало/конец чата; порог меняется редко —
+       не дёргаем setState на каждый scroll-event. */
+    const nextTop = el.scrollTop > 350;
+    if (nextTop !== showJumpTopRef.current) { showJumpTopRef.current = nextTop; setShowJumpTop(nextTop); }
+    const nextBottom = el.scrollHeight - el.scrollTop - el.clientHeight > 350;
+    if (nextBottom !== showJumpBottomRef.current) { showJumpBottomRef.current = nextBottom; setShowJumpBottom(nextBottom); }
     if (dividerId && el.scrollHeight - el.scrollTop - el.clientHeight < 150) setDividerId(null);
     /* Догрузка старых сообщений: окно наращивается от конца истории. */
     if (el.scrollTop < 100) {
-      if (!loadingOlder && loadedCount < totalMsgCount) {
-        preserveScrollRef.current = { h: el.scrollHeight, t: el.scrollTop };
+      if (!growGuardRef.current && loadedCount < totalMsgCount) {
+        growGuardRef.current = true;
+        const prev = { h: el.scrollHeight, t: el.scrollTop };
+        preserveScrollRef.current = prev;
         setLoadingOlder(true);
-        setLoadedCount((c) => c + initialLimit);
-        setLoadingOlder(false);
-      } else if (!loadingOlder && historyHasMoreRef.current) {
+        startTransition(() => setLoadedCount((c) => Math.min(totalMsgCount, c + 10)));
+        if (growTimerRef.current) window.clearTimeout(growTimerRef.current);
+        growTimerRef.current = window.setTimeout(() => {
+          growGuardRef.current = false;
+          growTimerRef.current = null;
+          setLoadingOlder(false);
+        }, 120);
+      } else if (!growGuardRef.current && !loadingOlder && historyHasMoreRef.current) {
         void loadOlderHistory();
       }
     }
@@ -448,9 +468,20 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     setText(""); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); setPendingImage(null);
     setCaption(""); setPendingVoice(null); setPendingFile(null); setEditReplace(null);
     editReplaceRef.current = false; setPinnedIndex(0); setReplyTo(null); setEditing(null);
-    setLoadedCount(initialLimit);
+    setLoadedCount(FIRST_PAINT_LIMIT);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
+  /* Догрузка окна после первого кадра: мелкими порциями по 6 сообщений,
+     с сохранением позиции скролла (пользователь остаётся внизу чата). */
+  useEffect(() => {
+    if (loadedCount >= initialLimit || loadedCount >= totalMsgCount) return;
+    const timer = window.setTimeout(() => {
+      const el = scrollRef.current;
+      if (el) preserveScrollRef.current = { h: el.scrollHeight, t: el.scrollTop };
+      setLoadedCount((c) => (c < initialLimit ? Math.min(initialLimit, c + 6) : c));
+    }, 90);
+    return () => window.clearTimeout(timer);
+  }, [loadedCount, initialLimit, totalMsgCount, chatId]);
   useEffect(() => {
     if (!highlight || highlight.chatId !== chatId) return;
     const t = window.setTimeout(() => { scrollToMessage(highlight.msgId); clearHighlight(); }, 350);
@@ -468,6 +499,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
     if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current);
     if (longPressRef.current) window.clearTimeout(longPressRef.current);
+    if (growTimerRef.current) window.clearTimeout(growTimerRef.current);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- действия ---------- */
@@ -966,7 +998,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const pinnedCur = pinnedMsgs.length ? pinnedMsgs[Math.min(pinnedIndex, pinnedMsgs.length - 1)] : null;
 
   return (
-    <div className="screen-enter relative flex flex-col h-full min-h-0" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
+    <div className="relative flex flex-col h-full min-h-0" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
+      <span className="screen-veil" aria-hidden="true" />
       {/* ======= Шапка ======= */}
       {/* relative+z-40: шапка (и её меню «…» z-30 внутри) рисуется ПОВЕРХ закреплённой панели — раньше glass/backdrop-filter шапки создавал свой stacking-context, и закреп позже в DOM перекрывал меню */}
       <div className="relative z-40 glass-panel glass-panel--top px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">

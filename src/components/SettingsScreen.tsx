@@ -18,11 +18,27 @@ import ScheduledScreen from "./ScheduledScreen";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="glass rounded-[var(--radius-panel)] p-2.5">
+    <div className="glass-flat rounded-[var(--radius-panel)] p-2.5">
       <div className="px-4 pt-3 pb-1 text-[12px] font-bold text-[var(--tx-faint)]">{title}</div>
       {children}
     </div>
   );
+}
+
+/* Нижние секции настроек монтируются после первого кадра (каскадом), чтобы
+   открытие экрана не строило сразу ~1000 DOM-узлов и не давало длинный long task. */
+function LazySection({ title, children, delay = 140, estimate = 420 }: {
+  title: string; children: React.ReactNode; delay?: number; estimate?: number;
+}) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setShown(true), delay);
+    return () => window.clearTimeout(t);
+  }, [delay]);
+  if (!shown) {
+    return <div className="glass-flat rounded-[var(--radius-panel)]" style={{ minHeight: estimate }} aria-hidden="true" />;
+  }
+  return <Section title={title}>{children}</Section>;
 }
 
 function SettingRow({ icon, title, sub, children, last = false }: {
@@ -364,6 +380,7 @@ function SettingsScreenInner() {
   /* Вторичные разделы (бывшие отдельные вкладки навигации) живут внутри
      настроек под-экранами, а не отдельными кнопками в панели навигации. */
   const [subView, setSubView] = useState<SettingsSubView>(null);
+  const [returnedFromSub, setReturnedFromSub] = useState(false);
   const [scheduledChatId, setScheduledChatId] = useState<string | null>(null);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
@@ -447,9 +464,10 @@ function SettingsScreenInner() {
 
   /* Под-экраны раздела «Управление» */
   if (subView && user) {
-    const back = () => { setSubView(null); setScheduledChatId(null); };
+    const back = () => { setSubView(null); setScheduledChatId(null); setReturnedFromSub(true); };
     return (
-      <div key={subView} className="screen-enter h-full flex flex-col overflow-hidden">
+      <div key={subView} className="relative h-full flex flex-col overflow-hidden">
+        <span className="screen-veil" aria-hidden="true" />
         {subView === "stickers" && <StickersScreen onClose={back} />}
         {subView === "secret" && <SecretChatsScreen onClose={back} userId={user.id} />}
         {subView === "folders" && <ChatFoldersScreen onClose={back} userId={user.id} />}
@@ -489,7 +507,8 @@ function SettingsScreenInner() {
   }
 
   return (
-    <div className="screen-enter h-full overflow-y-auto scroll-slim">
+    <div className="relative h-full overflow-y-auto scroll-slim">
+      {returnedFromSub && <span className="screen-veil screen-veil--back" aria-hidden="true" />}
       <div className="space-y-5 p-4 pt-2">
         <div className="flex items-center justify-between glass-flat rounded-2xl px-3 py-2">
           <div>
@@ -651,7 +670,7 @@ function SettingsScreenInner() {
           </SettingRow>
         </Section>
 
-        <Section title="Управление">
+        <LazySection title="Управление" delay={90} estimate={560}>
           {([
             { view: "stickers" as const, icon: <IconSticker size={19} />, title: "Стикеры", sub: "Управление наборами стикеров" },
             { view: "secret" as const, icon: <IconShield size={19} />, title: "Чаты с автоудалением", sub: "Сообщения удаляются автоматически (не E2E)" },
@@ -660,12 +679,12 @@ function SettingsScreenInner() {
             { view: "blocked" as const, icon: <IconBan size={19} />, title: "Заблокированные пользователи", sub: "Список заблокированных аккаунтов" },
           ]).map((row, i, arr) => (
             <SettingRow key={row.view} icon={row.icon} title={row.title} sub={row.sub} last={i === arr.length - 1}>
-              <GlassButton variant="soft" size="sm" onClick={() => setSubView(row.view)}>Открыть</GlassButton>
+              <GlassButton variant="soft" size="sm" onClick={() => { setReturnedFromSub(false); setSubView(row.view); }}>Открыть</GlassButton>
             </SettingRow>
           ))}
-        </Section>
+        </LazySection>
 
-        <Section title="Приватность и безопасность">
+        <LazySection title="Приватность и безопасность" delay={170} estimate={900}>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" /><path d="M12 6v6l4 2" /></svg>}
             title="Скрывать «был(а) в сети»"
@@ -753,9 +772,9 @@ function SettingsScreenInner() {
           >
             <GlassButton variant="ghost" size="sm" onClick={() => setShowCookieSettings(true)}>Открыть</GlassButton>
           </SettingRow>
-        </Section>
+        </LazySection>
 
-        <Section title="Устройства">
+        <LazySection title="Устройства" delay={250} estimate={170}>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 12c2-4.5 4-4.5 6 0s4 4.5 6 0 4-4.5 6 0" /></svg>}
             title="Активные сессии"
@@ -766,9 +785,9 @@ function SettingsScreenInner() {
               <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline d="M14 2v20" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline d="M10 9 9 9 8 9" /></svg> Открыть
             </GlassButton>
           </SettingRow>
-        </Section>
+        </LazySection>
 
-        <Section title="Данные и трафик">
+        <LazySection title="Данные и трафик" delay={330} estimate={440}>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 3v18h18V3H3z" /><path d="M3 13h18v-8H3v8z" /></svg>}
             title="Автоскачивание медиа"
@@ -799,9 +818,9 @@ function SettingsScreenInner() {
               Скачать
             </GlassButton>
           </SettingRow>
-        </Section>
+        </LazySection>
 
-        <Section title="Помощь и поддержка">
+        <LazySection title="Помощь и поддержка" delay={410} estimate={220}>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" /></svg>}
             title="Написать в поддержку"
@@ -812,7 +831,7 @@ function SettingsScreenInner() {
               <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg> Открыть чат
             </GlassButton>
           </SettingRow>
-        </Section>
+        </LazySection>
         <LegalDocumentModal title="Условия использования" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
         <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
         <CookieSettingsModal open={showCookieSettings} onClose={() => setShowCookieSettings(false)} />

@@ -146,7 +146,9 @@ body {
   --wave-op: 0.44;
   --font-scale: 1;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --motion-fast: 160ms;
+  --motion-fast: 180ms;
+  --motion-medium: 280ms;
+  --motion-ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
   --radius-control: 10px;
   --radius-card: 14px;
   --radius-panel: 18px;
@@ -560,9 +562,24 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
   border-color: transparent;
   box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 36%, transparent);
 }
-.screen-fade { animation: screenFade 180ms var(--motion-ease) both; }
-/* Без fill-mode: после 220ms transform снимается, чтобы не ломать position:fixed у модалок внутри. */
-.screen-enter { animation: screenEnter 200ms var(--motion-ease); }
+.screen-fade { animation: screenFade 220ms var(--motion-ease) both; }
+/* Лёгкая вуаль перехода: контент экрана появляется сразу (без transform/opacity
+   на всём тяжёлом контейнере — это заставляло заново растеризовать экран и
+   давало провалы кадров на телефонах), а поверх мягко растворяется градиент
+   со световым бликом. Анимируются только opacity и transform одного слоя. */
+.screen-veil {
+  position: absolute; inset: 0; z-index: 35; pointer-events: none; overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg-0) 78%, transparent) 0%, color-mix(in srgb, var(--bg-1) 26%, transparent) 44%, transparent 100%);
+  animation: screenVeil 280ms var(--motion-ease) both;
+}
+.screen-veil::after {
+  content: ""; position: absolute; top: -20%; bottom: -20%; left: 0; width: 55%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--tx) 8%, transparent), transparent);
+  transform: translateX(-130%) skewX(-10deg);
+  animation: screenSweep 520ms var(--motion-ease);
+}
+.screen-veil--back::after { animation-name: screenSweepBack; }
+.screen-enter { animation: screenEnter 280ms var(--motion-ease); }
 .step-progress { transition: transform 220ms var(--motion-ease); }
 .step-digit {
   text-shadow: 0 1px 3px var(--bg-0), 0 0 10px var(--bg-0);
@@ -573,11 +590,32 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
   from { opacity: 0; transform: translate3d(0, 10px, 0); }
   to { opacity: 1; transform: translateY(0); }
 }
+@keyframes screenEnterRight {
+  from { opacity: 0; transform: translate3d(16px, 4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes screenEnterLeft {
+  from { opacity: 0; transform: translate3d(-16px, 4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes screenVeil {
+  from { opacity: 1; visibility: visible; }
+  to { opacity: 0; visibility: hidden; }
+}
+@keyframes screenSweep {
+  from { transform: translateX(-130%) skewX(-10deg); }
+  to { transform: translateX(260%) skewX(-10deg); }
+}
+@keyframes screenSweepBack {
+  from { transform: translateX(260%) skewX(10deg); }
+  to { transform: translateX(-130%) skewX(10deg); }
+}
 @media (prefers-reduced-motion: reduce) {
   .control-motion,
   .toggle-knob,
   .screen-fade,
   .screen-enter,
+  .screen-veil,
   .step-progress,
   .typing-dot,
   button::after,
@@ -587,6 +625,7 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
     transition: none;
     animation: none;
   }
+  .screen-veil { display: none; }
 }
 /* Ручной тумблер «Уменьшить движение интерфейса» в Настройках действует сразу,
    не только через системную настройку prefers-reduced-motion. */
@@ -594,6 +633,7 @@ html[data-reduced-motion="1"] .control-motion,
 html[data-reduced-motion="1"] .toggle-knob,
 html[data-reduced-motion="1"] .screen-fade,
 html[data-reduced-motion="1"] .screen-enter,
+html[data-reduced-motion="1"] .screen-veil,
 html[data-reduced-motion="1"] .step-progress,
 html[data-reduced-motion="1"] .typing-dot,
 html[data-reduced-motion="1"] button::after,
@@ -603,6 +643,7 @@ html[data-reduced-motion="1"] .liquid-hit::after {
   transition: none !important;
   animation: none !important;
 }
+html[data-reduced-motion="1"] .screen-veil { display: none; }
 /* content-visibility для длинных скроллящихся списков (фаза A6):
    внеэкранные строки/пузыри не рендерятся; размер запоминается после
    первого рендера («auto» в contain-intrinsic-size), цифры — стартовые оценки.
@@ -611,6 +652,9 @@ html[data-reduced-motion="1"] .liquid-hit::after {
    сообщения (.bubble-me/.bubble-other) уже включён. */
 .cv-row { content-visibility: auto; contain-intrinsic-size: auto 68px; }
 .cv-bubble { content-visibility: auto; contain: layout style; contain-intrinsic-size: auto 52px; }
+/* Тяжёлые списки настроек: секции ниже экрана не раскладываются и не красятся,
+   пока пользователь не доскроллит (первый кадр экрана настроек заметно легче). */
+.cv-section { content-visibility: auto; contain-intrinsic-size: auto 420px; }
 .nav-item {
   color: var(--tx-dim);
   border: 1px solid transparent;

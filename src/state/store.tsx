@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
@@ -962,8 +962,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!booted) return; // ждём инициализации БД и восстановления сессии
     const apply = () => {
-      const r = router.currentRoute();
-      switch (r.name) {
+      /* Переход между экранами/чатами — не срочное обновление: React может
+         прерывать рендер тяжёлого экрана и не блокировать анимацию перехода. */
+      startTransition(() => {
+        const r = router.currentRoute();
+        switch (r.name) {
         case "chats":
           setTab("chats"); setChatId(null); setProfileUserId(null); break;
         case "chat": {
@@ -1040,8 +1043,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         case "verifyEmail":
           break; // страница подтверждения рендерится из маршрута в App, таб не трогаем
       }
-      /* вернулись со ссылки (кнопкой «назад» браузера) — закрываем превью приглашения */
-      if (r.name !== "channelLink") setInvitePreview(null);
+        /* вернулись со ссылки (кнопкой «назад» браузера) — закрываем превью приглашения */
+        if (r.name !== "channelLink") setInvitePreview(null);
+      });
     };
     apply();
     return router.subscribe(apply);

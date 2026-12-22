@@ -370,7 +370,9 @@ describe("glass surfaces and controls contract", () => {
   it("defines motion/radius tokens, tokenized control transitions, focus-visible and reduced-motion", () => {
     const tokens = extractTokens(".app-root");
     expect(tokens["--motion-ease"]).toBe("cubic-bezier(0.22, 1, 0.36, 1)");
-    expect(tokens["--motion-fast"]).toBe("160ms");
+    expect(tokens["--motion-fast"]).toBe("180ms");
+    expect(tokens["--motion-medium"]).toBe("280ms");
+    expect(tokens["--motion-ease-spring"]).toBe("cubic-bezier(0.34, 1.35, 0.64, 1)");
     expect(tokens["--radius-control"]).toBe("10px");
     expect(tokens["--radius-card"]).toBe("14px");
     expect(tokens["--radius-panel"]).toBe("18px");
@@ -410,7 +412,15 @@ describe("glass surfaces and controls contract", () => {
     expect(stepper).not.toMatch(/\bstyle=\{step >= i \? \{ background:/);
     expect(stepper).not.toMatch(/IconCheck/);
     expect(css).toMatch(/\.screen-enter\s*\{\s*animation:\s*screenEnter/);
+    expect(css).toMatch(/\.screen-veil\s*\{[\s\S]*?animation:\s*screenVeil/);
+    expect(css).toMatch(/\.screen-veil::after\s*\{[\s\S]*?animation:\s*screenSweep/);
+    expect(css).toContain("screen-veil--back");
     expect(css).toMatch(/@keyframes\s+screenEnter\s*\{[\s\S]*?opacity:\s*0[\s\S]*?transform:\s*translateY/);
+    expect(css).toMatch(/@keyframes\s+screenVeil\s*\{[\s\S]*?opacity:\s*1[\s\S]*?opacity:\s*0/);
+    expect(css).toMatch(/@keyframes\s+screenSweep\s*\{[\s\S]*?translateX\(-130%\)/);
+    expect(cssNoComments).toMatch(/prefers-reduced-motion:[\s\S]*?\.screen-veil[\s\S]*?animation:\s*none/);
+    expect(cssNoComments).toMatch(/data-reduced-motion="1"[\s\S]*?\.screen-veil[\s\S]*?animation:\s*none/);
+    expect(cssNoComments).toMatch(/\.screen-veil\s*\{\s*display:\s*none/);
   });
 
   it("keeps the new surface and semantic tokens available in all themes", () => {

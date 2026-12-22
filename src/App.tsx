@@ -318,6 +318,13 @@ function TitleManager() {
 
 function Shell() {
   const { user, tab, chatId } = useApp();
+  const TAB_ORDER: Tab[] = ["chats", "friends", "settings", "admin", "profile"];
+  const prevTabRef = useRef<Tab>(tab);
+  const navDirRef = useRef<"forward" | "back">("forward");
+  if (prevTabRef.current !== tab) {
+    navDirRef.current = TAB_ORDER.indexOf(tab) < TAB_ORDER.indexOf(prevTabRef.current) ? "back" : "forward";
+    prevTabRef.current = tab;
+  }
   if (!user) return null;
   const chatOpen = tab === "chats" && !!chatId;
   const adminOpen = tab === "admin";
@@ -342,7 +349,8 @@ function Shell() {
 
       {/* список чатов */}
       <aside className={`${adminOpen ? "hidden" : chatOpen ? "hidden md:flex" : "flex"} glass-panel glass-panel--side w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col`}>
-        <div key={tab} className="screen-enter h-full min-h-0 overflow-hidden">
+        <div key={tab} className="relative h-full min-h-0 overflow-hidden">
+          <span className={`screen-veil${navDirRef.current === "back" ? " screen-veil--back" : ""}`} aria-hidden="true" />
           {tab === "chats" && <ChatsList />}
           {tab === "friends" && (
             <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
@@ -478,8 +486,8 @@ function Toasts() {
       <AnimatePresence>
         {toasts.map((t) => (
           <motion.button key={t.id}
-            initial={{ opacity: 0, x: 28 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}
-            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            initial={{ opacity: 0, x: 28, scale: 0.97 }} animate={{ opacity: 1, x: 0, scale: 1 }} exit={{ opacity: 0, x: 20, scale: 0.98 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             onClick={() => dismissToast(t.id)}
             className="pointer-events-auto glass-deep rounded-[var(--radius-card)] px-4 py-3 text-left cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <div className="flex items-start gap-2.5">

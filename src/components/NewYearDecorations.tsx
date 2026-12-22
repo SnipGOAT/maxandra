@@ -45,7 +45,7 @@ function canvasPixelScale(w: number, h: number): number {
   const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 1.5);
   if (w <= 0 || h <= 0) return dpr;
   const isLow = typeof document !== "undefined" && document.documentElement.dataset.perf === "low";
-  const maxPx = isLow ? 450_000 : 2_500_000;
+  const maxPx = isLow ? 360_000 : 2_500_000;
   const byArea = Math.sqrt(maxPx / (w * h));
   return Math.min(dpr, byArea);
 }
@@ -57,7 +57,7 @@ const SNOW_SPRITE_REF_SIZE = 8;
 const SNOW_SPRITE_HALF = 10;
 const DESKTOP_SNOWFLAKE_COUNT = 46;
 const MOBILE_SNOWFLAKE_COUNT = 24;
-const LOW_PERF_SNOWFLAKE_COUNT = 16;
+const LOW_PERF_SNOWFLAKE_COUNT = 12;
 const GARLAND_SEGMENTS = 30;
 const GARLAND_BULBS = 14;
 const GARLAND_STRIP_HEIGHT = 360;
@@ -437,10 +437,23 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       disabled: settings.prefs.bgMotion === "off",
       frozen: document.documentElement.dataset.bgFrozen === "1",
     });
-    /* Двухканвасный режим: статика гирлянды — отдельная видимая канва под основной;
-       на кадр не делается полноэкранный drawImage (на слабом железе с софтверным
-       растеризатором это главный пожиратель главного потока). */
-    const twoCanvas = isLowPerformance && !splashOnly;
+    /* Статичная гирлянда всегда на отдельной канве под динамической: основная
+       канва больше не очищается и не перерисовывается целиком каждый кадр —
+       стираются и рисуются только маленькие прямоугольники снежинок/лампочек/искр. */
+    const clearPrevRects = () => {
+      if (!prevRects.length) return;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      for (const r of prevRects) {
+        const x = Math.max(0, Math.floor(r.x * dpr) - 1);
+        const y = Math.max(0, Math.floor(r.y * dpr) - 1);
+        const x2 = Math.min(canvas.width, Math.ceil((r.x + r.w) * dpr) + 1);
+        const y2 = Math.min(canvas.height, Math.ceil((r.y + r.h) * dpr) + 1);
+        if (x2 > x && y2 > y) ctx.clearRect(x, y, x2 - x, y2 - y);
+      }
+      ctx.restore();
+      prevRects = [];
+    };
 
     /* Канва могла быть пересоздана (переключение «Выкл» → «Живая» восстанавливает
        элемент с дефолтным размером 300×150): размер выставляем здесь, при старте
@@ -456,6 +469,11 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
     let lastFrameTime = 0;
     let staticFrameDrawn = false;
     let scheduledFrame: number | null = null;
+    /* Если кадр запоздал (>30 мс, главный поток занят скроллом/рендером), рисуем
+       через кадр — декор не добавляет нагрузку в пике и не «замирает» совсем. */
+    let lateSkip = false;
+    /* Прямоугольники прошлого кадра в CSS-пикселях — для точечной очистки. */
+    let prevRects: Array<{ x: number; y: number; w: number; h: number }> = [];
     /* Плавность: всегда 60 FPS (на 120/180 Гц мониторах лишние кадры не нужны). */
     const FRAME_INTERVAL = 1000 / 60 - 1;
     const scheduleFrame = () => {
@@ -578,9 +596,18 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       const mode = frameMode();
       if (mode === "paused") return;
 
-      if (mode === "animated" && lastFrameTime > 0 && timestamp - lastFrameTime < FRAME_INTERVAL) {
-        scheduleFrame();
-        return;
+      if (mode === "animated" && lastFrameTime > 0) {
+        const elapsed = timestamp - lastFrameTime;
+        if (elapsed < FRAME_INTERVAL) {
+          scheduleFrame();
+          return;
+        }
+        if (elapsed > 30) {
+          if (lateSkip) { lateSkip = false; lastFrameTime = timestamp; scheduleFrame(); return; }
+          lateSkip = true;
+        } else {
+          lateSkip = false;
+        }
       }
       lastFrameTime = timestamp;
 
@@ -689,7 +716,8 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
           if (alpha > sparkBoost) sparkBoost = alpha;
         }
       }
-      ctx.clearRect(0, 0, width * dpr, height * dpr);
+      clearPrevRects();
+      const nextRects: Array<{ x: number; y: number; w: number; h: number }> = [];
       ctx.save();
       ctx.scale(dpr, dpr);
 
@@ -701,10 +729,10 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         const points = garlandPointsRef.current;
         let st = staticGarlandRef.current;
         const moved = !!st && st.points.length === points.length && points.some((p, i) => Math.abs(p.x - st!.points[i].x) > 2 || Math.abs(p.y - st!.points[i].y) > 2);
-        const target = twoCanvas && staticCanvasRef.current ? staticCanvasRef.current : st?.canvas;
-        if (!st || st.width !== width || st.height !== stripHeight || st.dpr !== dpr || st.points.length !== points.length || moved || (twoCanvas && st.canvas !== target)) {
-          if (!st) st = { canvas: document.createElement("canvas"), points: [], width: 0, height: 0, dpr: 0 };
-          const target = twoCanvas && staticCanvasRef.current ? staticCanvasRef.current : st.canvas;
+        const target = staticCanvasRef.current ?? st?.canvas;
+        if (!target) return;
+        if (!st || st.width !== width || st.height !== stripHeight || st.dpr !== dpr || st.points.length !== points.length || moved || st.canvas !== target) {
+          if (!st) st = { canvas: target, points: [], width: 0, height: 0, dpr: 0 };
           target.width = width * dpr;
           target.height = stripHeight * dpr;
           target.style.width = width + "px";
@@ -724,11 +752,13 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
           st.dpr = dpr;
           staticGarlandRef.current = st;
         }
-        if (!twoCanvas) ctx.drawImage(st.canvas, 0, 0, width, stripHeight);
 
         // Draw bulbs (интерактивный отклик: касание/клик мягко подсвечивает гирлянду)
         for (const bulb of bulbsRef.current) {
           drawBulb(ctx, bulb, sparkBoost);
+          const scale = bulb.scale * (1 + Math.max(0, Math.min(1, sparkBoost)) * 0.12);
+          const pad = 43 * scale + 2;
+          nextRects.push({ x: bulb.x - pad, y: bulb.y - pad, w: pad * 2, h: pad * 2 });
         }
       }
 
@@ -757,6 +787,8 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
         const k = flake.size / SNOW_SPRITE_REF_SIZE;
         const half = SNOW_SPRITE_HALF * k;
         ctx.drawImage(sprite, -half, -half, half * 2, half * 2);
+        const rr = half * 1.5 + 2;
+        nextRects.push({ x: flake.x - rr, y: flake.y - rr, w: rr * 2, h: rr * 2 });
 
         ctx.restore();
       }
@@ -774,11 +806,13 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
           ctx.save();
           ctx.globalAlpha = alpha;
           ctx.drawImage(sprite, spark.x - size / 2, spark.y - size / 2, size, size);
+          nextRects.push({ x: spark.x - size / 2 - 2, y: spark.y - size / 2 - 2, w: size + 4, h: size + 4 });
           ctx.restore();
         }
       }
 
       ctx.restore();
+      prevRects = nextRects;
       if (mode === "static") staticFrameDrawn = true;
       else scheduleFrame();
     };
@@ -801,7 +835,6 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       pauseFrame();
       observer.disconnect();
       document.removeEventListener("visibilitychange", handleVisibility);
-      if (twoCanvas) staticGarlandRef.current = null;
     };
   }, [windowSize, splashOnly, prefersReducedMotion, isLowPerformance, isMobile, settings.prefs.bgMotion, settings.prefs.reducedMotion, effectiveTheme]);
 
@@ -1051,23 +1084,21 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
       inset: 0,
       overflow: 'hidden'
     }}>
-      {isLowPerformance && !splashOnly && (
-        <canvas
-          ref={staticCanvasRef}
-          className="ny-canvas"
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            width: '100%',
-            height: Math.min(windowSize.height || 0, isMobile ? GARLAND_STRIP_HEIGHT_MOBILE : GARLAND_STRIP_HEIGHT) + 'px',
-            zIndex: style?.zIndex ?? 0,
-            pointerEvents: 'none',
-            display: 'block'
-          }}
-          aria-hidden="true"
-        />
-      )}
+      <canvas
+        ref={staticCanvasRef}
+        className="ny-canvas ny-canvas-static"
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: '100%',
+          height: Math.min(windowSize.height || 0, isMobile ? GARLAND_STRIP_HEIGHT_MOBILE : GARLAND_STRIP_HEIGHT) + 'px',
+          zIndex: style?.zIndex ?? 0,
+          pointerEvents: 'none',
+          display: 'block'
+        }}
+        aria-hidden="true"
+      />
       <canvas
         ref={canvasRef}
         className="ny-canvas"
