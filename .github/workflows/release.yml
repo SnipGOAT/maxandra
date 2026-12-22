@@ -425,7 +425,7 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
           mkdir -p release-assets
-          find src-tauri/target -type f \( \
+          find src-tauri/target -type f -path '*/bundle/*' \( \
             -name '*.exe' -o -name '*.exe.sig' \
             -o -name '*.msi' -o -name '*.msi.sig' \
             -o -name '*.dmg' -o -name '*.dmg.sig' \
