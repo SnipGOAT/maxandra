@@ -62,8 +62,8 @@ class GlobalPlayer {
     });
     a.addEventListener("play", () => this.emit({ playing: true, error: false }));
     a.addEventListener("pause", () => this.emit({ playing: false }));
-    a.addEventListener("ended", () => this.emit({ playing: false, currentTime: 0 }));
-    a.addEventListener("error", () => this.emit({ playing: false, error: true }));
+    a.addEventListener("ended", () => { this.clearFallback(); this.emit({ playing: false, currentTime: 0 }); });
+    a.addEventListener("error", () => { this.clearFallback(); this.emit({ playing: false, error: true }); });
     this.audio = a;
     return a;
   }
@@ -89,6 +89,7 @@ class GlobalPlayer {
     }
     const onCan = () => {
       a.removeEventListener("canplay", onCan);
+      this.clearFallback();
       if (startFrac != null && a.duration) { try { a.currentTime = startFrac * a.duration; } catch { /* noop */ } }
       doPlay();
     };
@@ -113,7 +114,7 @@ class GlobalPlayer {
       a.play().catch(() => this.emit({ playing: false, error: true }));
       return;
     }
-    const onCan = () => { a.removeEventListener("canplay", onCan); a.play().catch(() => this.emit({ playing: false, error: true })); };
+    const onCan = () => { a.removeEventListener("canplay", onCan); this.clearFallback(); a.play().catch(() => this.emit({ playing: false, error: true })); };
     a.addEventListener("canplay", onCan);
     a.load();
     this.fallbackTimer = window.setTimeout(() => {

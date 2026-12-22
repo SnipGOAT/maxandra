@@ -49,10 +49,18 @@ describe("merge-updater-json", () => {
     expect(res.stderr).toMatch(/darwin|linux/i);
   });
 
-  it("пишет latest.json со всеми тремя платформами", () => {
-    const res = runMerge(ALL_FILES);
+  it("пишет latest.json со всеми платформами для universal macOS", () => {
+    const res = runMerge({
+      "MAXandra_2.0.3_x64-setup.exe": "exe",
+      "MAXandra_2.0.3_x64-setup.exe.sig": "sig-win",
+      "MAXandra_2.0.3_universal.app.tar.gz": "mac-universal",
+      "MAXandra_2.0.3_universal.app.tar.gz.sig": "sig-mac",
+      "Maxandra_2.0.3_amd64.AppImage": "linux",
+      "Maxandra_2.0.3_amd64.AppImage.sig": "sig-linux",
+    });
     expect(res.status).toBe(0);
-    expect(Object.keys(res.json.platforms).sort()).toEqual(["darwin-aarch64", "linux-x86_64", "windows-x86_64"]);
+    expect(Object.keys(res.json.platforms).sort()).toEqual(["darwin-aarch64", "darwin-x86_64", "linux-x86_64", "windows-x86_64"]);
+    expect(res.json.platforms["darwin-aarch64"].url).toBe(res.json.platforms["darwin-x86_64"].url);
     expect(res.json.version).toBe("2.0.3");
   });
 });

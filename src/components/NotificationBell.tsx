@@ -7,7 +7,7 @@ interface Notification {
   type: string;
   title: string;
   body: string | null;
-  payload: string | null;
+  payload: string | Record<string, unknown> | null;
   read: number;
   created_at: number;
 }
@@ -42,7 +42,8 @@ function formatTime(ts: number) {
   return `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`;
 }
 
-function parsePayload(payload: string | null) {
+function parsePayload(payload: string | Record<string, unknown> | null) {
+  if (payload && typeof payload === "object") return payload;
   try {
     return payload ? JSON.parse(payload) : {};
   } catch {
@@ -201,7 +202,10 @@ export function NotificationBell({
                             }`}
                             onMouseEnter={() => setHoveredId(n.id)}
                             onMouseLeave={() => setHoveredId(null)}
-                            onClick={() => !n.read && onMarkRead(n.id)}
+                            onClick={() => {
+                              if (!n.read) onMarkRead(n.id);
+                              if (payload.chatId) { setOpen(false); onOpenChat(String(payload.chatId)); }
+                            }}
                           >
                             <div className={`flex-shrink-0 w-9 h-9 rounded-xl flex items-center justify-center ${
                               !n.read ? 'bg-[var(--g-hover)] text-[var(--acc)]' : 'bg-[var(--g-hover)] text-[var(--tx-dim)]'

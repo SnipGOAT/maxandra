@@ -13,8 +13,6 @@ import { IconCheck, IconRefreshCw } from "../ui";
 interface AdminSettingsShape {
   spam_messages_per_minute: number;
   spam_window_ms: number;
-  auto_mute_minutes: number;
-  auto_ban_hours: number;
   reports_for_autoban: number;
   max_joins_per_hour: number;
   phishing_domains: string;
@@ -23,8 +21,6 @@ interface AdminSettingsShape {
 const FIELDS: Array<{ key: keyof AdminSettingsShape; label: string; hint: string; min?: number }> = [
   { key: "spam_messages_per_minute", label: "Сообщений до инцидента", hint: "Сколько сообщений за окно считается спамом", min: 2 },
   { key: "spam_window_ms", label: "Окно проверки, мс", hint: "Промежуток, в котором считаются сообщения", min: 10000 },
-  { key: "auto_mute_minutes", label: "Рекомендуемый мут, мин", hint: "Подсказка модератору при ограничении отправки", min: 1 },
-  { key: "auto_ban_hours", label: "Рекомендуемый бан, ч", hint: "Подсказка при блокировке нарушителя", min: 1 },
   { key: "reports_for_autoban", label: "Жалоб до тревоги", hint: "Число открытых жалоб на чат для инцидента", min: 2 },
   { key: "max_joins_per_hour", label: "Вступлений в час", hint: "Порог массовых приглашений", min: 5 },
 ];

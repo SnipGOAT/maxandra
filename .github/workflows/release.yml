@@ -289,10 +289,13 @@ jobs:
         include:
           - os: windows-latest
             bundles: nsis,msi
+            target: ""
           - os: macos-latest
             bundles: dmg,app
+            target: universal-apple-darwin
           - os: ubuntu-24.04
             bundles: appimage,deb
+            target: ""
     steps:
       - uses: actions/checkout@v4
         with:
@@ -311,6 +314,10 @@ jobs:
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Add macOS universal targets
+        if: matrix.os == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - uses: swatinem/rust-cache@v2
         with:
@@ -352,26 +359,92 @@ jobs:
             node -e "const fs=require('fs');const p='src-tauri/tauri.conf.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.bundle.createUpdaterArtifacts=false;fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')"
           fi
 
+      # macOS: без сертификата Tauri подписывает .app ad-hoc (signingIdentity "-"
+      # в tauri.conf.json) — это убирает «приложение повреждено» на Apple Silicon.
+      # Если добавлены секреты Apple, импортируем сертификат и включаем notarization.
+      - name: Prepare macOS signing (optional)
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ]; then
+            KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+            security create-keychain -p "temp-keychain" "$KEYCHAIN"
+            security default-keychain -s "$KEYCHAIN"
+            security unlock-keychain -p "temp-keychain" "$KEYCHAIN"
+            echo "$APPLE_CERTIFICATE" | base64 -d > "$RUNNER_TEMP/cert.p12"
+            security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "temp-keychain" "$KEYCHAIN" >/dev/null
+            ID="$APPLE_SIGNING_IDENTITY"
+            if [ -z "$ID" ]; then
+              ID=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/{print $2; exit}')
+            fi
+            if [ -z "$ID" ]; then echo "::error::Apple certificate imported but Developer ID identity not found"; exit 1; fi
+            echo "APPLE_SIGNING_IDENTITY=$ID" >> "$GITHUB_ENV"
+            if [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+              echo "APPLE_ID=$APPLE_ID" >> "$GITHUB_ENV"
+              echo "APPLE_PASSWORD=$APPLE_PASSWORD" >> "$GITHUB_ENV"
+              echo "APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
+              echo "Notarization enabled"
+            fi
+            echo "Developer ID signing enabled: $ID"
+          else
+            echo "No Apple certificate secret — using ad-hoc signing from tauri.conf.json"
+          fi
+
       - name: Build Tauri bundles (VITE_API_URL для встроенного веб-клиента)
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           VITE_API_URL: ${{ secrets.VITE_API_URL || 'https://maxandra-snipgoat.mia0.amvera.tech' }}
-        run: npx tauri build --bundles ${{ matrix.bundles }}
+        run: |
+          TARGET_ARGS=()
+          if [ -n "${{ matrix.target }}" ]; then TARGET_ARGS=(--target "${{ matrix.target }}"); fi
+          npx tauri build "${TARGET_ARGS[@]}" --bundles ${{ matrix.bundles }}
+
+      - name: Verify macOS bundle signature
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          APP=$(find src-tauri/target -type d -path '*/bundle/macos/*.app' | head -n 1)
+          if [ -z "$APP" ]; then echo "::error::.app bundle not found"; exit 1; fi
+          echo "Verifying $APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=2 "$APP" 2>&1 | head -n 25
+          if xcrun stapler validate "$APP" 2>/dev/null; then echo "Notarization ticket stapled"; fi
 
       - name: Collect installer + updater artifacts
         shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           mkdir -p release-assets
-          find src-tauri/target/release/bundle -type f \( \
+          find src-tauri/target -type f \( \
             -name '*.exe' -o -name '*.exe.sig' \
             -o -name '*.msi' -o -name '*.msi.sig' \
             -o -name '*.dmg' -o -name '*.dmg.sig' \
             -o -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' \
             -o -name '*.AppImage' -o -name '*.AppImage.sig' \
             -o -name '*.deb' \) -exec cp {} release-assets/ \;
-          if [ -f src-tauri/target/release/bundle/latest.json ]; then
-            cp src-tauri/target/release/bundle/latest.json "release-assets/latest-fragment-${{ matrix.os }}.json"
+          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+            for f in release-assets/*.app.tar.gz; do
+              [ -f "$f" ] || continue
+              case "$(basename "$f")" in *universal*) ;; *) mv "$f" "release-assets/MAXandra_${VERSION}_universal.app.tar.gz" ;; esac
+            done
+            for f in release-assets/*.app.tar.gz.sig; do
+              [ -f "$f" ] || continue
+              case "$(basename "$f")" in *universal*) ;; *) mv "$f" "release-assets/MAXandra_${VERSION}_universal.app.tar.gz.sig" ;; esac
+            done
+          fi
+          FRAG=$(find src-tauri/target -type f -path '*/bundle/latest.json' | head -n 1)
+          if [ -n "$FRAG" ]; then
+            cp "$FRAG" "release-assets/latest-fragment-${{ matrix.os }}.json"
           fi
           ls -lh release-assets/
 
@@ -480,7 +553,7 @@ jobs:
             fi
             node -e '
               const j = require("./release-assets/latest.json");
-              const need = ["windows-x86_64", "darwin-aarch64", "linux-x86_64"];
+              const need = ["windows-x86_64", "darwin-aarch64", "darwin-x86_64", "linux-x86_64"];
               const lack = need.filter((p) => !j.platforms || !j.platforms[p] || !j.platforms[p].signature);
               if (lack.length) { console.error("latest.json missing platforms: " + lack.join(", ")); process.exit(1); }
               console.log("latest.json platforms OK:", Object.keys(j.platforms).join(", "));

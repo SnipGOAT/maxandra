@@ -26,12 +26,6 @@ export type Route =
   | { name: "settings" }
   | { name: "profile" }
   | { name: "user"; userId: string }
-  | { name: "stickers" }
-  | { name: "scheduled"; chatId: string }
-  | { name: "secretChats" }
-  | { name: "chatFolders" }
-  | { name: "blockedUsers" }
-  | { name: "activeSessions" }
   | { name: "verifyEmail" }
   | { name: "resetPassword"; token: string }
   // Admin routes
@@ -46,11 +40,9 @@ export type Route =
   | { name: "adminSecurity" }
   | { name: "adminAudit" }
   | { name: "adminModeration" }
-  | { name: "adminInvestigate" }
   | { name: "adminSupport" }
   | { name: "adminSupportTicket"; ticketId: string }
-  | { name: "adminSettings" }
-  | { name: "adminAutomation" };
+  | { name: "adminSettings" };
 
 export function currentPath(): string {
   try {
@@ -91,17 +83,14 @@ export function parseRoute(path: string): Route {
         return { name: "adminAudit" };
       case "moderation":
         return { name: "adminModeration" };
-      case "investigate":
-        return { name: "adminInvestigate" };
       case "support":
         if (seg.length === 2) return { name: "adminSupport" };
         if (seg.length === 3) return { name: "adminSupportTicket", ticketId: decodeURIComponent(seg[2]) };
         break;
       case "settings":
         return { name: "adminSettings" };
-      case "automation":
-        return { name: "adminAutomation" };
     }
+    return { name: "adminDashboard" };
   }
 
   if (head === "chat" && seg[1]) return { name: "chat", chatId: decodeURIComponent(seg[1]) };
@@ -109,11 +98,8 @@ export function parseRoute(path: string): Route {
   if (head === "settings") return { name: "settings" };
   if (head === "profile") return { name: "profile" };
   if (head === "user" && seg[1]) return { name: "user", userId: decodeURIComponent(seg[1]) };
-  if (head === "stickers") return { name: "stickers" };
-  if (head === "secret-chats") return { name: "secretChats" };
-  if (head === "chat-folders") return { name: "chatFolders" };
-  if (head === "blocked-users") return { name: "blockedUsers" };
-  if (head === "active-sessions") return { name: "activeSessions" };
+  /* Старые отдельные вкладки переехали внутрь раздела «Настройки». */
+  if (["stickers", "scheduled", "secret-chats", "chat-folders", "blocked-users", "active-sessions"].includes(head)) return { name: "settings" };
   if (head === "verify-email") return { name: "verifyEmail" };
   if (head === "reset-password") return { name: "resetPassword", token: "" };
   if (head === "c" && seg[1]) return { name: "channelLink", code: decodeURIComponent(seg[1]) };

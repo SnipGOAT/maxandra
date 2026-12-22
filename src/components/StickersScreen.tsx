@@ -1,14 +1,21 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import * as db from "../lib/db";
-import { STICKER_PACKS, isPackInstalled, setPackInstalled, favoriteStickers, toggleFavoriteSticker, packStickers, addRecentSticker } from "../lib/stickers";
+import { STICKER_PACKS, isPackInstalled, setPackInstalled, favoriteStickers, toggleFavoriteSticker, packStickers, addRecentSticker, stickerImageSrc } from "../lib/stickers";
 import { useApp } from "../state/store";
 import { IconBack, IconSticker } from "./ui";
 
-/* Экран стикеров: встроенные наборы эмодзи (работают без сервера), избранное, отправка в открытый чат. */
+/* Экран стикеров: встроенные наборы (эмодзи и SVG), избранное, отправка в выбранный чат. */
 export default function StickersScreen({ onClose }: { onClose: () => void }) {
-  const { user, chatId, pushToast } = useApp();
+  const { user, chatId, tick, pushToast } = useApp();
   const [, force] = useState(0);
   const [selectedPack, setSelectedPack] = useState<string | null>(null);
+  const chats = useMemo(() => (user ? db.listChats(user.id) : []), [user, tick]);
+  const chatLabel = (c: db.ChatListItem) => c.type === "direct" ? (c.other ? db.displayName(c.other) : "Избранное") : (c.title || "Чат");
+  const [targetChatId, setTargetChatId] = useState<string>(() => chatId || "");
+  useEffect(() => {
+    if (chatId) setTargetChatId(chatId);
+    else if (!targetChatId && chats.length) setTargetChatId(chats[0].id);
+  }, [chatId, chats, targetChatId]);
 
   const togglePack = (packId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -18,11 +25,12 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
 
   const sendSticker = (emoji: string) => {
     addRecentSticker(emoji);
-    if (user && chatId) {
-      db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "sticker", text: emoji });
-      onClose();
+    const target = targetChatId || chatId;
+    if (user && target) {
+      db.sendMessage({ chatId: target, senderId: user.id, senderName: user.name, kind: "sticker", text: emoji });
+      pushToast("success", "Стикер отправлен");
     } else {
-      pushToast("info", "Откройте чат", "Стикер можно отправить только в открытом чате");
+      pushToast("info", "Нет чата", "Создайте чат, чтобы отправить стикер");
     }
   };
 
@@ -39,23 +47,35 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
       </header>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div className="px-2">
+          <label className="block">
+            <span className="block text-[12px] font-medium text-[var(--tx-dim)] mb-1.5">Отправить стикер в чат</span>
+            {chats.length > 0 ? (
+              <select className="field" value={targetChatId} onChange={(e) => setTargetChatId(e.target.value)}>
+                {chats.map((c) => <option key={c.id} value={c.id}>{chatLabel(c)}</option>)}
+              </select>
+            ) : (
+              <div className="text-[12px] text-[var(--tx-faint)]">У вас пока нет чатов — начните диалог в разделе «Чаты».</div>
+            )}
+          </label>
+        </div>
         <div className="space-y-3">
           <div className="flex items-center gap-2 px-2">
             <IconSticker size={18} className="text-[var(--tx-dim)]" />
             <span className="text-[13px] font-medium text-[var(--tx-dim)]">Наборы стикеров</span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             {STICKER_PACKS.map((p) => (
               <div
                 key={p.id}
                 onClick={() => setSelectedPack(p.id)}
                 className="relative glass-flat p-3 rounded-xl cursor-pointer hover:border-[var(--acc)] control-motion border border-transparent"
               >
-                <div className="flex items-center gap-2 mb-2 pr-7">
-                  <div className="w-8 h-8 rounded-full bg-[var(--acc)] flex items-center justify-center text-[16px]">
+                <div className="flex items-center gap-2 mb-2 pr-7 min-w-0">
+                  <div className="w-8 h-8 rounded-full bg-[var(--acc)] flex items-center justify-center text-[16px] shrink-0">
                     {p.emoji}
                   </div>
-                  <span className="text-[12px] font-medium text-[var(--tx)] truncate">{p.title}</span>
+                  <span className="text-[12px] font-medium text-[var(--tx)] truncate min-w-0">{p.title}</span>
                 </div>
                 <div className="text-[11px] text-[var(--tx-dim)]">
                   {isPackInstalled(p.id) ? "Установлен" : "Нажмите, чтобы установить"}
@@ -83,7 +103,7 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                 Назад
               </button>
             </div>
-            <div className="grid grid-cols-5 sm:grid-cols-8 gap-2">
+            <div className="grid grid-cols-4 gap-2">
               {packStickers(pack.id).map((emoji) => (
                 <div
                   key={emoji}
@@ -94,7 +114,9 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                   className="relative glass-flat p-2 rounded-lg cursor-pointer hover:bg-[var(--g-hover)] border border-transparent hover:border-[var(--acc)]"
                 >
                   <div className="w-10 h-10 mx-auto rounded-lg bg-[var(--g-panel)] flex items-center justify-center">
-                    <span className="text-[26px]">{emoji}</span>
+                    {stickerImageSrc(emoji)
+                      ? <img src={stickerImageSrc(emoji)!} alt="Стикер" className="w-9 h-9 object-contain select-none pointer-events-none" draggable={false} />
+                      : <span className="text-[26px]">{emoji}</span>}
                   </div>
                   <button
                     onClick={(e) => { e.stopPropagation(); toggleFavoriteSticker(emoji); force((v) => v + 1); }}

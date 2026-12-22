@@ -32,6 +32,8 @@ class MessengerStore extends ChangeNotifier {
   bool booted = false;
   bool busy = false;
   String? error;
+  String? pendingTotpToken;
+  MaxUser? pendingTotpUser;
   bool _outboxFlushing = false;
 
   final Map<String, MaxUser> _users = {};
@@ -106,7 +108,37 @@ class MessengerStore extends ChangeNotifier {
       api.baseUrl = baseUrl;
       api.csrfToken = null;
       api.csrfCookie = null;
+      pendingTotpToken = null;
+      pendingTotpUser = null;
       user = await api.login(username, password);
+      await _persistSession();
+      await loadSnapshot();
+      await _flushOutbox();
+      _connectWs();
+    } on TotpRequiredException catch (e) {
+      pendingTotpToken = e.totpToken;
+      pendingTotpUser = e.user;
+      error = null;
+    } catch (e) {
+      error = e is ApiException ? e.message : e.toString();
+    } finally {
+      busy = false;
+      booted = true;
+      notifyListeners();
+    }
+  }
+
+  Future<void> verifyTotp(String code) async {
+    final token = pendingTotpToken;
+    final pending = pendingTotpUser;
+    if (token == null || pending == null || code.trim().isEmpty) return;
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      user = await api.verifyTotp(userId: pending.id, code: code.trim(), totpToken: token);
+      pendingTotpToken = null;
+      pendingTotpUser = null;
       await _persistSession();
       await loadSnapshot();
       await _flushOutbox();
@@ -115,7 +147,6 @@ class MessengerStore extends ChangeNotifier {
       error = e is ApiException ? e.message : e.toString();
     } finally {
       busy = false;
-      booted = true;
       notifyListeners();
     }
   }
@@ -246,6 +277,38 @@ class MessengerStore extends ChangeNotifier {
     } else if (kind == 'msg.delete') {
       final id = (op['id'] ?? (op['row'] as Map?)?['id'])?.toString();
       if (id != null && _messages.remove(id) != null) notifyListeners();
+    } else if (kind == 'chat.upsert') {
+      final row = op['row'] is Map ? Map<String, dynamic>.from(op['row'] as Map) : op;
+      final chat = MaxChat.fromJson(row);
+      if (chat.id.isNotEmpty) _chats[chat.id] = chat;
+      final members = op['members'];
+      if (members is List) {
+        _members[chat.id] = members
+            .whereType<Map>()
+            .map((m) => str(m['user_id'] ?? m['id']))
+            .where((id) => id.isNotEmpty)
+            .toList();
+      }
+      notifyListeners();
+    } else if (kind == 'chat.delete') {
+      final id = str(op['chat_id'] ?? op['id'] ?? (op['row'] is Map ? (op['row'] as Map)['chat_id'] : null));
+      if (id.isNotEmpty) {
+        _chats.remove(id);
+        _members.remove(id);
+        _messages.removeWhere((_, m) => m.chatId == id);
+        notifyListeners();
+      }
+    } else if (kind == 'member.add' || kind == 'member.remove') {
+      final row = op['row'] is Map ? Map<String, dynamic>.from(op['row'] as Map) : op;
+      final cid = str(row['chat_id']);
+      final uid = str(row['user_id']);
+      if (cid.isNotEmpty && uid.isNotEmpty) {
+        final list = List<String>.from(_members[cid] ?? const []);
+        if (kind == 'member.add') { if (!list.contains(uid)) list.add(uid); }
+        else { list.remove(uid); }
+        _members[cid] = list;
+        notifyListeners();
+      }
     } else if (kind == 'user.upsert' || kind == 'user.patch') {
       final row = op['row'] as Map?;
       if (row != null) {
@@ -335,6 +398,8 @@ class MessengerStore extends ChangeNotifier {
     api.closeWs();
     api.token = null;
     user = null;
+    pendingTotpToken = null;
+    pendingTotpUser = null;
     _users.clear();
     _chats.clear();
     _members.clear();

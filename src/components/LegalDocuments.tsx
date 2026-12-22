@@ -472,7 +472,7 @@ export function CookieSettingsModal({ open, onClose }: { open: boolean; onClose:
             <div className="font-bold text-[13.5px] text-[var(--tx)]">Обязательные (всегда включены)</div>
             <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">Токен сессии, кэш базы данных (sql.js), CSRF-защита.</div>
           </div>
-          <Toggle checked={true} onChange={() => undefined} label="Обязательные cookies" />
+          <Toggle checked={true} onChange={() => {}} disabled label="Обязательные cookies" />
         </div>
         <div className="flex items-center gap-3">
           <div className="flex-1 min-w-0">
@@ -486,7 +486,7 @@ export function CookieSettingsModal({ open, onClose }: { open: boolean; onClose:
             <div className="font-bold text-[13.5px] text-[var(--tx-faint)]">Аналитические и маркетинговые</div>
             <div className="text-[12px] text-[var(--tx-faint)] mt-0.5">Не используются: никаких трекеров и рекламы.</div>
           </div>
-          <Toggle checked={false} onChange={() => undefined} label="Аналитические cookies" />
+          <Toggle checked={false} onChange={() => {}} disabled label="Аналитические cookies" />
         </div>
       </div>
       <div className="flex gap-2">

@@ -9,8 +9,6 @@
 const DEFAULT_ADMIN_SETTINGS = Object.freeze({
   spam_messages_per_minute: 20,
   spam_window_ms: 60000,
-  auto_mute_minutes: 30,
-  auto_ban_hours: 1,
   reports_for_autoban: 5,
   max_joins_per_hour: 50,
   phishing_domains: "free-money.tk,bit.ly/prize,tinyurl.com/scam",
@@ -19,8 +17,6 @@ const DEFAULT_ADMIN_SETTINGS = Object.freeze({
 const MIN_BOUNDS = {
   spam_messages_per_minute: 2,
   spam_window_ms: 10000,
-  auto_mute_minutes: 1,
-  auto_ban_hours: 1,
   reports_for_autoban: 2,
   max_joins_per_hour: 5,
 };

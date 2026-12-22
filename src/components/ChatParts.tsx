@@ -6,6 +6,7 @@ import * as net from "../lib/net";
 import * as router from "../lib/router";
 import { useApp } from "../state/store";
 import { globalPlayer } from "../lib/globalPlayer";
+import { stickerImageSrc, stickerPreviewText } from "../lib/stickers";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
 import {
   Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
@@ -260,11 +261,17 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
 
   /* blob-URL создаётся синхронно — к первому нажатию источник уже готов */
   const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
-  useEffect(() => () => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
+  const retryTimerRef = useRef<number | null>(null);
+  const clearRetry = () => { if (retryTimerRef.current !== null) { window.clearTimeout(retryTimerRef.current); retryTimerRef.current = null; } };
+  useEffect(() => () => {
+    clearRetry();
+    if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+  }, [url]);
 
   const toggle = () => {
     const v = ref.current;
     if (!v) return;
+    clearRetry();
     if (playing) { v.pause(); setPlaying(false); return; }
     /* После ошибки повторное нажатие пробует снова (раньше failed навсегда
        блокировал плеер); play() ждёт готовности данных (canplay). */
@@ -273,15 +280,17 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
     setMuted(false);
     v.muted = false;
     const doPlay = () => {
+      clearRetry();
       v.play().then(() => setPlaying(true)).catch(() => setFailed(true));
     };
     if (v.readyState >= 2) { doPlay(); return; }
-    const onCan = () => { v.removeEventListener("canplay", onCan); doPlay(); };
+    const onCan = () => { v.removeEventListener("canplay", onCan); clearRetry(); doPlay(); };
     v.addEventListener("canplay", onCan);
     v.load();
-    window.setTimeout(() => {
+    retryTimerRef.current = window.setTimeout(() => {
+      retryTimerRef.current = null;
       v.removeEventListener("canplay", onCan);
-      if (v.readyState >= 2 && v.paused) doPlay();
+      if (v.readyState >= 2 && v.paused && !v.ended) doPlay();
     }, 4000);
   };
 
@@ -335,8 +344,9 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
         <video ref={ref} src={url} playsInline preload="metadata" muted={muted}
           className="w-full h-full object-cover"
           onTimeUpdate={(e) => { if (!dragRef.current) setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }}
-          onEnded={() => { setPlaying(false); setProg(0); }}
-          onError={() => setFailed(true)}
+          onEnded={() => { clearRetry(); setPlaying(false); setProg(0); }}
+          onPlay={() => clearRetry()}
+          onError={() => { clearRetry(); setFailed(true); }}
           onProgress={(e) => { const v = e.currentTarget; if (v.buffered.length && v.duration) setBuffered(v.buffered.end(v.buffered.length - 1) / v.duration); }} />
         {!playing && !failed && (
           <span className="absolute inset-0 flex items-center justify-center" style={{ background: "rgba(2,6,12,0.32)" }}>
@@ -784,7 +794,7 @@ function BubbleInner(p: BubbleProps) {
               className="block w-full text-left rounded-lg border-l-2 pl-2.5 pr-2 py-1 mb-1.5 cursor-pointer hover:opacity-80 transition-opacity"
               style={{ borderColor: "var(--acc)", background: "color-mix(in srgb, var(--acc) 10%, transparent)" }}>
               <span className="block max-w-full truncate text-[11.5px] font-bold" style={{ color: c1 }}>{replyToSender}</span>
-              <span className="block max-w-full text-[12px] text-[var(--tx-dim)] truncate">{replyToMsg.text || "[вложение]"}</span>
+              <span className="block max-w-full text-[12px] text-[var(--tx-dim)] truncate">{replyToMsg.kind === "sticker" ? stickerPreviewText(replyToMsg.text) : (replyToMsg.text || "[вложение]")}</span>
             </button>
           )}
           {/* Вложения рендерятся всегда — карточка не может «исчезнуть», даже если
@@ -852,9 +862,12 @@ function BubbleInner(p: BubbleProps) {
             ? <VideoCircle src={attUrl} dur={db.parseExtra(m).dur ?? 0} poster={db.parseExtra(m).poster ?? null} />
             : <div className="text-[12px] text-[var(--tx-dim)] flex items-center gap-2 py-1"><IconVideo size={16} /> Видеосообщение недоступно</div>)}
           {m.kind === "poll" && <PollBubble m={m} meId={meId} votes={votes} onVote={onVote} />}
-          {m.kind === "sticker" && (
-            <div className="text-[64px] leading-none py-1 select-none" aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>
-          )}
+          {m.kind === "sticker" && (() => {
+            const src = stickerImageSrc(m.text);
+            return src
+              ? <img src={src} alt="Стикер" draggable={false} className="w-[112px] h-[112px] object-contain select-none pointer-events-none" />
+              : <div className="text-[64px] leading-none py-1 select-none" aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>;
+          })()}
           {m.kind !== "sticker" && m.text && (
             <div className="min-w-0 max-w-full leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
               {renderLinked(m.text)}

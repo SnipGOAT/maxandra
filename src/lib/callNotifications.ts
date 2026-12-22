@@ -74,8 +74,13 @@ export async function initCapacitorNotifications(): Promise<void> {
   if (typeof window === "undefined") return;
 
   try {
-    // Tauri notifications are initialized via initLocalNotifications
-    tauriNotifsReady = !!(("__TAURI__" in window) || ("__TAURI_INTERNALS__" in window));
+    // Local notifications: Tauri (desktop) или Capacitor (Android/iOS).
+    let capacitor = false;
+    try {
+      const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+      capacitor = !!(cap && typeof cap.isNativePlatform === "function" && cap.isNativePlatform());
+    } catch { capacitor = false; }
+    tauriNotifsReady = capacitor || ("__TAURI__" in window) || ("__TAURI_INTERNALS__" in window);
   } catch {
     tauriNotifsReady = false;
   }
@@ -120,19 +125,20 @@ export async function showCallNotification(
   lastCallNotifTime = now;
   
   /* На десктопе Tauri native-уведомление и Web Notification показывали два
-     одинаковых уведомления на один звонок: в Tauri используем только native. */
+     одинаковых уведомления на один звонок; в Capacitor Web Notification недоступен.
+     Поэтому на обеих нативных платформах используем локальные уведомления. */
   const isTauri = typeof window !== "undefined" && (("__TAURI__" in window) || ("__TAURI_INTERNALS__" in window));
-  if (!isTauri) {
+  let isCapacitor = false;
+  try {
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    isCapacitor = !!(cap && typeof cap.isNativePlatform === "function" && cap.isNativePlatform());
+  } catch { isCapacitor = false; }
+  if (isTauri || isCapacitor) {
+    await showNativeCallNotification(fromName, callId, fromUserId);
+  } else {
     showWebCallNotification(
       "📹 Входящий видеозвонок",
       `От ${fromName}. Нажмите, чтобы принять.`
-    );
-  }
-  if (isTauri) {
-    await showNativeCallNotification(
-      fromName,
-      callId,
-      fromUserId
     );
   }
 }

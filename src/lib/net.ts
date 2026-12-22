@@ -1123,13 +1123,6 @@ export function apiNotificationDelete(id: string): Promise<boolean> {
     .catch(() => false);
 }
 
-/** Открыть обращение в поддержку: сервер создаёт/возвращает прямой чат с админом. */
-export function apiStartSupport(): Promise<{ chatId: string } | null> {
-  if (mode !== "server" || !token) return Promise.resolve(null);
-  return apiJson<{ chatId: string }>("/api/support/start", { method: "POST" }).catch(() => null);
-}
-
-/** Отправить сообщение в поддержку (через отдельную форму, не ЛС). */
 export function apiSupportSend(message: string): Promise<{ id: string; created_at: number } | null> {
   if (mode !== "server" || !token) return Promise.resolve(null);
   return apiJson<{ id: string; created_at: number }>("/api/support/message", {
@@ -1211,72 +1204,12 @@ export function rtCall(to: string, data: unknown) {
   wsSend(msg);
 }
 
-/* ================= СТИКЕРЫ ================= */
-export function apiStickerPacks(): Promise<Record<string, unknown>> {
-  return apiJson("/api/stickers/packs");
-}
-export function apiStickerPackStickers(packId: string): Promise<Record<string, unknown>> {
-  return apiJson(`/api/stickers/packs/${encodeURIComponent(packId)}/stickers`);
-}
-export function apiInstalledStickerPacks(): Promise<Record<string, unknown>> {
-  return apiJson("/api/stickers/installed");
-}
-export function apiInstallStickerPack(packId: string): Promise<Record<string, unknown>> {
-  return apiJson(`/api/stickers/packs/${encodeURIComponent(packId)}/install`, { method: "POST" });
-}
-export function apiUninstallStickerPack(packId: string): Promise<Record<string, unknown>> {
-  return apiJson(`/api/stickers/packs/${encodeURIComponent(packId)}/uninstall`, { method: "DELETE" });
-}
-export function apiFavoriteStickers(): Promise<Record<string, unknown>> {
-  return apiJson("/api/stickers/favorite");
-}
-export function apiAddFavoriteSticker(stickerId: string): Promise<Record<string, unknown>> {
-  return apiJson(`/api/stickers/favorite/${encodeURIComponent(stickerId)}`, { method: "POST" });
-}
-export function apiRemoveFavoriteSticker(stickerId: string): Promise<Record<string, unknown>> {
-  return apiJson(`/api/stickers/favorite/${encodeURIComponent(stickerId)}`, { method: "DELETE" });
-}
-export function apiRecentStickers(): Promise<Record<string, unknown>> {
-  return apiJson("/api/stickers/recent");
-}
-export function apiAddRecentSticker(stickerId: string): Promise<Record<string, unknown>> {
-  return apiJson(`/api/stickers/recent/${encodeURIComponent(stickerId)}`, { method: "POST" });
-}
-
-/* ================= ЗАПЛАНИРОВАННЫЕ СООБЩЕНИЯ ================= */
-export function apiScheduledMessages(chatId: string): Promise<Record<string, unknown>> {
-  return apiJson(`/api/scheduled-messages/${encodeURIComponent(chatId)}`);
-}
-export function apiCreateScheduledMessage(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  return apiJson("/api/scheduled-messages", { method: "POST", body: JSON.stringify(body) });
-}
-export function apiDeleteScheduledMessage(id: string): Promise<Record<string, unknown>> {
-  return apiJson(`/api/scheduled-messages/${encodeURIComponent(id)}`, { method: "DELETE" });
-}
-
-/* ================= СЕКРЕТНЫЕ ЧАТЫ ================= */
-export function apiSecretChats(): Promise<Record<string, unknown>> {
-  return apiJson("/api/secret-chats");
-}
-export function apiCreateSecretChat(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  return apiJson("/api/secret-chats", { method: "POST", body: JSON.stringify(body) });
-}
-export function apiUpdateSecretChat(id: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  return apiJson(`/api/secret-chats/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
-}
-export function apiDeleteSecretChat(id: string): Promise<Record<string, unknown>> {
-  return apiJson(`/api/secret-chats/${encodeURIComponent(id)}`, { method: "DELETE" });
-}
-
 /* ================= ПАПКИ ЧАТОВ ================= */
 export function apiChatFolders(): Promise<Record<string, unknown>> {
   return apiJson("/api/chat-folders");
 }
 export function apiCreateChatFolder(body: Record<string, unknown>): Promise<Record<string, unknown>> {
   return apiJson("/api/chat-folders", { method: "POST", body: JSON.stringify(body) });
-}
-export function apiUpdateChatFolder(id: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  return apiJson(`/api/chat-folders/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
 }
 export function apiDeleteChatFolder(id: string): Promise<Record<string, unknown>> {
   return apiJson(`/api/chat-folders/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -1303,8 +1236,3 @@ export function apiUnblockUser(userId: string): Promise<Record<string, unknown>>
 export function apiLinkPreview(url: string): Promise<Record<string, unknown>> {
   return apiJson("/api/link-preview", { method: "POST", body: JSON.stringify({ url }) });
 }
-
-export function _netStickersMarker(): void { /* marker */ }
-
-
-

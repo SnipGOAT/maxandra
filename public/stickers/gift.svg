@@ -1,0 +1,19 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <defs>
+    <linearGradient id="box" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#36bfae"/><stop offset="1" stop-color="#176f82"/></linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#5ad6c3"/><stop offset="1" stop-color="#2296a0"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe3a2"/><stop offset=".5" stop-color="#e7b75e"/><stop offset="1" stop-color="#b97e34"/></linearGradient>
+  </defs>
+  <ellipse cx="80" cy="143" rx="52" ry="9" fill="#0b1b28" opacity=".15"/>
+  <rect x="26" y="64" width="108" height="72" rx="9" fill="url(#box)" stroke="#125767" stroke-width="2.5"/>
+  <rect x="20" y="50" width="120" height="26" rx="8" fill="url(#lid)" stroke="#125767" stroke-width="2.5"/>
+  <rect x="70" y="53" width="20" height="83" fill="url(#gold)" opacity=".96"/>
+  <path d="M80 49 C59 45 51 31 62 26 C73 21 80 36 80 47 C80 36 87 21 98 26 C109 31 101 45 80 49 Z" fill="url(#gold)" stroke="#a86e2b" stroke-width="2"/>
+  <path d="M80 49 C68 52 54 57 52 68 C60 64 73 59 80 60 C87 59 100 64 108 68 C106 57 92 52 80 49 Z" fill="url(#gold)" stroke="#a86e2b" stroke-width="2"/>
+  <path d="M36 78 Q54 93 36 112" stroke="#8de3d6" stroke-width="3" fill="none" opacity=".5" stroke-linecap="round"/>
+  <g fill="#fff">
+    <circle cx="43" cy="57" r="2" opacity=".7"/><circle cx="120" cy="99" r="2" opacity=".6"/>
+    <circle cx="53" cy="120" r="1.6" opacity=".5"/><circle cx="110" cy="33" r="2" opacity=".7"/>
+  </g>
+  <path d="M118 26 v8 M114 30 h8 M33 31 v6 M30 34 h6" stroke="#bfeaf5" stroke-width="2" stroke-linecap="round"/>
+</svg>

@@ -6,6 +6,7 @@ import { useAppState, useAppActions } from "../state/store";
 import type { TypingInfo } from "../state/store";
 import { formatListTime, plural, isVibrationEnabled } from "../lib/utils";
 import { typingPreviewMany } from "../lib/realtime";
+import { stickerPreviewText } from "../lib/stickers";
 import {
   Avatar, ConfirmModal, EmptyState, GlassButton, IconArchive, IconBellOff, IconBookmark, IconChats, IconCheck, IconChecks,
   IconClose, IconMegaphone, IconPin, IconPlus, IconSearch, IconTrash, IconUsers, MenuRow, MODAL_BACKDROP, Spinner,
@@ -278,7 +279,7 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
       ? `Черновик: ${c.draft}`
       : c.last
         ? (c.last.sender_id === meId ? "Вы: " : "") +
-          (c.last.kind === "image" ? "Фотография" : c.last.kind === "voice" ? "Голосовое" : c.last.kind === "video" ? "Видеосообщение" : c.last.kind === "poll" ? "Опрос" : c.last.kind === "file" ? `Файл · ${c.last.file_name}` : c.last.text)
+          (c.last.kind === "image" ? "Фотография" : c.last.kind === "voice" ? "Голосовое" : c.last.kind === "video" ? "Видеосообщение" : c.last.kind === "poll" ? "Опрос" : c.last.kind === "file" ? `Файл · ${c.last.file_name}` : c.last.kind === "sticker" ? stickerPreviewText(c.last.text) : c.last.text)
         : "Нет сообщений");
 
   return (

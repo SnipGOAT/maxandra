@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MAXandra",
-  "version": "2.1.1",
+  "version": "1.0.0",
   "identifier": "com.maxandra.app",
   "build": {
     "frontendDist": "../dist",
@@ -30,51 +30,7 @@
     "withGlobalTauri": true
   },
   "plugins": {
-    "dialog": {
-      "all": true
-    },
-    "shell": {
-      "all": true
-    },
     "notification": {},
-    "fs": {
-      "all": true,
-      "scope": {
-        "allow": [
-          "$APPDATA/**",
-          "$APPCONFIG/**",
-          "$CACHE/**",
-          "$LOCALDATA/**",
-          "$TEMP/**",
-          "$DOWNLOAD/**",
-          "$DOCUMENT/**",
-          "$RESOURCE/**",
-          "$EXE/**"
-        ]
-      }
-    },
-    "http": {
-      "all": true,
-      "scope": {
-        "allow": [
-          "https://**",
-          "http://localhost:**",
-          "http://127.0.0.1:**",
-          "http://10.0.2.2:**"
-        ]
-      }
-    },
-    "clipboard": {
-      "all": true
-    },
-    "store": {},
-    "opener": {},
-    "deep-link": {
-      "schemes": ["maxandra"]
-    },
-    "sql": {
-      "all": true
-    },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERDMDI1MTU1OUFBNjQ1M0MKUldROFJhYWFWVkVDM0JMMmVCWmhOWE1rdUozZ25PQU84bDBDTk9iS084TEhCa3ZyaUhYN3FxeGkK",
       "endpoints": [
@@ -96,6 +52,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "11.0",
+      "entitlements": "./Entitlements.plist",
+      "infoPlist": "./Info.plist"
+    },
     "android": {
       "minSdkVersion": 24,
       "versionCode": 2

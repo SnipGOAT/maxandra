@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Камера нужна для видеозвонков и записи видеосообщений в MAXandra.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Микрофон нужен для голосовых сообщений и звонков в MAXandra.</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>Доступ к фото нужен для отправки изображений в чатах MAXandra.</string>
+</dict>
+</plist>

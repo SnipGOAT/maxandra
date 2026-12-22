@@ -158,10 +158,12 @@ function Root() {
   /* Тап по мобильному пушу (Capacitor): открыть нужный чат в уже запущенном приложении. */
   useEffect(() => {
     const onNavigateChat = (e: Event) => {
-      const chatId = String((e as CustomEvent<{ chatId?: string }>).detail?.chatId || "");
+      const detail = (e as CustomEvent<{ chatId?: string; messageId?: string }>).detail;
+      const chatId = String(detail?.chatId || "");
+      const messageId = detail?.messageId ? String(detail.messageId) : "";
       if (!chatId) return;
       setTab("chats");
-      openChat(chatId);
+      openChat(chatId, messageId ? { highlight: messageId } : undefined);
     };
     window.addEventListener("maxandra:navigate-chat", onNavigateChat);
     return () => window.removeEventListener("maxandra:navigate-chat", onNavigateChat);
@@ -191,41 +193,6 @@ function Root() {
     return () => window.removeEventListener("maxandra:open-mention", onMention as EventListener);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
-  
-  // Инициализация Tauri для нативных приложений
-  useEffect(() => {
-    if (booted) {
-      const initTauri = async () => {
-        try {
-          // Check if running in Tauri environment
-          if (typeof window !== 'undefined' && '__TAURI__' in window) {
-            console.log('[App] Running in Tauri environment');
-            (window as any).tauriIsNative = true;
-            
-            // Request permissions for camera/microphone on Android
-            try {
-              const { invoke } = await import('@tauri-apps/api/core');
-              const platform = await invoke('get_platform') as string;
-              console.log('[App] Tauri platform:', platform);
-              
-              if (platform === 'android') {
-                // Request camera and microphone permissions via Tauri
-                await invoke('request_permissions', { 
-                  permissions: ['camera', 'microphone'] 
-                });
-                console.log('[App] Android permissions requested via Tauri');
-              }
-            } catch (permError) {
-              console.log('[App] Permission request via Tauri not available:', permError);
-            }
-          }
-        } catch (e) {
-          console.log('[App] Tauri not available, running in web mode');
-        }
-      };
-      initTauri().catch(console.error);
-    }
-  }, [booted]);
   
   // Инициализация push-уведомлений после загрузки приложения
   useEffect(() => {

@@ -257,3 +257,89 @@ test("сбой при удалении сообщения откатывает �
     raw.close();
   }
 });
+
+test("sync ignores spoofed info and builds notifications on server", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const chatId = await createDirect(a, b);
+  const sockB = await wsConnect(b.token);
+  await sleep(250);
+  sockB.inbox.length = 0;
+  const msgId = `msg-${crypto.randomUUID()}`;
+  const sent = await api("/api/sync", {
+    token: a.token,
+    body: {
+      op: { kind: "msg.upsert", row: { id: msgId, chat_id: chatId, sender_id: a.id, kind: "text", text: "hello-real", created_at: Date.now() } },
+      info: { chatId, senderId: a.id, senderName: "ADMIN-SPOOF", preview: "FAKE-PREVIEW" },
+      src: "client",
+    },
+  });
+  assert.equal(sent.status, 200, sent.text);
+  await sleep(300);
+  sockB.ws.close();
+  const info = sockB.inbox.find((m) => m.t === "info");
+  assert.ok(info, "recipient must get server-generated info event");
+  assert.notEqual(info.info.senderName, "ADMIN-SPOOF");
+  assert.equal(info.info.preview, "hello-real");
+});
+
+test("blocked user cannot create a direct chat with blocker", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const blk = await api(`/api/blocked-users/${b.id}`, { token: a.token, body: {} });
+  assert.equal(blk.status, 200, blk.text);
+  const chatId = `direct-${crypto.randomUUID().slice(0, 18)}`;
+  const r = await api("/api/sync", {
+    token: b.token,
+    body: {
+      op: {
+        kind: "chat.upsert",
+        row: { id: chatId, type: "direct", title: null, avatar: null, created_by: b.id, created_at: Date.now() },
+        members: [
+          { chat_id: chatId, user_id: b.id, role: "member", joined_at: Date.now() },
+          { chat_id: chatId, user_id: a.id, role: "member", joined_at: Date.now() },
+        ],
+      },
+    },
+  });
+  assert.equal(r.status, 403, r.text);
+});
+
+test("friends-only stories require mutual friendship", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const oneWay = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "friend.add", row: { user_id: b.id, friend_id: a.id, created_at: Date.now() } } },
+  });
+  assert.equal(oneWay.status, 200, oneWay.text);
+  const storyId = `story-${crypto.randomUUID()}`;
+  const add = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "story.add", row: { id: storyId, user_id: a.id, data: "data:image/png;base64,iVBORw0KGgo=", caption: "SECRET", created_at: Date.now(), duration_h: 24, privacy: "friends", saved: 0 } } },
+  });
+  assert.equal(add.status, 200, add.text);
+  const snapOneWay = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.equal(snapOneWay.status, 200, snapOneWay.text);
+  assert.ok(!snapOneWay.json.stories.some((s) => s.id === storyId), "one-way friend must not see friends-only story");
+  const back = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "friend.add", row: { user_id: a.id, friend_id: b.id, created_at: Date.now() } } },
+  });
+  assert.equal(back.status, 200, back.text);
+  const snapMutual = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.equal(snapMutual.status, 200, snapMutual.text);
+  assert.ok(snapMutual.json.stories.some((s) => s.id === storyId), "mutual friend must see friends-only story");
+});
+
+test("removed stub endpoints return 404 and private push endpoints are rejected", async () => {
+  const a = await register();
+  for (const path of ["/api/stickers/packs", "/api/scheduled-messages/x", "/api/secret-chats", "/api/e2e/keys/x", "/api/bots/me"]) {
+    const r = await api(path, { method: "GET", token: a.token });
+    assert.equal(r.status, 404, path + " should be removed: " + r.status);
+  }
+  for (const endpoint of ["https://127.0.0.1/push", "https://localhost/push", "http://localhost/push", "https://192.168.1.5/push"]) {
+    const r = await api("/api/push/register", {
+      token: a.token,
+      body: { endpoint, keys: { p256dh: "a", auth: "b" }, platform: "web" },
+    });
+    assert.equal(r.status, 400, endpoint + " must be rejected");
+  }
+});

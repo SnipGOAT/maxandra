@@ -179,7 +179,7 @@ export default function ProfileScreen() {
             <IconLogout size={18} /> Выйти из аккаунта
           </GlassButton>
           <div className="text-center text-[12px] text-[var(--tx-faint)] mt-4 pb-2 flex flex-col items-center gap-1">
-            <span>MAXandra 2.0 · Liquid Glass</span>
+            <span>MAXandra 1.0.0</span>
             <div className="flex items-center gap-2 text-[11px]">
               <button onClick={() => setShowTerms(true)} className="text-[var(--acc)] hover:underline">Пользовательское соглашение</button>
               <span>·</span>

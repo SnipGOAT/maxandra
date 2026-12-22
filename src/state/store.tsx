@@ -55,10 +55,9 @@ function startGlassPerfProbe() {
   raf = requestAnimationFrame(tick);
 }
 
-export type Tab = "chats" | "friends" | "settings" | "profile" | "admin" | "stickers" | "scheduled" | "secretChats" | "chatFolders" | "blockedUsers" | "activeSessions";
+export type Tab = "chats" | "friends" | "settings" | "profile" | "admin";
 export interface SessionUser { id: string; name: string; username: string; avatar: string | null; status: string; is_admin?: number; phone?: string | null; phone_verified?: number }
 export interface Settings { theme: db.ThemeId; sound: boolean; notifications: boolean; glass: number; calls_seen: number; prefs: db.Prefs }
-export interface AudioTrack { msgId: string; chatId: string; src: string; title: string; artist: string; duration: number }
 export interface TypingInfo extends TypingLike { userId: string }
 export interface Toast { id: string; kind: "success" | "error" | "info"; title: string; text?: string }
 export interface Notification {
@@ -66,7 +65,7 @@ export interface Notification {
   type: string;
   title: string;
   body: string | null;
-  payload: string | null;
+  payload: string | Record<string, unknown> | null;
   read: number;
   created_at: number;
 }
@@ -149,10 +148,6 @@ export interface AppState {
   notifications: Notification[];
   unreadNotificationsCount: number;
   notificationsLoaded: boolean;
-  // Audio Player State (данные)
-  currentTrack: AudioTrack | null;
-  isPlaying: boolean;
-  playlist: AudioTrack[];
 }
 
 export interface AppActions {
@@ -183,11 +178,6 @@ export interface AppActions {
   markAllNotificationsRead: () => Promise<void>;
   deleteNotification: (id: string) => Promise<void>;
   clearAllNotifications: () => Promise<void>;
-  // Audio Player actions
-  playTrack: (track: AudioTrack, playlist: AudioTrack[]) => void;
-  togglePlay: () => void;
-  nextTrack: () => void;
-  prevTrack: () => void;
 }
 
 export type AppCtx = AppState & AppActions;
@@ -245,59 +235,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null);
   const [joiningInvite, setJoiningInvite] = useState(false);
   
-  const [currentTrack, setCurrentTrack] = useState<AudioTrack | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [playlist, setPlaylist] = useState<AudioTrack[]>([]);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  
   // Notifications state
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const [notificationsLoaded, setNotificationsLoaded] = useState(false);
   const notificationsLoadingRef = useRef(false);
-
-  useEffect(() => {
-    if (!audioRef.current) {
-      const a = new Audio();
-      a.onended = () => nextTrack();
-      a.onplay = () => setIsPlaying(true);
-      a.onpause = () => setIsPlaying(false);
-      audioRef.current = a;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const playTrack = useCallback((track: AudioTrack, pList: AudioTrack[]) => {
-    setCurrentTrack(track);
-    setPlaylist(pList);
-    if (audioRef.current) {
-      audioRef.current.src = track.src;
-      audioRef.current.play().catch(console.error);
-    }
-  }, []);
-
-  const togglePlay = useCallback(() => {
-    if (audioRef.current) {
-      if (isPlaying) audioRef.current.pause();
-      else audioRef.current.play().catch(console.error);
-    }
-  }, [isPlaying]);
-
-  const nextTrack = useCallback(() => {
-    if (!currentTrack || playlist.length === 0) return;
-    const idx = playlist.findIndex(t => t.msgId === currentTrack.msgId);
-    if (idx !== -1 && idx < playlist.length - 1) {
-      playTrack(playlist[idx + 1], playlist);
-    }
-  }, [currentTrack, playlist, playTrack]);
-
-  const prevTrack = useCallback(() => {
-    if (!currentTrack || playlist.length === 0) return;
-    const idx = playlist.findIndex(t => t.msgId === currentTrack.msgId);
-    if (idx > 0) {
-      playTrack(playlist[idx - 1], playlist);
-    }
-  }, [currentTrack, playlist, playTrack]);
 
   const userRef = useRef(user);
   const settingsRef = useRef(settings);
@@ -305,6 +247,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const tabRef = useRef(tab);
   const rtRef = useRef<BroadcastChannel | null>(null);
   const lastTypingSent = useRef(0);
+  const seenNotificationIdsRef = useRef<Set<string>>(new Set());
   userRef.current = user;
   settingsRef.current = settings;
   chatIdRef.current = chatId;
@@ -339,9 +282,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!me || info.senderId === me.id) return;
     const s = settingsRef.current;
     if (db.isMuted(info.chatId, me.id)) return;
-    if (s.sound) playPing("msg");
-    if (s.notifications && chatIdRef.current !== info.chatId)
+    if (!s.notifications) return;
+    const chatOpen = chatIdRef.current === info.chatId;
+    if (s.sound && !chatOpen) playPing("msg");
+    if (!chatOpen)
       pushToast("info", info.senderName, s.prefs.notifPreview ? info.preview : "Новое сообщение");
+    /* На Tauri desktop в фоне/свёрнутом окне показываем системное уведомление:
+       встроенный Web Push в WebView недоступен, а локальные уведомления работают. */
+    const inTauri = typeof window !== "undefined" && (("__TAURI__" in window) || ("__TAURI_INTERNALS__" in window));
+    if (inTauri && (document.hidden || !document.hasFocus())) {
+      void import("../lib/push").then((m) => m.showLocalNotification({
+        title: info.senderName,
+        body: s.prefs.notifPreview ? info.preview : "Новое сообщение",
+        notification_id: 70000 + Math.floor(Math.random() * 9999),
+      })).catch(() => undefined);
+    }
   }, [pushToast]);
 
   const handleRt = useCallback((raw: Record<string, unknown>) => {
@@ -395,15 +350,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // In-app notifications via WebSocket
     if (t === "notification" && raw.notification) {
       const n = raw.notification as Notification;
-      let isDuplicate = false;
-      setNotifications((prev) => {
-        // Avoid duplicates
-        if (prev.some((x) => x.id === n.id)) { isDuplicate = true; return prev; }
-        return [n, ...prev].slice(0, 500); // Keep max 500 notifications
-      });
-      /* Счётчик увеличиваем только для действительно новых уведомлений:
-         дубль доставки по WS раньше накручивал счётчик без записи в список. */
-      if (!isDuplicate) setUnreadNotificationsCount((prev) => prev + 1);
+      const seen = seenNotificationIdsRef.current;
+      if (seen.has(n.id)) return;
+      seen.add(n.id);
+      if (seen.size > 1000) { const first = seen.values().next().value; if (first) seen.delete(first); }
+      setNotifications((prev) => [n, ...prev].slice(0, 500));
+      setUnreadNotificationsCount((prev) => prev + 1);
       // Play notification sound if enabled
       const s = settingsRef.current;
       if (s.sound && s.notifications) {
@@ -905,16 +857,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const c = chatIdRef.current;
     const backPaths: Record<Tab, string> = {
       chats: c ? chatPath(c) : "/", friends: "/friends", settings: "/settings", profile: "/profile", admin: "/admin",
-      stickers: "/stickers", scheduled: "/scheduled", secretChats: "/secret-chats",
-      chatFolders: "/chat-folders", blockedUsers: "/blocked-users", activeSessions: "/active-sessions",
     };
     router.navigate(backPaths[t] ?? "/", true);
   }, [chatPath]);
   const setTabNav = useCallback((t: Tab) => {
     const pathMap: Record<Tab, string> = {
       chats: "/", friends: "/friends", settings: "/settings", profile: "/profile", admin: "/admin",
-      stickers: "/stickers", scheduled: "/scheduled", secretChats: "/secret-chats",
-      chatFolders: "/chat-folders", blockedUsers: "/blocked-users", activeSessions: "/active-sessions",
     };
     router.navigate(pathMap[t]);
   }, []);
@@ -1018,8 +966,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       switch (r.name) {
         case "chats":
           setTab("chats"); setChatId(null); setProfileUserId(null); break;
-        case "chat":
-          setTab("chats"); setChatId(r.chatId); setProfileUserId(null); break;
+        case "chat": {
+          setTab("chats"); setChatId(r.chatId); setProfileUserId(null);
+          try {
+            const hl = new URLSearchParams(window.location.search).get("highlight");
+            if (hl) setHighlight({ chatId: r.chatId, msgId: hl });
+          } catch { /* noop */ }
+          break;
+        }
         case "userChat": {
           const me = userRef.current;
           if (me) {
@@ -1068,11 +1022,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         case "adminSecurity":
         case "adminAudit":
         case "adminModeration":
-        case "adminInvestigate":
         case "adminSupport":
         case "adminSupportTicket":
         case "adminSettings":
-        case "adminAutomation":
           if (userRef.current?.is_admin === 1) {
             setTab("admin"); setChatId(null); setProfileUserId(null);
           } else {
@@ -1130,12 +1082,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
       invitePreview, joiningInvite, isAdmin: user?.is_admin === 1,
-      currentTrack, isPlaying, playlist,
       notifications, unreadNotificationsCount, notificationsLoaded,
     }),
     [booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
       invitePreview, joiningInvite,
-      currentTrack, isPlaying, playlist,
       notifications, unreadNotificationsCount, notificationsLoaded]
   );
 
@@ -1145,13 +1095,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setTab: setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
       login, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
       loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
-      playTrack, togglePlay, nextTrack, prevTrack,
     }),
     [acceptInvite, closeInvitePreview,
       setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
       login, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
-      loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
-      playTrack, togglePlay, nextTrack, prevTrack]
+      loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications]
   );
 
   return (

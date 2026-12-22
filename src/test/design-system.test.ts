@@ -222,6 +222,21 @@ describe("glass surfaces and controls contract", () => {
     );
   });
 
+  it("keeps the background static on every device while decorations stay live", () => {
+    for (const selector of [".liquid-bg", ".aurora", ".aurora-a", ".aurora-b", ".aurora-c"]) {
+      for (const rule of rulesFor(selector)) {
+        const animation = declarationsOf(rule.body)["animation"];
+        expect(!animation || /^none\b/i.test(animation), `${selector} must not animate`).toBe(true);
+      }
+    }
+    expect(css).toMatch(/\.liquid-bg\s*\{[^}]*animation:\s*none\s*!important/i);
+    expect(css).toMatch(/\.liquid-bg\s+\.aurora\s*\{[^}]*animation:\s*none\s*!important/i);
+    const decor = readFileSync("src/components/NewYearDecorations.tsx", "utf8");
+    expect(decor).toContain("requestAnimationFrame");
+    expect(decor).toContain("addEventListener(\"pointermove\"");
+    expect(decor).not.toMatch(/if\s*\(\s*isLowPerformance\s*\)\s*return\s+null/);
+  });
+
   it("defines lightweight fake-glass surfaces without blur: layered gradients and rim highlights", () => {
     for (const selector of [".glass", ".glass-soft", ".glass-deep", ".glass-flat"]) {
       const rules = rulesFor(selector);

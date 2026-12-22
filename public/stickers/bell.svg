@@ -1,0 +1,18 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <defs>
+    <linearGradient id="bell" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff0b2"/><stop offset=".45" stop-color="#e8b751"/><stop offset="1" stop-color="#a66d27"/></linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e97471"/><stop offset="1" stop-color="#b23c55"/></linearGradient>
+  </defs>
+  <ellipse cx="80" cy="145" rx="43" ry="8" fill="#0b1b28" opacity=".15"/>
+  <path d="M55 106 Q55 43 80 31 Q105 43 105 106 L119 122 Q80 132 41 122 Z" fill="url(#bell)" stroke="#96601f" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M62 71 Q66 47 80 41" stroke="#fff8d9" stroke-width="5" stroke-linecap="round" fill="none" opacity=".7"/>
+  <rect x="67" y="26" width="26" height="12" rx="6" fill="url(#bell)" stroke="#96601f" stroke-width="2"/>
+  <circle cx="80" cy="23" r="8" fill="none" stroke="#96601f" stroke-width="4"/>
+  <circle cx="80" cy="130" r="11" fill="url(#bell)" stroke="#96601f" stroke-width="2.5"/>
+  <circle cx="76.5" cy="126" r="3" fill="#fff8d9" opacity=".65"/>
+  <path d="M80 108 C55 102 48 91 57 87 C66 83 78 94 80 105 C82 94 94 83 103 87 C112 91 105 102 80 108 Z" fill="url(#ribbon)" stroke="#8f2f43" stroke-width="2"/>
+  <path d="M80 108 Q72 121 66 129 M80 108 Q88 121 94 129" stroke="#8f2f43" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <g stroke="#c4ebf5" stroke-width="2" stroke-linecap="round">
+    <path d="M34 45 v7 M30.5 48.5 h7 M127 37 v7 M123.5 40.5 h7 M130 97 v6 M127 100 h6"/>
+  </g>
+</svg>

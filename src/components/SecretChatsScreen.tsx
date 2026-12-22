@@ -1,41 +1,31 @@
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
 import * as db from "../lib/db";
-import * as net from "../lib/net";
 import { useApp } from "../state/store";
 import { IconBack, IconShield, IconTrash } from "./ui";
 
-/* Экран секретных чатов. ВНИМАНИЕ: полноценного E2E-шифрования сообщений пока нет —
-   секретные чаты сейчас являются organisational списками с таймером; сообщения
-   проходят обычный серверный путь. Не вводите пользователей в заблуждение. */
+/* Реальные личные чаты с включённым таймером автоудаления (chats.auto_delete_timer).
+   Раньше экран читал отдельную таблицу secret_chats, не связанную с перепиской. */
 export default function SecretChatsScreen({ onClose, userId }: { onClose: () => void; userId: string }) {
-  const { openChat } = useApp();
-  const [chats, setChats] = useState<db.SecretChatRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { openChat, tick, pushToast } = useApp();
+  const chats = useMemo(() => {
+    return db.listChats(userId)
+      .filter((c) => c.type === "direct")
+      .map((c) => ({ item: c, meta: db.getChatMeta(c.id, userId) }))
+      .filter((x): x is { item: db.ChatListItem; meta: db.ChatMeta } => !!x.meta && x.meta.autoDeleteTimer > 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, tick]);
 
-  useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        const res = await net.apiSecretChats();
-        if (!mounted) return;
-        setChats((Array.isArray(res?.secretChats) ? res.secretChats : []) as db.SecretChatRow[]);
-      } catch { /* ignored */ } finally {
-        if (mounted) setLoading(false);
-      }
-    })();
-    return () => { mounted = false; };
-  }, [userId]);
-
-  const deleteSecret = async (id: string) => {
-    await net.apiDeleteSecretChat(id);
-    setChats(chats.filter((c) => c.id !== id));
+  const disableAutoDelete = (chatId: string) => {
+    db.updateChatMeta(chatId, { autoDeleteTimer: 0 });
+    pushToast("success", "Автоудаление отключено");
   };
 
   const ttlText = (ttl: number) => {
     if (!ttl || ttl <= 0) return "Без таймера";
     if (ttl < 60) return `${ttl} сек`;
     if (ttl < 3600) return `${Math.round(ttl / 60)} мин`;
-    return `${Math.round(ttl / 3600)} ч`;
+    if (ttl < 86400) return `${Math.round(ttl / 3600)} ч`;
+    return `${Math.round(ttl / 86400)} дн`;
   };
 
   return (
@@ -54,43 +44,40 @@ export default function SecretChatsScreen({ onClose, userId }: { onClose: () => 
             <span className="text-[13px] font-medium text-[var(--tx-dim)]">Чаты с таймером самоуничтожения</span>
           </div>
           <div className="text-[11px] text-[var(--tx-dim)] mt-1">
-            Это чаты с автоматическим удалением сообщений через час (сквозного E2E-шифрования нет — сообщения хранятся на сервере, как в обычных чатах).
+            Сообщения в этих чатах автоматически удаляются с сервера по истечении таймера. Сквозного E2E-шифрования нет.
           </div>
         </div>
 
-        {loading ? (
-          <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
-            <div className="text-[13px]">Загрузка…</div>
-          </div>
-        ) : chats.length === 0 ? (
+        {chats.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
             <div className="text-[13px] mb-2">Нет чатов с автоудалением</div>
             <div className="text-[11px] text-[var(--tx-dim)]">Создайте такой чат в профиле пользователя</div>
           </div>
         ) : (
           <div className="space-y-2">
-            {chats.map((chat) => (
-              <div
-                key={chat.id}
-                className="glass-flat p-3 rounded-xl flex items-center gap-3 border border-[var(--g-border)]"
-              >
+            {chats.map(({ item, meta }) => (
+              <div key={item.id} className="glass-flat p-3 rounded-xl flex items-center gap-3 border border-[var(--g-border)]">
                 <div className="w-10 h-10 rounded-lg bg-[var(--g-hover)] flex items-center justify-center shrink-0">
                   <IconShield size={16} className="text-[var(--danger)]" />
                 </div>
                 <button
-                  onClick={() => { const cid = db.openDirectChat(userId, chat.peer_id); openChat(cid); onClose(); }}
+                  onClick={() => { openChat(item.id); onClose(); }}
                   className="flex-1 min-w-0 text-left cursor-pointer"
                   title="Открыть переписку"
                 >
-                  <span className="block text-[13px] font-medium text-[var(--tx)]">Чат с автоудалением</span>
+                  <span className="block text-[13px] font-medium text-[var(--tx)] truncate">
+                    {meta.other ? db.displayName(meta.other) : "Личный чат"}
+                  </span>
                   <span className="text-[11px] text-[var(--tx-dim)] flex items-center gap-1">
-                    <span>{chat.state}</span>
+                    <span>Автоудаление</span>
                     <span>·</span>
-                    <span>{ttlText(chat.ttl)}</span>
+                    <span>{ttlText(meta.autoDeleteTimer)}</span>
                   </span>
                 </button>
                 <button
-                  onClick={() => deleteSecret(chat.id)}
+                  onClick={() => disableAutoDelete(item.id)}
+                  aria-label="Отключить автоудаление"
+                  title="Отключить автоудаление"
                   className="glass p-1.5 rounded hover:bg-[var(--g-hover)] text-[var(--tx-dim)]"
                 >
                   <IconTrash size={16} />

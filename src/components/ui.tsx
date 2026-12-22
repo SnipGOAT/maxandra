@@ -355,10 +355,11 @@ export function GlassButton({ variant = "soft", size = "md", className = "", chi
   );
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
+export function Toggle({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
-      className={`liquid-toggle control-motion relative w-[52px] h-[30px] rounded-full shrink-0 cursor-pointer ${checked ? "is-on" : ""}`}>
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} aria-disabled={disabled} disabled={disabled}
+      onClick={() => { if (!disabled) onChange(!checked); }}
+      className={`liquid-toggle control-motion relative w-[52px] h-[30px] rounded-full shrink-0 ${disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer"} ${checked ? "is-on" : ""}`}>
       <span className="liquid-toggle-knob toggle-knob" />
     </button>
   );

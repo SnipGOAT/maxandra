@@ -18,41 +18,12 @@ async fn get_platform() -> String {
 }
 
 #[tauri::command]
-async fn check_permissions() -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({ "granted": true }))
-}
-
-#[tauri::command]
-async fn request_permissions() -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({ "granted": true }))
-}
-
-#[tauri::command]
-async fn create_notification_channel(
-    channel_id: String,
-    name: String,
-    description: String,
-    importance: Option<u32>,
-    sound: Option<String>,
-) -> Result<(), String> {
-    // На десктопе каналов уведомлений нет (это Android-понятие) — no-op.
-    let _ = (channel_id, name, description, importance, sound);
-    Ok(())
-}
-
-#[tauri::command]
 async fn show_local_notification(
     app: AppHandle,
     title: String,
     body: String,
     notification_id: Option<u32>,
-    channel_id: Option<String>,
-    sound: Option<String>,
-    extra: Option<serde_json::Value>,
-    ongoing: Option<bool>,
-    auto_cancel: Option<bool>,
 ) -> Result<u32, String> {
-    let _ = (channel_id, sound, extra, ongoing, auto_cancel);
     let id = notification_id.unwrap_or(1);
     let native_id = i32::try_from(id).unwrap_or(1);
     app.notification()
@@ -79,16 +50,7 @@ async fn cancel_notification(app: AppHandle, notification_id: u32) -> Result<(),
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_store::Builder::new().build())
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_sql::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
@@ -100,9 +62,6 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             is_mobile,
             get_platform,
-            check_permissions,
-            request_permissions,
-            create_notification_channel,
             show_local_notification,
             cancel_notification,
         ])

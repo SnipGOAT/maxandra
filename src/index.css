@@ -716,7 +716,9 @@ html[data-reduced-motion="1"] .liquid-hit::after {
 .liquid-bg {
   position: fixed; inset: 0; overflow: hidden; pointer-events: none;
   background: linear-gradient(155deg, var(--bg-0) 0%, var(--bg-1) 50%, var(--bg-0) 100%);
+  animation: none !important;
 }
+.liquid-bg .aurora { animation: none !important; }
 @supports (color: color-mix(in srgb, black, white)) {
   .liquid-bg {
     background:

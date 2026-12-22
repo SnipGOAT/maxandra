@@ -75,7 +75,7 @@ self.addEventListener('push', (event) => {
       senderName,
       /* Роутер мессенджера понимает путь /chat/:id (query ?chat= раньше игнорировался,
          и клик открывал список чатов вместо нужного диалога). */
-      url: chatId ? `/chat/${chatId}` : '/',
+      url: chatId ? `/chat/${chatId}${messageId ? `?highlight=${encodeURIComponent(messageId)}` : ''}` : '/',
       timestamp: Date.now()
     }
   };
@@ -111,7 +111,7 @@ self.addEventListener('notificationclick', (event) => {
         if (client.url.includes(self.location.origin) && 'focus' in client) {
           // Если есть чат в URL, навигируем внутри приложения
           if (chatId && 'postMessage' in client) {
-            client.postMessage({ type: 'NAVIGATE_TO_CHAT', chatId });
+            client.postMessage({ type: 'NAVIGATE_TO_CHAT', chatId, messageId: event.notification.data?.messageId });
           }
           return client.focus();
         }

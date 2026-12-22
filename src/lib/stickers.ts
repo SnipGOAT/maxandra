@@ -12,7 +12,22 @@ export const STICKER_PACKS: StickerPackBuiltin[] = [
   { id: "builtin_animals", title: "Животные", emoji: "🐱", stickers: ["🐱","🐶","🦊","🐻","🐼","🐨","🐯","🦁","🐸","🐵","🐧","🐥","🦄","🐳","🐙","🦋"] },
   { id: "builtin_love", title: "Эмоции", emoji: "❤️", stickers: ["❤️","🧡","💛","💚","💙","💜","🖤","🤍","💖","💯","🔥","✨","🎉","🎊","👍","🙏"] },
   { id: "builtin_food", title: "Еда", emoji: "🍕", stickers: ["🍕","🍔","🌮","🍣","🍜","🍩","🍪","🎂","🍎","🍓","🍒","🥑","☕","🍵","🍺","🥂"] },
+  { id: "builtin_winter", title: "Зимние", emoji: "❄️", stickers: [
+    "/stickers/snowman.svg", "/stickers/gingerbread.svg", "/stickers/gift.svg", "/stickers/tree.svg",
+    "/stickers/snowflake.svg", "/stickers/penguin.svg", "/stickers/bell.svg", "/stickers/candycane.svg",
+  ] },
 ];
+
+const IMAGE_STICKERS = new Set(STICKER_PACKS.flatMap((p) => p.stickers).filter((s) => s.startsWith("/stickers/")));
+
+/** Возвращает путь к картинке только для встроенных стикеров — чужой URL из сообщения не рендерится. */
+export function stickerImageSrc(value: string | null | undefined): string | null {
+  return value && IMAGE_STICKERS.has(value) ? value : null;
+}
+export function stickerPreviewText(value: string | null | undefined): string {
+  if (!value) return "Стикер";
+  return stickerImageSrc(value) ? "Стикер" : value;
+}
 
 const INSTALLED_KEY = "maxandra.stickers.installed.v1";
 const FAV_KEY = "maxandra.stickers.fav.v1";

@@ -1,11 +1,11 @@
 {
-    "name": "maxandra_native",
-    "short_name": "maxandra_native",
+    "name": "MAXandra",
+    "short_name": "MAXandra",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#040a13",
+    "theme_color": "#45e0c0",
+    "description": "MAXandra — быстрый и безопасный мессенджер.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

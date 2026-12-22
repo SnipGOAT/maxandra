@@ -55,13 +55,14 @@ if (fragmentFile) {
 function platformFor(file) {
   const name = path.basename(file).toLowerCase();
   /* Путь может быть выровнен (скачанные артефакты лежат плоско) — определяем платформу по расширению */
-  if (name.endsWith(".exe") || name.endsWith(".msi")) return "windows-x86_64";
+  if (name.endsWith(".exe") || name.endsWith(".msi")) return ["windows-x86_64"];
   if (name.endsWith(".app.tar.gz")) {
-    if (name.includes("x86_64") || name.includes("intel")) return "darwin-x86_64";
-    return "darwin-aarch64"; // macos-latest в CI — Apple Silicon
+    if (name.includes("x86_64") || name.includes("intel")) return ["darwin-x86_64"];
+    if (name.includes("universal")) return ["darwin-aarch64", "darwin-x86_64"];
+    return ["darwin-aarch64"]; // macos-latest в CI — Apple Silicon
   }
-  if (name.endsWith(".appimage")) return "linux-x86_64";
-  return null;
+  if (name.endsWith(".appimage")) return ["linux-x86_64"];
+  return [];
 }
 
 function priorityOf(file) {
@@ -76,21 +77,23 @@ const priorities = {};
 for (const sig of sigFiles) {
   const artifact = sig.slice(0, -".sig".length);
   if (!fs.existsSync(artifact)) continue;
-  const platform = platformFor(artifact);
-  if (!platform) continue;
+  const selectedPlatforms = platformFor(artifact);
+  if (!selectedPlatforms.length) continue;
   const signature = fs.readFileSync(sig, "utf8").trim();
   if (!signature) continue;
   const priority = priorityOf(artifact);
-  if (platforms[platform] && (priorities[platform] || 0) >= priority) continue;
-  priorities[platform] = priority;
   const assetName = path.basename(artifact);
-  platforms[platform] = {
-    signature,
-    url: `https://github.com/${repo}/releases/download/v${tag}/${encodeURIComponent(assetName)}`,
-  };
+  for (const platform of selectedPlatforms) {
+    if (platforms[platform] && (priorities[platform] || 0) >= priority) continue;
+    priorities[platform] = priority;
+    platforms[platform] = {
+      signature,
+      url: `https://github.com/${repo}/releases/download/v${tag}/${encodeURIComponent(assetName)}`,
+    };
+  }
 }
 
-const expectedPlatforms = ["windows-x86_64", "darwin-aarch64", "linux-x86_64"];
+const expectedPlatforms = ["windows-x86_64", "darwin-aarch64", "darwin-x86_64", "linux-x86_64"];
 const missingPlatforms = expectedPlatforms.filter((p) => !platforms[p]);
 if (missingPlatforms.length) {
   console.error(

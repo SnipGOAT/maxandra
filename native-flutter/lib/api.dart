@@ -11,6 +11,14 @@ import 'models.dart';
 /// Клиент протокола MAXandra (пилот): тот же контракт, что у веба —
 /// CSRF double-submit, JWT, snapshot+since_ts, sync-операции, WS с
 /// короткоживущим токеном (см. src/lib/net.ts).
+class TotpRequiredException implements Exception {
+  TotpRequiredException({required this.totpToken, required this.user});
+  final String totpToken;
+  final MaxUser user;
+  @override
+  String toString() => 'Требуется код двухфакторной аутентификации';
+}
+
 class ApiClient {
   ApiClient({required this.baseUrl, http.Client? httpClient})
       : _http = httpClient ?? http.Client();
@@ -81,9 +89,37 @@ class ApiClient {
       'deviceId': 'flutter-pilot',
       'platform': 'flutter',
     });
+    if (body['totp_required'] == true) {
+      final userMap = body['user'] as Map<String, dynamic>;
+      throw TotpRequiredException(
+        totpToken: body['totp_token']?.toString() ?? '',
+        user: MaxUser.fromJson(userMap),
+      );
+    }
     token = body['token']?.toString();
+    if (token == null || token!.isEmpty) {
+      throw ApiException(401, body['error']?.toString() ?? 'Не удалось войти');
+    }
     final user = body['user'] as Map<String, dynamic>;
     return MaxUser.fromJson(user);
+  }
+
+  /// POST /api/auth/totp/verify — второй шаг входа при включённом 2FA.
+  Future<MaxUser> verifyTotp({
+    required String userId,
+    required String code,
+    required String totpToken,
+  }) async {
+    final body = await _postJson('/api/auth/totp/verify', {
+      'userId': userId,
+      'code': code,
+      'totpToken': totpToken,
+    });
+    token = body['token']?.toString();
+    if (token == null || token!.isEmpty) {
+      throw ApiException(401, body['error']?.toString() ?? 'Неверный код');
+    }
+    return MaxUser.fromJson(body['user'] as Map<String, dynamic>);
   }
 
   /// POST /api/auth/logout — отзыв серверной сессии (иначе JWT жил бы до истечения).
@@ -114,14 +150,8 @@ class ApiClient {
   }
 
   Future<String> fetchWsToken() async {
-    try {
-      final body = await _postJson('/api/auth/ws-token', {});
-      final t = body['wsToken']?.toString();
-      if (t != null && t.isNotEmpty) return t;
-    } catch (_) {
-      // fallback на основной JWT — как в вебе
-    }
-    return token ?? '';
+    final body = await _postJson('/api/auth/ws-token', {});
+    return body['wsToken']?.toString() ?? '';
   }
 
   Uri fileUrl(String fileId) => _u('/api/file/$fileId');
@@ -140,8 +170,17 @@ class ApiClient {
     void Function()? onReady,
   }) async {
     _closed = false;
-    final jwt = await fetchWsToken();
+    String jwt;
+    try {
+      jwt = await fetchWsToken();
+    } catch (_) {
+      jwt = '';
+    }
     if (_closed) return;
+    if (jwt.isEmpty) {
+      _scheduleReconnect(onOp, onPresence, onReady);
+      return;
+    }
     final wsScheme = baseUrl.startsWith('https') ? 'wss' : 'ws';
     final host = Uri.parse(baseUrl).host;
     final port = Uri.parse(baseUrl).hasPort ? ':${Uri.parse(baseUrl).port}' : '';

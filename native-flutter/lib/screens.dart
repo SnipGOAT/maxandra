@@ -24,12 +24,14 @@ class _AuthScreenState extends State<AuthScreen> {
   final _base = TextEditingController(text: MessengerStore.defaultBaseUrl);
   final _login = TextEditingController();
   final _pass = TextEditingController();
+  final _totp = TextEditingController();
 
   @override
   void dispose() {
     _base.dispose();
     _login.dispose();
     _pass.dispose();
+    _totp.dispose();
     super.dispose();
   }
 
@@ -92,6 +94,19 @@ class _AuthScreenState extends State<AuthScreen> {
                           style: TextStyle(color: t.tx),
                           decoration: const InputDecoration(labelText: 'Пароль'),
                         ),
+                        if (s.pendingTotpToken != null) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _totp,
+                            keyboardType: TextInputType.number,
+                            maxLength: 6,
+                            style: TextStyle(color: t.tx),
+                            decoration: const InputDecoration(
+                              labelText: 'Код 2FA',
+                              hintText: '6 цифр из приложения-аутентификатора',
+                            ),
+                          ),
+                        ],
                         if (s.error != null) ...[
                           const SizedBox(height: 12),
                           Text(s.error!,
@@ -101,11 +116,13 @@ class _AuthScreenState extends State<AuthScreen> {
                         FilledButton(
                           onPressed: s.busy
                               ? null
-                              : () => s.login(
-                                    _base.text.trim(),
-                                    _login.text.trim(),
-                                    _pass.text,
-                                  ),
+                              : () => s.pendingTotpToken != null
+                                  ? s.verifyTotp(_totp.text)
+                                  : s.login(
+                                      _base.text.trim(),
+                                      _login.text.trim(),
+                                      _pass.text,
+                                    ),
                           style: FilledButton.styleFrom(
                             backgroundColor: t.acc,
                             foregroundColor: t.accInk,
@@ -117,7 +134,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                   width: 18,
                                   child: CircularProgressIndicator(strokeWidth: 2),
                                 )
-                              : const Text('Войти'),
+                              : Text(s.pendingTotpToken != null ? 'Подтвердить код' : 'Войти'),
                         ),
                       ],
                     ),

@@ -4,7 +4,6 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import { listen, Event } from '@tauri-apps/api/event';
 
 // ============================================================================
 // Types
@@ -69,11 +68,11 @@ export async function getPlatform(): Promise<'web' | 'android' | 'ios' | 'mobile
 export function isNativePlatform(): boolean { return typeof window !== 'undefined' && '__TAURI__' in window; }
 export function isMobilePlatform(): boolean { return isNativePlatform(); }
 
-function getPlatformSync(): 'android' | 'ios' {
+function getPlatformSync(): 'android' | 'ios' | 'web' {
   const ua = navigator.userAgent || '';
   if (/Android/i.test(ua)) return 'android';
   if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
-  return 'android';
+  return 'web';
 }
 
 // ============================================================================
@@ -87,7 +86,7 @@ let isPushInitialized = false;
 let initializedForUserId: string | null = null;
 
 // ============================================================================
-// Web Push (desktop/web)
+// Push (web и Capacitor)
 // ============================================================================
 
 export async function initWebPush(): Promise<void> {
@@ -108,43 +107,6 @@ export async function initWebPush(): Promise<void> {
 
 export async function unregisterWebPush(): Promise<void> { if (webPushSubscription) { await webPushSubscription.unsubscribe(); webPushSubscription = null; } }
 function urlBase64ToUint8Array(s: string): Uint8Array { const p = '='.repeat((4 - s.length % 4) % 4); const b = (s + p).replace(/-/g,'+').replace(/_/g,'/'); const raw = atob(b); const out = new Uint8Array(raw.length); for (let i=0;i<raw.length;++i) out[i]=raw.charCodeAt(i); return out; }
-
-// ============================================================================
-// Tauri Push (mobile)
-// ============================================================================
-
-export async function initTauriPush(): Promise<void> {
-  if (isPushInitialized) return;
-  try {
-    await listen('push-token', (e: Event<string>) => { pushToken = e.payload; sendPushTokenToServer({ platform: getPlatformSync(), token: e.payload }, getPlatformSync()); });
-    await listen('push-message', (e: Event<any>) => handlePushMessage(e.payload));
-    await invoke('check_permissions'); await invoke('request_permissions');
-    isPushInitialized = true;
-  } catch (e) { console.error('[Tauri Push] Init error:', e); }
-}
-
-/* Настройки звука/уведомлений из кэша (db.saveSettings пишет его при каждой смене):
-   легаси-путь Tauri-push раньше играл звук и показывал уведомление безусловно. */
-function cachedSettingsFlags(): { sound: boolean; notifications: boolean } {
-  try {
-    const raw = localStorage.getItem("maxandra.settings.cache");
-    if (raw) {
-      const c = JSON.parse(raw) as { sound?: boolean | number; notifications?: boolean | number };
-      return {
-        sound: c.sound === undefined ? true : Boolean(c.sound),
-        notifications: c.notifications === undefined ? true : Boolean(c.notifications),
-      };
-    }
-  } catch { /* игнорируем */ }
-  return { sound: true, notifications: true };
-}
-
-async function handlePushMessage(m: any) {
-  const flags = cachedSettingsFlags();
-  if (!flags.notifications) return;
-  await showLocalNotification({ title: m.title || 'MAXandra', body: m.body || 'Новое сообщение', channel_id: 'messages', sound: 'notification_sound.mp3', extra: m.data });
-  if (flags.sound) playNotificationSound();
-}
 
 /* Capacitor Push (Android FCM / iOS APNs): запрашиваем разрешение, регистрируемся,
    токен отправляем на сервер. В переднем плане системное уведомление НЕ показываем
@@ -180,7 +142,8 @@ export async function initCapacitorPush(): Promise<boolean> {
       }));
       hs.push(await PushNotifications.addListener("pushNotificationActionPerformed", (a: any) => {
         const chatId = a?.notification?.data?.chatId;
-        if (chatId) navigateToChat(String(chatId));
+        const messageId = a?.notification?.data?.messageId;
+        if (chatId) navigateToChat(String(chatId), messageId ? String(messageId) : undefined);
       }));
       capacitorPushHandles = hs;
       capacitorPushListenersBound = true;
@@ -209,7 +172,6 @@ export async function initPushNotifications(userId?: string): Promise<PushSubscr
     const platform = await getPlatform(); const isNative = isNativePlatform();
     let ready = true;
     if (isCapacitorPlatform()) ready = await initCapacitorPush();
-    else if (isNative && (platform === 'android' || platform === 'ios')) await initTauriPush();
     else if ('serviceWorker' in navigator && 'PushManager' in window) await initWebPush();
     else return null;
     if (!ready) return null;
@@ -270,7 +232,7 @@ export async function unsubscribeFromPush(): Promise<void> {
   isPushInitialized = false; initializedForUserId = null;
 }
 
-export function isPushSupported(): boolean { const p = getPlatformSync(); const n = isNativePlatform(); return isCapacitorPlatform() || ('serviceWorker' in navigator && 'PushManager' in window) || (n && (p === 'android' || p === 'ios')); }
+export function isPushSupported(): boolean { return isCapacitorPlatform() || ('serviceWorker' in navigator && 'PushManager' in window); }
 
 /** CSRF-токен для прямых POST-запросов (сервер требует cookie + заголовок X-CSRF-Token). */
 async function fetchCsrf(apiBase: string): Promise<string> {
@@ -308,6 +270,7 @@ export function resetPushInitialization(): void {
 // ============================================================================
 
 let localNotifsInitialized = false;
+let localNotifActionBound = false;
 
 export async function initLocalNotifications(): Promise<void> {
   if (localNotifsInitialized) return;
@@ -318,16 +281,19 @@ export async function initLocalNotifications(): Promise<void> {
       if (perm.display === "prompt") perm = await LocalNotifications.requestPermissions();
       await LocalNotifications.createChannel({ id: "messages", name: "Сообщения", description: "Уведомления о новых сообщениях", importance: 5, sound: "notification_sound", vibration: true });
       await LocalNotifications.createChannel({ id: "calls", name: "Звонки", description: "Входящие звонки", importance: 5, sound: "default", vibration: true, bypassDnd: true });
+      if (!localNotifActionBound) {
+        localNotifActionBound = true;
+        void LocalNotifications.addListener("localNotificationActionPerformed", (a: any) => {
+          const extra = a?.notification?.extra || {};
+          const chatId = extra.chatId ? String(extra.chatId) : "";
+          if (chatId) navigateToChat(chatId, extra.messageId ? String(extra.messageId) : undefined);
+        });
+      }
       localNotifsInitialized = true;
     } catch (e) { console.error('[Local Notifications] Capacitor init error:', e); }
     return;
   }
-  try {
-    await invoke('check_permissions'); await invoke('request_permissions');
-    await invoke('create_notification_channel', { channel_id: 'messages', name: 'Сообщения', description: 'Уведомления о новых сообщениях', importance: 5, sound: 'notification_sound.mp3' });
-    await invoke('create_notification_channel', { channel_id: 'calls', name: 'Звонки', description: 'Входящие звонки', importance: 5, sound: 'default' });
-    localNotifsInitialized = true;
-  } catch (e) { console.error('[Local Notifications] Init error:', e); }
+  localNotifsInitialized = true;
 }
 
 export async function showLocalNotification(data: { title: string; body: string; notification_id?: number; channel_id?: string; sound?: string; extra?: any; ongoing?: boolean; auto_cancel?: boolean }): Promise<number> {
@@ -338,7 +304,7 @@ export async function showLocalNotification(data: { title: string; body: string;
     await LocalNotifications.schedule({ notifications: [{ id, title: data.title, body: data.body, channelId: data.channel_id || "messages", sound: data.sound, extra: data.extra ?? undefined, ongoing: !!data.ongoing }] });
     return id;
   }
-  return await invoke('show_local_notification', { title: data.title, body: data.body, notification_id: data.notification_id, channel_id: data.channel_id || 'messages', sound: data.sound, extra: data.extra, ongoing: data.ongoing, auto_cancel: data.auto_cancel }) as number;
+  return await invoke('show_local_notification', { title: data.title, body: data.body, notification_id: data.notification_id }) as number;
 }
 
 export async function cancelNotification(id: number): Promise<void> {
@@ -381,10 +347,10 @@ loadNotificationSound().catch(() => {});
 // Navigation
 // ============================================================================
 
-export function navigateToChat(chatId: string): void {
+export function navigateToChat(chatId: string, messageId?: string): void {
   /* Единый канал навигации из пушей (Capacitor-тап, локальные уведомления):
      App ловит событие и вызывает openChat. Старый hash-трюк не работал с history-роутером. */
-  window.dispatchEvent(new CustomEvent("maxandra:navigate-chat", { detail: { chatId } }));
+  window.dispatchEvent(new CustomEvent("maxandra:navigate-chat", { detail: { chatId, messageId } }));
 }
 
 // ============================================================================
@@ -399,7 +365,7 @@ function callNotifId(callId: string): number {
   callNotifIds.set(callId, id); return id;
 }
 
-export async function initCallNotifications(): Promise<void> { await initLocalNotifications(); if ("Notification" in window && Notification.permission === "granted") {} }
+export async function initCallNotifications(): Promise<void> { await initLocalNotifications(); }
 
 export async function showCallNotification(fromName: string, callId: string, fromUserId: string): Promise<void> {
   if (isCapacitorPlatform()) {
@@ -416,7 +382,7 @@ export async function showCallNotification(fromName: string, callId: string, fro
   }
   if (!inTauri) return;
   try {
-    await invoke('show_local_notification', { title: "📹 Входящий видеозвонок", body: `От ${fromName}`, notification_id: callNotifId(callId), channel_id: 'calls', sound: 'default', extra: { callId, fromUserId, type: 'call' }, ongoing: true, auto_cancel: false });
+    await invoke('show_local_notification', { title: "📹 Входящий видеозвонок", body: `От ${fromName}`, notification_id: callNotifId(callId) });
   } catch { /* не Tauri-окружение — web Notification уже показан */ }
 }
 

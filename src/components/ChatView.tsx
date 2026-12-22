@@ -24,7 +24,7 @@ type FeedItem = { type: "day"; label: string; key: string } | { type: "unread"; 
 const FEED_CHUNK_SIZE = 30;
 function estimateMsgHeight(m: db.MessageRow): number {
   if (m.kind === "image" || m.kind === "video" || m.kind === "poll") return 240;
-  if (m.kind === "sticker") return 110;
+  if (m.kind === "sticker") return stickers.stickerImageSrc(m.text) ? 136 : 110;
   if (m.kind === "voice") return 96;
   if (m.kind === "file") return 84;
   return 48 + Math.min(6, Math.ceil((m.text || "").length / 60)) * 18;
@@ -139,6 +139,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [dividerId, setDividerId] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<db.MessageRow | null>(null);
+  const [replyCache, setReplyCache] = useState<Map<string, db.MessageRow>>(() => new Map());
+  const replyFetchedRef = useRef<Set<string>>(new Set());
   const [pollOpen, setPollOpen] = useState(false);
   const [scheduleText, setScheduleText] = useState<string | null>(null);
   /* голос */
@@ -311,10 +313,42 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
   useEffect(() => {
-    /* Локально помечаем прочитанным всегда (бейдж гаснет); на сервер отметка
-       уходит только при включённых отчётах (гейт внутри markChatRead). */
-    if (user && db.hasUnread(chatId, user.id)) db.markChatRead(chatId, user.id);
+    /* Отметка «прочитано» только для видимой вкладки: в фоне не отправляем
+       read-чек отправителю, пока пользователь реально не открыл чат. */
+    if (!user) return;
+    const mark = () => {
+      if (document.visibilityState !== "hidden" && db.hasUnread(chatId, user.id)) db.markChatRead(chatId, user.id);
+    };
+    mark();
+    document.addEventListener("visibilitychange", mark);
+    return () => document.removeEventListener("visibilitychange", mark);
   }, [chatId, user, tick]);
+  /* Цитаты ответов на старые сообщения вне локального окна: подгружаем
+     родителя с сервера и показываем в блоке ответа. */
+  useEffect(() => {
+    if (!net.isServer()) return;
+    const missing = new Set<string>();
+    for (const m of messages) {
+      if (!m.reply_to) continue;
+      if (msgById.has(m.reply_to) || replyFetchedRef.current.has(m.reply_to) || replyCache.has(m.reply_to)) continue;
+      missing.add(m.reply_to);
+    }
+    if (!missing.size) return;
+    let alive = true;
+    for (const rid of missing) {
+      replyFetchedRef.current.add(rid);
+      void net.fetchMessage(rid).then((row) => {
+        if (!alive || !row || String(row.chat_id || "") !== chatId) return;
+        setReplyCache((prev) => {
+          if (prev.has(rid)) return prev;
+          const next = new Map(prev);
+          next.set(rid, row as unknown as db.MessageRow);
+          return next;
+        });
+      }).catch(() => { /* повторим при следующем рендере */ });
+    }
+    return () => { alive = false; };
+  }, [messages, msgById, chatId, replyCache]);
   /* «Долечивание» вложений: если у сообщения нет ни данных, ни ссылки на серверный
      файл (остаток от старых сбоев), один раз перезапрашиваем снапшот — серверная
      копия почти всегда содержит file_ref, и вложение снова становится видимым. */
@@ -490,7 +524,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const sendLockRef = useRef(false);
   const send = () => {
     /* Защита от дублей при зажатом Enter: состояние text ещё не перерендерилось */
-    if (sendLockRef.current) return;
+    if (!editing && sendLockRef.current) return;
     sendLockRef.current = true;
     window.setTimeout(() => { sendLockRef.current = false; }, 350);
     const t = text.trim();
@@ -574,6 +608,18 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       if (typeof ex.thumbFileId === "string" && ex.thumbFileId) o.thumbFileId = ex.thumbFileId;
       if (typeof ex.size === "number") o.size = ex.size;
       forwardedExtra = Object.keys(o).length ? JSON.stringify(o) : null;
+    } else if (forwardMsg.kind === "voice") {
+      const ex = db.parseExtra(forwardMsg);
+      forwardedExtra = typeof ex.dur === "number" ? JSON.stringify({ dur: ex.dur }) : null;
+    } else if (forwardMsg.kind === "video") {
+      const ex = db.parseExtra(forwardMsg);
+      const o: { dur?: number; poster?: string | null } = {};
+      if (typeof ex.dur === "number") o.dur = ex.dur;
+      if (typeof ex.poster === "string") o.poster = ex.poster;
+      forwardedExtra = Object.keys(o).length ? JSON.stringify(o) : null;
+    } else if (forwardMsg.kind === "file") {
+      const ex = db.parseExtra(forwardMsg);
+      forwardedExtra = typeof ex.size === "number" ? JSON.stringify({ size: ex.size }) : null;
     }
     db.sendMessage({
       chatId: targetChatId, senderId: user.id, senderName: user.name, kind: forwardMsg.kind, text: forwardMsg.text,
@@ -888,7 +934,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           reactions={reactionArr(item.m.id)}
           meId={user.id}
           highlighted={highlightId === item.m.id}
-          replyToMsg={item.m.reply_to ? msgById.get(item.m.reply_to) ?? null : null}
+          replyToMsg={item.m.reply_to ? msgById.get(item.m.reply_to) ?? replyCache.get(item.m.reply_to) ?? null : null}
           replyToSender={item.m.reply_to && msgById.get(item.m.reply_to) ? (msgById.get(item.m.reply_to)!.sender_id === user.id ? "Вы" : memberById.get(msgById.get(item.m.reply_to)!.sender_id)?.name ?? "…") : null}
           votes={votesFor(item.m.id)}
           onVote={(optId) => db.vote(item.m.id, user.id, optId)}
@@ -1053,7 +1099,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     searchResults.map((r) => (
                       <button key={r.id} onClick={() => scrollToMessage(r.id)}
                         className="w-full text-left rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] cursor-pointer">
-                        <span className="block text-[12.5px] text-[var(--tx)] truncate">{r.text || "[вложение]"}</span>
+                        <span className="block text-[12.5px] text-[var(--tx)] truncate">{r.kind === "sticker" ? stickers.stickerPreviewText(r.text) : (r.text || "[вложение]")}</span>
                         <span className="block text-[10.5px] text-[var(--tx-faint)]">{formatDayLabel(r.created_at)}, {formatTime(r.created_at)}</span>
                       </button>
                     ))
@@ -1077,7 +1123,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                 <div className="text-[13px] text-[var(--tx-dim)] truncate">
                   {(() => {
                     const pm = msgById.get(pinnedCur.message_id);
-                    return pm ? (pm.text || (pm.kind === "poll" ? "Опрос" : pm.kind === "image" ? "Фотография" : pm.kind === "video" ? "Видеосообщение" : "Вложение")) : "Сообщение";
+                    return pm ? (pm.kind === "sticker" ? stickers.stickerPreviewText(pm.text) : (pm.text || (pm.kind === "poll" ? "Опрос" : pm.kind === "image" ? "Фотография" : pm.kind === "video" ? "Видеосообщение" : "Вложение"))) : "Сообщение";
                   })()}
                 </div>
               </button>
@@ -1161,7 +1207,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
               <span className="text-[var(--acc)]">{editing ? <IconEdit size={17} /> : <IconReply size={17} />}</span>
               <div className="flex-1 min-w-0">
                 <div className="text-[12px] font-bold text-[var(--acc)]">{editing ? "Редактирование" : `Ответ: ${memberById.get(replyTo!.sender_id)?.name ?? "…"}`}</div>
-                <div className="text-[13px] text-[var(--tx-dim)] truncate">{(editing ?? replyTo)!.text || "[вложение]"}</div>
+                <div className="text-[13px] text-[var(--tx-dim)] truncate">{(editing ?? replyTo)!.kind === "sticker" ? stickers.stickerPreviewText((editing ?? replyTo)!.text) : ((editing ?? replyTo)!.text || "[вложение]")}</div>
               </div>
               {editing && (editing.kind === "image" || editing.kind === "file") && (
                 <div className="flex items-center gap-2 shrink-0">
@@ -1254,12 +1300,17 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                           Нет установленных наборов. Включите их в разделе «Стикеры».
                         </div>
                       )}
-                      {pickerEmojiStickers.map((emoji) => (
-                        <button key={emoji} onClick={() => sendSticker(emoji)} aria-label={emoji}
-                          className="text-[26px] rounded-xl py-1.5 hover:bg-[var(--g-hover)] control-motion cursor-pointer">
-                          {emoji}
-                        </button>
-                      ))}
+                      {pickerEmojiStickers.map((emoji) => {
+                        const img = stickers.stickerImageSrc(emoji);
+                        return (
+                          <button key={emoji} onClick={() => sendSticker(emoji)} aria-label={img ? "Стикер" : emoji}
+                            className="rounded-xl py-1.5 flex items-center justify-center hover:bg-[var(--g-hover)] control-motion cursor-pointer">
+                            {img
+                              ? <img src={img} alt="Стикер" className="w-11 h-11 object-contain select-none pointer-events-none" draggable={false} />
+                              : <span className="text-[26px]">{emoji}</span>}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </motion.div>
@@ -2230,7 +2281,7 @@ function ScheduleModal({ text, onClose, onSchedule }: { text: string; onClose: (
 function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: string; members: Map<string, db.UserRow>; onClose: () => void }) {
   const reads = useMemo(() => db.readDetails(m.id, meId), [m]); // eslint-disable-line react-hooks/exhaustive-deps
   const reactions = useMemo(() => db.reactionsForChat(m.chat_id).filter((r) => r.message_id === m.id), [m]); // eslint-disable-line react-hooks/exhaustive-deps
-  const kindLabel = m.kind === "text" ? "Текст" : m.kind === "image" ? "Фотография" : m.kind === "file" ? "Файл" : m.kind === "voice" ? "Голосовое" : m.kind === "video" ? "Видеосообщение" : "Опрос";
+  const kindLabel = m.kind === "text" ? "Текст" : m.kind === "image" ? "Фотография" : m.kind === "file" ? "Файл" : m.kind === "voice" ? "Голосовое" : m.kind === "video" ? "Видеосообщение" : m.kind === "poll" ? "Опрос" : m.kind === "sticker" ? "Стикер" : m.kind === "audio" ? "Аудио" : "Сообщение";
   return (
     <ModalShell onClose={onClose} width={380}>
       <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2"><IconInfo size={19} /> О сообщении</div>

@@ -577,59 +577,6 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_user_activity_date ON user_activity_daily(date);
   CREATE INDEX IF NOT EXISTS idx_user_activity_user_date ON user_activity_daily(user_id, date);
-  /* E2E-шифрование: хранение открытых ключей пользователей и устройств.
-     Сервер НЕ хранит приватные ключи — они остаются на устройстве клиента.
-     Используется для Signal-подобного протокола (Double Ratchet). */
-  CREATE TABLE IF NOT EXISTS user_e2e_keys(
-    user_id TEXT NOT NULL,
-    device_id TEXT NOT NULL,
-    key_type TEXT NOT NULL, -- 'identity', 'signed_prekey', 'one_time_prekey'
-    key_id TEXT NOT NULL,
-    public_key TEXT NOT NULL, -- base64-encoded public key
-    created_at INTEGER NOT NULL,
-    expires_at INTEGER DEFAULT 0, -- 0 = не истекает (для identity)
-    PRIMARY KEY(user_id, device_id, key_type, key_id)
-  );
-  CREATE INDEX IF NOT EXISTS idx_user_e2e_keys_user ON user_e2e_keys(user_id);
-  CREATE INDEX IF NOT EXISTS idx_user_e2e_keys_device ON user_e2e_keys(user_id, device_id);
-  CREATE TABLE IF NOT EXISTS e2e_sessions(
-    user_id TEXT NOT NULL,
-    device_id TEXT NOT NULL,
-    peer_user_id TEXT NOT NULL,
-    peer_device_id TEXT NOT NULL,
-    session_state TEXT NOT NULL, -- serialized Signal session state (base64)
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY(user_id, device_id, peer_user_id, peer_device_id)
-  );
-  CREATE INDEX IF NOT EXISTS idx_e2e_sessions_peer ON e2e_sessions(peer_user_id, peer_device_id);
-  /* ---------- СТИКЕРЫ ---------- */
-  CREATE TABLE IF NOT EXISTS sticker_packs(id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL,
-    short_name TEXT NOT NULL UNIQUE, thumb_file_id TEXT, is_official INTEGER DEFAULT 1, is_animated INTEGER DEFAULT 0,
-    is_video INTEGER DEFAULT 0, is_mask INTEGER DEFAULT 0, created_at INTEGER NOT NULL);
-  CREATE TABLE IF NOT EXISTS stickers(id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, file_id TEXT NOT NULL,
-    emoji TEXT NOT NULL, position INTEGER NOT NULL, width INTEGER, height INTEGER, file_size INTEGER DEFAULT 0,
-    mime_type TEXT DEFAULT 'application/x-tgsticker', created_at INTEGER NOT NULL);
-  CREATE INDEX IF NOT EXISTS idx_stickers_pack ON stickers(pack_id);
-  CREATE TABLE IF NOT EXISTS user_sticker_packs(user_id TEXT NOT NULL, pack_id TEXT NOT NULL,
-    installed_at INTEGER NOT NULL, PRIMARY KEY(user_id, pack_id));
-  CREATE INDEX IF NOT EXISTS idx_user_sticker_packs_user ON user_sticker_packs(user_id);
-  CREATE TABLE IF NOT EXISTS favorite_stickers(user_id TEXT NOT NULL, sticker_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, sticker_id));
-  CREATE INDEX IF NOT EXISTS idx_favorite_stickers_user ON favorite_stickers(user_id);
-  CREATE TABLE IF NOT EXISTS recent_stickers(user_id TEXT NOT NULL, sticker_id TEXT NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY(user_id, sticker_id));
-  CREATE INDEX IF NOT EXISTS idx_recent_stickers_user ON recent_stickers(user_id);
-  /* ---------- ЗАПЛАНИРОВАННЫЕ СООБЩЕНИЯ ---------- */
-  CREATE TABLE IF NOT EXISTS scheduled_messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
-    kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT,
-    send_at INTEGER NOT NULL, status TEXT DEFAULT 'pending', reply_to TEXT, extra TEXT, created_at INTEGER NOT NULL);
-  CREATE INDEX IF NOT EXISTS idx_scheduled_messages_chat ON scheduled_messages(chat_id, send_at);
-  CREATE INDEX IF NOT EXISTS idx_scheduled_messages_status ON scheduled_messages(status, send_at);
-  /* ---------- СЕКРЕТНЫЕ ЧАТЫ ---------- */
-  CREATE TABLE IF NOT EXISTS secret_chats(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, peer_id TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'waiting', key_hash TEXT, ttl INTEGER DEFAULT 0, created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL);
-  CREATE INDEX IF NOT EXISTS idx_secret_chats_user ON secret_chats(user_id);
-  CREATE INDEX IF NOT EXISTS idx_secret_chats_peer ON secret_chats(peer_id);
   /* ---------- ПАПКИ ЧАТОВ ---------- */
   CREATE TABLE IF NOT EXISTS chat_folders(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL,
     emoji TEXT DEFAULT '📁', created_at INTEGER NOT NULL);
@@ -644,17 +591,6 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS blocked_users(user_id TEXT NOT NULL, blocked_user_id TEXT NOT NULL,
     blocked_at INTEGER NOT NULL, PRIMARY KEY(user_id, blocked_user_id));
   CREATE INDEX IF NOT EXISTS idx_blocked_users_user ON blocked_users(user_id);
-  /* Боты: регистрация, токен, вебхук, команды */
-  CREATE TABLE IF NOT EXISTS bots(
-    user_id TEXT PRIMARY KEY,
-    bot_token TEXT NOT NULL UNIQUE,
-    webhook_url TEXT,
-    commands TEXT DEFAULT '[]', -- JSON массив команд [{command, description}]
-    is_active INTEGER DEFAULT 1,
-    created_at INTEGER NOT NULL,
-    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-  );
-  CREATE INDEX IF NOT EXISTS idx_bots_token ON bots(bot_token);
   CREATE TABLE IF NOT EXISTS admin_audit(
     id TEXT PRIMARY KEY,
     admin_id TEXT NOT NULL,
@@ -873,17 +809,6 @@ db.exec(`
     last_message_at INTEGER DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status, last_message_at);
-  CREATE TABLE IF NOT EXISTS support_messages(
-    id TEXT PRIMARY KEY,
-    ticket_id TEXT,
-    user_id TEXT NOT NULL,
-    sender_id TEXT NOT NULL,
-    message TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    read INTEGER DEFAULT 0
-  );
-  CREATE INDEX IF NOT EXISTS idx_support_messages_user ON support_messages(user_id, created_at);
-
   CREATE TABLE IF NOT EXISTS admin_settings(
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -1660,6 +1585,20 @@ function normalizeScheduledExtra(extra) {
     return { extra, changed: false };
   } catch { return { extra, changed: false }; }
 }
+/* Единый текст превью для push/in-app/WS info — строится на сервере, чтобы
+   клиент не мог подменить имя отправителя или текст уведомления. */
+function messagePreviewFor(row) {
+  const kind = String((row && row.kind) || "text");
+  const text = String((row && row.text) || "");
+  if (kind === "text") return text.slice(0, 100);
+  if (kind === "image") return "📷 Фото";
+  if (kind === "video") return "🎥 Видеосообщение";
+  if (kind === "voice" || kind === "audio") return "🎤 Голосовое сообщение";
+  if (kind === "file") return `📎 Файл: ${(row && row.file_name) || "вложение"}`;
+  if (kind === "poll") return "📊 Опрос";
+  if (kind === "sticker") return "Стикер";
+  return "Новое сообщение";
+}
 
 /* ================= КАНОНИЗАЦИЯ SYNC-ОПЕРАЦИИ ================= */
 /* Авторизация в /api/sync и applyOp раньше читали поля с разным приоритетом
@@ -1920,12 +1859,27 @@ function applyOp(op) {
       } catch { /* thumb cleanup best effort */ }
       break;
     }
-    case "msg.update":
-      db.prepare(`UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime),
-        file_data=COALESCE(?,file_data), file_ref=COALESCE(?,file_ref), extra=COALESCE(?,extra),
-        scheduled_ts=CASE WHEN ? IS NULL THEN scheduled_ts ELSE ? END, edited=1 WHERE id=?`)
-        .run(op.text ?? null, op.fileName ?? null, op.fileMime ?? null, op.fileData ?? null, op.fileRef ?? null, op.extra ?? null, op.extra ?? null, scheduledTsOf(op.extra ?? null), op.id);
+    case "msg.update": {
+      const newRef = op.fileRef != null ? String(op.fileRef) : null;
+      const replaceData = typeof op.fileData === "string" && op.fileData.length > 0;
+      if (newRef) {
+        db.prepare(`UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime),
+          file_data=?, file_ref=?, extra=COALESCE(?,extra),
+          scheduled_ts=CASE WHEN ? IS NULL THEN scheduled_ts ELSE ? END, edited=1 WHERE id=?`)
+          .run(op.text ?? null, op.fileName ?? null, op.fileMime ?? null, op.fileData ?? null, newRef, op.extra ?? null, op.extra ?? null, scheduledTsOf(op.extra ?? null), op.id);
+      } else if (replaceData) {
+        db.prepare(`UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime),
+          file_data=?, file_ref=NULL, extra=COALESCE(?,extra),
+          scheduled_ts=CASE WHEN ? IS NULL THEN scheduled_ts ELSE ? END, edited=1 WHERE id=?`)
+          .run(op.text ?? null, op.fileName ?? null, op.fileMime ?? null, op.fileData ?? null, op.extra ?? null, op.extra ?? null, scheduledTsOf(op.extra ?? null), op.id);
+      } else {
+        db.prepare(`UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime),
+          extra=COALESCE(?,extra),
+          scheduled_ts=CASE WHEN ? IS NULL THEN scheduled_ts ELSE ? END, edited=1 WHERE id=?`)
+          .run(op.text ?? null, op.fileName ?? null, op.fileMime ?? null, op.extra ?? null, op.extra ?? null, scheduledTsOf(op.extra ?? null), op.id);
+      }
       break;
+    }
     case "react.set":
       db.prepare(`INSERT INTO reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)
         ON CONFLICT(message_id,user_id) DO UPDATE SET emoji=excluded.emoji`)
@@ -2818,6 +2772,10 @@ async function sendPushNotification(userId, payload) {
     try {
       if (sub.platform === 'web' && sub.endpoint && sub.p256dh && sub.auth) {
         // Web Push
+        if (!(await isPushEndpointAllowed(sub.endpoint))) {
+          console.warn(`⚠️ Web Push endpoint отклонён (приватный адрес) для ${userId}`);
+          continue;
+        }
         await webPush.sendNotification(
           {
             endpoint: sub.endpoint,
@@ -2853,7 +2811,7 @@ async function sendPushNotification(userId, payload) {
                 priority: 'high',
                 notification: {
                   sound: 'notification_sound',
-                  channelId: 'messages'
+                  channelId: payload.data && payload.data.type === 'call' ? 'calls' : 'messages'
                 }
               },
               apns: {
@@ -2919,6 +2877,8 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
       continue;
     }
     const notifBody = previewOn ? (preview || 'Новое сообщение') : 'Новое сообщение';
+    const bodyHash = crypto.createHash("sha256").update(String(notifBody || "")).digest("hex").slice(0, 16);
+    console.log(`📱 [notifyNewMessage] Уведомление bodyLen=${String(notifBody || "").length} bodyHash=${bodyHash}`);
     const payload = {
       title: senderName || 'MAXandra',
       body: notifBody,
@@ -2945,8 +2905,8 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
       continue;
     }
 
-    // Отправляем push каждой подписке
-    for (const sub of subs) {
+    // Отправляем push каждой подписке (параллельно: медленный endpoint не блокирует остальные)
+    await Promise.all(subs.map(async (sub) => {
       try {
         // Определяем тип подписки: web или mobile (android/ios)
         const isMobilePlatform = sub.platform === 'android' || sub.platform === 'ios' || sub.platform === 'mobile';
@@ -2954,6 +2914,10 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
         
         if (isWebPlatform && sub.endpoint && sub.p256dh && sub.auth) {
           console.log(`🔔 [notifyNewMessage] Отправляем Web Push пользователю ${recipientId}`);
+          if (!(await isPushEndpointAllowed(sub.endpoint))) {
+            console.warn(`⚠️ [notifyNewMessage] Web Push endpoint отклонён (приватный адрес) для ${recipientId}`);
+            return;
+          }
           
           await webPush.sendNotification(
             {
@@ -2988,7 +2952,7 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
                 priority: 'high',
                 notification: {
                   sound: 'notification_sound',
-                  channelId: 'messages',
+                  channelId: (payload.data && payload.data.type === 'call') || String(payload.type || '') === 'call' ? 'calls' : 'messages',
                   icon: 'ic_notification',
                   color: '#45e0c0'
                 }
@@ -3002,8 +2966,6 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
               }
             };
             
-            const bodyHash = crypto.createHash("sha256").update(String(notifBody || "")).digest("hex").slice(0, 16);
-            console.log(`📱 [notifyNewMessage] FCM уведомление bodyLen=${String(notifBody || "").length} bodyHash=${bodyHash}`);
             const response = await admin.messaging().send(message);
             console.log(`✅ [notifyNewMessage] FCM Push успешно отправлен пользователю ${recipientId}, ответ: ${response}`);
           } else {
@@ -3025,7 +2987,7 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
           prep("DELETE FROM push_subscriptions WHERE id = ?").run(sub.id);
         }
       }
-    }
+    }));
   }
   
   console.log(`🔔 [notifyNewMessage] Завершили отправку уведомлений`);
@@ -3084,6 +3046,79 @@ async function createNotifications(userIds, type, title, body, payload = {}) {
   return results;
 }
 
+/* Единая рассылка уведомлений о новом сообщении (sync, админ-рассылка,
+   публикация в канал, поддержка, отложенные). info и preview строятся только
+   на сервере; заблокированные, заглушённые и отключившие уведомления пропускаются. */
+function dispatchNewMessageNotifications(row, { includeInfo = true } = {}) {
+  const chatId = String((row && row.chat_id) || "");
+  const senderId = String((row && row.sender_id) || "");
+  if (!chatId || !senderId) return null;
+  const sender = db.prepare("SELECT name FROM users WHERE id=?").get(senderId);
+  const chat = db.prepare("SELECT id FROM chats WHERE id=?").get(chatId);
+  if (!sender || !chat) return null;
+  const members = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=?").all(chatId);
+  const recipientIds = members.map((m) => String(m.user_id)).filter((id) => id && id !== senderId);
+  const preview = messagePreviewFor(row);
+  const info = {
+    chatId,
+    senderId,
+    senderName: String(sender.name || "MAXandra").slice(0, 100),
+    preview,
+    kind: String((row && row.kind) || "text"),
+  };
+  const allowed = recipientIds.filter((id) => !isBlockedBetween(id, senderId));
+  if (!allowed.length) return info;
+  const mentionedIds = new Set();
+  if (info.kind === "text" && row.text) {
+    const mentionRegex = /@([a-z0-9_.-]{4,24})/gi;
+    let match;
+    while ((match = mentionRegex.exec(String(row.text))) !== null) {
+      const username = match[1].toLowerCase();
+      const mu = db.prepare("SELECT id FROM users WHERE LOWER(username) = ?").get(username);
+      if (mu && allowed.includes(String(mu.id)) && String(mu.id) !== senderId) mentionedIds.add(String(mu.id));
+    }
+  }
+  if (includeInfo) broadcastAudience(allowed, { t: "info", info, src: null });
+  notifyNewMessage(chatId, String(row.id || ""), allowed, sender.name, preview).catch((err) => {
+    console.error("[notify] error:", err);
+  });
+  for (const recipientId of allowed) {
+    const muted = db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(recipientId, chatId);
+    if (muted) continue;
+    const st = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(recipientId);
+    if (st && Number(st.notifications) === 0) continue;
+    if (mentionedIds.has(recipientId)) {
+      createNotification(recipientId, "mention", "Упоминание", `${sender.name} упомянул вас`, {
+        chatId, messageId: String(row.id || ""), senderId, senderName: sender.name,
+      }).catch((err) => console.error("[createNotification] mention error:", err));
+    } else {
+      createNotification(recipientId, "message", sender.name, preview, {
+        chatId, messageId: String(row.id || ""), senderId, senderName: sender.name,
+      }).catch((err) => console.error("[createNotification] error:", err));
+    }
+  }
+  return info;
+}
+
+/* ================= ЗАЩИЩЁННЫЕ ENDPOINTS ================= */
+async function isPushEndpointAllowed(endpoint) {
+  try {
+    const u = new URL(String(endpoint));
+    const host = u.hostname;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":")) return !isPrivateIp(host);
+    const ips = (await dns.promises.lookup(host, { all: true })).map((r) => r.address);
+    return !ips.some(isPrivateIp);
+  } catch { return true; }
+}
+/* Хост push-endpoint не должен указывать на локальные/приватные адреса:
+   иначе подписка становится ограниченным SSRF (POST на внутренний сервис). */
+function isPrivateHostname(hostname) {
+  const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(":")) return isPrivateIp(h);
+  return false;
+}
+
 // API для регистрации push-подписки
 app.post("/api/push/register", (req, res) => {
   const userId = auth(req);
@@ -3126,7 +3161,9 @@ app.post("/api/push/register", (req, res) => {
   if (!token) {
     try {
       const eu = new URL(String(endpoint));
-      if (eu.protocol !== "https:" && eu.hostname !== "localhost") return res.status(400).json({ error: "bad endpoint" });
+      if (eu.protocol !== "https:") return res.status(400).json({ error: "bad endpoint" });
+      if (eu.username || eu.password) return res.status(400).json({ error: "bad endpoint" });
+      if (isPrivateHostname(eu.hostname)) return res.status(400).json({ error: "bad endpoint" });
     } catch { return res.status(400).json({ error: "bad endpoint" }); }
     if (String(endpoint).length > 2048) return res.status(400).json({ error: "endpoint too long" });
     if ((keys?.p256dh && String(keys.p256dh).length > 512) || (keys?.auth && String(keys.auth).length > 512)) {
@@ -3488,6 +3525,8 @@ if (process.env.NODE_ENV === "production") {
   if (!process.env.FILE_TOKEN_SECRET) bad.push("FILE_TOKEN_SECRET (missing)");
   else if (String(process.env.FILE_TOKEN_SECRET).length < 32) bad.push("FILE_TOKEN_SECRET (min 32 chars)");
   if (!/^[0-9a-fA-F]{64}$/.test(String(process.env.FILE_ENCRYPTION_KEY || ""))) bad.push("FILE_ENCRYPTION_KEY (64 hex chars)");
+  const publicOrigin = String(process.env.APP_URL || String(process.env.CORS_ORIGIN || "").split(",")[0] || "").trim();
+  if (!publicOrigin || !/^https?:\/\//i.test(publicOrigin)) bad.push("APP_URL (or CORS_ORIGIN)");
   if (bad.length) {
     console.error(`Production secrets invalid: ${bad.join(", ")}`);
     process.exit(1);
@@ -4108,13 +4147,23 @@ app.post("/api/call-notify", async (req, res) => {
 
   try {
     const name = db.prepare("SELECT name FROM users WHERE id=?").get(me)?.name || "MAXandra";
-    await sendPushNotification(userId, {
+    const directChat = db.prepare(`
+      SELECT c.id FROM chats c
+      JOIN chat_members m1 ON m1.chat_id=c.id AND m1.user_id=?
+      JOIN chat_members m2 ON m2.chat_id=c.id AND m2.user_id=?
+      WHERE c.type='direct' LIMIT 1
+    `).get(me, userId);
+    const chatId = directChat ? String(directChat.id) : "";
+    void sendPushNotification(userId, {
       title: "📹 Входящий звонок",
       body: `От ${name}. Нажмите, чтобы ответить.`,
-      data: { callId: String(callId), fromName: name, type: "call" },
+      chatId,
+      type: "call",
+      senderName: name,
+      data: { chatId, callId: String(callId), fromName: name, fromUserId: String(me), type: "call" },
       sound: "default",
       badge: "1",
-    });
+    }).catch((e) => console.error(`❌ Ошибка отправки push о звонке:`, e.message));
     res.json({ ok: true });
   } catch (e) {
     console.error(`❌ Ошибка отправки push о звонке:`, e.message);
@@ -4276,139 +4325,6 @@ app.post("/api/sessions/revoke-others", (req, res) => {
     db.prepare("DELETE FROM ws_tokens WHERE user_id=? AND COALESCE(sid,'')<>?").run(me, curToken);
     disconnectOtherSessions(me, curToken);
   }
-  res.json({ ok: true });
-});
-
-/* ================= СТИКЕРЫ ================= */
-app.get("/api/stickers/packs", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const packs = db.prepare("SELECT * FROM sticker_packs WHERE is_official=1 ORDER BY name").all();
-  res.json({ packs });
-});
-app.get("/api/stickers/packs/:packId/stickers", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const stickers = db.prepare("SELECT * FROM stickers WHERE pack_id=? ORDER BY position").all(req.params.packId);
-  res.json({ stickers });
-});
-app.get("/api/stickers/installed", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const packs = db.prepare(
-    `SELECT p.* FROM sticker_packs p JOIN user_sticker_packs usp ON usp.pack_id=p.id WHERE usp.user_id=? ORDER BY usp.installed_at DESC`
-  ).all(me);
-  res.json({ packs });
-});
-app.post("/api/stickers/packs/:packId/install", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const exists = db.prepare("SELECT 1 FROM user_sticker_packs WHERE user_id=? AND pack_id=?").get(me, req.params.packId);
-  if (exists) return res.json({ ok: true, already: true });
-  db.prepare("INSERT INTO user_sticker_packs(user_id,pack_id,installed_at) VALUES(?,?,?)").run(me, req.params.packId, Date.now());
-  res.json({ ok: true });
-});
-app.delete("/api/stickers/packs/:packId/uninstall", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  db.prepare("DELETE FROM user_sticker_packs WHERE user_id=? AND pack_id=?").run(me, req.params.packId);
-  res.json({ ok: true });
-});
-app.get("/api/stickers/favorite", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const stickers = db.prepare(
-    `SELECT s.* FROM stickers s JOIN favorite_stickers f ON f.sticker_id=s.id WHERE f.user_id=? ORDER BY f.created_at DESC`
-  ).all(me);
-  res.json({ stickers });
-});
-app.post("/api/stickers/favorite/:stickerId", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  db.prepare("INSERT OR IGNORE INTO favorite_stickers(user_id,sticker_id,created_at) VALUES(?,?,?)").run(me, req.params.stickerId, Date.now());
-  res.json({ ok: true });
-});
-app.delete("/api/stickers/favorite/:stickerId", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  db.prepare("DELETE FROM favorite_stickers WHERE user_id=? AND sticker_id=?").run(me, req.params.stickerId);
-  res.json({ ok: true });
-});
-app.get("/api/stickers/recent", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const stickers = db.prepare(
-    `SELECT s.* FROM stickers s JOIN recent_stickers r ON r.sticker_id=s.id WHERE r.user_id=? ORDER BY r.used_at DESC LIMIT 50`
-  ).all(me);
-  res.json({ stickers });
-});
-app.post("/api/stickers/recent/:stickerId", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  db.prepare("INSERT OR REPLACE INTO recent_stickers(user_id,sticker_id,used_at) VALUES(?,?,?)").run(me, req.params.stickerId, Date.now());
-  res.json({ ok: true });
-});
-
-/* ================= ЗАПЛАНИРОВАННЫЕ СООБЩЕНИЯ ================= */
-app.get("/api/scheduled-messages/:chatId", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  /* Только свои отложенные сообщения и только в чатах, где я участник. */
-  const member = db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(req.params.chatId, me);
-  if (!member) return res.status(403).json({ error: "forbidden" });
-  const rows = db.prepare("SELECT * FROM scheduled_messages WHERE chat_id=? AND sender_id=? AND status='pending' ORDER BY send_at ASC").all(req.params.chatId, me);
-  res.json({ scheduled: rows });
-});
-app.post("/api/scheduled-messages", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const { id, chat_id, kind = "text", text = "", file_name = null, file_mime = null, file_data = null, file_ref = null, send_at, reply_to = null, extra = null } = req.body || {};
-  if (!id || !chat_id || !send_at) return res.status(400).json({ error: "id, chat_id, send_at обязательны" });
-  const member = db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(chat_id, me);
-  if (!member) return res.status(403).json({ error: "forbidden" });
-  if (file_ref && !canAttachFileRef(String(file_ref), me)) return res.status(403).json({ error: "file_ref forbidden" });
-  db.prepare("INSERT INTO scheduled_messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,send_at,status,reply_to,extra,created_at) VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?,?,?)").run(id, chat_id, me, kind, text, file_name, file_mime, file_data, file_ref, send_at, reply_to, extra, Date.now());
-  res.json({ ok: true });
-});
-app.delete("/api/scheduled-messages/:id", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  db.prepare("DELETE FROM scheduled_messages WHERE id=? AND sender_id=?").run(req.params.id, me);
-  res.json({ ok: true });
-});
-
-/* ================= СЕКРЕТНЫЕ ЧАТЫ ================= */
-app.get("/api/secret-chats", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const rows = db.prepare("SELECT * FROM secret_chats WHERE user_id=? ORDER BY updated_at DESC").all(me);
-  res.json({ secretChats: rows });
-});
-app.post("/api/secret-chats", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const { id, peer_id, state = "waiting", key_hash = null, ttl = 0 } = req.body || {};
-  if (!id || !peer_id) return res.status(400).json({ error: "id, peer_id обязательны" });
-  const now = Date.now();
-  db.prepare("INSERT INTO secret_chats(id,user_id,peer_id,state,key_hash,ttl,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(id, me, peer_id, state, key_hash, ttl, now, now);
-  res.json({ ok: true });
-});
-app.patch("/api/secret-chats/:id", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const { state, key_hash, ttl } = req.body || {};
-  const sets = []; const params = [];
-  if (state !== undefined) { sets.push("state=?"); params.push(state); }
-  if (key_hash !== undefined) { sets.push("key_hash=?"); params.push(key_hash); }
-  if (ttl !== undefined) { sets.push("ttl=?"); params.push(ttl); }
-  sets.push("updated_at=?"); params.push(Date.now(), req.params.id, me);
-  db.prepare(`UPDATE secret_chats SET ${sets.join(",")} WHERE id=? AND user_id=?`).run(...params);
-  res.json({ ok: true });
-});
-app.delete("/api/secret-chats/:id", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  db.prepare("DELETE FROM secret_chats WHERE id=? AND user_id=?").run(req.params.id, me);
   res.json({ ok: true });
 });
 
@@ -4601,7 +4517,7 @@ app.post("/api/link-preview", async (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const { url } = req.body || {};
-  if (!url) return res.status(400).json({ error: "url обязателен" });
+  if (typeof url !== "string" || !url || url.length > 2048) return res.status(400).json({ error: "url обязателен" });
   try {
     const existing = db.prepare("SELECT * FROM link_previews WHERE url=?").get(url);
     if (existing) return res.json({ preview: existing });
@@ -5129,161 +5045,7 @@ app.get("/api/users/search", (req, res) => {
   res.json(matched.slice(0, 30).map((u) => publicUser(u, hiddenSeen)));
 });
 
-/* ================= E2E-ШИФРОВАНИЕ: КЛЮЧИ ================= */
-/* Публикация открытых ключей устройства (identity, signed_prekey, one_time_prekey).
-   Сервер хранит только открытые ключи — приватные остаются на клиенте. */
-app.post("/api/e2e/keys/publish", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const { device_id, keys } = req.body || {};
-  if (!device_id || !Array.isArray(keys)) return res.status(400).json({ error: "device_id и keys требуются" });
-  const nowTs = now();
-  try {
-    const stmt = db.prepare(`
-      INSERT OR REPLACE INTO user_e2e_keys(user_id, device_id, key_type, key_id, public_key, created_at, expires_at)
-      VALUES(?,?,?,?,?,?,?)
-    `);
-    for (const k of keys) {
-      if (!k.key_type || !k.key_id || !k.public_key) continue;
-      stmt.run(me, device_id, k.key_type, k.key_id, k.public_key, nowTs, Number(k.expires_at || 0));
-    }
-    res.json({ ok: true, published: keys.length });
-  } catch (e) {
-    res.status(500).json({ error: "internal error" });
-  }
-});
-
-/* Получение открытых ключей пользователя для инициации E2E-сессии.
-   Возвращает все ключи всех устройств пользователя. */
-app.get("/api/e2e/keys/:userId", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const targetUserId = String(req.params.userId || "");
-  if (!targetUserId) return res.status(400).json({ error: "userId требуется" });
-  try {
-    const keys = db.prepare(`
-      SELECT device_id, key_type, key_id, public_key, created_at, expires_at
-      FROM user_e2e_keys WHERE user_id=?
-    `).all(targetUserId);
-    res.json({ userId: targetUserId, keys });
-  } catch (e) {
-    res.status(500).json({ error: "internal error" });
-  }
-});
-
-/* Удаление истёкших one-time_prekey (клиент может вызывать после использования) */
-app.delete("/api/e2e/keys/:keyId", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const keyId = String(req.params.keyId || "");
-  if (!keyId) return res.status(400).json({ error: "keyId требуется" });
-  try {
-    db.prepare("DELETE FROM user_e2e_keys WHERE user_id=? AND key_id=?").run(me, keyId);
-    res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ error: "internal error" });
-  }
-});
-
-/* ================= BOT API ================= */
-/* Регистрация бота (только для авторизованных пользователей).
-   Создаёт бота с уникальным токеном, который используется для аутентификации
-   вебхуков и вызовов Bot API. */
-app.post("/api/bots/register", (req, res) => {
-  const me = auth(req);
-  if (!me) return res.status(401).json({ error: "unauthorized" });
-  const { name, username, commands, webhook_url } = req.body || {};
-  if (!name || !username) return res.status(400).json({ error: "name и username требуются" });
-  const botToken = crypto.randomBytes(24).toString("hex");
-  const nowTs = now();
-  try {
-    /* Помечаем пользователя как бота */
-    db.prepare("UPDATE users SET is_bot=1 WHERE id=?").run(me);
-    /* Создаём запись бота */
-    db.prepare(`
-      INSERT OR REPLACE INTO bots(user_id, bot_token, webhook_url, commands, is_active, created_at)
-      VALUES(?,?,?,?,?,?)
-    `).run(me, botToken, webhook_url || null, JSON.stringify(commands || []), 1, nowTs);
-    res.json({ ok: true, bot_token: botToken, user_id: me, username });
-  } catch (e) {
-    res.status(500).json({ error: "internal error" });
-  }
-});
-
-/* Информация о боте (для авторизованного бота по токену) */
-app.get("/api/bots/me", (req, res) => {
-  const botToken = String(req.headers["x-bot-token"] || req.query.bot_token || "");
-  if (!botToken) return res.status(401).json({ error: "bot token требуется" });
-  try {
-    const bot = db.prepare("SELECT * FROM bots WHERE bot_token=? AND is_active=1").get(botToken);
-    if (!bot) return res.status(404).json({ error: "бот не найден" });
-    const user = db.prepare("SELECT id, name, username FROM users WHERE id=?").get(bot.user_id);
-    res.json({ bot_id: bot.user_id, name: user?.name, username: user?.username, webhook_url: bot.webhook_url, commands: JSON.parse(bot.commands || "[]") });
-  } catch (e) {
-    res.status(500).json({ error: "internal error" });
-  }
-});
-
-/* Вебхук бота — принимает обновления от клиента (сообщения, команды и т.д.)
-   Аутентификация по bot_token в заголовке X-Bot-Token или query-параметре. */
-app.post("/api/bots/webhook/:botToken", (req, res) => {
-  const botToken = String(req.params.botToken || "");
-  if (!botToken) return res.status(400).json({ error: "bot token требуется" });
-  try {
-    const bot = db.prepare("SELECT * FROM bots WHERE bot_token=? AND is_active=1").get(botToken);
-    if (!bot) return res.status(404).json({ error: "бот не найден" });
-    const update = req.body || {};
-    /* Базовая обработка: если это сообщение с командой, эхо-ответ */
-    if (update.message && update.message.text) {
-      const text = String(update.message.text).trim().slice(0, 4096);
-      /* Бот пишет только в чаты, где состоит участником. */
-      const botMember = db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(String(update.message.chat_id || ""), bot.user_id);
-      if (!botMember) return res.status(403).json({ error: "bot is not a member of this chat" });
-      if (text.startsWith("/")) {
-        /* Команда бота — эхо с префиксом */
-        const replyText = `Бот получил команду: ${text}`.slice(0, 4096);
-        /* Отправляем ответ как обычное сообщение от бота */
-        const replyId = crypto.randomUUID();
-        const replyTs = now();
-        db.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)`)
-          .run(replyId, update.message.chat_id, bot.user_id, "text", replyText, replyTs);
-        /* Адресно участникам чата (раньше уходило ВСЕМ онлайн-клиентам). */
-        const replyOp = { kind: "msg.upsert", row: { id: replyId, chat_id: update.message.chat_id, sender_id: bot.user_id, kind: "text", text: replyText, created_at: replyTs } };
-        broadcastAudience(audienceFor(replyOp), { t: "db", src: null, op: replyOp, info: null });
-      }
-    }
-    res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ error: "internal error" });
-  }
-});
-
-/* Отправка сообщения от имени бота (серверный вызов Bot API) */
-app.post("/api/bots/sendMessage", (req, res) => {
-  const botToken = String(req.headers["x-bot-token"] || req.body.bot_token || "");
-  if (!botToken) return res.status(401).json({ error: "bot token требуется" });
-  try {
-    const bot = db.prepare("SELECT * FROM bots WHERE bot_token=? AND is_active=1").get(botToken);
-    if (!bot) return res.status(404).json({ error: "бот не найден" });
-    const { chat_id, text } = req.body || {};
-    if (!chat_id || !text) return res.status(400).json({ error: "chat_id и text требуются" });
-    if (String(text).length > 4096) return res.status(400).json({ error: "text too long" });
-    const botMember = db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(String(chat_id), bot.user_id);
-    if (!botMember) return res.status(403).json({ error: "bot is not a member of this chat" });
-    const id = crypto.randomUUID();
-    const createdAt = now();
-    db.prepare(`INSERT INTO messages(id, chat_id, sender_id, kind, text, created_at) VALUES(?,?,?,?,?,?)`)
-      .run(id, chat_id, bot.user_id, "text", text.trim(), createdAt);
-    const botOp = { kind: "msg.upsert", row: { id, chat_id, sender_id: bot.user_id, kind: "text", text: text.trim(), created_at: createdAt } };
-    broadcastAudience(audienceFor(botOp), { t: "db", src: null, op: botOp, info: null });
-    res.json({ ok: true, message_id: id });
-  } catch (e) {
-    res.status(500).json({ error: "internal error" });
-  }
-});
-
-app.get("/api/stats", (req, res) => {
-  if (!auth(req)) return res.status(401).json({ error: "unauthorized" });
+app.get("/api/stats", requireAdmin, (req, res) => {
   const n = (t) => db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
   res.json({ users: n("users"), chats: n("chats"), messages: n("messages") });
 });
@@ -5463,7 +5225,9 @@ app.post("/api/admin/broadcast", requireAdmin, (req, res) => {
       const msgId = crypto.randomUUID();
       const bcastOp = { kind: "msg.upsert", row: { id: msgId, chat_id: chat.id, sender_id: adminId, kind: "text", text: text.trim(), created_at: nowTs } };
       applyOp(bcastOp);
-      broadcastAudience(audienceFor(bcastOp), { t: "db", src: null, op: bcastOp, info: null });
+      const bcastAudience = audienceFor(bcastOp);
+      broadcastAudience(bcastAudience, { t: "db", src: null, op: bcastOp, info: null });
+      dispatchNewMessageNotifications(bcastOp.row);
       sent++;
     }
     
@@ -5551,6 +5315,7 @@ app.post("/api/support/message", (req, res) => {
     const op = { kind: "msg.upsert", row: { id, chat_id: r.chatId, sender_id: me, kind: "text", text, created_at: ts } };
     applyOp(op);
     broadcastAudience(audienceFor(op), { t: "db", src: null, op, info: null });
+    dispatchNewMessageNotifications(op.row);
     res.json({ id, created_at: ts });
   } catch (e) {
     console.error("support/message error:", e);
@@ -5571,30 +5336,6 @@ app.get("/api/support/messages", (req, res) => {
     res.json({ messages });
   } catch (e) {
     console.error("support/messages error:", e);
-    res.status(500).json({ error: "internal error" });
-  }
-});
-
-app.get("/api/admin/support-chats", requireAdmin, (req, res) => {
-  try {
-    const adminId = req.adminId;
-    // Находим все direct чаты где один из участников — админ, а другой — не админ
-    const chats = db.prepare(`
-      SELECT c.id, c.type, c.created_at,
-        u.id as other_id, u.name as other_name, u.username as other_username, u.avatar as other_avatar,
-        (SELECT text FROM messages WHERE chat_id=c.id ORDER BY created_at DESC LIMIT 1) as last_text,
-        (SELECT created_at FROM messages WHERE chat_id=c.id ORDER BY created_at DESC LIMIT 1) as last_at
-      FROM chats c
-      JOIN chat_members m1 ON m1.chat_id = c.id AND m1.user_id = ?
-      JOIN chat_members m2 ON m2.chat_id = c.id AND m2.user_id != ?
-      JOIN users u ON u.id = m2.user_id
-      WHERE c.type = 'direct' AND u.is_admin = 0
-      ORDER BY last_at DESC
-    `).all(adminId, adminId);
-    
-    res.json({ chats });
-  } catch (e) {
-    console.error("Admin support chats error:", e);
     res.status(500).json({ error: "internal error" });
   }
 });
@@ -5694,11 +5435,12 @@ function deleteMessageCascade(messageId) {
   broadcastAudience(audience, { t: "db", src: null, op: { kind: "msg.delete", id: messageId }, info: null });
 }
 
-/** Чат поддержки: личный диалог, в котором есть администратор. */
+/** Чат поддержки: тикет поддержки в личном диалоге с администратором. */
 function isSupportChat(chatId) {
   return !!db.prepare(`
-    SELECT 1 FROM chats c WHERE c.id=? AND c.type='direct' AND EXISTS(
-      SELECT 1 FROM chat_members m JOIN users u ON u.id=m.user_id WHERE m.chat_id=c.id AND u.is_admin=1)
+    SELECT 1 FROM chats c
+    JOIN support_tickets t ON t.chat_id=c.id
+    WHERE c.id=? AND c.type='direct'
   `).get(chatId);
 }
 
@@ -5715,7 +5457,7 @@ function purgeUserAccountData(userId) {
   db.prepare("DELETE FROM messages WHERE sender_id=?").run(userId);
   for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "sessions", "ws_tokens", "settings", "drafts",
     "pinned_chats", "archived_chats", "muted_chats", "friends", "stories", "story_views", "push_subscriptions", "notifications",
-    "chat_folders", "user_e2e_keys", "e2e_sessions", "support_tickets"]) {
+    "chat_folders", "support_tickets"]) {
     try { db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(userId); } catch { /* optional table */ }
   }
   for (const [sql, args] of [
@@ -6038,9 +5780,11 @@ app.post("/api/admin/chats/:id/publish", requireAdmin, (req, res) => {
     if (file_ref != null && (typeof file_ref !== "string" || !canAttachFileRef(file_ref, req.adminId))) return res.status(403).json({ error: "file_ref forbidden" });
     const id = crypto.randomUUID();
     const createdAt = now();
-    const pubOp = { kind: "msg.upsert", row: { id, chat_id: chat.id, sender_id: req.adminId, kind: "text", text: text || "", file_name, file_mime, file_ref, created_at: createdAt } };
+    const msgKind = file_ref ? "file" : "text";
+    const pubOp = { kind: "msg.upsert", row: { id, chat_id: chat.id, sender_id: req.adminId, kind: msgKind, text: text || "", file_name: file_name || (file_ref ? "file" : null), file_mime: file_mime || null, file_ref: file_ref || null, created_at: createdAt } };
     applyOp(pubOp);
     broadcastAudience(audienceFor(pubOp), { t: "db", src: null, op: pubOp, info: null });
+    dispatchNewMessageNotifications(pubOp.row);
     logAdminAction(req.adminId, "channel_publish", "channel", chat.id, { text_length: (text || "").length }, req);
     res.json({ success: true, message_id: id });
   } catch (e) {
@@ -6276,25 +6020,36 @@ app.post("/api/reports", (req, res) => {
     if (!adminCore.isValidReportTarget(target_type) || !target_id) {
       return res.status(400).json({ error: "invalid target" });
     }
+    const targetId = String(target_id);
+    if (targetId.length > 128) return res.status(400).json({ error: "invalid target" });
     const allowedReasons = ["spam", "scam", "abuse", "illegal", "impersonation", "other"];
     if (!allowedReasons.includes(reason)) return res.status(400).json({ error: "invalid reason" });
 
     const target =
-      target_type === "user" ? db.prepare("SELECT 1 FROM users WHERE id=?").get(target_id)
-      : target_type === "chat" ? db.prepare("SELECT id FROM chats WHERE id=?").get(target_id)
-      : db.prepare("SELECT chat_id FROM messages WHERE id=?").get(target_id);
+      target_type === "user" ? db.prepare("SELECT 1 FROM users WHERE id=?").get(targetId)
+      : target_type === "chat" ? db.prepare("SELECT id FROM chats WHERE id=?").get(targetId)
+      : db.prepare("SELECT chat_id FROM messages WHERE id=?").get(targetId);
+    /* Не различаем «не существует» и «нет доступа»: жаловаться можно только на
+       чат/сообщение, где пользователь состоит участником. */
     if (!target) return res.status(404).json({ error: "target not found" });
+    const targetChatId = target_type === "chat" ? targetId : target_type === "message" ? String(target.chat_id || "") : "";
+    if (targetChatId) {
+      const member = db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(targetChatId, me);
+      if (!member) return res.status(404).json({ error: "target not found" });
+    }
+    const recentCount = db.prepare("SELECT COUNT(*) n FROM spam_reports WHERE reporter_id=? AND created_at > ?").get(me, now() - 3600000)?.n ?? 0;
+    if (recentCount >= 30) return res.status(429).json({ error: "too many reports" });
 
     const dup = db.prepare(`SELECT id FROM spam_reports WHERE reporter_id=? AND target_type=? AND target_id=? AND status='open' AND created_at > ?`)
-      .get(me, target_type, target_id, now() - 3600000);
+      .get(me, target_type, targetId, now() - 3600000);
     if (dup) return res.json({ success: true, id: dup.id, duplicate: true });
 
-    const relatedChatId = target_type === "message" ? target.chat_id : (chat_id || (target_type === "chat" ? target_id : null));
-    const relatedMessageId = target_type === "message" ? target_id : (message_id || null);
+    const relatedChatId = target_type === "message" ? targetChatId : (chat_id || (target_type === "chat" ? targetId : null));
+    const relatedMessageId = target_type === "message" ? targetId : (message_id || null);
     const id = crypto.randomUUID();
     db.prepare(`INSERT INTO spam_reports(id, reporter_id, target_type, target_id, chat_id, message_id, reason, details, status, created_at)
       VALUES(?,?,?,?,?,?,?,?, 'open', ?)`).run(
-      id, me, target_type, target_id, relatedChatId, relatedMessageId, reason, String(details || "").slice(0, 1000), now()
+      id, me, target_type, targetId, relatedChatId, relatedMessageId, reason, String(details || "").slice(0, 1000), now()
     );
     logSecurityEvent({
       type: reason === "scam" ? "scam_report" : "spam_report",
@@ -6382,6 +6137,7 @@ app.post("/api/admin/support/:chatId/reply", requireAdmin, (req, res) => {
     db.prepare("UPDATE support_tickets SET status='in_progress', assigned_to=?, updated_at=?, last_message_at=? WHERE chat_id=?")
       .run(req.adminId, createdAt, createdAt, req.params.chatId);
     broadcastAudience(audienceFor(replyOp), { t: "db", src: null, op: replyOp, info: null });
+    dispatchNewMessageNotifications(replyOp.row);
     logAdminAction(req.adminId, "support_reply", "chat", req.params.chatId, { length: text.length }, req);
     res.json({ success: true, id });
   } catch (e) {
@@ -6540,7 +6296,7 @@ app.get("/api/snapshot", (req, res) => {
   const memberArgs = isIncremental ? [me, sinceTs] : [me];
   const pinnedMsgArgs = isIncremental ? [me, sinceTs] : [me];
   const friendsArgs = isIncremental ? [me, me, sinceTs] : [me, me];
-  const storiesArgs = isIncremental ? [me, me, sinceTs, now()] : [me, me, now()];
+  const storiesArgs = isIncremental ? [me, me, me, now(), sinceTs] : [me, me, me, now()];
   const storyViewsArgs = isIncremental ? [me, sinceTs] : [me];
   const deliveriesArgs = isIncremental ? [me, sinceTs] : [me];
   const snapNow = now();
@@ -6600,6 +6356,7 @@ app.get("/api/snapshot", (req, res) => {
           OR (
             (s.privacy='all' OR (s.privacy='friends' AND EXISTS(
                SELECT 1 FROM friends f WHERE f.user_id=s.user_id AND f.friend_id=?
+                 AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=s.user_id)
             )))
             AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)
           )${incStories}`
@@ -6981,7 +6738,11 @@ function canAttachFileRef(fileRef, me) {
 app.post("/api/sync", async (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
-  const { op, info = null, src = null } = req.body || {};
+  const { op } = req.body || {};
+  /* info/уведомления строим только на сервере; src — лишь идентификатор
+     клиента для подавления эха, ограничиваем длину и алфавит. */
+  const src = typeof (req.body && req.body.src) === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(req.body.src)
+    ? req.body.src : null;
   if (!op || !op.kind) return res.status(400).json({ error: "bad op" });
   /* Канонизируем все алиасы идентификаторов до любых проверок: авторизация,
      applyOp и audienceFor обязаны видеть одни и те же цели операции. */
@@ -6989,6 +6750,7 @@ app.post("/api/sync", async (req, res) => {
   if (normErr) return res.status(400).json({ error: normErr });
   const opRow = op.row && typeof op.row === "object" ? op.row : op;
   let audience = null;
+  let serverInfo = null;
   try {
     /* Замороженный администратором чат не принимает новые сообщения. */
     if (op.kind === "msg.upsert") {
@@ -7265,8 +7027,8 @@ app.post("/api/sync", async (req, res) => {
           if (op.kind === "chat.meta") {
             const metaKeys = ["title", "description", "avatar", "privacy", "inviteLink", "invite_link"];
             const wantsMeta = metaKeys.some((k) => {
-              const v = (opRow && opRow[k] !== undefined ? opRow[k] : undefined) ?? op[k];
-              return v !== undefined && v !== null;
+              if (op[k] !== undefined || (opRow && opRow[k] !== undefined)) return true;
+              return false;
             });
             if (wantsMeta) return res.status(403).json({ error: "only autoDeleteTimer is editable in direct chat" });
           }
@@ -7394,6 +7156,8 @@ app.post("/api/sync", async (req, res) => {
             if (members.length < 1 || members.length > 2) return res.status(400).json({ error: "direct chat must have 1 or 2 members" });
             const ids = members.map((m) => String((m && (m.user_id ?? m.id)) || ""));
             if (new Set(ids).size !== ids.length || ids.some((id) => !id)) return res.status(400).json({ error: "bad direct members" });
+            const otherId = ids.find((id) => id !== me);
+            if (otherId && isBlockedBetween(me, otherId)) return res.status(403).json({ error: "blocked" });
           }
           opRow.created_by = me;
           const mine = members.find((m) => m && String(m.user_id ?? m.id) === me);
@@ -7427,6 +7191,9 @@ app.post("/api/sync", async (req, res) => {
     }
     if (op.kind === "msg.upsert" || op.kind === "msg.update") {
       const target = op.kind === "msg.upsert" ? opRow : op;
+      /* Пустая строка extra в msg.update раньше обходила проверку расписания
+         и сбрасывала scheduled_ts — запрещаем такой сброс. */
+      if (op.kind === "msg.update" && op.extra === "") return res.status(400).json({ error: "bad extra" });
       const se = normalizeScheduledExtra(target.extra);
       if (se.error) return res.status(400).json({ error: se.error });
       if (se.changed) target.extra = se.extra;
@@ -7458,91 +7225,9 @@ app.post("/api/sync", async (req, res) => {
       presenceContactsCache.clear();
     }
     
-    // Если это новое сообщение (не редактирование и не отложенное) — push-уведомления получателям
+    // Если это новое сообщение (не редактирование и не отложенное) — push/in-app уведомления получателям
     if (op.kind === "msg.upsert" && op.row && msgUpsertIsNew && !futureScheduled) {
-      const r = op.row;
-      const chatId = r.chat_id;
-      const messageId = r.id;
-      const senderId = r.sender_id;
-      
-      // Получаем информацию о чате и отправителе
-      const chat = db.prepare("SELECT * FROM chats WHERE id = ?").get(chatId);
-      const sender = db.prepare("SELECT name FROM users WHERE id = ?").get(senderId);
-      
-      if (chat && sender) {
-        // Определяем получателей (все участники чата кроме отправителя)
-        const members = db.prepare("SELECT user_id FROM chat_members WHERE chat_id = ?").all(chatId);
-        const recipientIds = members.filter(m => m.user_id !== senderId).map(m => m.user_id);
-        
-        // Формируем текст уведомления
-        let preview = '';
-        if (r.kind === 'text') {
-          preview = (r.text || '').slice(0, 100);
-        } else if (r.kind === 'image') {
-          preview = '📷 Фото';
-        } else if (r.kind === 'video') {
-          preview = '🎥 Видео';
-        } else if (r.kind === 'audio') {
-          preview = '🎤 Голосовое';
-        } else if (r.kind === 'file') {
-          preview = `📎 Файл: ${r.file_name || 'вложение'}`;
-        } else {
-          preview = 'Новое сообщение';
-        }
-        
-        // Отправляем пуши в фоне (не блокируя ответ)
-        notifyNewMessage(chatId, messageId, recipientIds, sender.name, preview).catch(err => {
-          console.error('[notify] error:', err);
-        });
-        
-        // Создаём in-app уведомления для получателей (с учётом mute и глобального тумблера,
-        // как в notifyNewMessage — раньше замьюченный чат всё равно крутил колокольчик).
-        for (const recipientId of recipientIds) {
-          const muted = db.prepare("SELECT 1 FROM muted_chats WHERE user_id = ? AND chat_id = ?").get(recipientId, chatId);
-          if (muted) continue;
-          const stRow = db.prepare("SELECT notifications FROM settings WHERE user_id = ?").get(recipientId);
-          if (stRow && Number(stRow.notifications) === 0) continue;
-          createNotification(recipientId, 'message', sender.name, preview, {
-            chatId,
-            messageId,
-            senderId,
-            senderName: sender.name
-          }).catch(err => {
-            console.error('[createNotification] error:', err);
-          });
-        }
-
-        /* Упоминания @username в тексте (раньше стояли в недостижимом else-if после
-           блока msg.upsert и никогда не срабатывали). */
-        if (r.kind === 'text' && r.text) {
-          const mentionRegex = /@([a-z0-9_.-]{4,24})/gi;
-          const mentionedUsernames = new Set();
-          let match;
-          while ((match = mentionRegex.exec(r.text)) !== null) {
-            mentionedUsernames.add(match[1].toLowerCase());
-          }
-          if (mentionedUsernames.size > 0) {
-            for (const username of mentionedUsernames) {
-              const mu = db.prepare("SELECT id FROM users WHERE LOWER(username) = ?").get(username);
-              if (!mu || mu.id === senderId) continue;
-              if (!recipientIds.includes(mu.id)) continue; /* только участники этого чата */
-              const mMuted = db.prepare("SELECT 1 FROM muted_chats WHERE user_id = ? AND chat_id = ?").get(mu.id, chatId);
-              if (mMuted) continue;
-              const mSet = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(mu.id);
-              if (mSet && Number(mSet.notifications) === 0) continue;
-              if (isBlockedBetween(mu.id, senderId)) continue;
-              createNotification(mu.id, 'mention', 'Упоминание', `${sender.name} упомянул вас`, {
-                chatId,
-                messageId,
-                senderId,
-                senderName: sender.name
-              }).catch(err => {
-                console.error('[createNotification] mention error:', err);
-              });
-            }
-          }
-        }
-      }
+      serverInfo = dispatchNewMessageNotifications(op.row, { includeInfo: false });
     }
     // Реакции — уведомляем только при реальной смене эмодзи, с учётом мьюта/настроек
     else if (op.kind === "react.set") {
@@ -7589,7 +7274,7 @@ app.post("/api/sync", async (req, res) => {
     }
   } else {
     broadcastAudience(audience, { t: "db", src, op, info: null }, req.wsExcept);
-    if (info) broadcastAudience(audience, { t: "info", info, src }, req.wsExcept);
+    if (serverInfo) broadcastAudience(audience, { t: "info", info: serverInfo, src }, req.wsExcept);
   }
   res.json({ ok: true });
 });
@@ -8142,28 +7827,9 @@ const scheduledPollerTimer = setInterval(() => {
       const schedOp = { kind: "msg.upsert", row };
       const schedAudience = audienceFor(schedOp);
       broadcastAudience(schedAudience, { t: "db", src: null, op: schedOp, info: null });
-      /* Push + in-app уведомления получателям: для них это новое сообщение
-         (раньше поллер только рассылал WS-кадр, офлайн-получатель не узнавал). */
+      /* Push + in-app уведомления получателям (общий серверный путь). */
       try {
-        const sender = db.prepare("SELECT name FROM users WHERE id=?").get(m.sender_id);
-        const recipientIds = (Array.isArray(schedAudience) ? schedAudience : chatMembersOf(m.chat_id)).filter((id) => id !== m.sender_id);
-        if (sender && recipientIds.length) {
-          const preview = m.kind === "text" ? String(m.text || "").slice(0, 100)
-            : m.kind === "image" ? "📷 Фото"
-            : m.kind === "video" ? "🎥 Видео"
-            : m.kind === "audio" ? "🎤 Голосовое"
-            : m.kind === "file" ? `📎 Файл: ${m.file_name || "вложение"}` : "Новое сообщение";
-          notifyNewMessage(m.chat_id, m.id, recipientIds, sender.name, preview).catch((e) => console.error("[sched notify] error:", e));
-          for (const rid of recipientIds) {
-            const muted = db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(rid, m.chat_id);
-            if (muted) continue;
-            const stRow = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(rid);
-            if (stRow && Number(stRow.notifications) === 0) continue;
-            createNotification(rid, "message", sender.name, preview, {
-              chatId: m.chat_id, messageId: m.id, senderId: m.sender_id, senderName: sender.name,
-            }).catch((e) => console.error("[sched notification] error:", e));
-          }
-        }
+        dispatchNewMessageNotifications(row);
       } catch (e) { console.error("[sched notify] error:", e.message); }
     }
   } catch (e) {

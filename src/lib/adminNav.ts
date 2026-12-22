@@ -46,12 +46,10 @@ const ROUTE_TO_SECTION: Partial<Record<Route["name"], AdminSectionId>> = {
   adminMessages: "messages",
   adminSecurity: "security",
   adminModeration: "moderation",
-  adminInvestigate: "moderation",
   adminSupport: "support",
   adminSupportTicket: "support",
   adminAudit: "audit",
   adminSettings: "settings",
-  adminAutomation: "settings",
 };
 
 export function adminSectionForRoute(route: Route): AdminSectionId {

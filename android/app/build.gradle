@@ -25,8 +25,8 @@ android {
         applicationId "com.maxandra.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 211
-        versionName "2.1.1"
+        versionCode 1
+        versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -67,6 +67,11 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+
+// google-services.json приходит в CI из секрета GOOGLE_SERVICES_JSON_B64; без него плагин не подключаем
+if (file('google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
+}
 
 try {
     def servicesJSON = file('google-services.json')
