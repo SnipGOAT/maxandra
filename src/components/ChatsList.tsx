@@ -9,7 +9,7 @@ import { typingPreviewMany } from "../lib/realtime";
 import { stickerPreviewText } from "../lib/stickers";
 import {
   Avatar, ConfirmModal, EmptyState, GlassButton, IconArchive, IconBellOff, IconBookmark, IconChats, IconCheck, IconChecks,
-  IconClose, IconMegaphone, IconPin, IconPlus, IconSearch, IconTrash, IconUsers, MenuRow, MODAL_BACKDROP, Spinner,
+  IconClose, IconMegaphone, IconPin, IconPlus, IconSearch, IconTrash, IconUsers, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
 } from "./ui";
 import { NotificationBell } from "./NotificationBell";
 import { StoriesBar } from "./Stories";
@@ -218,23 +218,26 @@ export default function ChatsList() {
       {/* Контекстное меню чата */}
       <AnimatePresence>
         {chatMenu && (
-          <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.92 }}
-            transition={{ duration: 0.14 }} className="fixed z-50 glass-deep rounded-2xl p-1.5 w-56"
-            style={{ left: chatMenu.x, top: chatMenu.y }} onClick={(e) => e.stopPropagation()}>
-            <MenuRow icon={<IconPin size={16} />} label={chatMenu.pinned ? "Открепить" : "Закрепить"}
-              onClick={() => { db.togglePin(user.id, chatMenu.id); setChatMenu(null); }} />
-            <MenuRow icon={<IconBellOff size={16} />} label={chatMenu.muted ? "Включить звук" : "Без звука"}
-              onClick={() => { db.setMuted(user.id, chatMenu.id, !chatMenu.muted); setChatMenu(null); }} />
-            <MenuRow icon={<IconArchive size={16} />} label={chatMenu.archived ? "Вернуть из архива" : "В архив"}
-              onClick={() => { db.setArchived(user.id, chatMenu.id, !chatMenu.archived); setChatMenu(null); }} />
-            {/* Удалить чат может только владелец группы/канала (сервер разрешает
-                chat.delete лишь owner; личные чаты не удаляются, у них нет владельца). */}
-            {!chatMenu.saved && chatMenu.type !== "direct" && db.getChatMeta(chatMenu.id, user.id)?.myRole === "owner" && (
-              <MenuRow danger icon={<IconTrash size={16} />}
-                label={chatMenu.type === "channel" ? "Удалить канал" : "Удалить группу"}
-                onClick={() => { setConfirmDel({ id: chatMenu.id, title: chatMenu.title, type: chatMenu.type }); setChatMenu(null); }} />
-            )}
-          </motion.div>
+          <ModalPortal>
+            <div className="fixed inset-0 z-40" onClick={() => setChatMenu(null)} />
+            <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.92 }}
+              transition={{ duration: 0.14 }} className="fixed z-50 glass-deep rounded-2xl p-1.5 w-56"
+              style={{ left: chatMenu.x, top: chatMenu.y }} onClick={(e) => e.stopPropagation()}>
+              <MenuRow icon={<IconPin size={16} />} label={chatMenu.pinned ? "Открепить" : "Закрепить"}
+                onClick={() => { db.togglePin(user.id, chatMenu.id); setChatMenu(null); }} />
+              <MenuRow icon={<IconBellOff size={16} />} label={chatMenu.muted ? "Включить звук" : "Без звука"}
+                onClick={() => { db.setMuted(user.id, chatMenu.id, !chatMenu.muted); setChatMenu(null); }} />
+              <MenuRow icon={<IconArchive size={16} />} label={chatMenu.archived ? "Вернуть из архива" : "В архив"}
+                onClick={() => { db.setArchived(user.id, chatMenu.id, !chatMenu.archived); setChatMenu(null); }} />
+              {/* Удалить чат может только владелец группы/канала (сервер разрешает
+                  chat.delete лишь owner; личные чаты не удаляются, у них нет владельца). */}
+              {!chatMenu.saved && chatMenu.type !== "direct" && db.getChatMeta(chatMenu.id, user.id)?.myRole === "owner" && (
+                <MenuRow danger icon={<IconTrash size={16} />}
+                  label={chatMenu.type === "channel" ? "Удалить канал" : "Удалить группу"}
+                  onClick={() => { setConfirmDel({ id: chatMenu.id, title: chatMenu.title, type: chatMenu.type }); setChatMenu(null); }} />
+              )}
+            </motion.div>
+          </ModalPortal>
         )}
       </AnimatePresence>
 
@@ -372,6 +375,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
 
   /* Хук — до раннего return (иначе смена user ломает порядок хуков) */
   const people = useMemo(() => (user ? db.searchUsers(query, user.id) : []), [query, user?.id, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEscapeClose(true, onClose);
   if (!user) return null;
 
   const startDirect = (otherId: string) => {
@@ -424,6 +428,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
+    <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -600,5 +605,6 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
         )}
       </motion.div>
     </motion.div>
+    </ModalPortal>
   );
 }

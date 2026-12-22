@@ -18,10 +18,12 @@ describe("admin mobile/support fixes", () => {
   });
 
   it("portals ModalShell to body so overlays cover the whole viewport", () => {
+    const ui = readFileSync("src/components/ui.tsx", "utf8");
+    expect(ui).toContain('import { createPortal } from "react-dom";');
+    expect(ui).toContain("export function ModalPortal");
+    expect(ui).toContain('document.querySelector(".app-root")');
     const src = readFileSync("src/components/ChatParts.tsx", "utf8");
-    expect(src).toContain('import { createPortal } from "react-dom";');
-    expect(src).toContain("createPortal(");
-    expect(src).toContain("document.body,");
+    expect(src).toContain("ModalPortal");
   });
 
   it("supports multiline support messages and Shift+Enter", () => {

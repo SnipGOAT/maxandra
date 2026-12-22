@@ -1,11 +1,19 @@
 import type { ReactNode, SVGProps, ButtonHTMLAttributes } from "react";
 import { useId, useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { gradientFor, initialsOf } from "../lib/utils";
 import * as net from "../lib/net";
 
 /** Статичная тёмная подложка полноэкранных оверлеев (без живого backdrop-filter — дешевле на телефонах). */
 export const MODAL_BACKDROP: { background: string } = { background: "rgba(2,6,12,0.82)" };
+
+/* Портал в .app-root (а не body): оверлеи выходят из ограничений position:fixed
+   внутри стеклянных панелей с backdrop-filter и при этом наследуют CSS-переменные темы. */
+export function ModalPortal({ children }: { children: ReactNode }) {
+  const target = (typeof document !== "undefined" && document.querySelector(".app-root")) || document.body;
+  return createPortal(children, target);
+}
 
 export function useEscapeClose(active: boolean, onClose: () => void) {
   useEffect(() => {
@@ -434,7 +442,9 @@ export function EmptyState({ icon, title, text, children }: { icon: ReactNode; t
 export function ConfirmModal({ title, text, confirmLabel, onCancel, onConfirm }: {
   title: string; text: string; confirmLabel: string; onCancel: () => void; onConfirm: () => void;
 }) {
+  useEscapeClose(true, onCancel);
   return (
+    <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
       transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-[80] flex items-center justify-center p-4"
@@ -450,6 +460,7 @@ export function ConfirmModal({ title, text, confirmLabel, onCancel, onConfirm }:
         </div>
       </motion.div>
     </motion.div>
+    </ModalPortal>
   );
 }
 

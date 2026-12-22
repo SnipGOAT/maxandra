@@ -8,7 +8,7 @@ import { formatDayLabel, formatTime } from "../lib/utils";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
-import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, MODAL_BACKDROP } from "./ui";
+import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, MODAL_BACKDROP, ModalPortal } from "./ui";
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import StickersScreen from "./StickersScreen";
 import SecretChatsScreen from "./SecretChatsScreen";
@@ -841,6 +841,7 @@ function SettingsScreenInner() {
         <DeleteAccountModal open={deleteOpen} onClose={() => setDeleteOpen(false)} />
         {/* Номер телефона: простая установка без SMS (только для поиска контактов) */}
         {phoneModalOpen && (
+          <ModalPortal>
           <div
             className="screen-fade fixed inset-0 z-[80] flex items-center justify-center p-6"
             style={MODAL_BACKDROP} onClick={() => setPhoneModalOpen(false)}>
@@ -888,6 +889,7 @@ function SettingsScreenInner() {
               </div>
             </div>
           </div>
+          </ModalPortal>
         )}
       </div>
     </div>

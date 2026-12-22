@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { GlassButton, IconFileText, IconCheck, IconBack, Toggle, MODAL_BACKDROP } from "./ui";
+import { GlassButton, IconFileText, IconCheck, IconBack, Toggle, MODAL_BACKDROP, ModalPortal } from "./ui";
 import { ModalShell } from "./ChatParts";
 import { useApp } from "../state/store";
 
@@ -205,6 +205,7 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
   return (
     <AnimatePresence>
       {open && (
+    <ModalPortal>
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -269,6 +270,7 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
             )}
           </motion.div>
         </motion.div>
+        </ModalPortal>
       )}
     </AnimatePresence>
   );

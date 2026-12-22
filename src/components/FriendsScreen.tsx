@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useApp } from "../state/store";
-import { Avatar, ConfirmModal, EmptyState, GlassButton, IconBookmark, IconChats, IconEdit, IconSearch, IconTrash, IconUsers, MODAL_BACKDROP } from "./ui";
+import { Avatar, ConfirmModal, EmptyState, GlassButton, IconBookmark, IconChats, IconEdit, IconSearch, IconTrash, IconUsers, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 
 interface SearchedPerson { id: string; name: string; username: string; avatar: string | null; status: string }
 
@@ -318,8 +318,10 @@ function RenameModal({ open, title, currentName, realName, placeholder, confirmL
 }) {
   const [value, setValue] = useState("");
   useMemo(() => { if (open) setValue(currentName); }, [open, currentName]);
+  useEscapeClose(open, onCancel);
   if (!open) return null;
   return (
+    <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
       transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-[75] flex items-center justify-center p-6"
@@ -346,5 +348,6 @@ function RenameModal({ open, title, currentName, realName, placeholder, confirmL
         </div>
       </motion.div>
     </motion.div>
+    </ModalPortal>
   );
 }

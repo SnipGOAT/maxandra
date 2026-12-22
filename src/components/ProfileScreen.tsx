@@ -5,7 +5,7 @@ import { formatBytes, formatDayLabel } from "../lib/utils";
 import { StoryViewer } from "./Stories";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import {
-  Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconImage, IconLogout, IconVideo, MODAL_BACKDROP, Spinner, useEscapeClose,
+  Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconImage, IconLogout, IconVideo, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
 } from "./ui";
 
 /** Страница профиля: карточка аккаунта, «Мой контент» и выход. Настройки мессенджера — на отдельной странице. */
@@ -192,10 +192,12 @@ export default function ProfileScreen() {
 
       {viewerOpen && <StoryViewer userId={user.id} onClose={() => setViewerOpen(false)} />}
       {lightbox && (
+        <ModalPortal>
         <div className="screen-fade fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"
           style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
           <img src={lightbox} alt="" className="max-w-full max-h-full rounded-2xl" />
         </div>
+        </ModalPortal>
       )}
       <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
       <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />

@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { compressImage, fileToDataURL, formatDayLabel, formatTime } from "../lib/utils";
-import { Avatar, GlassButton, IconBookmark, IconCamera, IconClose, IconPlus, IconTrash, MODAL_BACKDROP, Spinner } from "./ui";
+import { Avatar, GlassButton, IconBookmark, IconCamera, IconClose, IconPlus, IconTrash, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose } from "./ui";
 
 /** Горизонтальная лента историй над списком чатов. */
 export function StoriesBar() {
@@ -77,6 +77,7 @@ function StoryPublisher({ onClose }: { onClose: () => void }) {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  useEscapeClose(true, onClose);
 
   if (!user) return null;
 
@@ -99,6 +100,7 @@ function StoryPublisher({ onClose }: { onClose: () => void }) {
   };
 
   return (
+    <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.16, ease: "easeOut" }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -171,6 +173,7 @@ function StoryPublisher({ onClose }: { onClose: () => void }) {
         </GlassButton>
       </motion.div>
     </motion.div>
+    </ModalPortal>
   );
 }
 
@@ -243,6 +246,7 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
   const views = mine ? db.storyViews(cur.id) : [];
 
   return (
+    <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.22, ease: "easeOut" }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
       className="fixed inset-0 z-[70] flex items-center justify-center" style={MODAL_BACKDROP}>
@@ -344,5 +348,6 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
         </AnimatePresence>
       </div>
     </motion.div>
+    </ModalPortal>
   );
 }

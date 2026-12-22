@@ -8,10 +8,9 @@ import { useApp } from "../state/store";
 import { globalPlayer } from "../lib/globalPlayer";
 import { stickerImageSrc, stickerPreviewText } from "../lib/stickers";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
-import { createPortal } from "react-dom";
 import {
   Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
-  IconMicOff, IconPin, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, MenuRow, MODAL_BACKDROP, Spinner,
+  IconMicOff, IconPin, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner,
 } from "./ui";
 
 const REACTION_EMOJIS = ["❤️", "👍", "🔥", "😂", "😮", "😢"];
@@ -131,11 +130,10 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
       if (i >= 0) modalStack.splice(i, 1);
     };
   }, [onClose]);
-  /* В aside с backdrop blur position:fixed привязан к панели, поэтому модалку
-     рендерим в body — подложка и центрирование всегда на весь viewport. */
-  return createPortal(
-    /* pointerEvents:"none" при выходе гарантирует, что даже если exit-анимация
-       «подвиснет», подложка сразу перестанет перехватывать клики по интерфейсу. */
+  /* pointerEvents:"none" при выходе гарантирует, что даже если exit-анимация
+     «подвиснет», подложка сразу перестанет перехватывать клики по интерфейсу. */
+  return (
+    <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -146,8 +144,8 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
         className="glass-panel rounded-[var(--radius-panel)] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
         {children}
       </motion.div>
-    </motion.div>,
-    document.body,
+    </motion.div>
+    </ModalPortal>
   );
 }
 
