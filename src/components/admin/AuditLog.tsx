@@ -51,6 +51,7 @@ const ACTION_LABEL: Record<string, string> = {
   update_settings: "Изменение настроек",
   support_reply: "Ответ поддержки",
   support_status: "Смена статуса обращения",
+  security_scan: "Сканирование безопасности",
 };
 
 export function AdminAudit() {

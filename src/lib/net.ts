@@ -203,6 +203,14 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
   if (res.status === 401) {
     throw errWithStatus((body as { error?: string } | null)?.error ?? "Неверный логин или пароль", 401);
   }
+  const localizeServerError = (raw: string | undefined, fallback: string) => {
+    const key = String(raw || "").trim();
+    const map: Record<string, string> = {
+      blocked: "Пользователь ограничил переписку",
+      "not a member": "Нет доступа к этому чату",
+    };
+    return map[key] ?? (raw || fallback);
+  };
   if (res.status === 403) {
     const serverError = (body as { error?: string } | null)?.error ?? "";
     /* CSRF mismatch — пробуем обновить токен и повторить запрос один раз */
@@ -223,9 +231,9 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
     }
     /* Для админ-эндпоинтов показываем понятное «нужны права админа», для
        остальных — текст сервера (например, «Email не подтверждён»). */
-    throw errWithStatus(forbiddenMessage ?? serverError ?? "Доступ запрещён: требуются права администратора", 403);
+    throw errWithStatus(localizeServerError(forbiddenMessage ?? serverError, "Доступ запрещён: требуются права администратора"), 403);
   }
-  if (!res.ok) throw errWithStatus((body as { error?: string } | null)?.error ?? `Ошибка сервера (${res.status})`, res.status);
+  if (!res.ok) throw errWithStatus(localizeServerError((body as { error?: string } | null)?.error, `Ошибка сервера (${res.status})`), res.status);
   return body as T;
 }
 
@@ -323,6 +331,9 @@ async function connectWs() {
       if (ev && ev.code === 4003) {
         wsWasOpen = false;
         setToken(null);
+        /* Бан/отзыв сессии сервером: сразу разлогиниваем UI, иначе вкладка
+           продолжает слать операции в пустоту и показывает их отправленными. */
+        onSessionExpired?.();
         return;
       }
       if (wsReconnectTimeout) {
@@ -765,7 +776,10 @@ async function flushOutbox(): Promise<boolean> {
 
 /** Отправить операцию на сервер с повторами. Возвращает true при успехе. */
 export function push(op: SyncOp, info?: MsgInfo | null, file?: { blob: Blob; size: number } | null, onProgress?: (frac: number) => void): Promise<boolean> {
-  if (mode !== "server" || !token) return Promise.resolve(true);
+  if (mode !== "server") return Promise.resolve(true);
+  /* В серверном режиме без токена отправка невозможна — нельзя притворяться,
+     что сообщение ушло (иначе после бана/выхода остаются «отправленные» пузыри). */
+  if (!token) return Promise.resolve(false);
   const row = (op.row ?? null) as { file_data?: unknown } | null;
   const rowData = typeof row?.file_data === "string" ? row.file_data : null;
   const updateData = typeof (op as unknown as { fileData?: unknown }).fileData === "string" ? ((op as unknown as { fileData: string }).fileData) : null;
@@ -783,12 +797,13 @@ export function push(op: SyncOp, info?: MsgInfo | null, file?: { blob: Blob; siz
     return job
       .then(() => true)
       .catch((e) => {
-        if (left > 0) return new Promise<boolean>((r) => window.setTimeout(() => r(attempt(left - 1)), 1200));
+        const st = (e as { status?: number }).status;
+        const permanent = !!st && st >= 400 && st < 500 && st !== 401 && st !== 429;
+        /* Постоянные 4xx (кроме 401/429) не ретраим: незачем ждать 3 попытки. */
+        if (left > 0 && !permanent) return new Promise<boolean>((r) => window.setTimeout(() => r(attempt(left - 1)), 1200));
         console.warn("[net] push failed:", e);
         /* Не потеряем операцию: в persistent outbox (лёгкие ops), уйдёт при реконнекте.
            Постоянные 4xx-отказы сервера (кроме 401/429) в очередь не кладём. */
-        const st = (e as { status?: number }).status;
-        const permanent = !!st && st >= 400 && st < 500 && st !== 401 && st !== 429;
         if (!heavy && !permanent) outboxEnqueue(op, info ?? null);
         onPushFail?.(e instanceof Error ? e.message : "Не удалось отправить");
         return false;

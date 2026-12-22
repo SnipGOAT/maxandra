@@ -242,7 +242,7 @@ export function AdminSupport() {
                           m.sender_id === selected.user_id ? "bg-[var(--g-hover)]" : "bg-[rgba(59,130,246,0.12)] ml-auto"
                         }`}>
                         <div className="text-[10px] text-[var(--tx-faint)]">{m.sender_name || m.sender_id} · {adminDate(m.created_at)}</div>
-                        <div className="text-[12.5px] text-[var(--tx)] break-words">{m.kind === "text" ? m.text : `[${m.kind}]`}</div>
+                        <div className="text-[12.5px] text-[var(--tx)] break-words whitespace-pre-wrap">{m.kind === "text" ? m.text : `[${m.kind}]`}</div>
                       </div>
                     ))
                   )}
@@ -250,8 +250,9 @@ export function AdminSupport() {
               )}
 
               <div className="pt-3 border-t border-[var(--g-border)] flex gap-2">
-                <input
-                  className="field flex-1"
+                <textarea
+                  rows={1}
+                  className="field flex-1 resize-none"
                   placeholder="Ответ пользователю…"
                   value={reply}
                   onChange={(e) => setReply(e.target.value)}

@@ -516,7 +516,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       const p = video ? calls.startCall(user.id, meta.other!.id) : calls.startAudioCall(user.id, meta.other!.id);
       void p.catch((e) => {
         pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
-      }).finally(() => { setTimeout(() => setCalling(false), 2000); });
+      }).finally(() => setCalling(false));
     }).catch(() => {
       setCalling(false);
       pushToast("error", "Не удалось начать звонок", "Проверьте соединение");
@@ -528,7 +528,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     /* Защита от дублей при зажатом Enter: состояние text ещё не перерендерилось */
     if (!editing && sendLockRef.current) return;
     sendLockRef.current = true;
-    window.setTimeout(() => { sendLockRef.current = false; }, 350);
+    window.setTimeout(() => { sendLockRef.current = false; }, 120);
     const t = text.trim();
     if (editing) {
       const hasChange = t !== (editing.text ?? "") || !!editReplace;
@@ -1395,7 +1395,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") { setReplyTo(null); setEditing(null); setShowMentions(false); }
-                    if (e.key === "Enter" && !e.shiftKey && settings.prefs.enterSend) { e.preventDefault(); send(); }
+                    if (e.key === "Enter" && !e.shiftKey && settings.prefs.enterSend) { e.preventDefault(); if (!e.repeat) send(); }
                     if (e.key === "Tab" && showMentions && mentionSuggestions.length > 0) {
                       e.preventDefault();
                       const selected = mentionSuggestions[0];
@@ -2349,11 +2349,18 @@ function isMediaAutoLoadAllowed(mode: string | undefined): boolean {
 }
 
 export default function ChatView({ chatId }: { chatId: string }) {
-  const { user, tick } = useApp();
+  const { user, tick, closeChat } = useApp();
   void tick;
+  const meta = user ? db.getChatMeta(chatId, user.id) : null;
+  const hadMetaRef = useRef(false);
+  useEffect(() => {
+    if (meta) { hadMetaRef.current = true; return; }
+    /* Чат исчез (отклонённый chat.upsert / удалён админом) — уходим из пустого экрана. */
+    if (user && hadMetaRef.current) closeChat();
+  }, [user, meta, closeChat]);
   /* Внешний гейт: не монтируем Inner, пока чата нет в снапшоте (иначе смена
      null→meta меняла число хуков и роняла ErrorBoundary). */
-  if (!user || !db.getChatMeta(chatId, user.id)) return null;
+  if (!user || !meta) return null;
   return (
     <ErrorBoundary name="ChatView" fallback={
       <div className="flex-1 flex items-center justify-center p-6">

@@ -481,10 +481,14 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
             <>
               <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Название группы</label>
               <input autoFocus className="field mb-3" placeholder="Например, Команда мечты" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
-              <label className="flex items-center gap-2 mb-4 text-[12.5px] text-[var(--tx-dim)] cursor-pointer">
+              <label className="flex items-center gap-2 mb-3 text-[12.5px] text-[var(--tx-dim)] cursor-pointer">
                 <input type="checkbox" checked={groupPublic} onChange={(e) => setGroupPublic(e.target.checked)} />
                 Публичная группа — видна в глобальном поиске
               </label>
+              <div className="relative mb-3">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={16} /></span>
+                <input className="field pl-10" placeholder="Поиск участников по имени или логину" value={query} onChange={(e) => setQuery(e.target.value)} />
+              </div>
               <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">
                 Участники {picked.length > 0 && <span className="text-[var(--acc)]">· {picked.length}</span>}
               </label>

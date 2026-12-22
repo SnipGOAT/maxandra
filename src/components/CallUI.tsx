@@ -32,9 +32,13 @@ export function CallUI() {
         setPeerName(user?.name || "Абонент");
         console.log('[CallUI] Peer name set:', user?.name || "Абонент");
       }
-      // Auto-close modal when call ends
+      // Auto-close modal when call ends; новый звонок должен снимать этот таймер,
+      // иначе он закроет уже следующий звонок через 3 с.
+      if (endedTimeoutRef.current) {
+        window.clearTimeout(endedTimeoutRef.current);
+        endedTimeoutRef.current = null;
+      }
       if (ev.state === "ended") {
-        if (endedTimeoutRef.current) window.clearTimeout(endedTimeoutRef.current);
         endedTimeoutRef.current = window.setTimeout(() => {
           setState("idle");
         }, 3000);

@@ -8,6 +8,7 @@ import { useApp } from "../state/store";
 import { globalPlayer } from "../lib/globalPlayer";
 import { stickerImageSrc, stickerPreviewText } from "../lib/stickers";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
+import { createPortal } from "react-dom";
 import {
   Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
   IconMicOff, IconPin, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, MenuRow, MODAL_BACKDROP, Spinner,
@@ -130,7 +131,9 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
       if (i >= 0) modalStack.splice(i, 1);
     };
   }, [onClose]);
-  return (
+  /* В aside с backdrop blur position:fixed привязан к панели, поэтому модалку
+     рендерим в body — подложка и центрирование всегда на весь viewport. */
+  return createPortal(
     /* pointerEvents:"none" при выходе гарантирует, что даже если exit-анимация
        «подвиснет», подложка сразу перестанет перехватывать клики по интерфейсу. */
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
@@ -143,7 +146,8 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
         className="glass-panel rounded-[var(--radius-panel)] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
         {children}
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body,
   );
 }
 
@@ -856,7 +860,7 @@ function BubbleInner(p: BubbleProps) {
                 </span>
                 <span className="min-w-0">
                   <span className="block font-bold text-[14px] text-[var(--tx)] truncate max-w-[200px]">{m.file_name}</span>
-                  <span className="block text-[12px] text-[var(--tx-dim)]">{fileSize > 0 ? formatBytes(fileSize) + " · " : ""}файл недоступен</span>
+                  <span className="block text-[12px] text-[var(--tx-dim)]">{fileSize > 0 ? formatBytes(fileSize) + " · " : ""}{sendState === "sending" ? "загрузка…" : sendState === "failed" ? "не отправлено" : "файл недоступен"}</span>
                 </span>
               </div>
             )

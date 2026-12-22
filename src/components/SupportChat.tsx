@@ -95,12 +95,13 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="mt-3 flex items-center gap-2 border-t border-[var(--g-border)] pt-3">
-          <input
-            className="flex-1 field bg-transparent text-[var(--tx)] placeholder-[var(--tx-faint)]"
+          <textarea
+            rows={1}
+            className="flex-1 field bg-transparent text-[var(--tx)] placeholder-[var(--tx-faint)] resize-none"
             placeholder="Ваше сообщение…"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") send(); }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
             disabled={sending || !user}
           />
           <GlassButton variant="primary" size="sm" onClick={send} disabled={sending || !input.trim() || !user} aria-label="Отправить сообщение" title="Отправить">

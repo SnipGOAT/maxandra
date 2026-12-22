@@ -5657,6 +5657,15 @@ app.post("/api/admin/users/:id/delete", requireAdmin, (req, res) => {
     if (!user) return res.status(404).json({ error: "user not found" });
 
     const chats = db.prepare("SELECT m.chat_id, c.type FROM chat_members m JOIN chats c ON c.id=m.chat_id WHERE m.user_id=?").all(targetId);
+    const affectedUsers = new Set();
+    for (const c of chats) {
+      for (const m of db.prepare("SELECT user_id FROM chat_members WHERE chat_id=?").all(c.chat_id)) {
+        if (m.user_id !== targetId) affectedUsers.add(m.user_id);
+      }
+    }
+    for (const f of db.prepare("SELECT user_id FROM friends WHERE friend_id=? UNION SELECT friend_id FROM friends WHERE user_id=?").all(targetId, targetId)) {
+      if (f.user_id !== targetId) affectedUsers.add(f.user_id);
+    }
     for (const c of chats) {
       if (c.type === "direct") deleteChatCascade(c.chat_id);
       else db.prepare("DELETE FROM chat_members WHERE chat_id=? AND user_id=?").run(c.chat_id, targetId);
@@ -5667,6 +5676,11 @@ app.post("/api/admin/users/:id/delete", requireAdmin, (req, res) => {
     disconnectUser(targetId, "account_deleted");
     db.prepare("DELETE FROM users WHERE id=?").run(targetId);
     logAdminAction(req.adminId, "delete_user", "user", targetId, { username: user.username }, req);
+    /* Участники чатов/друзья удалённого должны сразу увидеть актуальный снапшот
+       (без этого открытый чат остаётся с сообщениями удалённого до перезагрузки). */
+    for (const uid of affectedUsers) {
+      sendToUsers([uid], { t: "resync" });
+    }
     res.json({ success: true });
   } catch (e) {
     console.error("Admin delete user error:", e);

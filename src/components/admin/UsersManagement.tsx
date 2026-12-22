@@ -338,7 +338,7 @@ function UserDrawer({
             <div className="grid grid-cols-3 gap-2 mt-4">
               <SmallStat label="Сообщений" value={adminNum(detail?.stats?.messages)} />
               <SmallStat label="Чатов" value={adminNum(detail?.stats?.chats)} />
-              <SmallStat label="Блокировка" value={detail?.user?.locked_until ? adminDate(detail.user.locked_until) : "нет"} />
+              <SmallStat label="Блокировка" value={detail?.user?.banned_until && Number(detail.user.banned_until) > Date.now() ? "аккаунт заблокирован" : detail?.user?.locked_until ? adminDate(detail.user.locked_until) : "нет"} />
             </div>
 
             <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">Сессии и устройства</h3>

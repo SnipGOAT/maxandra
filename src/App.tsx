@@ -367,7 +367,7 @@ function Shell() {
       </aside>
 
       {/* диалог */}
-      <main className={`${adminOpen ? "flex" : chatOpen ? "flex" : "hidden md:flex"} flex-1 min-w-0 flex-col`}>
+      <main className={`${adminOpen ? "admin-main " : ""}${adminOpen ? "flex" : chatOpen ? "flex" : "hidden md:flex"} flex-1 min-w-0 flex-col`}>
         {adminOpen ? (
           <Suspense fallback={<div className="flex-1 flex items-center justify-center"><Spinner size={28} /></div>}>
             <AdminApp />
@@ -406,7 +406,7 @@ function Shell() {
       </div>
       )}
       {/* отступ под нижнюю панель — только у списка/панели слева; main (чат) не паддим */}
-      <style>{`@media (max-width: 767px) { aside { padding-bottom: calc(76px + env(safe-area-inset-bottom)); } }`}</style>
+      <style>{`@media (max-width: 767px) { aside { padding-bottom: calc(76px + env(safe-area-inset-bottom)); } main.admin-main { padding-bottom: calc(76px + env(safe-area-inset-bottom)); } }`}</style>
     </div>
   );
 }

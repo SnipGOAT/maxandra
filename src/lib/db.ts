@@ -1173,13 +1173,17 @@ export function openDirectChat(meId: string, otherId: string): string {
     d.run("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [id, meId, "member", nowTs]);
     d.run("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [id, otherId, "member", nowTs]);
   });
-  net.push({
+  void net.push({
     kind: "chat.upsert",
     row: { id, type: "direct", title: null, avatar: null, created_by: meId, created_at: nowTs },
     members: [
       { chat_id: id, user_id: meId, role: "member", joined_at: nowTs },
       { chat_id: id, user_id: otherId, role: "member", joined_at: nowTs },
     ],
+  }).then((okPush) => {
+    /* Сервер отклонил создание (например, blocked) — убираем фантомный чат из
+       локальной БД свежим снапшотом, иначе он навсегда ломает переписку. */
+    if (!okPush) void resyncNow();
   });
   applyDefaultAutoDelete(meId, id);
   return id;

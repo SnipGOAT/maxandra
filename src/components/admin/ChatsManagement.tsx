@@ -84,6 +84,16 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
     }
   };
 
+  /* Смена раздела «Чаты → Каналы → Группы» переиспользует компонент: без сброса
+     вкладки и перезагрузки таблица оставалась от прошлого раздела. */
+  useEffect(() => {
+    setSelected(null);
+    setDetail(null);
+    setTab(mode === "all" ? "all" : mode);
+    setSearch("");
+    setPage(1);
+  }, [mode]);
+
   useEffect(() => {
     setPage(1);
     const t = window.setTimeout(() => void load(1), 250);
