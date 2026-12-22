@@ -290,7 +290,7 @@ jobs:
           - os: windows-latest
             bundles: nsis,msi
             target: ""
-          - os: macos-latest
+          - os: macos-15-intel
             bundles: dmg,app
             target: universal-apple-darwin
           - os: ubuntu-24.04
@@ -316,7 +316,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Add macOS universal targets
-        if: matrix.os == 'macos-latest'
+        if: startsWith(matrix.os, 'macos')
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - uses: swatinem/rust-cache@v2
@@ -363,7 +363,7 @@ jobs:
       # в tauri.conf.json) — это убирает «приложение повреждено» на Apple Silicon.
       # Если добавлены секреты Apple, импортируем сертификат и включаем notarization.
       - name: Prepare macOS signing (optional)
-        if: matrix.os == 'macos-latest'
+        if: startsWith(matrix.os, 'macos')
         shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -409,7 +409,7 @@ jobs:
           npx tauri build "${TARGET_ARGS[@]}" --bundles ${{ matrix.bundles }}
 
       - name: Verify macOS bundle signature
-        if: matrix.os == 'macos-latest'
+        if: startsWith(matrix.os, 'macos')
         shell: bash
         run: |
           APP=$(find src-tauri/target -type d -path '*/bundle/macos/*.app' | head -n 1)
@@ -432,7 +432,7 @@ jobs:
             -o -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' \
             -o -name '*.AppImage' -o -name '*.AppImage.sig' \
             -o -name '*.deb' \) -exec cp {} release-assets/ \;
-          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+          if [ "${{ startsWith(matrix.os, 'macos') }}" = "true" ]; then
             for f in release-assets/*.app.tar.gz; do
               [ -f "$f" ] || continue
               case "$(basename "$f")" in *universal*) ;; *) mv "$f" "release-assets/MAXandra_${VERSION}_universal.app.tar.gz" ;; esac
