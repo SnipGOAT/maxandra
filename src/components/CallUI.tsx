@@ -10,27 +10,29 @@ function fmtTime(sec: number) {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-/** Полноэкранный экран звонка: видеосвязь, аудиозвонок, входящий/исходящий/завершённый. */
+/** Полноэкранный экран звонка 1:1: видео, аудио, демонстрация экрана
+    (камера и экран показываются одновременно и не перекрывают друг друга). */
 export function CallUI() {
   const { user, pushToast } = useApp();
   const [state, setState] = useState<calls.CallState>("idle");
   const [peerName, setPeerName] = useState<string>("");
   const [muted, setMuted] = useState(false);
   const [videoOff, setVideoOff] = useState(false);
+  const [remoteVideoOff, setRemoteVideoOff] = useState(false);
   const [callType, setCallType] = useState<calls.CallType>("video");
   const [elapsed, setElapsed] = useState(0);
   const [screenLocal, setScreenLocal] = useState(false);
   const [screenRemote, setScreenRemote] = useState(false);
   const [screenBusy, setScreenBusy] = useState(false);
+  const [streamsTick, setStreamsTick] = useState(0);
   const localRef = useRef<HTMLVideoElement>(null);
   const remoteRef = useRef<HTMLVideoElement>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
-  const screenRef = useRef<HTMLVideoElement>(null);
+  const screenLocalRef = useRef<HTMLVideoElement>(null);
+  const screenRemoteRef = useRef<HTMLVideoElement>(null);
   const screenMainRef = useRef<HTMLVideoElement>(null);
   const endedTimeoutRef = useRef<number | null>(null);
   const connectedAtRef = useRef<number | null>(null);
-  const lsRef = useRef<MediaStream | null>(null);
-  const rsRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
     const unsub = calls.onCallEvent((ev) => {
@@ -38,12 +40,17 @@ export function CallUI() {
       if (ev.callType) setCallType(ev.callType);
       setScreenLocal(ev.screenLocal ?? calls.isScreenSharing());
       setScreenRemote(ev.screenRemote ?? calls.isRemoteScreenSharing());
+      setRemoteVideoOff(calls.isRemoteVideoOff());
+      setStreamsTick((v) => v + 1);
       const peerId = ev.from || calls.getCurrentPeerId();
       if (peerId) {
         const peer = db.getUser(peerId);
         setPeerName(peer?.name || calls.getCurrentPeerName() || "Абонент");
       }
-      if (ev.state === "incoming" || ev.state === "outgoing") { setMuted(false); setVideoOff(false); setScreenLocal(false); setScreenRemote(false); setElapsed(0); connectedAtRef.current = null; }
+      if (ev.state === "incoming" || ev.state === "outgoing") {
+        setMuted(false); setVideoOff(false); setRemoteVideoOff(false);
+        setScreenLocal(false); setScreenRemote(false); setElapsed(0); connectedAtRef.current = null;
+      }
       if (ev.state === "connected") {
         if (!connectedAtRef.current) connectedAtRef.current = Date.now();
       }
@@ -82,60 +89,48 @@ export function CallUI() {
     return () => window.clearInterval(iv);
   }, [state]);
 
-  /* Привязка потоков к video/audio элементам */
+  /* Привязка потоков к элементам: звук — через <audio>, все <video> приглушены
+     (иначе звук дублируется и появляется эхо). */
   useEffect(() => {
-    const checkStreams = () => {
-      const newLs = calls.getLocalStream();
-      const newRs = calls.getRemoteStream();
-      const newSc = calls.getScreenStream();
-      lsRef.current = newLs;
-      rsRef.current = newRs;
-      if (localRef.current && localRef.current.srcObject !== newLs) {
-        localRef.current.srcObject = newLs;
-        localRef.current.muted = true;
-        void localRef.current.play().catch(() => undefined);
-      }
-      for (const el of [screenRef.current, screenMainRef.current]) {
-        if (!el) continue;
-        if (el.srcObject !== newSc) {
-          el.srcObject = newSc;
-          el.muted = true;
-          if (newSc) void el.play().catch(() => undefined);
-        }
-      }
-      if (remoteRef.current && remoteRef.current.srcObject !== newRs) {
-        remoteRef.current.srcObject = newRs;
-        remoteRef.current.muted = false;
-        if (newRs) void remoteRef.current.play().catch(() => undefined);
-      }
-      if (remoteAudioRef.current) {
-        /* Аудиоэлемент нужен только для аудиозвонка без видео с экрана:
-           в видеозвонке (и при показе экрана) звук идёт через remoteRef. */
-        const wantAudio = isAudio && !screenRemote ? newRs : null;
-        if (remoteAudioRef.current.srcObject !== wantAudio) {
-          remoteAudioRef.current.srcObject = wantAudio;
-          if (wantAudio) void remoteAudioRef.current.play().catch(() => undefined);
-        }
+    const bind = (el: HTMLVideoElement | null, stream: MediaStream | null) => {
+      if (!el) return;
+      if (el.srcObject !== stream) {
+        el.srcObject = stream;
+        el.muted = true;
+        if (stream) void el.play().catch(() => undefined);
       }
     };
-    checkStreams();
-    const unsub = calls.onCallEvent(() => {
-      window.setTimeout(checkStreams, 80);
-      window.setTimeout(checkStreams, 350);
-    });
-    return unsub;
-  }, [state, callType, videoOff, screenLocal, screenRemote]);
+    bind(localRef.current, calls.getLocalStream());
+    bind(remoteRef.current, calls.getRemoteCameraStream());
+    bind(screenLocalRef.current, calls.getScreenStream());
+    bind(screenRemoteRef.current, calls.getRemoteScreenStream());
+    bind(screenMainRef.current, calls.getScreenStream());
+    const audio = remoteAudioRef.current;
+    if (audio) {
+      const rs = calls.getRemoteCameraStream() ?? calls.getRemoteStream();
+      if (audio.srcObject !== rs) {
+        audio.srcObject = rs;
+        audio.muted = false;
+        if (rs) void audio.play().catch(() => undefined);
+      }
+    }
+  }, [state, callType, screenLocal, screenRemote, streamsTick]);
 
   const isConnected = state === "connected";
   const isIncoming = state === "incoming";
   const isOutgoing = state === "outgoing";
   const isEnded = state === "ended";
   const isAudio = callType === "audio";
-  const remoteShowsVideo = isConnected && (!isAudio || screenRemote);
-  const localScreenMain = isConnected && isAudio && screenLocal && !screenRemote;
-  const showVideoLayout = remoteShowsVideo || localScreenMain;
+  const hasScreen = screenRemote || screenLocal;
+  const showCameraTiles = isConnected && !isAudio && hasScreen;
+  const localCameraOn = !videoOff;
+  const remoteCameraOn = !remoteVideoOff;
 
   if (state === "idle") return null;
+
+  const statusText = isConnected
+    ? (screenRemote ? "Экран собеседника" : screenLocal ? "Демонстрация экрана" : isAudio ? "Аудиозвонок" : "Видеозвонок")
+    : isIncoming ? "Входящий звонок" : isOutgoing ? "Исходящий звонок" : "Звонок завершён";
 
   return (
     <ModalPortal>
@@ -150,81 +145,121 @@ export function CallUI() {
       aria-modal="true"
       aria-label="Звонок"
     >
-      <audio ref={remoteAudioRef} autoPlay playsInline />
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
       <div className="call-backdrop absolute inset-0" aria-hidden="true" />
 
-      {/* Удалённое видео — на весь экран под интерфейсом */}
-      {remoteShowsVideo && (
-        <video ref={remoteRef} autoPlay playsInline className="call-remote-video absolute inset-0 w-full h-full z-[1]" />
-      )}
-      {/* Локальный экран при демонстрации из аудиозвонка (у собеседника ещё нет видео) */}
-      {localScreenMain && (
-        <video ref={screenMainRef} autoPlay playsInline muted className="call-remote-video absolute inset-0 w-full h-full z-[1] object-contain bg-black" />
-      )}
-
       {/* Верхняя панель */}
-      <div className="relative z-10 flex items-center gap-3 px-4 pt-[calc(14px+env(safe-area-inset-top))] pb-3">
+      <div className="relative z-20 flex items-center gap-3 px-4 pt-[calc(14px+env(safe-area-inset-top))] pb-2 shrink-0">
         <div className="call-pill rounded-2xl px-3 py-1.5 flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-full shrink-0" style={{ background: isConnected ? "var(--success)" : isEnded ? "var(--tx-faint)" : "var(--acc)" }} />
           <span className="text-[12px] font-bold text-white/85 truncate">
-            {isConnected
-              ? (screenRemote ? "Экран собеседника" : screenLocal ? "Демонстрация экрана" : isAudio ? "Аудиозвонок" : "Видеозвонок")
-              : isIncoming ? "Входящий звонок" : isOutgoing ? "Исходящий звонок" : "Звонок завершён"}
-            {isConnected ? ` · ${fmtTime(elapsed)}` : ""}
+            {statusText}{isConnected ? ` · ${fmtTime(elapsed)}` : ""}
           </span>
         </div>
         <div className="ml-auto call-pill rounded-2xl px-3 py-1.5 text-[11.5px] font-bold text-white/75">MAXandra</div>
       </div>
 
-      {/* Центр: аватар для аудио/ожидания; для видео — нижняя карточка имени */}
-      <div className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-center px-6">
-        {!showVideoLayout ? (
-          <div className="flex flex-col items-center text-center">
-            <div className={`call-avatar-wrap ${isOutgoing || isIncoming ? "is-ringing" : ""}`}>
-              <span className="call-ring" aria-hidden="true" />
-              <span className="call-ring call-ring--lg" aria-hidden="true" />
-              <Avatar name={peerName || "А"} size={104} />
-            </div>
-            <div className="font-display font-bold text-[26px] text-white mt-6 max-w-[86vw] truncate">{peerName || "Собеседник"}</div>
-            <div className="text-[14px] text-white/70 mt-1.5 font-semibold">
-              {isIncoming ? (isAudio ? "Входящий аудиозвонок" : "Входящий видеозвонок") : isOutgoing ? "Вызов…" : isConnected ? "На связи" : "Звонок завершён"}
-              {isConnected ? ` · ${fmtTime(elapsed)}` : ""}
-            </div>
-            {isConnected && isAudio && (
-              <div className="mt-4 call-pill rounded-full px-4 py-1.5 text-[12px] text-white/70">Микрофон {muted ? "выключен" : "включён"}</div>
-            )}
-          </div>
-        ) : (
-          <div className="absolute left-4 bottom-4 z-10 max-w-[65%]">
-            <div className="call-pill rounded-2xl px-3.5 py-2">
-              <div className="font-bold text-[15px] text-white truncate">{peerName || "Собеседник"}</div>
-              <div className="text-[12px] text-white/70">{fmtTime(elapsed)} · видео {videoOff ? "выключено" : "включено"}</div>
-            </div>
-          </div>
-        )}
-
-        {/* Локальное превью (PiP) */}
-        {!isAudio && isConnected && (
-          <div className="call-pip absolute right-3 bottom-3 z-20 w-[104px] h-[148px] sm:w-[138px] sm:h-[194px] rounded-[20px] overflow-hidden">
-            {screenLocal ? (
-              <video ref={screenRef} autoPlay playsInline muted className="w-full h-full object-contain bg-black" />
-            ) : videoOff ? (
-              <>
-                <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[rgba(8,16,26,0.9)]">
-                  <Avatar name={user?.name ?? "Я"} size={42} />
-                  <span className="text-[10.5px] font-bold text-white/65">Камера выкл.</span>
+      {/* Центр */}
+      <div className="relative z-10 flex-1 min-h-0 flex flex-col">
+        {isConnected && hasScreen ? (
+          <>
+            {/* Основная сцена: демонстрация экрана */}
+            <div className="relative flex-1 min-h-0 mx-3 rounded-2xl overflow-hidden bg-black border border-[rgba(255,255,255,0.12)]">
+              {screenRemote ? (
+                <video ref={screenRemoteRef} autoPlay playsInline muted className="absolute inset-0 w-full h-full object-contain" />
+              ) : (
+                <video ref={screenMainRef} autoPlay playsInline muted className="absolute inset-0 w-full h-full object-contain" />
+              )}
+              {screenRemote && screenLocal && (
+                <div className="absolute right-3 bottom-3 w-[120px] sm:w-[160px] aspect-video rounded-xl overflow-hidden border border-[rgba(255,255,255,0.28)] bg-black z-10">
+                  <video ref={screenLocalRef} autoPlay playsInline muted className="w-full h-full object-contain" />
                 </div>
-                <video ref={localRef} autoPlay playsInline muted className="hidden" />
-              </>
-            ) : (
-              <video ref={localRef} autoPlay playsInline muted className="w-full h-full object-cover" style={{ transform: "scaleX(-1)" }} />
+              )}
+              <div className="absolute left-3 top-3 call-pill rounded-full px-3 py-1 text-[11px] font-bold text-white/85">
+                {screenRemote ? "Экран собеседника" : "Ваш экран"}
+              </div>
+            </div>
+            {/* Полоса камер под экраном: не перекрывает демонстрацию и кнопки */}
+            {showCameraTiles && (
+              <div className="shrink-0 flex items-center justify-center gap-2 px-3 pt-2.5">
+                <div className="relative h-[92px] sm:h-[118px] aspect-video rounded-xl overflow-hidden bg-[#060c14] border border-[rgba(255,255,255,0.16)]">
+                  {remoteCameraOn ? (
+                    <video ref={remoteRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center gap-1">
+                      <Avatar name={peerName || "А"} size={40} />
+                      <span className="text-[10px] font-bold text-white/65">Камера выкл.</span>
+                    </div>
+                  )}
+                  <span className="absolute left-2 bottom-1.5 call-pill rounded-full px-2 py-0.5 text-[10px] font-bold text-white/90 truncate max-w-[85%]">{peerName || "Собеседник"}</span>
+                </div>
+                <div className="relative h-[92px] sm:h-[118px] aspect-video rounded-xl overflow-hidden bg-[#060c14] border border-[rgba(255,255,255,0.16)]">
+                  {localCameraOn ? (
+                    <video ref={localRef} autoPlay playsInline muted className="w-full h-full object-cover" style={{ transform: "scaleX(-1)" }} />
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center gap-1">
+                      <Avatar name={user?.name ?? "Я"} size={40} />
+                      <span className="text-[10px] font-bold text-white/65">Камера выкл.</span>
+                    </div>
+                  )}
+                  <span className="absolute left-2 bottom-1.5 call-pill rounded-full px-2 py-0.5 text-[10px] font-bold text-white/90 truncate max-w-[85%]">Вы</span>
+                </div>
+              </div>
             )}
+          </>
+        ) : isConnected && !isAudio ? (
+          <>
+            {/* Обычный видеозвонок: удалённая камера на сцене, своя — в PiP */}
+            <div className="relative flex-1 min-h-0 mx-3 rounded-2xl overflow-hidden bg-black border border-[rgba(255,255,255,0.12)]">
+              {remoteCameraOn ? (
+                <video ref={remoteRef} autoPlay playsInline muted className="absolute inset-0 w-full h-full object-cover" />
+              ) : (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
+                  <Avatar name={peerName || "А"} size={96} />
+                  <span className="text-[13px] font-bold text-white/70">Камера собеседника выключена</span>
+                </div>
+              )}
+              <div className="absolute left-4 bottom-4 z-10 max-w-[65%]">
+                <div className="call-pill rounded-2xl px-3.5 py-2">
+                  <div className="font-bold text-[15px] text-white truncate">{peerName || "Собеседник"}</div>
+                  <div className="text-[12px] text-white/70">{fmtTime(elapsed)} · видео {videoOff ? "выключено" : "включено"}</div>
+                </div>
+              </div>
+              <div className="call-pip absolute right-3 bottom-3 z-20 w-[104px] h-[148px] sm:w-[138px] sm:h-[194px] rounded-[20px] overflow-hidden">
+                {localCameraOn ? (
+                  <video ref={localRef} autoPlay playsInline muted className="w-full h-full object-cover" style={{ transform: "scaleX(-1)" }} />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[rgba(8,16,26,0.9)]">
+                    <Avatar name={user?.name ?? "Я"} size={42} />
+                    <span className="text-[10.5px] font-bold text-white/65">Камера выкл.</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-6">
+            <div className="flex flex-col items-center text-center">
+              <div className={`call-avatar-wrap ${isOutgoing || isIncoming ? "is-ringing" : ""}`}>
+                <span className="call-ring" aria-hidden="true" />
+                <span className="call-ring call-ring--lg" aria-hidden="true" />
+                <Avatar name={peerName || "А"} size={104} />
+              </div>
+              <div className="font-display font-bold text-[26px] text-white mt-6 max-w-[86vw] truncate">{peerName || "Собеседник"}</div>
+              <div className="text-[14px] text-white/70 mt-1.5 font-semibold">
+                {isIncoming ? (isAudio ? "Входящий аудиозвонок" : "Входящий видеозвонок") : isOutgoing ? "Вызов…" : isConnected ? "На связи" : "Звонок завершён"}
+                {isConnected ? ` · ${fmtTime(elapsed)}` : ""}
+              </div>
+              {isConnected && (
+                <div className="mt-4 call-pill rounded-full px-4 py-1.5 text-[12px] text-white/70">Микрофон {muted ? "выключен" : "включён"}</div>
+              )}
+            </div>
           </div>
         )}
       </div>
 
       {/* Нижняя панель управления */}
-      <div className="relative z-20 px-4 pb-[calc(18px+env(safe-area-inset-bottom))] pt-3">
+      <div className="relative z-20 px-4 pb-[calc(18px+env(safe-area-inset-bottom))] pt-3 shrink-0">
         {isIncoming ? (
           <div className="call-dock mx-auto max-w-[360px] rounded-[28px] px-6 py-4 flex items-center justify-around gap-6">
             <div className="flex flex-col items-center gap-2">
@@ -245,8 +280,8 @@ export function CallUI() {
             </div>
           </div>
         ) : isConnected ? (
-          <div className="call-dock mx-auto max-w-[440px] rounded-[28px] px-3 py-3.5 flex items-start justify-around gap-1">
-            <div className="flex flex-col items-center gap-1.5 min-w-[64px]">
+          <div className="call-dock mx-auto max-w-[460px] rounded-[28px] px-3 py-3.5 flex items-start justify-around gap-1">
+            <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
               <GlassButton variant="soft" size="lg"
                 onClick={() => { const m = calls.toggleMute(); setMuted(m); }}
                 title={muted ? "Включить микрофон" : "Выключить микрофон"}
@@ -258,7 +293,7 @@ export function CallUI() {
               <span className="text-[10.5px] font-bold text-white/70">{muted ? "Вкл. звук" : "Микрофон"}</span>
             </div>
             {!isAudio && (
-              <div className="flex flex-col items-center gap-1.5 min-w-[64px]">
+              <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
                 <GlassButton variant="soft" size="lg"
                   onClick={() => { const v = calls.toggleVideo(); setVideoOff(v); }}
                   title={videoOff ? "Включить камеру" : "Выключить камеру"}
@@ -271,7 +306,7 @@ export function CallUI() {
               </div>
             )}
             {!isAudio && (
-              <div className="flex flex-col items-center gap-1.5 min-w-[64px]">
+              <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
                 <GlassButton variant="soft" size="lg"
                   onClick={async () => { try { await calls.switchCamera(); } catch { /* камера недоступна */ } }}
                   disabled={screenLocal}
@@ -282,7 +317,7 @@ export function CallUI() {
                 <span className="text-[10.5px] font-bold text-white/70">Сменить</span>
               </div>
             )}
-            <div className="flex flex-col items-center gap-1.5 min-w-[64px]">
+            <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
               <GlassButton variant="soft" size="lg"
                 onClick={async () => {
                   if (screenLocal) { calls.stopScreenShare(); return; }
@@ -303,7 +338,7 @@ export function CallUI() {
               </GlassButton>
               <span className="text-[10.5px] font-bold text-white/70">{screenLocal ? "Стоп экран" : "Экран"}</span>
             </div>
-            <div className="flex flex-col items-center gap-1.5 min-w-[64px]">
+            <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
               <GlassButton variant="danger" size="lg" onClick={() => calls.endCall()}
                 className="w-14 h-14 rounded-full flex items-center justify-center"
                 title="Завершить звонок" aria-label="Завершить звонок">

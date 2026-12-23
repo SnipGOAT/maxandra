@@ -29,6 +29,68 @@ export function stickerPreviewText(value: string | null | undefined): string {
   return stickerImageSrc(value) ? "Стикер" : value;
 }
 
+const STICKER_ANIM_CLASSES = {
+  spin: "sticker-anim-spin",
+  sway: "sticker-anim-sway",
+  hop: "sticker-anim-hop",
+  shake: "sticker-anim-shake",
+  ring: "sticker-anim-ring",
+  waddle: "sticker-anim-waddle",
+  bob: "sticker-anim-bob",
+  heartbeat: "sticker-anim-heartbeat",
+  flicker: "sticker-anim-flicker",
+  twinkle: "sticker-anim-twinkle",
+  confetti: "sticker-anim-confetti",
+  nod: "sticker-anim-nod",
+  bow: "sticker-anim-bow",
+  laugh: "sticker-anim-laugh",
+  wobble: "sticker-anim-wobble",
+  pulse: "sticker-anim-pulse",
+  bounce: "sticker-anim-bounce",
+} as const;
+
+const WINTER_ANIMS: Record<string, keyof typeof STICKER_ANIM_CLASSES> = {
+  "snowman.svg": "sway",
+  "gingerbread.svg": "hop",
+  "gift.svg": "shake",
+  "tree.svg": "sway",
+  "snowflake.svg": "spin",
+  "penguin.svg": "waddle",
+  "bell.svg": "ring",
+  "candycane.svg": "bob",
+};
+
+const SPECIAL_EMOJI_ANIMS: Record<string, keyof typeof STICKER_ANIM_CLASSES> = {
+  "❤️": "heartbeat", "🧡": "heartbeat", "💛": "heartbeat", "💚": "heartbeat", "💙": "heartbeat",
+  "💜": "heartbeat", "🖤": "heartbeat", "🤍": "heartbeat", "💖": "heartbeat",
+  "💯": "pulse", "🔥": "flicker", "✨": "twinkle", "🎉": "confetti", "🎊": "confetti",
+  "👍": "nod", "🙏": "bow",
+};
+
+const PACK_ANIM_KEYS: Record<string, Array<keyof typeof STICKER_ANIM_CLASSES>> = {
+  builtin_smile: ["laugh", "wobble", "hop", "sway"],
+  builtin_animals: ["hop", "waddle", "bounce", "sway"],
+  builtin_food: ["bob", "wobble", "hop", "pulse"],
+};
+
+/** CSS-класс анимации стикера: у каждого стикера своё осмысленное действие
+    (сердце бьётся, снежинка кружится, подарок трясётся, пингвин переваливается). */
+export function stickerAnimationClass(value: string | null | undefined): string {
+  if (!value) return STICKER_ANIM_CLASSES.bounce;
+  if (value.startsWith("/stickers/")) {
+    const file = value.split("/").pop() || "";
+    return STICKER_ANIM_CLASSES[WINTER_ANIMS[file] || "bounce"];
+  }
+  if (SPECIAL_EMOJI_ANIMS[value]) return STICKER_ANIM_CLASSES[SPECIAL_EMOJI_ANIMS[value]];
+  const pack = STICKER_PACKS.find((p) => p.stickers.includes(value));
+  if (pack) {
+    const keys = PACK_ANIM_KEYS[pack.id] || ["bounce", "wobble", "pulse", "sway"];
+    const code = Array.from(value).reduce((sum, ch) => sum + (ch.codePointAt(0) || 0), 0);
+    return STICKER_ANIM_CLASSES[keys[code % keys.length]];
+  }
+  return STICKER_ANIM_CLASSES.bounce;
+}
+
 const INSTALLED_KEY = "maxandra.stickers.installed.v1";
 const FAV_KEY = "maxandra.stickers.fav.v1";
 const RECENT_KEY = "maxandra.stickers.recent.v1";

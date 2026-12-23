@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { gradientFor, initialsOf } from "../lib/utils";
 import * as net from "../lib/net";
+import { attachmentUrl, subscribeFileUrlReady } from "../lib/db";
 
 /** Статичная тёмная подложка полноэкранных оверлеев (без живого backdrop-filter — дешевле на телефонах). */
 export const MODAL_BACKDROP: { background: string } = { background: "rgba(2,6,12,0.82)" };
@@ -393,13 +394,24 @@ function avatarInk(hex: string): string {
   return L > 0.32 ? "rgba(10,25,35,0.72)" : "#ffffff";
 }
 
-export function Avatar({ name, avatar, size = 44, online = false, className = "" }: {
-  name: string; avatar?: string | null; size?: number; online?: boolean; className?: string;
+export function Avatar({ name, avatar, video = null, size = 44, online = false, className = "" }: {
+  name: string; avatar?: string | null; video?: string | null; size?: number; online?: boolean; className?: string;
 }) {
   const [c1] = gradientFor(name || "?");
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!video) { setVideoUrl(null); return; }
+    const resolve = () => setVideoUrl(attachmentUrl({ file_ref: video } as Parameters<typeof attachmentUrl>[0]) ?? null);
+    resolve();
+    return subscribeFileUrlReady(video, resolve);
+  }, [video]);
   return (
     <div className={`relative shrink-0 ${className}`} style={{ width: size, height: size }}>
-      {avatar ? (
+      {videoUrl ? (
+        <video src={videoUrl} autoPlay loop muted playsInline aria-label={name}
+          className="w-full h-full rounded-full object-cover pointer-events-none"
+          style={{ border: "1.5px solid var(--g-border-hi)" }} />
+      ) : avatar ? (
         <img src={avatar} alt={name} className="w-full h-full rounded-full object-cover"
           style={{ border: "1.5px solid var(--g-border-hi)" }} />
       ) : (
@@ -446,11 +458,11 @@ export function ConfirmModal({ title, text, confirmLabel, onCancel, onConfirm }:
   return (
     <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
       className="fixed inset-0 z-[80] flex items-center justify-center p-4"
       style={MODAL_BACKDROP} onClick={onCancel}>
-      <motion.div initial={{ opacity: 0, y: 8, scale: 0.975 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6, scale: 0.985 }}
-        transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }} onClick={(e) => e.stopPropagation()}
+      <motion.div initial={{ opacity: 0, y: 12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.985 }}
+        transition={{ duration: 0.44, ease: [0.16, 1, 0.3, 1] }} onClick={(e) => e.stopPropagation()}
         className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[360px]">
         <div className="font-display font-bold text-[17px] text-[var(--tx)]">{title}</div>
         <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">{text}</p>

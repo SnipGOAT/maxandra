@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
-import { formatBytes, formatDayLabel, formatTime } from "../lib/utils";
+import { formatBytes, formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
+import * as net from "../lib/net";
 import { StoryPublisher, StoryViewer } from "./Stories";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import {
@@ -31,6 +32,7 @@ export default function ProfileScreen() {
   const [username, setUsername] = useState(user?.username ?? "");
   const [status, setStatus] = useState(user?.status ?? "");
   const [savingAvatar, setSavingAvatar] = useState(false);
+  const [savingVideoAvatar, setSavingVideoAvatar] = useState(false);
   const [ctab, setCtab] = useState<"media" | "files" | "stories">("stories");
   const [viewerOpen, setViewerOpen] = useState(false);
   const [storyViewerId, setStoryViewerId] = useState<string | null>(null);
@@ -40,6 +42,7 @@ export default function ProfileScreen() {
   const [showTerms, setShowTerms] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
   const avatarRef = useRef<HTMLInputElement>(null);
+  const videoAvatarRef = useRef<HTMLInputElement>(null);
 
   const media = useMemo(() => (user ? db.myMedia(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const files = useMemo(() => (user ? db.myFiles(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -55,6 +58,19 @@ export default function ProfileScreen() {
       await saveProfile({ avatar: await compressImage(f, 320, 0.8) });
     } catch (e) { pushToast("error", "Ошибка", e instanceof Error ? e.message : undefined); }
     finally { setSavingAvatar(false); }
+  };
+  const pickVideoAvatar = async (f: File | undefined) => {
+    if (!f) return;
+    if (!/^video\/(mp4|webm)$/i.test(f.type)) { pushToast("error", "Нужен короткий видеофайл MP4 или WebM"); return; }
+    if (f.size > 8 * 1024 * 1024) { pushToast("error", "Видеоаватар — до 8 МБ"); return; }
+    setSavingVideoAvatar(true);
+    try {
+      const dataUrl = await fileToDataURL(f);
+      const id = await net.uploadFile(f.name || "video-avatar.mp4", f.type, dataUrl);
+      await saveProfile({ videoAvatar: id });
+    } catch (e) {
+      pushToast("error", "Не удалось загрузить видеоаватар", e instanceof Error ? e.message : undefined);
+    } finally { setSavingVideoAvatar(false); }
   };
   const applyEdit = async () => {
     try {
@@ -76,7 +92,7 @@ export default function ProfileScreen() {
           <div className="px-5 pb-5 -mt-14 flex flex-col items-center text-center">
             <div className="relative">
               <span className="block rounded-full p-1 bg-[var(--bg-1)]">
-                <Avatar name={user.name} avatar={user.avatar} size={104} />
+                <Avatar name={user.name} avatar={user.avatar} video={user.video_avatar} size={104} />
               </span>
               <input ref={avatarRef} type="file" accept="image/*" hidden onChange={(e) => { void pickAvatar(e.target.files?.[0]); e.target.value = ""; }} />
               <button onClick={() => avatarRef.current?.click()} aria-label="Сменить фото" title="Сменить фото"
@@ -106,6 +122,23 @@ export default function ProfileScreen() {
                 <IconGear size={21} />
                 <span className="text-[11.5px] font-bold">Настройки</span>
               </button>
+            </div>
+
+            <input ref={videoAvatarRef} type="file" accept="video/mp4,video/webm" hidden aria-label="Загрузить видеоаватар"
+              onChange={(e) => { void pickVideoAvatar(e.target.files?.[0]); e.target.value = ""; }} />
+            <div className="mt-2 w-full glass-soft rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-left">
+              <span className="text-[var(--acc)] shrink-0"><IconVideo size={18} /></span>
+              <span className="min-w-[120px] flex-1">
+                <span className="block text-[13px] font-bold text-[var(--tx)]">Видеоаватар</span>
+                <span className="block text-[11.5px] text-[var(--tx-faint)] leading-snug">Короткое видео вместо фото · MP4/WebM до 8 МБ</span>
+              </span>
+              <GlassButton variant="soft" size="sm" disabled={savingVideoAvatar}
+                onClick={() => videoAvatarRef.current?.click()}>
+                {savingVideoAvatar ? <Spinner size={14} /> : (user.video_avatar ? "Заменить" : "Загрузить")}
+              </GlassButton>
+              {user.video_avatar && (
+                <GlassButton variant="ghost" size="sm" onClick={() => { void saveProfile({ videoAvatar: null }).catch((e) => pushToast("error", "Не удалось убрать видеоаватар", e instanceof Error ? e.message : undefined)); }}>Убрать</GlassButton>
+              )}
             </div>
 
             {editing && (

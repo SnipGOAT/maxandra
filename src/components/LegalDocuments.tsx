@@ -346,7 +346,7 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
       initial={false}
       animate={{ opacity: open ? 1 : 0 }}
       className={`fixed ${bottomOffset} left-4 right-4 md:bottom-6 md:left-auto md:right-6 md:w-[420px] z-[95] pointer-events-auto ${open ? "" : "pointer-events-none"}`}
-      transition={{ duration: 0.16, ease: "easeOut" }}
+      transition={{ duration: 0.32, ease: "easeOut" }}
     >
       {open && (
         <div className="glass-deep rounded-[var(--radius-panel)] border border-[var(--g-border)] overflow-hidden">

@@ -11,6 +11,8 @@ import { onlyVisibleReads, groupAllRead } from "./realtime";
 import { hashPassword, randomSaltHex } from "./crypto";
 import { createLocalDbPersistence } from "./localDbPersistence";
 import * as net from "./net";
+import { DEFAULT_HOTKEYS } from "./hotkeys";
+import type { HotkeyAction } from "./hotkeys";
 
 const DB_KEY = "maxandra.db.v1";
 const SETTINGS_CACHE = "maxandra.settings.cache";
@@ -18,6 +20,8 @@ const SETTINGS_CACHE = "maxandra.settings.cache";
 /* ======================= ТИПЫ ======================= */
 export interface UserRow {
   id: string; name: string; username: string; avatar: string | null;
+  /** Ссылка на загруженный видеоаватар (файл) или null. */
+  video_avatar?: string | null;
   status: string; created_at: number; last_seen: number;
   phone: string | null; phone_verified: number;
   /** Согласие с Пользовательским соглашением */
@@ -49,11 +53,15 @@ export interface Prefs {
   autoDeleteTimer: number;
   /** Автообновление нативного приложения (Tauri/Capacitor): проверка при входе и предложение установки. На вебе не применяется. */
   autoUpdate: boolean;
+  /** Горячие клавиши на ПК: включены ли и персональные комбинации. */
+  hotkeysEnabled: boolean;
+  hotkeys: Record<HotkeyAction, string>;
 }
 export const DEFAULT_PREFS: Prefs = {
   themeMode: "midnight", wallpaper: "none", enterSend: true,
   bgMotion: "lively", vibration: true, hideLastSeen: false, readReceipts: true, notifPreview: true,
   fontScale: 1, reducedMotion: false, autoDownloadMedia: "wifi", autoDeleteTimer: 0, autoUpdate: true,
+  hotkeysEnabled: true, hotkeys: { ...DEFAULT_HOTKEYS },
 };
 export interface SettingsRow {
   theme: ThemeId; sound: boolean; notifications: boolean; glass: number; calls_seen: number; prefs: Prefs;
@@ -72,7 +80,7 @@ export interface ReactionRow { message_id: string; user_id: string; emoji: strin
 export interface VoteRow { message_id: string; user_id: string; option_id: string; created_at: number }
 export interface PinnedMessageRow { id: string; chat_id: string; message_id: string; pinned_by: string; pinned_at: number }
 export interface ChatListItem {
-  id: string; type: "direct" | "group" | "channel"; title: string; avatar: string | null; created_at: number;
+  id: string; type: "direct" | "group" | "channel"; title: string; avatar: string | null; videoAvatar: string | null; created_at: number;
   last: MessageRow | null; unread: number; other: UserRow | null;
   /** Последнее сообщение — моё: прочитано/доставлено хотя бы одним собеседником. */
   lastRead: boolean; lastDelivered: boolean;
@@ -80,6 +88,8 @@ export interface ChatListItem {
 }
 export interface ChatMeta {
   id: string; type: "direct" | "group" | "channel"; title: string; avatar: string | null;
+  /** Видеоаватар группы/канала (file_ref) и общие обои чата (file_ref или preset:*). */
+  videoAvatar: string | null; wallpaper: string | null;
   description: string; privacy: "public" | "private"; inviteLink: string | null;
   myRole: "owner" | "admin" | "member" | null;
   other: UserRow | null; members: Array<UserRow & { role: string }>;
@@ -226,13 +236,13 @@ if (typeof document !== "undefined") {
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
-    pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
+    pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, video_avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
     terms_accepted INTEGER DEFAULT 0, privacy_accepted INTEGER DEFAULT 0, legal_version TEXT DEFAULT '', legal_accepted_at INTEGER DEFAULT 0,
     is_admin INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
-    title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
-    created_by TEXT, created_at INTEGER NOT NULL, auto_delete_timer INTEGER DEFAULT 0);
+    title TEXT, avatar TEXT, video_avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
+    created_by TEXT, created_at INTEGER NOT NULL, auto_delete_timer INTEGER DEFAULT 0, wallpaper TEXT);
   CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
     joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
   CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
@@ -320,6 +330,9 @@ function schema(d: Database) {
     "ALTER TABLE chats ADD COLUMN privacy TEXT DEFAULT 'public'",
     "ALTER TABLE chats ADD COLUMN invite_link TEXT",
     "ALTER TABLE chats ADD COLUMN auto_delete_timer INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN video_avatar TEXT",
+    "ALTER TABLE chats ADD COLUMN video_avatar TEXT",
+    "ALTER TABLE chats ADD COLUMN wallpaper TEXT",
     "ALTER TABLE messages ADD COLUMN send_at INTEGER",
     "ALTER TABLE messages ADD COLUMN ttl INTEGER DEFAULT 0",
   ]) {
@@ -543,7 +556,7 @@ function get<T>(sql: string, params: SqlValue[] = []): T | null {
 
 type RawUser = UserRow & { avatar: unknown; status: unknown; last_seen: unknown };
 function toUser(r: RawUser): UserRow {
-  return { ...r, avatar: typeof r.avatar === "string" ? r.avatar : null, status: typeof r.status === "string" ? r.status : "", last_seen: Number(r.last_seen) || 0, phone: typeof r.phone === "string" ? r.phone : null, phone_verified: Number(r.phone_verified) || 0 };
+  return { ...r, avatar: typeof r.avatar === "string" ? r.avatar : null, video_avatar: typeof r.video_avatar === "string" ? r.video_avatar : null, status: typeof r.status === "string" ? r.status : "", last_seen: Number(r.last_seen) || 0, phone: typeof r.phone === "string" ? r.phone : null, phone_verified: Number(r.phone_verified) || 0 };
 }
 function normMsg(m: Record<string, unknown>): MessageRow {
   return {
@@ -783,16 +796,17 @@ export function searchUsers(q: string, excludeId: string): UserRow[] {
     .filter((u) => u.name.toLowerCase().includes(needle) || u.username.toLowerCase().includes(needle))
     .slice(0, 30);
 }
-export function updateUserProfile(id: string, patch: { name?: string; username?: string; status?: string; avatar?: string | null }): Promise<boolean> {
+export function updateUserProfile(id: string, patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null }): Promise<boolean> {
   mutate((d) => {
     if (patch.name !== undefined) d.run("UPDATE users SET name=? WHERE id=?", [sanitizeDisplayName(patch.name), id]);
     if (patch.username !== undefined) d.run("UPDATE users SET username=? WHERE id=?", [patch.username.trim().toLowerCase(), id]);
     if (patch.status !== undefined) d.run("UPDATE users SET status=? WHERE id=?", [patch.status, id]);
     if (patch.avatar !== undefined) d.run("UPDATE users SET avatar=? WHERE id=?", [patch.avatar, id]);
+    if (patch.videoAvatar !== undefined) d.run("UPDATE users SET video_avatar=? WHERE id=?", [patch.videoAvatar, id]);
   });
   return net.push({
     kind: "user.patch",
-    row: { id, name: patch.name, username: patch.username, status: patch.status, avatar: patch.avatar, last_seen: null },
+    row: { id, name: patch.name, username: patch.username, status: patch.status, avatar: patch.avatar, ...(patch.videoAvatar !== undefined ? { video_avatar: patch.videoAvatar } : {}), last_seen: null },
   });
 }
 export function touchLastSeen(id: string): void {
@@ -918,9 +932,9 @@ function listChatsUncached(meId: string): ChatListItem[] {
   /* 1. Все чаты пользователя — один запрос вместо N+1 */
   const chats = all<{
     id: string; type: "direct" | "group" | "channel"; title: unknown;
-    avatar: unknown; created_at: number;
+    avatar: unknown; video_avatar: unknown; created_at: number;
   }>(
-    `SELECT c.id, c.type, c.title, c.avatar, c.created_at
+    `SELECT c.id, c.type, c.title, c.avatar, c.video_avatar, c.created_at
      FROM chats c
      JOIN chat_members m ON m.chat_id = c.id
      WHERE m.user_id = ?
@@ -1091,6 +1105,7 @@ function listChatsUncached(meId: string): ChatListItem[] {
       id: c.id, type: c.type,
       title: saved ? "Избранное" : unresolvedDirect ? "Чат" : (typeof c.title === "string" ? c.title : ""),
       avatar: typeof c.avatar === "string" ? c.avatar : null,
+      videoAvatar: typeof c.video_avatar === "string" ? c.video_avatar : null,
       created_at: c.created_at,
       last,
       unread,
@@ -1113,8 +1128,8 @@ function listChatsUncached(meId: string): ChatListItem[] {
 }
 
 export function getChatMeta(chatId: string, meId: string): ChatMeta | null {
-  const c = get<{ id: string; type: "direct" | "group" | "channel"; title: unknown; avatar: unknown; description: unknown; privacy: unknown; invite_link: unknown; auto_delete_timer: unknown }>(
-    "SELECT id,type,title,avatar,description,privacy,invite_link,auto_delete_timer FROM chats WHERE id=?", [chatId]);
+  const c = get<{ id: string; type: "direct" | "group" | "channel"; title: unknown; avatar: unknown; video_avatar: unknown; description: unknown; privacy: unknown; invite_link: unknown; auto_delete_timer: unknown; wallpaper: unknown }>(
+    "SELECT id,type,title,avatar,video_avatar,description,privacy,invite_link,auto_delete_timer,wallpaper FROM chats WHERE id=?", [chatId]);
   if (!c) return null;
   const members = all<RawUser & { role: string }>(
     "SELECT u.*, m.role AS role FROM users u JOIN chat_members m ON m.user_id=u.id WHERE m.chat_id=?", [chatId]
@@ -1125,6 +1140,8 @@ export function getChatMeta(chatId: string, meId: string): ChatMeta | null {
     id: c.id, type: c.type,
     title: c.type === "direct" && !other ? "Избранное" : (typeof c.title === "string" ? c.title : ""),
     avatar: typeof c.avatar === "string" ? c.avatar : null,
+    videoAvatar: typeof c.video_avatar === "string" ? c.video_avatar : null,
+    wallpaper: typeof c.wallpaper === "string" ? c.wallpaper : null,
     description: typeof c.description === "string" ? c.description : "",
     privacy: c.privacy === "private" ? "private" : "public",
     inviteLink: typeof c.invite_link === "string" ? c.invite_link : null,
@@ -1132,6 +1149,13 @@ export function getChatMeta(chatId: string, meId: string): ChatMeta | null {
     myRole: my ? (my.role === "owner" ? "owner" : my.role === "admin" ? "admin" : "member") : null,
     other, members,
   };
+}
+/** Общие обои чата (для фонового слоя приложения): file_ref или preset:*. */
+export function getChatWallpaper(chatId: string): string | null {
+  try {
+    const r = get<{ wallpaper: unknown }>("SELECT wallpaper FROM chats WHERE id=?", [chatId]);
+    return typeof r?.wallpaper === "string" && r.wallpaper ? r.wallpaper : null;
+  } catch { return null; }
 }
 export function isSavedChat(meta: ChatMeta | null): boolean {
   return !!meta && meta.type === "direct" && meta.members.length === 1;
@@ -1319,13 +1343,15 @@ export function renameChat(chatId: string, title: string): void {
 }
 /** Обновить метаданные чата/группы/канала: название, фото, описание. */
 export function updateChatMeta(chatId: string, patch: {
-  title?: string; avatar?: string | null; description?: string;
+  title?: string; avatar?: string | null; videoAvatar?: string | null; wallpaper?: string | null; description?: string;
   privacy?: "public" | "private"; inviteLink?: string | null;
   autoDeleteTimer?: number;
 }): void {
   mutate((d) => {
     if (patch.title !== undefined) d.run("UPDATE chats SET title=? WHERE id=?", [patch.title.trim(), chatId]);
     if (patch.avatar !== undefined) d.run("UPDATE chats SET avatar=? WHERE id=?", [patch.avatar, chatId]);
+    if (patch.videoAvatar !== undefined) d.run("UPDATE chats SET video_avatar=? WHERE id=?", [patch.videoAvatar, chatId]);
+    if (patch.wallpaper !== undefined) d.run("UPDATE chats SET wallpaper=? WHERE id=?", [patch.wallpaper, chatId]);
     if (patch.description !== undefined) d.run("UPDATE chats SET description=? WHERE id=?", [patch.description, chatId]);
     if (patch.privacy !== undefined) d.run("UPDATE chats SET privacy=? WHERE id=?", [patch.privacy, chatId]);
     if (patch.inviteLink !== undefined) d.run("UPDATE chats SET invite_link=? WHERE id=?", [patch.inviteLink, chatId]);
@@ -1335,6 +1361,8 @@ export function updateChatMeta(chatId: string, patch: {
     kind: "chat.meta", chat_id: chatId,
     ...(patch.title !== undefined ? { title: patch.title } : {}),
     ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
+    ...(patch.videoAvatar !== undefined ? { videoAvatar: patch.videoAvatar } : {}),
+    ...(patch.wallpaper !== undefined ? { wallpaper: patch.wallpaper } : {}),
     ...(patch.description !== undefined ? { description: patch.description } : {}),
     ...(patch.privacy !== undefined ? { privacy: patch.privacy } : {}),
     ...(patch.inviteLink !== undefined ? { inviteLink: patch.inviteLink } : {}),
@@ -2242,6 +2270,15 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       if ("inviteLink" in o) d.run("UPDATE chats SET invite_link=? WHERE id=?", [str(g(o, "inviteLink")), cid]);
       const adEntity = g(o, "autoDeleteTimer") ?? g(o, "auto_delete_timer");
       if (adEntity != null) d.run("UPDATE chats SET auto_delete_timer=? WHERE id=?", [num(adEntity), cid]);
+      const rowObj = o.row && typeof o.row === "object" ? o.row as Record<string, unknown> : null;
+      if ((rowObj && "videoAvatar" in rowObj) || "videoAvatar" in o || "video_avatar" in o) {
+        const va = (rowObj && ("videoAvatar" in rowObj ? rowObj.videoAvatar : rowObj.video_avatar)) ?? (o as Record<string, unknown>).videoAvatar ?? (o as Record<string, unknown>).video_avatar;
+        d.run("UPDATE chats SET video_avatar=? WHERE id=?", [str(va), cid]);
+      }
+      if ((rowObj && "wallpaper" in rowObj) || "wallpaper" in o) {
+        const wp = (rowObj && "wallpaper" in rowObj ? rowObj.wallpaper : undefined) ?? (o as Record<string, unknown>).wallpaper;
+        d.run("UPDATE chats SET wallpaper=? WHERE id=?", [str(wp), cid]);
+      }
       break;
     }
     case "member.role":
@@ -2346,9 +2383,9 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
     case "user.upsert": {
       const r = (o.row ?? o) as Record<string, unknown>;
       d.run(
-        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username, avatar=excluded.avatar, status=excluded.status, last_seen=excluded.last_seen`,
-        [str(r.id), str(r.name), str(r.username), str(r.pass_hash) ?? "", str(r.salt) ?? "", str(r.avatar), str(r.status) ?? "", num(r.created_at), num(r.last_seen), num(r.terms_accepted), num(r.privacy_accepted), str(r.legal_version), num(r.legal_accepted_at), num(r.is_admin)]
+        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username, avatar=excluded.avatar, video_avatar=excluded.video_avatar, status=excluded.status, last_seen=excluded.last_seen`,
+        [str(r.id), str(r.name), str(r.username), str(r.pass_hash) ?? "", str(r.salt) ?? "", str(r.avatar), str(r.video_avatar), str(r.status) ?? "", num(r.created_at), num(r.last_seen), num(r.terms_accepted), num(r.privacy_accepted), str(r.legal_version), num(r.legal_accepted_at), num(r.is_admin)]
       );
       break;
     }
@@ -2356,6 +2393,8 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       const r = (o.row ?? o) as Record<string, unknown>;
       d.run("UPDATE users SET name=COALESCE(?,name), username=COALESCE(?,username), status=COALESCE(?,status), avatar=COALESCE(?,avatar), last_seen=COALESCE(?,last_seen) WHERE id=?",
         [str(r.name), str(r.username), str(r.status), str(r.avatar), str(r.last_seen), str(r.id)]);
+      if ("video_avatar" in r) d.run("UPDATE users SET video_avatar=? WHERE id=?", [str(r.video_avatar), str(r.id)]);
+      if ("videoAvatar" in r) d.run("UPDATE users SET video_avatar=? WHERE id=?", [str(r.videoAvatar), str(r.id)]);
       break;
     }
     case "settings.upsert": {
@@ -2515,8 +2554,8 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
       }
     }
     const ins = {
-      user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
-      chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at,auto_delete_timer) VALUES(?,?,?,?,?,?,?,?,?,?)"),
+      user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+      chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,video_avatar,wallpaper,description,privacy,invite_link,created_by,created_at,auto_delete_timer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"),
       member: db.prepare("INSERT OR REPLACE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)"),
       msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       read: db.prepare("INSERT OR REPLACE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)"),
@@ -2544,11 +2583,11 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     for (let i = 0; i < s.users.length; i += 200) {
       for (let j = i; j < Math.min(i + 200, s.users.length); j++) {
         const u = s.users[j];
-        ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin)]);
+        ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.video_avatar), str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin)]);
       }
       if (i + 200 < s.users.length) await yieldToMain();
     }
-    for (const c of s.chats) ins.chat.run([str(c.id), str(c.type), str(c.title), str(c.avatar), str(c.description) ?? "", str(c.privacy) ?? "public", str(c.invite_link), str(c.created_by), num(c.created_at), num(c.auto_delete_timer)]);
+    for (const c of s.chats) ins.chat.run([str(c.id), str(c.type), str(c.title), str(c.avatar), str(c.video_avatar), str(c.wallpaper), str(c.description) ?? "", str(c.privacy) ?? "public", str(c.invite_link), str(c.created_by), num(c.created_at), num(c.auto_delete_timer)]);
     for (const m of s.members) ins.member.run([str(m.chat_id), str(m.user_id), str(m.role) ?? "member", num(m.joined_at)]);
     for (let i = 0; i < s.messages.length; i += 150) {
       for (let j = i; j < Math.min(i + 150, s.messages.length); j++) {

@@ -3,7 +3,8 @@ import type { ComponentType, ErrorInfo, ReactNode } from "react";
 import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import * as db from "./lib/db";
 import * as net from "./lib/net";
-import { AppProvider, useApp } from "./state/store";
+import { AppProvider, useApp, useAppState } from "./state/store";
+import { presetBackground, isCustomWallpaperRef } from "./lib/wallpapers";
 import type { Tab } from "./state/store";
 import { initPushNotifications } from "./lib/push";
 import AuthScreen from "./components/AuthScreen";
@@ -43,6 +44,8 @@ import SupportChat from "./components/SupportChat";
 import { CookieConsentBanner } from "./components/LegalDocuments";
 import AppUpdatePrompt from "./components/AppUpdatePrompt";
 import GlobalPlayerBar from "./components/GlobalPlayerBar";
+import { HotkeysHelpModal } from "./components/HotkeysModal";
+import { comboMatches, isEditableTarget, normalizeHotkeys } from "./lib/hotkeys";
 import { NewYearDecorations } from "./components/NewYearDecorations";
 import { GlassButton, IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
@@ -65,6 +68,7 @@ function Root() {
   const isResetPassword = route.name === "resetPassword";
   const [searchOpen, setSearchOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
+  const [hotkeysHelpOpen, setHotkeysHelpOpen] = useState(false);
   /* Интро-заставка показывается при каждом запуске/перезагрузке страницы:
      минимум SPLASH_MIN_MS, а если загрузка дольше — до готовности приложения. */
   const [splashElapsed, setSplashElapsed] = useState(false);
@@ -124,20 +128,65 @@ function Root() {
     } catch { /* noop */ }
   }, [user, navigate]);
 
-  /* ---------- Горячие клавиши (глобальные) ---------- */
-  /* Ctrl+K — глобальный поиск (люди, чаты, группы, каналы, сообщения).
-     Esc — закрыть поиск, контекстное меню, профиль пользователя, превью приглашения. */
+  /* ---------- Горячие клавиши (глобальные, настраиваются в Настройках) ---------- */
+  /* Ctrl/Alt-комбинации не срабатывают, пока пользователь печатает в поле ввода
+     (кроме справки и глобального поиска). Esc закрывает верхний слой. */
   useEffect(() => {
+    const hk = normalizeHotkeys(settings.prefs.hotkeys);
+    const enabled = settings.prefs.hotkeysEnabled !== false;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key.toLowerCase() === "k") {
+      if (e.defaultPrevented) return;
+      if (enabled && comboMatches(e, hk.help)) {
+        e.preventDefault();
+        setHotkeysHelpOpen((v) => !v);
+        return;
+      }
+      if (enabled && comboMatches(e, hk.search)) {
         e.preventDefault();
         if (user) setSearchOpen(true);
+        return;
       }
       if (e.key === "Escape") {
+        if (hotkeysHelpOpen) { setHotkeysHelpOpen(false); return; }
         if (searchOpen) { setSearchOpen(false); return; }
         if (profileUserId) closeUserProfile();
         if (invitePreview) closeInvitePreview();
-        /* Закрыть контекстное меню — клик по body сработает через onClick на обёртке ChatView */
+        return;
+      }
+      if (!user || !enabled) return;
+      if (comboMatches(e, hk.newChat)) {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        setTab("chats");
+        window.setTimeout(() => window.dispatchEvent(new Event("maxandra:new-chat")), 0);
+        return;
+      }
+      if (comboMatches(e, hk.settings)) {
+        e.preventDefault();
+        setTab("settings");
+        return;
+      }
+      if (comboMatches(e, hk.nextChat) || comboMatches(e, hk.prevChat)) {
+        e.preventDefault();
+        const list = db.listChats(user.id).filter((c) => !c.archived);
+        if (!list.length) return;
+        const idx = list.findIndex((c) => c.id === chatId);
+        const dir = comboMatches(e, hk.nextChat) ? 1 : -1;
+        const next = idx >= 0 ? list[(idx + dir + list.length) % list.length] : list[0];
+        if (next) { setTab("chats"); openChat(next.id); }
+        return;
+      }
+      if (comboMatches(e, hk.focusComposer)) {
+        if (!chatId) return;
+        e.preventDefault();
+        window.dispatchEvent(new Event("maxandra:focus-composer"));
+        return;
+      }
+      if (comboMatches(e, hk.chatSearch)) {
+        /* Ctrl+F в открытом чате — поиск по сообщениям; вне чата не мешаем браузеру. */
+        if (!chatId) return;
+        e.preventDefault();
+        window.dispatchEvent(new Event("maxandra:chat-search"));
       }
     };
     const onOpenSearch = () => { if (user) setSearchOpen(true); };
@@ -147,7 +196,7 @@ function Root() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("maxandra:open-search", onOpenSearch as EventListener);
     };
-  }, [user, searchOpen, profileUserId, closeUserProfile, invitePreview, closeInvitePreview]);
+  }, [user, settings.prefs.hotkeys, settings.prefs.hotkeysEnabled, searchOpen, profileUserId, closeUserProfile, invitePreview, closeInvitePreview, hotkeysHelpOpen, chatId, setTab, openChat]);
 
   /* Клик по системному уведомлению при уже открытом приложении: SW шлёт
      postMessage NAVIGATE_TO_CHAT — раньше слушателя не было, и клик только
@@ -229,7 +278,8 @@ function Root() {
         }`}
         style={{ fontFamily: "var(--font-body)" }}>
         <LiquidBackground />
-        {/* Между жидким фоном и экраном z-10: декор виден, но не закрывает UI. */}
+        <ChatWallpaperLayer />
+        {/* Между фоном и экраном z-10: декор виден, но не закрывает UI. */}
         {!booted && <NewYearDecorations splashOnly style={{ zIndex: 1 }} />}
         {booted && <NewYearDecorations style={{ zIndex: 1 }} />}
         {/* Уважаем системную настройку prefers-reduced-motion для доступности (WCAG).
@@ -275,6 +325,7 @@ function Root() {
             <Toasts />
             <GlobalPlayerBar />
             {supportOpen && user && <SupportChat onClose={() => setSupportOpen(false)} />}
+            <HotkeysHelpModal open={hotkeysHelpOpen && !!user} onClose={() => setHotkeysHelpOpen(false)} />
             <Suspense fallback={null}>
               <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
             </Suspense>
@@ -352,7 +403,7 @@ function Shell() {
   const adminOpen = tab === "admin";
   return (
     <div className="h-full flex" style={{
-      paddingTop: "env(safe-area-inset-top)",
+      paddingTop: "calc(var(--garland-zone, 0px) + env(safe-area-inset-top))",
       paddingLeft: "env(safe-area-inset-left)",
       paddingRight: "env(safe-area-inset-right)",
     }}>
@@ -371,31 +422,46 @@ function Shell() {
 
       {/* список чатов */}
       <aside className={`${adminOpen ? "hidden" : chatOpen ? "hidden md:flex" : "flex"} glass-panel glass-panel--side w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col`}>
-        <div key={tab} className={`relative h-full min-h-0 overflow-hidden screen-swap${navDirRef.current === "back" ? " screen-swap--back" : ""}`}>
-          <div className="chat-decor-layer screen-side-decor" aria-hidden="true" />
-          <span className="screen-veil" aria-hidden="true" />
-          <div className="relative z-10 h-full min-h-0">
-          {tab === "chats" && <ChatsList />}
-          {tab === "friends" && (
-            <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
-              <FriendsScreen />
-            </Suspense>
-          )}
-          {tab === "settings" && (
-            <div className="h-full overflow-hidden">
-              <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
-                <SettingsScreen />
-              </Suspense>
-            </div>
-          )}
-          {tab === "profile" && (
-            <div className="h-full overflow-hidden">
-              <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
-                <ProfileScreen />
-              </Suspense>
-            </div>
-          )}
-          </div>
+        <div className="relative h-full min-h-0 overflow-hidden">
+          <AnimatePresence initial={false} custom={navDirRef.current === "back" ? -1 : 1}>
+            <motion.div
+              key={tab}
+              custom={navDirRef.current === "back" ? -1 : 1}
+              variants={{
+                enter: (dir: number) => ({ opacity: 0, x: dir * 24 }),
+                center: { opacity: 1, x: 0 },
+                exit: (dir: number) => ({ opacity: 0, x: dir * -16 }),
+              }}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={{ duration: 0.44, ease: [0.16, 1, 0.3, 1], opacity: { duration: 0.36 } }}
+              className="absolute inset-0 h-full min-h-0 overflow-hidden"
+            >
+              <div className="relative z-10 h-full min-h-0">
+                {tab === "chats" && <ChatsList />}
+                {tab === "friends" && (
+                  <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
+                    <FriendsScreen />
+                  </Suspense>
+                )}
+                {tab === "settings" && (
+                  <div className="h-full overflow-hidden">
+                    <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
+                      <SettingsScreen />
+                    </Suspense>
+                  </div>
+                )}
+                {tab === "profile" && (
+                  <div className="h-full overflow-hidden">
+                    <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
+                      <ProfileScreen />
+                    </Suspense>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </AnimatePresence>
         </div>
       </aside>
 
@@ -492,6 +558,25 @@ function MobileTabBtn({ t, label, children }: { t: Tab; label: string; children:
   );
 }
 
+/* Обои открытого чата лежат ПОД новогодним декором (z-index 1) и интерфейсом (z-10),
+   поэтому снежинки и гирлянда рисуются поверх обоев и не перекрывают сообщения. */
+function ChatWallpaperLayer() {
+  const { tab, chatId } = useAppState();
+  const wallpaper = tab === "chats" && chatId ? db.getChatWallpaper(chatId) : null;
+  const preset = presetBackground(wallpaper);
+  const [customUrl, setCustomUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isCustomWallpaperRef(wallpaper)) { setCustomUrl(null); return; }
+    const resolve = () => setCustomUrl(db.attachmentUrl({ file_ref: wallpaper } as Parameters<typeof db.attachmentUrl>[0]) ?? null);
+    resolve();
+    return db.subscribeFileUrlReady(wallpaper, resolve);
+  }, [wallpaper]);
+  if (!wallpaper) return null;
+  const bg = preset ?? (customUrl ? `url("${customUrl}")` : null);
+  if (!bg) return null;
+  return <div className="chat-wallpaper-layer" style={{ backgroundImage: preset ?? bg }} aria-hidden="true" />;
+}
+
 function LiquidBackground() {
   /* Статичные морозные ауры на CSS-переменных темы: нет JS-генерации спрайтов,
      бесконечных transform-анимаций и пересчёта canvas при смене темы. */
@@ -512,8 +597,8 @@ function Toasts() {
         {toasts.map((t) => (
           <motion.button key={t.id}
   // Плавное появление тоста с лёгким подъёмом; выход чуть быстрее входа.
-            initial={{ opacity: 0, y: -8, x: 18, scale: 0.98 }} animate={{ opacity: 1, y: 0, x: 0, scale: 1 }} exit={{ opacity: 0, x: 16, scale: 0.985 }}
-            transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ opacity: 0, y: -10, x: 24, scale: 0.98 }} animate={{ opacity: 1, y: 0, x: 0, scale: 1 }} exit={{ opacity: 0, x: 20, scale: 0.985 }}
+            transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => dismissToast(t.id)}
             className="pointer-events-auto glass-deep rounded-[var(--radius-card)] px-4 py-3 text-left cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <div className="flex items-start gap-2.5">

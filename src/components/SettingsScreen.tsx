@@ -10,6 +10,7 @@ import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, MODAL_BACKDROP, ModalPortal } from "./ui";
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
+import { HotkeysSettingsModal } from "./HotkeysModal";
 import StickersScreen from "./StickersScreen";
 import SecretChatsScreen from "./SecretChatsScreen";
 import ChatFoldersScreen from "./ChatFoldersScreen";
@@ -391,6 +392,7 @@ function SettingsScreenInner() {
   const [showCookieSettings, setShowCookieSettings] = useState(false);
   /* Номер телефона (без SMS — только для поиска контактов) */
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
+  const [hotkeysOpen, setHotkeysOpen] = useState(false);
   const [phone, setPhone] = useState("");
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [phoneError, setPhoneError] = useState<string | null>(null);
@@ -665,6 +667,20 @@ function SettingsScreenInner() {
           </SettingRow>
         </Section>
 
+        <Section title="Горячие клавиши">
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h.01M11 13h.01M15 13h.01M18 13h.01M7 16h10" /></svg>}
+            title="Горячие клавиши"
+            sub={`Ctrl+K — поиск, Ctrl+/ — справка. ${prefs.hotkeysEnabled !== false ? "Включены" : "Выключены"}; комбинации можно изменить.`}
+            last={true}
+          >
+            <Toggle checked={prefs.hotkeysEnabled !== false}
+              onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, hotkeysEnabled: v } })}
+              label="Горячие клавиши" />
+            <GlassButton variant="soft" size="sm" onClick={() => setHotkeysOpen(true)}>Настроить</GlassButton>
+          </SettingRow>
+        </Section>
+
         <LazySection title="Управление" delay={90} estimate={560}>
           {([
             { view: "stickers" as const, icon: <IconSticker size={19} />, title: "Стикеры", sub: "Управление наборами стикеров" },
@@ -833,6 +849,7 @@ function SettingsScreenInner() {
         {supportOpen && <SupportChat onClose={() => setSupportOpen(false)} />}
         <SessionsModal open={sessionsOpen} cloud={cloud} onClose={() => setSessionsOpen(false)} />
         <TwoFactorModal open={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} />
+        <HotkeysSettingsModal open={hotkeysOpen} onClose={() => setHotkeysOpen(false)} />
         <DeleteAccountModal open={deleteOpen} onClose={() => setDeleteOpen(false)} />
         {/* Номер телефона: простая установка без SMS (только для поиска контактов) */}
         {phoneModalOpen && (

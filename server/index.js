@@ -528,13 +528,13 @@ db.exec(`
     pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
     terms_accepted INTEGER DEFAULT 0, privacy_accepted INTEGER DEFAULT 0, legal_version TEXT DEFAULT '', legal_accepted_at INTEGER DEFAULT 0,
     is_admin INTEGER DEFAULT 0, is_bot INTEGER DEFAULT 0,
-    phone TEXT, phone_verified INTEGER DEFAULT 0);
+    phone TEXT, phone_verified INTEGER DEFAULT 0, video_avatar TEXT);
   CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
   CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT, platform TEXT);
   CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, sid TEXT);
   CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
     title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
-    created_by TEXT, created_at INTEGER NOT NULL, auto_delete_timer INTEGER DEFAULT 0);
+    created_by TEXT, created_at INTEGER NOT NULL, auto_delete_timer INTEGER DEFAULT 0, video_avatar TEXT, wallpaper TEXT);
   CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
     joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
   CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
@@ -640,6 +640,9 @@ for (const sql of [
   "ALTER TABLE messages ADD COLUMN extra TEXT",
   "ALTER TABLE settings ADD COLUMN prefs TEXT DEFAULT '{}'",
   "ALTER TABLE users ADD COLUMN last_seen INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN video_avatar TEXT",
+    "ALTER TABLE chats ADD COLUMN video_avatar TEXT",
+    "ALTER TABLE chats ADD COLUMN wallpaper TEXT",
   "ALTER TABLE stories ADD COLUMN saved INTEGER DEFAULT 0",
   "ALTER TABLE chats ADD COLUMN avatar TEXT",
   "ALTER TABLE chats ADD COLUMN description TEXT DEFAULT ''",
@@ -1082,7 +1085,7 @@ setInterval(() => {
 /* Публичная проекция пользователя. Телефон отдаём ТОЛЬКО владельцу (self=true) —
    раньше он утекал всем участникам чатов через snapshot и поиск пользователей. */
 const pub = (u, self = false) => ({
-  id: u.id, name: u.name, username: u.username, avatar: u.avatar ?? null,
+  id: u.id, name: u.name, username: u.username, avatar: u.avatar ?? null, video_avatar: u.video_avatar ?? null,
   status: u.status ?? "", created_at: u.created_at, last_seen: u.last_seen ?? 0,
   terms_accepted: u.terms_accepted ?? 0, privacy_accepted: u.privacy_accepted ?? 0,
   legal_version: u.legal_version ?? "", legal_accepted_at: u.legal_accepted_at ?? 0,
@@ -1694,6 +1697,19 @@ function normalizeSyncOp(op) {
           if (row) { row.inviteLink = f.v; row.invite_link = f.v; }
         }
       }
+      /* Видеоаватар и обои чата: ссылка на загруженный файл (uuid) или пресет preset:* */
+      for (const keys of [["videoAvatar", "video_avatar"], ["wallpaper"]]) {
+        const f = field(keys); if (f.err) return f.err;
+        if (!f.present) continue;
+        if (f.v !== null && (typeof f.v !== "string" || f.v.length > 128 || !/^[A-Za-z0-9:_-]+$/.test(f.v))) return "bad " + keys[0];
+        if (keys[0] === "videoAvatar") {
+          op.videoAvatar = f.v; op.video_avatar = f.v;
+          if (row) { row.videoAvatar = f.v; row.video_avatar = f.v; }
+        } else {
+          op.wallpaper = f.v;
+          if (row) row.wallpaper = f.v;
+        }
+      }
       const ad = field(["autoDeleteTimer", "auto_delete_timer"]); if (ad.err) return ad.err;
       if (ad.present) {
         const n = Number(ad.v);
@@ -1805,6 +1821,13 @@ function validateProfileFields(r, me) {
   if (r.avatar !== undefined && r.avatar !== null) {
     if (typeof r.avatar !== "string" || r.avatar.length > 300000) return { error: "bad avatar" };
   }
+  if (r.videoAvatar !== undefined && r.video_avatar === undefined) r.video_avatar = r.videoAvatar;
+  delete r.videoAvatar;
+  if (r.video_avatar !== undefined) {
+    const v = r.video_avatar;
+    if (v === null || v === "") r.video_avatar = null;
+    else if (typeof v !== "string" || v.length > 128 || !/^[A-Za-z0-9:_-]+$/.test(v)) return { error: "bad video_avatar" };
+  }
   return null;
 }
 
@@ -1815,9 +1838,9 @@ function applyOp(op) {
     switch (op.kind) {
     case "user.upsert": {
       const r = op.row ?? op;
-      db.prepare(`INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username, avatar=excluded.avatar, status=excluded.status, last_seen=excluded.last_seen`)
-        .run(r.id, r.name, r.username, r.pass_hash ?? "", r.salt ?? "", r.avatar ?? null, r.status ?? "", r.created_at ?? now(), r.last_seen ?? 0, r.terms_accepted ?? 0, r.privacy_accepted ?? 0, r.legal_version ?? "", r.legal_accepted_at ?? 0);
+      db.prepare(`INSERT INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username, avatar=excluded.avatar, video_avatar=excluded.video_avatar, status=excluded.status, last_seen=excluded.last_seen`)
+        .run(r.id, r.name, r.username, r.pass_hash ?? "", r.salt ?? "", r.avatar ?? null, r.video_avatar ?? null, r.status ?? "", r.created_at ?? now(), r.last_seen ?? 0, r.terms_accepted ?? 0, r.privacy_accepted ?? 0, r.legal_version ?? "", r.legal_accepted_at ?? 0);
       break;
     }
     case "user.patch": {
@@ -1825,6 +1848,9 @@ function applyOp(op) {
       db.prepare(`UPDATE users SET name=COALESCE(?,name), username=COALESCE(?,username), status=COALESCE(?,status),
         avatar=COALESCE(?,avatar), last_seen=COALESCE(?,last_seen) WHERE id=?`)
         .run(r.name ?? null, r.username ?? null, r.status ?? null, r.avatar ?? null, r.last_seen ?? null, r.id);
+      if (Object.prototype.hasOwnProperty.call(r, "video_avatar") && r.video_avatar !== undefined) {
+        db.prepare("UPDATE users SET video_avatar=? WHERE id=?").run(r.video_avatar ?? null, r.id);
+      }
       break;
     }
     case "msg.upsert": {
@@ -1927,8 +1953,8 @@ function applyOp(op) {
         ).get(owner);
         if (dup) break; // уже существует — пропускаем
       }
-      db.prepare("INSERT OR IGNORE INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
-        .run(r.id, r.type, r.title ?? null, r.avatar ?? null, r.description ?? "", r.privacy ?? "public", r.invite_link ?? null, r.created_by ?? null, r.created_at ?? now());
+      db.prepare("INSERT OR IGNORE INTO chats(id,type,title,avatar,video_avatar,description,privacy,invite_link,wallpaper,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        .run(r.id, r.type, r.title ?? null, r.avatar ?? null, r.video_avatar ?? null, r.description ?? "", r.privacy ?? "public", r.invite_link ?? null, r.wallpaper ?? null, r.created_by ?? null, r.created_at ?? now());
       for (const m of members) {
         /* chat_id участника всегда равен id чата операции (никаких «подсадок» в чужой чат). */
         db.prepare("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)")
@@ -1952,6 +1978,9 @@ function applyOp(op) {
       const pr = g(op, "privacy"); if (pr != null) db.prepare("UPDATE chats SET privacy=? WHERE id=?").run(pr, cid);
       if ("inviteLink" in op) db.prepare("UPDATE chats SET invite_link=? WHERE id=?").run(op.inviteLink, cid);
       if ("autoDeleteTimer" in op) db.prepare("UPDATE chats SET auto_delete_timer=? WHERE id=?").run(Number(op.autoDeleteTimer) || 0, cid);
+      const va = op.video_avatar !== undefined ? op.video_avatar : (op.videoAvatar !== undefined ? op.videoAvatar : undefined);
+      if (va !== undefined) db.prepare("UPDATE chats SET video_avatar=? WHERE id=?").run(va, cid);
+      if (Object.prototype.hasOwnProperty.call(op, "wallpaper") && op.wallpaper !== undefined) db.prepare("UPDATE chats SET wallpaper=? WHERE id=?").run(op.wallpaper, cid);
       break;
     }
     case "member.role":
@@ -2139,6 +2168,9 @@ function initializeDatabase() {
     "ALTER TABLE messages ADD COLUMN extra TEXT",
     "ALTER TABLE settings ADD COLUMN prefs TEXT DEFAULT '{}'",
     "ALTER TABLE users ADD COLUMN last_seen INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN video_avatar TEXT",
+    "ALTER TABLE chats ADD COLUMN video_avatar TEXT",
+    "ALTER TABLE chats ADD COLUMN wallpaper TEXT",
     "ALTER TABLE stories ADD COLUMN saved INTEGER DEFAULT 0",
     "ALTER TABLE chats ADD COLUMN avatar TEXT",
     "ALTER TABLE chats ADD COLUMN description TEXT DEFAULT ''",
@@ -2375,11 +2407,11 @@ initShardSchemas();
     // Создаём все таблицы
     db.exec(`
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
-        pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0);
+        pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, video_avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT, platform TEXT);
       CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
         title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
-        created_by TEXT, created_at INTEGER NOT NULL);
+        created_by TEXT, created_at INTEGER NOT NULL, video_avatar TEXT, wallpaper TEXT);
       CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
         joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
       CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
@@ -3396,6 +3428,19 @@ app.delete("/api/notifications", (req, res) => {
   res.json({ ok: true });
 });
 
+/* Общие ассеты (видеоаватар профиля/чата, обои чата) доступны тем, кому они видны в UI:
+   видеоаватар пользователя — любому авторизованному; ассет чата — его участникам или
+   для публичного чата/канала. Остальные файлы по-прежнему только владельцу/чату сообщения. */
+function isSharedAssetFile(fileRef, me) {
+  try {
+    if (db.prepare("SELECT 1 FROM users WHERE video_avatar=? LIMIT 1").get(fileRef)) return true;
+    const ch = db.prepare("SELECT id, privacy FROM chats WHERE video_avatar=? OR wallpaper=? LIMIT 1").get(fileRef, fileRef);
+    if (!ch) return false;
+    if (db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(ch.id, me)) return true;
+    return ch.privacy === "public";
+  } catch { return false; }
+}
+
 /* ================= FILE ACCESS TOKEN (для защиты JWT в URL файлов) ================= */
 /* Выдаёт короткоживущий токен (15 мин) для доступа к конкретному файлу.
    Используется вместо основного JWT в URL вложений. */
@@ -3447,6 +3492,7 @@ app.get("/api/file-token", (req, res) => {
       ).get(fileRef, `%"thumbFileId":"${fileRef}"%`, String(meta.owner || ""), me);
     } catch { allowed = false; }
   }
+  if (!allowed) allowed = isSharedAssetFile(fileRef, me);
   if (!allowed) {
     try {
       const isAdm = db.prepare("SELECT 1 FROM users WHERE id=? AND is_admin=1").get(me);
@@ -4143,7 +4189,7 @@ app.post("/api/auth/phone/set", authLimiter, (req, res) => {
   const existing = db.prepare("SELECT id FROM users WHERE phone=? AND id<>?").get(p, userId);
   if (existing) return res.status(409).json({ error: "Этот номер уже привязан к другому аккаунту" });
   db.prepare("UPDATE users SET phone=?, phone_verified=0 WHERE id=?").run(p, userId);
-  const row = db.prepare("SELECT id,name,username,avatar,status,phone,phone_verified FROM users WHERE id=?").get(userId);
+  const row = db.prepare("SELECT id,name,username,avatar,video_avatar,status,phone,phone_verified FROM users WHERE id=?").get(userId);
   res.json({ ok: true, phone: p, user: row });
 });
 
@@ -4179,7 +4225,44 @@ app.post("/api/call-notify", async (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
 
-  const { userId = "", callId = "" } = req.body || {};
+  const { userId = "", callId = "", chatId = "" } = req.body || {};
+  /* Групповой звонок: уведомляем всех участников группы (кроме звонящего). */
+  if (chatId) {
+    const gid = String(chatId);
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(gid)) return res.status(400).json({ error: "bad chatId" });
+    if (!/^[A-Za-z0-9_.-]{1,128}$/.test(String(callId))) return res.status(400).json({ error: "bad callId" });
+    const grp = db.prepare("SELECT id, title, type FROM chats WHERE id=?").get(gid);
+    if (!grp || grp.type !== "group") return res.status(404).json({ error: "group not found" });
+    const member = db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(gid, me);
+    if (!member) return res.status(403).json({ error: "no relationship" });
+    const tsG = now();
+    const hitsG = (callNotifyHits.get(me) || []).filter((x) => tsG - x < 60000);
+    if (hitsG.length >= 30) return res.status(429).json({ error: "too many call notifications" });
+    hitsG.push(tsG);
+    callNotifyHits.set(me, hitsG);
+    try {
+      const caller = db.prepare("SELECT name FROM users WHERE id=?").get(me);
+      const fromName = caller?.name || "MAXandra";
+      const title = grp.title || "Группа";
+      const targets = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?").all(gid, me);
+      for (const t of targets) {
+        void sendPushNotification(String(t.user_id), {
+          title: `📹 Групповой звонок · ${title}`,
+          body: `${fromName} приглашает в групповой звонок. Нажмите, чтобы присоединиться.`,
+          chatId: gid,
+          type: "call",
+          senderName: fromName,
+          data: { chatId: gid, callId: String(callId), fromName, fromUserId: String(me), type: "call", group: true },
+          sound: "default",
+          badge: "1",
+        }).catch((e) => console.error("❌ Ошибка отправки push о групповом звонке:", e.message));
+      }
+      return res.json({ ok: true, notified: targets.length });
+    } catch (e) {
+      console.error("❌ Ошибка группового call-notify:", e.message);
+      return res.status(500).json({ error: "push failed" });
+    }
+  }
   if (!userId) return res.status(400).json({ error: "missing userId" });
   if (userId === me) return res.status(400).json({ error: "cannot call yourself" });
   const target = db.prepare("SELECT id FROM users WHERE id=?").get(userId);
@@ -4314,10 +4397,10 @@ app.post("/api/auth/logout", (req, res) => {
 app.get("/api/auth/me", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
-  const row = db.prepare("SELECT id,name,username,avatar,status,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,banned_until,locked_until,phone,phone_verified FROM users WHERE id=?").get(me);
+  const row = db.prepare("SELECT id,name,username,avatar,video_avatar,status,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,banned_until,locked_until,phone,phone_verified FROM users WHERE id=?").get(me);
   if (!row) return res.status(404).json({ error: "user not found" });
   res.json({
-    id: row.id, name: row.name, username: row.username, avatar: row.avatar, status: row.status,
+    id: row.id, name: row.name, username: row.username, avatar: row.avatar, video_avatar: row.video_avatar ?? null, status: row.status,
     email: row.email, email_verified: row.email_verified, terms_accepted: row.terms_accepted,
     privacy_accepted: row.privacy_accepted, legal_version: row.legal_version,
     legal_accepted_at: row.legal_accepted_at, is_admin: row.is_admin,
@@ -4873,6 +4956,7 @@ app.get("/api/file/:id", async (req, res) => {
       ).get(id, `%"thumbFileId":"${id}"%`, String(meta.owner || ""), me);
     } catch { allowed = false; }
   }
+  if (!allowed) allowed = isSharedAssetFile(id, me);
   if (!allowed) {
     try {
       const isAdm = db.prepare("SELECT 1 FROM users WHERE id=? AND is_admin=1").get(me);
@@ -7118,6 +7202,7 @@ app.post("/api/sync", async (req, res) => {
            участнику менять только autoDeleteTimer (таймер для обоих). */
         if (cht.type === "direct" && memberOf(cid) && op.kind !== "chat.rename") {
           if (op.kind === "chat.meta") {
+            /* wallpaper и autoDeleteTimer — общие для обоих участников ЛС; остальные поля только у групп/каналов. */
             const metaKeys = ["title", "description", "avatar", "privacy", "inviteLink", "invite_link"];
             const wantsMeta = metaKeys.some((k) => {
               if (op[k] !== undefined || (opRow && opRow[k] !== undefined)) return true;
@@ -7243,6 +7328,8 @@ app.post("/api/sync", async (req, res) => {
         if (opRow.title != null && (typeof opRow.title !== "string" || opRow.title.length > 200)) return res.status(400).json({ error: "bad title" });
         if (opRow.description != null && (typeof opRow.description !== "string" || opRow.description.length > 4000)) return res.status(400).json({ error: "bad description" });
         if (opRow.avatar != null && (typeof opRow.avatar !== "string" || opRow.avatar.length > 300000)) return res.status(400).json({ error: "bad avatar" });
+        if (opRow.video_avatar != null && (typeof opRow.video_avatar !== "string" || opRow.video_avatar.length > 128)) return res.status(400).json({ error: "bad video_avatar" });
+        if (opRow.wallpaper != null && (typeof opRow.wallpaper !== "string" || opRow.wallpaper.length > 128)) return res.status(400).json({ error: "bad wallpaper" });
         if (opRow.privacy != null && !["public", "private"].includes(String(opRow.privacy))) return res.status(400).json({ error: "bad privacy" });
         if (opRow.type != null && !["direct", "group", "channel"].includes(String(opRow.type))) return res.status(400).json({ error: "bad type" });
         if (opRow.invite_link != null && (typeof opRow.invite_link !== "string" || opRow.invite_link.length > 200)) return res.status(400).json({ error: "bad invite_link" });
@@ -7772,19 +7859,27 @@ wss.on("connection", (ws, req) => {
       const target = String(d.to || "");
       const callId = String(d.callId || "");
       const callData = d.data || {};
+      const callChatId = String(d.chatId || "");
       if (!target || target === userId) return;
       /* Лимит кадров сигналинга на отправителя + проверка отношений для offer:
-         без этого любой мог спамить «звонками» любому онлайн-пользователю. */
+         без этого любой мог спамить «звонками» любому онлайн-пользователю.
+         Для группового звонка (chatId) достаточно членства обоих в одной группе. */
       const nowMs = Date.now();
       wsCallHits.set(userId, (wsCallHits.get(userId) || []).filter((x) => nowMs - x < 60000));
       const hits = wsCallHits.get(userId);
-      if (hits.length >= 300) return;
+      if (hits.length >= (callChatId ? 900 : 300)) return;
       hits.push(nowMs);
-      if (!hasCallRelation(userId, target)) return;
+      if (callChatId) {
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(callChatId)) return;
+        try {
+          const ok = db.prepare("SELECT COUNT(*) n FROM chat_members WHERE chat_id=? AND user_id IN (?,?)").get(callChatId, userId, target);
+          if (!ok || Number(ok.n) < 2 || userId === target) return;
+        } catch { return; }
+      } else if (!hasCallRelation(userId, target)) return;
       /* шлём только конкретному получателю (не всем).
          Раньше здесь был вызов несуществующей переменной presence — ReferenceError
          клал процесс сервера одним кадром звонка. */
-      const payload = JSON.stringify({ t: "call", from: userId, data: callData, callId });
+      const payload = JSON.stringify({ t: "call", from: userId, data: callData, callId, ...(callChatId ? { chatId: callChatId } : {}) });
       let delivered = false;
       for (const c of getLocalSockets(target)) {
         if (c === ws) continue;

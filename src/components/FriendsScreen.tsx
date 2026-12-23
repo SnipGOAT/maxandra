@@ -192,7 +192,7 @@ export default function FriendsScreen() {
                   return (
                     <div key={p.id} className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion">
                       <button onClick={() => openUserProfile(p.id)} className="cursor-pointer shrink-0">
-                        <Avatar name={cname ?? p.name} avatar={p.avatar} size={44} online={online} />
+                        <Avatar name={cname ?? p.name} avatar={p.avatar} video={p.video_avatar} size={44} online={online} />
                       </button>
                       <button onClick={() => openUserProfile(p.id)} className="flex-1 min-w-0 text-left cursor-pointer">
                         <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{cname ?? p.name}</span>
@@ -243,7 +243,7 @@ export default function FriendsScreen() {
                     return (
                       <div key={f.id} className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion">
                         <button onClick={() => openUserProfile(f.id)} className="cursor-pointer shrink-0">
-                          <Avatar name={cname ?? f.name} avatar={f.avatar} size={44} />
+                          <Avatar name={cname ?? f.name} avatar={f.avatar} video={f.video_avatar} size={44} />
                         </button>
                         <button onClick={() => openUserProfile(f.id)} className="flex-1 min-w-0 text-left cursor-pointer">
                           <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{cname ?? f.name}</span>
@@ -271,7 +271,7 @@ export default function FriendsScreen() {
                       <div key={f.id}
                         className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion group">
                         <button onClick={() => openUserProfile(f.id)} className="cursor-pointer shrink-0">
-                          <Avatar name={cname ?? f.name} avatar={f.avatar} size={46} online={online} />
+                          <Avatar name={cname ?? f.name} avatar={f.avatar} video={f.video_avatar} size={46} online={online} />
                         </button>
                         <button onClick={() => openUserProfile(f.id)} className="flex-1 min-w-0 text-left cursor-pointer">
                           <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{cname ?? f.name}</span>
@@ -360,11 +360,11 @@ function RenameModal({ open, title, currentName, realName, placeholder, confirmL
   return (
     <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      transition={{ duration: 0.16, ease: "easeOut" }}
+      transition={{ duration: 0.34, ease: "easeOut" }}
       className="fixed inset-0 z-[75] flex items-center justify-center p-6"
       style={MODAL_BACKDROP} onClick={onCancel}>
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-        transition={{ duration: 0.16, ease: "easeOut" }}
+        transition={{ duration: 0.34, ease: "easeOut" }}
         className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[380px]" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">{title}</h3>
         {realName && realName !== currentName && (

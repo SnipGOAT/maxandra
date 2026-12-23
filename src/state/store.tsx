@@ -8,6 +8,8 @@ import type { TypingLike } from "../lib/realtime";
 import { mergeLastSeen, mergePresenceAll, prunePresenceMap } from "../lib/realtime";
 import { resetPushInitialization, unsubscribeFromPush, initPushNotifications } from "../lib/push";
 import { initCalls } from "../lib/calls";
+import { initGroupCalls } from "../lib/groupCalls";
+import { GroupCallUI } from "../components/GroupCallUI";
 import { shouldDowngradeGlass } from "../lib/perfTier";
 import { CallUI } from "../components/CallUI";
 
@@ -56,7 +58,7 @@ function startGlassPerfProbe() {
 }
 
 export type Tab = "chats" | "friends" | "settings" | "profile" | "admin";
-export interface SessionUser { id: string; name: string; username: string; avatar: string | null; status: string; is_admin?: number; phone?: string | null; phone_verified?: number }
+export interface SessionUser { id: string; name: string; username: string; avatar: string | null; video_avatar?: string | null; status: string; is_admin?: number; phone?: string | null; phone_verified?: number }
 export interface Settings { theme: db.ThemeId; sound: boolean; notifications: boolean; glass: number; calls_seen: number; prefs: db.Prefs }
 export interface TypingInfo extends TypingLike { userId: string }
 export interface Toast { id: string; kind: "success" | "error" | "info"; title: string; text?: string }
@@ -167,7 +169,7 @@ export interface AppActions {
   cancelTotp: () => void;
   setPhoneNumber: (phone: string) => Promise<void>;
   logout: () => void;
-  saveProfile: (patch: { name?: string; username?: string; status?: string; avatar?: string | null }) => Promise<void>;
+  saveProfile: (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null }) => Promise<void>;
   updateSettings: (patch: Partial<Omit<Settings, "prefs">> & { prefs?: db.Prefs }) => void;
   sendTyping: (chatId: string) => void;
   /** Снимает отметку «печатает…» для пользователя (например, когда пришло его сообщение). */
@@ -410,6 +412,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
       // Инициализация модуля видеозвонков
       initCalls();
+      initGroupCalls();
       // восстановление сессии: id из storage, либо sub из JWT, либо профиль с сервера
       const readSessionUserId = (): string | null => {
         try {
@@ -427,11 +430,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         } catch { /* повреждённый storage/token — попробуем через сервер */ }
         return null;
       };
-      const applyRestoredUser = (row: { id: string; name: string; username: string; avatar?: string | null; status?: string | null; is_admin?: number | null; phone?: string | null; phone_verified?: number | null }) => {
+      const applyRestoredUser = (row: { id: string; name: string; username: string; avatar?: string | null; video_avatar?: string | null; status?: string | null; is_admin?: number | null; phone?: string | null; phone_verified?: number | null }) => {
         db.setCurrentUser(row.id);
         db.ensureSavedChat(row.id);
         db.ackIncomingDeliveries(row.id);
-        setUser({ id: row.id, name: row.name, username: row.username, avatar: row.avatar ?? null, status: row.status ?? "", is_admin: Number(row.is_admin ?? 0), phone: row.phone ?? null, phone_verified: Number(row.phone_verified ?? 0) });
+        setUser({ id: row.id, name: row.name, username: row.username, avatar: row.avatar ?? null, video_avatar: row.video_avatar ?? null, status: row.status ?? "", is_admin: Number(row.is_admin ?? 0), phone: row.phone ?? null, phone_verified: Number(row.phone_verified ?? 0) });
         setSettings(db.getSettings(row.id));
         /* Сессия запоминается в том же хранилище, где лежит токен: при
            «Запомнить меня» — localStorage (переживает перезапуск браузера/приложения). */
@@ -461,7 +464,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             if (me && me.id) {
               applyRestoredUser({
                 id: String(me.id), name: String(me.name || ""), username: String(me.username || ""),
-                avatar: (me.avatar as string | null) ?? null, status: String(me.status || ""), is_admin: Number(me.is_admin || 0),
+                avatar: (me.avatar as string | null) ?? null, video_avatar: (me.video_avatar as string | null) ?? null, status: String(me.status || ""), is_admin: Number(me.is_admin || 0),
                 phone: typeof me.phone === "string" ? me.phone : null, phone_verified: Number(me.phone_verified || 0),
               });
               void db.resyncNow();
@@ -678,7 +681,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await db.resyncNow();
     const fresh = db.getUser(u.id) ?? u;
     db.ackIncomingDeliveries(u.id);
-    setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
+    setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, video_avatar: fresh.video_avatar ?? null, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
     setSettings(db.getSettings(u.id));
     setProfileUserId(null);
     router.navigate(router.currentPath(), true);
@@ -705,7 +708,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await db.resyncNow();
     const fresh = db.getUser(u.id) ?? u;
     db.ackIncomingDeliveries(u.id);
-    setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
+    setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, video_avatar: fresh.video_avatar ?? null, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
     setSettings(db.getSettings(u.id));
     setProfileUserId(null);
     setPendingTotpUser(null);
@@ -743,7 +746,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await db.resyncNow();
     db.ensureSavedChat(u.id);
     db.ackIncomingDeliveries(u.id);
-    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
+    setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, video_avatar: u.video_avatar ?? null, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
     // Новый аккаунт: закрепляем выбранное на онбординге оформление в его настройках
     const merged = settingsWithAppearance(db.getSettings(u.id), loadAppearance());
     db.saveSettings(u.id, merged);
@@ -784,7 +787,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     router.navigate("/", true); // сброс адреса на список чатов
   }, []);
 
-  const saveProfile = useCallback(async (patch: { name?: string; username?: string; status?: string; avatar?: string | null }) => {
+  const saveProfile = useCallback(async (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null }) => {
     const me = userRef.current;
     if (!me) return;
     if (patch.name !== undefined && patch.name.trim().length < 2) throw new Error("Имя: минимум 2 символа");
@@ -793,10 +796,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     /* Локально применяем сразу (оптимистично), но ждём ответа сервера: при
        отказе (4xx) откатываем профиль и показываем ошибку, иначе UI врал бы
        «сохранено», а после перезагрузки всё откатывалось. */
-    const before = { name: me.name, username: me.username, status: me.status, avatar: me.avatar };
+    const before: { name: string; username: string; status: string; avatar: string | null; videoAvatar?: string | null } = { name: me.name, username: me.username, status: me.status, avatar: me.avatar };
+    if (patch.videoAvatar !== undefined) before.videoAvatar = me.video_avatar ?? null;
     const pending = db.updateUserProfile(me.id, patch);
     const fresh = db.getUser(me.id);
-    if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
+    if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, video_avatar: fresh.video_avatar ?? null, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
     if (!net.isServer()) { pushToast("success", "Профиль обновлён"); return; }
     const ok = await pending;
     if (ok) { pushToast("success", "Профиль обновлён"); return; }
@@ -1136,6 +1140,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       <StateCtx.Provider value={stateValue}>
         {children}
         <CallUI />
+        <GroupCallUI />
       </StateCtx.Provider>
     </ActionsCtx.Provider>
   );

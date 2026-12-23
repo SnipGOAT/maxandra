@@ -20,7 +20,7 @@ export default function InvitePreviewModal() {
   return (
     <motion.div
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.16, ease: "easeOut" }}
+      transition={{ duration: 0.32, ease: "easeOut" }}
       className="fixed inset-0 z-[75] flex items-center justify-center p-4"
       style={MODAL_BACKDROP}
       onClick={closeInvitePreview}
@@ -29,7 +29,7 @@ export default function InvitePreviewModal() {
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0, pointerEvents: "none" }}
-        transition={{ duration: 0.18, ease: "easeOut" }}
+        transition={{ duration: 0.36, ease: "easeOut" }}
         onClick={(e) => e.stopPropagation()}
         className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[380px] overflow-hidden"
       >

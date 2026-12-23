@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { STICKER_PACKS, pickerStickers, stickerImageSrc, stickerPreviewText } from "../lib/stickers";
+import { STICKER_PACKS, pickerStickers, stickerImageSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
 
 describe("built-in stickers", () => {
   it("includes an image pack and every referenced asset exists", () => {
@@ -25,5 +25,18 @@ describe("built-in stickers", () => {
 
   it("puts winter stickers into the chat picker", () => {
     expect(pickerStickers()).toContain("/stickers/snowman.svg");
+  });
+
+  it("assigns every sticker an animation action and falls back safely", () => {
+    expect(stickerAnimationClass("/stickers/snowflake.svg")).toBe("sticker-anim-spin");
+    expect(stickerAnimationClass("/stickers/bell.svg")).toBe("sticker-anim-ring");
+    expect(stickerAnimationClass("❤️")).toBe("sticker-anim-heartbeat");
+    expect(stickerAnimationClass("🍕")).toMatch(/^sticker-anim-/);
+    expect(stickerAnimationClass("https://evil.example/a.png")).toBe("sticker-anim-bounce");
+    for (const pack of STICKER_PACKS) {
+      for (const sticker of pack.stickers) {
+        expect(stickerAnimationClass(sticker), sticker).toMatch(/^sticker-anim-[a-z]+$/);
+      }
+    }
   });
 });

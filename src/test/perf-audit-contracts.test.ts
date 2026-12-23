@@ -36,11 +36,12 @@ describe("performance audit contracts", () => {
     expect(src).toContain("setTimeout(() => setShown(true), delay)");
   });
 
-  it("route transitions are non-blocking and shell uses a lightweight veil", () => {
+  it("route transitions are non-blocking and shell tabs crossfade smoothly", () => {
     const store = readFileSync("src/state/store.tsx", "utf8");
     expect(store).toContain("startTransition(() => {");
     const app = readFileSync("src/App.tsx", "utf8");
-    expect(app).toContain("screen-veil");
+    expect(app).toContain("<AnimatePresence initial={false} custom={navDirRef.current");
+    expect(app).toContain("duration: 0.44");
     expect(app).not.toContain("screen-enter-right h-full");
   });
 

@@ -342,7 +342,9 @@ describe("glass surfaces and controls contract", () => {
     expect(afterRule, "interactive rim pseudo-element missing").toBeTruthy();
     expect(afterRule!.body).toMatch(/opacity:\s*0\b/);
     expect(afterRule!.body).toMatch(/transition:\s*opacity/);
-    expect(css).toMatch(/button:not\(:disabled\):hover::after[\s\S]*?opacity:\s*0\.85/);
+    expect(css).toMatch(/@media \(hover: hover\)[\s\S]*?button:not\(:disabled\):hover::after[\s\S]*?opacity:\s*0\.72/);
+    /* На тач-устройствах блик не появляется от :active/:hover — только смена цвета иконки. */
+    expect(css).not.toMatch(/:active::after/);
     for (const rule of cssRules) {
       for (const match of rule.body.matchAll(/transition(?:-property)?\s*:\s*([^;]+)/g)) {
         expect(match[1], `${rule.selector} transitions heavyweight property`).not.toMatch(
@@ -411,14 +413,13 @@ describe("glass surfaces and controls contract", () => {
     expect(stepper).not.toMatch(/\bbg-\[var\(--acc\)\]/);
     expect(stepper).not.toMatch(/\bstyle=\{step >= i \? \{ background:/);
     expect(stepper).not.toMatch(/IconCheck/);
-    expect(css).toMatch(/\.screen-enter\s*\{\s*animation:\s*screenEnter/);
-    expect(css).toMatch(/\.screen-veil\s*\{[\s\S]*?animation:\s*screenVeil/);
-    expect(css).toMatch(/\.screen-swap\s*\{[\s\S]*?animation:\s*screenSwapForward/);
+    expect(css).toMatch(/\.screen-enter\s*\{\s*animation:\s*screenEnter 420ms cubic-bezier\(0\.16, 1, 0\.3, 1\)/);
+    expect(css).toMatch(/\.screen-veil\s*\{\s*display:\s*none/);
+    expect(css).toMatch(/\.screen-swap\s*\{[\s\S]*?animation:\s*screenSwapForward 420ms cubic-bezier\(0\.16, 1, 0\.3, 1\)/);
     expect(css).toMatch(/\.screen-swap--back\s*\{[\s\S]*?animation-name:\s*screenSwapBack/);
-    expect(css).toMatch(/@keyframes\s+screenEnter\s*\{[\s\S]*?opacity:\s*0[\s\S]*?translate3d\(0,\s*8px/);
-    expect(css).toMatch(/@keyframes\s+screenVeil\s*\{[\s\S]*?opacity:\s*1[\s\S]*?opacity:\s*0/);
-    expect(css).toMatch(/@keyframes\s+screenSwapForward\s*\{[\s\S]*?translate3d\(10px/);
-    expect(css).toMatch(/@keyframes\s+screenSwapBack\s*\{[\s\S]*?translate3d\(-10px/);
+    expect(css).toMatch(/@keyframes\s+screenEnter\s*\{[\s\S]*?opacity:\s*0[\s\S]*?translate3d\(0,\s*18px/);
+    expect(css).toMatch(/@keyframes\s+screenSwapForward\s*\{[\s\S]*?translate3d\(22px/);
+    expect(css).toMatch(/@keyframes\s+screenSwapBack\s*\{[\s\S]*?translate3d\(-22px/);
     expect(cssNoComments).toMatch(/prefers-reduced-motion:[\s\S]*?\.screen-veil[\s\S]*?animation:\s*none/);
     expect(cssNoComments).toMatch(/data-reduced-motion="1"[\s\S]*?\.screen-veil[\s\S]*?animation:\s*none/);
     expect(cssNoComments).toMatch(/\.screen-veil\s*\{\s*display:\s*none/);
@@ -526,7 +527,7 @@ describe("production Toggle accessibility contract", () => {
     );
     const byFile = (name: string) => callers.filter((caller) => caller.path.endsWith(name));
 
-    expect(byFile("SettingsScreen.tsx")).toHaveLength(9);
+    expect(byFile("SettingsScreen.tsx")).toHaveLength(10);
     expect(byFile("AuthScreen.tsx")).toHaveLength(1);
     expect(callers.length).toBeGreaterThan(11);
     for (const caller of callers) {

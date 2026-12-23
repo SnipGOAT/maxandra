@@ -6,7 +6,7 @@ import * as net from "../lib/net";
 import * as router from "../lib/router";
 import { useApp } from "../state/store";
 import { globalPlayer } from "../lib/globalPlayer";
-import { stickerImageSrc, stickerPreviewText } from "../lib/stickers";
+import { stickerImageSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
 import {
   Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
@@ -135,11 +135,11 @@ export function ModalShell({ children, onClose, width = 380 }: { children: React
   return (
     <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={MODAL_BACKDROP} onClick={onClose}>
-      <motion.div initial={{ opacity: 0, y: 12, scale: 0.972 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.984, pointerEvents: "none" }}
-        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} onClick={(e) => e.stopPropagation()}
+      <motion.div initial={{ opacity: 0, y: 18, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: 0.984, pointerEvents: "none" }}
+        transition={{ duration: 0.46, ease: [0.16, 1, 0.3, 1] }} onClick={(e) => e.stopPropagation()}
         role="dialog" aria-modal="true"
         className="glass-panel rounded-[var(--radius-panel)] w-full p-5 max-h-[86dvh] overflow-y-auto scroll-slim" style={{ maxWidth: width }}>
         {children}
@@ -189,7 +189,7 @@ export function VoicePlayer({ src, dur, title }: { src: string; dur: number; tit
       <div
         ref={waveRef}
         title="Перемотать"
-        className="flex items-center gap-[2.5px] h-8 flex-1 cursor-pointer touch-none select-none relative"
+        className="flex items-center gap-[2.5px] h-8 flex-1 cursor-pointer touch-pan-y select-none relative"
         onPointerDown={(e) => {
           dragRef.current = true;
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -599,7 +599,7 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
         <div
           ref={waveRef}
           title="Перемотать"
-          className="flex items-center gap-[2.5px] h-8 cursor-pointer touch-none select-none relative"
+          className="flex items-center gap-[2.5px] h-8 cursor-pointer touch-pan-y select-none relative"
           onPointerDown={(e) => { dragRef.current = true; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); seekTo(e.clientX); }}
           onPointerMove={(e) => { if (dragRef.current) seekTo(e.clientX); }}
           onPointerUp={() => { dragRef.current = false; }}
@@ -671,12 +671,16 @@ function BubbleInner(p: BubbleProps) {
   const fileBytes = m.file_data ? Math.round(((m.file_data.length - m.file_data.indexOf(",") - 1) * 3) / 4) : 0;
   const fileSize = Number(db.parseExtra(m).size) || fileBytes;
   const longPress = useRef<number | null>(null);
+  const pressStart = useRef({ x: 0, y: 0 });
 
-  /* --- свайп влево для ответа (только тач) --- */
+  /* --- свайп влево для ответа (только тач) ---
+     Захват указателя начинается только после горизонтального смещения >10px:
+     вертикальный скролл ленты при этом работает свободно (touch-pan-y). */
   const [swipeX, setSwipeX] = useState(0);
   const swipeRef = useRef<HTMLDivElement>(null);
   const isDragging = useRef(false);
   const startX = useRef(0);
+  const startY = useRef(0);
   const maxSwipe = 120; // макс. смещение
   const threshold = 60; // порог для ответа
 
@@ -688,22 +692,31 @@ function BubbleInner(p: BubbleProps) {
     // Не начинать свайп, если клик по вложению/кнопке
     const target = e.target as HTMLElement;
     if (target.closest('button, a, video, audio, img')) return;
-    
-    isDragging.current = true;
+    isDragging.current = false;
     startX.current = e.clientX;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    startY.current = e.clientY;
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging.current || e.pointerType !== "touch") return;
+    if (e.pointerType !== "touch" || mine) return;
     const dx = startX.current - e.clientX; // положительное = свайп влево
+    const dy = e.clientY - startY.current;
+    if (!isDragging.current) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) return; // вертикальный скролл
+      if (dx > 10 && dx > Math.abs(dy)) {
+        isDragging.current = true;
+        if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
+        try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* noop */ }
+      } else return;
+    }
     if (dx > 0) {
       setSwipeX(Math.min(dx, maxSwipe));
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    if (!isDragging.current || e.pointerType !== "touch") return;
+    if (e.pointerType !== "touch" || mine) return;
+    if (!isDragging.current) return;
     isDragging.current = false;
     const dx = startX.current - e.clientX;
     if (dx >= threshold) {
@@ -714,13 +727,14 @@ function BubbleInner(p: BubbleProps) {
       // Недостаточно — анимируем обратно
       setSwipeX(0);
     }
-    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* noop */ }
   };
 
   const handlePointerCancel = (e: React.PointerEvent) => {
     if (e.pointerType !== "touch") return;
     isDragging.current = false;
     setSwipeX(0);
+    if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
   };
 
   const swipeStyle = {
@@ -736,11 +750,12 @@ function BubbleInner(p: BubbleProps) {
 
   return (
     <div
-      className={`cv-bubble flex w-full min-w-0 ${mine ? "justify-end" : "justify-start"} group`}
+      className={`cv-bubble flex w-full min-w-0 touch-pan-y ${mine ? "justify-end" : "justify-start"} group`}
       onContextMenu={onContextMenu}
       onPointerDown={(e) => {
         if (e.pointerType === "mouse") return;
         const el = e.currentTarget as HTMLElement;
+        pressStart.current = { x: e.clientX, y: e.clientY };
         longPress.current = window.setTimeout(() => {
           longPress.current = null;
           const r = el.getBoundingClientRect();
@@ -757,11 +772,14 @@ function BubbleInner(p: BubbleProps) {
         }
       }}
       onPointerMove={(e) => {
-        if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
+        if (e.pointerType !== "touch") return;
+        const dx = e.clientX - pressStart.current.x;
+        const dy = e.clientY - pressStart.current.y;
+        if (longPress.current && dx * dx + dy * dy > 64) { window.clearTimeout(longPress.current); longPress.current = null; }
         if (!mine) handlePointerMove(e);
       }}
       onPointerUp={(e) => {
-        if (longPress.current) window.clearTimeout(longPress.current);
+        if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
         if (!mine) handlePointerUp(e);
       }}
       onPointerCancel={(e) => {
@@ -769,6 +787,7 @@ function BubbleInner(p: BubbleProps) {
         handlePointerCancel(e);
       }}
       onPointerLeave={(e) => {
+        if (isDragging.current) return;
         if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
         handlePointerCancel(e);
       }}
@@ -872,9 +891,10 @@ function BubbleInner(p: BubbleProps) {
           {m.kind === "poll" && <PollBubble m={m} meId={meId} votes={votes} onVote={onVote} />}
           {m.kind === "sticker" && (() => {
             const src = stickerImageSrc(m.text);
+            const anim = stickerAnimationClass(m.text);
             return src
-              ? <img src={src} alt="Стикер" draggable={false} className="w-[112px] h-[112px] object-contain select-none pointer-events-none" />
-              : <div className="text-[64px] leading-none py-1 select-none" aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>;
+              ? <img src={src} alt="Стикер" draggable={false} className={`sticker-anim ${anim} w-[112px] h-[112px] object-contain select-none pointer-events-none`} />
+              : <div className={`sticker-anim ${anim} text-[64px] leading-none py-1 select-none origin-bottom`} aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>;
           })()}
           {m.kind !== "sticker" && m.text && (
             <div className="min-w-0 max-w-full leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
@@ -1079,11 +1099,11 @@ export function DangerConfirm({ open, title, text, confirmLabel, onCancel, onCon
     <AnimatePresence>
       {open && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          transition={{ duration: 0.16, ease: "easeOut" }}
+          transition={{ duration: 0.34, ease: "easeOut" }}
           className="fixed inset-0 z-[80] flex items-center justify-center p-4"
           style={MODAL_BACKDROP} onClick={onCancel}>
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
+            transition={{ duration: 0.36, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
             className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[360px]">
             <div className="font-display font-bold text-[17px] text-[var(--tx)]">{title}</div>
             <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">{text}</p>

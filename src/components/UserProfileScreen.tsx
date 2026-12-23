@@ -118,11 +118,11 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
       className="fixed inset-0 z-[70] flex items-stretch justify-end"
       style={MODAL_BACKDROP} onClick={onClose}>
-      <motion.div initial={{ opacity: 0, x: 26 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 22, pointerEvents: "none" }}
-        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} onClick={(e) => e.stopPropagation()}
+      <motion.div initial={{ opacity: 0, x: 34 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 26, pointerEvents: "none" }}
+        transition={{ duration: 0.46, ease: [0.16, 1, 0.3, 1] }} onClick={(e) => e.stopPropagation()}
         className="glass-panel h-full w-full sm:w-[430px] sm:rounded-l-[28px] flex flex-col overflow-hidden">
         <div className="flex-1 min-h-0 overflow-y-auto scroll-slim">
           {/* Верхняя панель */}
@@ -138,7 +138,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
           <div className="profile-cover h-24" aria-hidden="true" />
           <div className="px-5 pb-4 -mt-12 flex flex-col items-center text-center">
             <span className="block rounded-full p-1 bg-[var(--bg-1)]">
-              <Avatar name={contactName ?? person.name} avatar={person.avatar} size={96} online={online} />
+              <Avatar name={contactName ?? person.name} avatar={person.avatar} video={person.video_avatar} size={96} online={online} />
             </span>
             <h2 className="font-display font-bold text-[22px] text-[var(--tx)] mt-3 leading-tight [overflow-wrap:anywhere]">{db.displayName(person)}</h2>
             {contactName && contactName !== person.name && (

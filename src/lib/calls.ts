@@ -82,10 +82,17 @@ let currentPeerName: string = ""; // имя собеседника
 let pendingOffer: RTCSessionDescriptionInit | null = null; // сохранённый offer для входящего звонка
 let currentCallType: CallType = "video"; // тип текущего звонка
 let videoSender: RTCRtpSender | null = null;
+let screenSender: RTCRtpSender | null = null;
 let screenStream: MediaStream | null = null;
 let cameraTrack: MediaStreamTrack | null = null;
 let localScreenActive = false;
 let remoteScreenActive = false;
+/* Удалённые потоки раздельно: камера+звук и демонстрация экрана. */
+let remoteScreenStream: MediaStream | null = null;
+let remoteCameraStreamId = "";
+let remoteScreenStreamId = "";
+let remoteVideoOff = false;
+const remoteTrackStreamIds = new Map<string, string>();
 let negotiating = false;
 let negotiationPending = false;
 let ignoreNegotiationUntil = 0;
@@ -145,6 +152,11 @@ export function isScreenSharing(): boolean { return localScreenActive; }
 export function isRemoteScreenSharing(): boolean { return remoteScreenActive; }
 /** Локальный поток демонстрации экрана (для превью). */
 export function getScreenStream(): MediaStream | null { return screenStream; }
+/** Удалённый поток камеры (с аудио) — для плитки камеры собеседника. */
+export function getRemoteCameraStream(): MediaStream | null { return remoteStream; }
+/** Удалённый поток демонстрации экрана (отдельно от камеры). */
+export function getRemoteScreenStream(): MediaStream | null { return remoteScreenStream; }
+export function isRemoteVideoOff(): boolean { return remoteVideoOff; }
 
 /** Инициализация модуля — подписка на входящие сигнальные сообщения. */
 export function initCalls(): void {
@@ -259,6 +271,32 @@ async function loadPeerName(peerId: string): Promise<string> {
   }
 }
 
+/* Раскладывает удалённую видеодорожку в поток камеры или экрана по streamId. */
+function attachRemoteTrack(track: MediaStreamTrack, streamId: string): void {
+  if (!track) return;
+  if (streamId) remoteTrackStreamIds.set(track.id, streamId);
+  const sid = streamId || remoteTrackStreamIds.get(track.id) || "";
+  const isScreen = track.kind === "video" && !!remoteScreenStreamId && sid === remoteScreenStreamId;
+  if (isScreen) {
+    if (!remoteScreenStream) remoteScreenStream = new MediaStream();
+    if (!remoteScreenStream.getTracks().some((t) => t.id === track.id)) remoteScreenStream.addTrack(track);
+    if (remoteStream?.getTracks().some((t) => t.id === track.id)) { try { remoteStream.removeTrack(track); } catch { /* noop */ } }
+  } else {
+    if (!remoteStream) remoteStream = new MediaStream();
+    if (!remoteStream.getTracks().some((t) => t.id === track.id)) remoteStream.addTrack(track);
+    if (track.kind === "video" && remoteScreenStream?.getTracks().some((t) => t.id === track.id)) {
+      try { remoteScreenStream.removeTrack(track); } catch { /* noop */ }
+    }
+  }
+}
+function reassignRemoteVideoTracks(): void {
+  if (!remoteStream) return;
+  for (const t of [...remoteStream.getVideoTracks()]) {
+    const sid = remoteTrackStreamIds.get(t.id) || "";
+    if (remoteScreenStreamId && sid === remoteScreenStreamId) attachRemoteTrack(t, sid);
+  }
+}
+
 /** Обработка входящего сигнального сообщения. */
 async function handleSignal(d: Record<string, unknown>): Promise<void> {
   console.log(`[call] Received signal:`, d);
@@ -285,6 +323,7 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
        например, абонент на аудиозвонке включает демонстрацию экрана. */
     if (currentState === "connected" && callId === currentCallId && pc) {
       const renegSdp = typeof data.sdp === "object" ? (data.sdp as RTCSessionDescriptionInit).sdp : (data.sdp as string);
+      if (data.cameraStreamId) remoteCameraStreamId = String(data.cameraStreamId);
       void (async () => {
         try {
           ignoreNegotiationUntil = Date.now() + 600;
@@ -293,7 +332,7 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
           const answer = await pc!.createAnswer();
           await pc!.setLocalDescription(answer);
           if (currentPeerId && currentCallId) {
-            sendSignal(currentPeerId, { type: "answer", sdp: pc!.localDescription ?? answer, callType: currentCallType }, currentCallId);
+            sendSignal(currentPeerId, { type: "answer", sdp: pc!.localDescription ?? answer, callType: currentCallType, cameraStreamId: localStream?.id }, currentCallId);
           }
         } catch (e) {
           console.error(`[call] Renegotiation offer handling failed:`, e);
@@ -312,6 +351,7 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
     pendingIce = [];
     isCaller = false;
     currentCallType = (data.callType as CallType) || "video";
+    if (data.cameraStreamId) remoteCameraStreamId = String(data.cameraStreamId);
     console.log(`[call] Call type from signal: ${data.callType}, set to: ${currentCallType}`);
     
     // Сохраняем offer для использования в acceptCall()
@@ -355,7 +395,9 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
     }))
       .then(() => {
         console.log(`[call] Remote description (answer) set successfully`);
+        if (data.cameraStreamId) remoteCameraStreamId = String(data.cameraStreamId);
         flushPendingIce();
+        reassignRemoteVideoTracks();
       })
       .catch((e) => {
         console.error(`[call] Error setting remote description (answer):`, e);
@@ -366,6 +408,22 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
   if (data.type === "screen") {
     if (callId !== currentCallId) return;
     remoteScreenActive = Boolean(data.active);
+    if (remoteScreenActive) {
+      if (data.streamId) remoteScreenStreamId = String(data.streamId);
+      reassignRemoteVideoTracks();
+    } else {
+      remoteScreenStreamId = "";
+      if (remoteScreenStream) {
+        for (const t of [...remoteScreenStream.getTracks()]) { try { remoteScreenStream.removeTrack(t); } catch { /* noop */ } }
+      }
+      remoteScreenStream = null;
+    }
+    if (currentState === "connected") notify("connected", { screenLocal: localScreenActive, screenRemote: remoteScreenActive });
+    return;
+  }
+  if (data.type === "video") {
+    if (callId !== currentCallId) return;
+    remoteVideoOff = data.enabled === false;
     if (currentState === "connected") notify("connected", { screenLocal: localScreenActive, screenRemote: remoteScreenActive });
     return;
   }
@@ -407,11 +465,8 @@ export function ensureSignalHandler(): void {
   }
   signalHandlerRegistered = true;
   console.log(`[call] Registering signal handler`);
-  net.setCallHandler((msg: Record<string, unknown>) => {
-    console.log(`[call] Signal handler called with:`, msg);
-    if (msg.t === "call") {
-      handleSignal(msg);
-    }
+  net.addCallHandler((msg: Record<string, unknown>) => {
+    if (msg.t === "call") void handleSignal(msg);
   });
 }
 
@@ -428,7 +483,7 @@ function createPeerConnection(): RTCPeerConnection {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       if (currentPeerId && currentCallId && currentState === "connected") {
-        sendSignal(currentPeerId, { type: "offer", sdp: pc.localDescription ?? offer, callType: currentCallType }, currentCallId);
+        sendSignal(currentPeerId, { type: "offer", sdp: pc.localDescription ?? offer, callType: currentCallType, cameraStreamId: localStream?.id }, currentCallId);
       }
     } catch (e) {
       console.error("[call] Renegotiation offer failed:", e);
@@ -458,14 +513,11 @@ function createPeerConnection(): RTCPeerConnection {
 
   pc.ontrack = (ev: RTCTrackEvent) => {
     console.log(`[call] Remote track received: ${ev.track.kind}`);
-    /* Все удалённые дорожки (камера, микрофон, демонстрация экрана) собираем в
-       один поток: иначе вторая дорожка перезаписывала первый поток и пропадал звук. */
-    if (!remoteStream) remoteStream = new MediaStream();
-    if (ev.track && !remoteStream.getTracks().some((t) => t.id === ev.track.id)) {
-      remoteStream.addTrack(ev.track);
-    }
-    console.log(`[call] Remote stream tracks: video=${remoteStream.getVideoTracks().length}, audio=${remoteStream.getAudioTracks().length}`);
-    // Уведомляем UI об обновлении
+    /* Дорожки раскладываются по потокам: камера/звук — remoteStream,
+       демонстрация экрана — remoteScreenStream (по streamId из msid). */
+    const sid = ev.streams?.[0]?.id || "";
+    attachRemoteTrack(ev.track, sid);
+    console.log(`[call] Remote camera tracks: video=${remoteStream?.getVideoTracks().length ?? 0}, audio=${remoteStream?.getAudioTracks().length ?? 0}, screen=${remoteScreenStream?.getVideoTracks().length ?? 0}`);
     notify("connected", { screenLocal: localScreenActive, screenRemote: remoteScreenActive });
   };
 
@@ -510,9 +562,15 @@ function cleanup(): void {
   void stopNativeScreenShare();
   screenStream = null;
   videoSender = null;
+  screenSender = null;
   cameraTrack = null;
   localScreenActive = false;
   remoteScreenActive = false;
+  remoteScreenStream = null;
+  remoteScreenStreamId = "";
+  remoteCameraStreamId = "";
+  remoteVideoOff = false;
+  remoteTrackStreamIds.clear();
   negotiating = false;
   negotiationPending = false;
   ignoreNegotiationUntil = 0;
@@ -718,7 +776,7 @@ export async function acceptCall(): Promise<void> {
   await conn.setLocalDescription(answer);
   console.log(`[call] Answer created and set locally`);
   
-  sendSignal(currentPeerId, { type: "answer", sdp: answer, callType: currentCallType }, currentCallId);
+  sendSignal(currentPeerId, { type: "answer", sdp: answer, callType: currentCallType, cameraStreamId: localStream?.id }, currentCallId);
   console.log(`[call] Answer sent to ${currentPeerId}`);
   
   notify("connected", { screenLocal: localScreenActive, screenRemote: remoteScreenActive });
@@ -748,16 +806,13 @@ export async function startScreenShare(): Promise<void> {
     throw new Error("Не удалось захватить экран");
   }
   screenStream = stream;
-  track.addEventListener("ended", () => { void stopScreenShare(); });
-  if (videoSender && cameraTrack) {
-    /* Видеозвонок: подменяем видеодорожку камеры на экран без пересогласования. */
-    await videoSender.replaceTrack(track);
-  } else {
-    /* Аудиозвонок: добавляем видеодорожку — сработает onnegotiationneeded. */
-    videoSender = pc.addTrack(track, stream);
-  }
+  track.addEventListener("ended", () => { stopScreenShare(); });
+  /* Камеру НЕ подменяем: экран идёт отдельной видеодорожкой в собственном потоке,
+     поэтому собеседник одновременно видит и камеру, и демонстрацию.
+     addTrack запускает пересогласование (onnegotiationneeded → offer/answer). */
+  screenSender = pc.addTrack(track, stream);
   localScreenActive = true;
-  sendSignal(currentPeerId, { type: "screen", active: true }, currentCallId);
+  sendSignal(currentPeerId, { type: "screen", active: true, streamId: stream.id }, currentCallId);
   notify("connected", { screenLocal: true, screenRemote: remoteScreenActive });
 }
 
@@ -768,13 +823,9 @@ export function stopScreenShare(): void {
   void stopNativeScreenShare();
   screenStream = null;
   localScreenActive = false;
-  if (videoSender) {
-    if (cameraTrack) {
-      void videoSender.replaceTrack(cameraTrack).catch(() => undefined);
-    } else if (pc) {
-      try { pc.removeTrack(videoSender); } catch { /* noop */ }
-      videoSender = null;
-    }
+  if (screenSender && pc) {
+    try { pc.removeTrack(screenSender); } catch { /* noop */ }
+    screenSender = null;
   }
   if (currentPeerId && currentCallId && currentState === "connected") {
     sendSignal(currentPeerId, { type: "screen", active: false }, currentCallId);
@@ -819,6 +870,9 @@ export function toggleVideo(): boolean {
   if (!track) return false;
   track.enabled = !track.enabled;
   console.log(`[call] Video ${track.enabled ? 'enabled' : 'disabled'}`);
+  if (currentPeerId && currentCallId && currentState === "connected") {
+    sendSignal(currentPeerId, { type: "video", enabled: track.enabled }, currentCallId);
+  }
   return !track.enabled; // true = выключено
 }
 
@@ -834,6 +888,7 @@ export async function switchCamera(): Promise<void> {
     const newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: newFacing }, audio: false });
     const newTrack = newStream.getVideoTracks()[0];
     await sender.replaceTrack(newTrack);
+    cameraTrack = newTrack;
     videoTrack.stop();
     localStream.removeTrack(videoTrack);
     localStream.addTrack(newTrack);

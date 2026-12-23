@@ -157,10 +157,10 @@ export default function GlobalSearch({ open, onClose }: { open: boolean; onClose
     <AnimatePresence>
       {open && (
         <motion.div key="global-search" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          transition={{ duration: 0.16, ease: "easeOut" }}
+          transition={{ duration: 0.34, ease: "easeOut" }}
           className="fixed inset-0 z-[70] flex items-start justify-center px-3 pt-[7vh]" style={MODAL_BACKDROP} onClick={onClose}>
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
+            transition={{ duration: 0.34, ease: "easeOut" }}
             className="glass-panel w-full max-w-[560px] max-h-[82dvh] rounded-[var(--radius-panel)] overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
 >

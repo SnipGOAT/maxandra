@@ -43,6 +43,11 @@ export default function ChatsList() {
     return () => { alive = false; window.removeEventListener("maxandra:folders-changed", onChange); };
   }, [user]);
   const [showNew, setShowNew] = useState(false);
+  useEffect(() => {
+    const onNew = () => setShowNew(true);
+    window.addEventListener("maxandra:new-chat", onNew);
+    return () => window.removeEventListener("maxandra:new-chat", onNew);
+  }, []);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [chatMenu, setChatMenu] = useState<{
     id: string; pinned: boolean; archived: boolean; muted: boolean;
@@ -106,13 +111,12 @@ export default function ChatsList() {
   return (
     <div className="flex flex-col h-full min-h-0" onClick={() => { setChatMenu(null); }}>
       {/* Шапка */}
-      <div className="relative px-5 pt-5 pb-2 flex items-center justify-between gap-3">
-        <span className="chat-ny-strip" aria-hidden="true" />
+      <div className="px-5 pt-5 pb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <button type="button" onClick={() => setTab("profile")}
             aria-label="Мой профиль" title="Мой профиль"
             className="shrink-0 rounded-full cursor-pointer control-motion hover:opacity-90">
-            <Avatar name={user.name} avatar={user.avatar} size={34} />
+            <Avatar name={user.name} avatar={user.avatar} video={user.video_avatar} size={34} />
           </button>
           <h2 className="font-display font-bold text-[21px] text-[var(--tx)] truncate">Чаты</h2>
         </div>
@@ -270,10 +274,12 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
 }) {
   const longPress = useRef<number | null>(null);
   const moved = useRef(false);
+  const pressStart = useRef({ x: 0, y: 0 });
   const isDirect = c.type === "direct";
   const saved = isDirect && !c.other;
   const name = saved ? "Избранное" : isDirect ? (c.other?.name ?? "Диалог") : c.title;
   const avatar = isDirect ? c.other?.avatar : c.avatar;
+  const avatarVideo = isDirect ? c.other?.video_avatar : c.videoAvatar;
   const hasDraft = c.draft.length > 0;
   /* «Печатает…» важнее последнего сообщения и черновика — так видно, что
      собеседник уже активно набирает ответ. */
@@ -293,16 +299,30 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
       onPointerDown={(e) => {
         if (e.pointerType === "mouse") return;
         moved.current = false;
+        pressStart.current = { x: e.clientX, y: e.clientY };
         longPress.current = window.setTimeout(() => {
+          longPress.current = null;
           moved.current = true;
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
           onMenu(Math.min(r.left + 40, window.innerWidth - 230), Math.min(r.top + 10, window.innerHeight - 190));
           if (isVibrationEnabled()) { try { navigator.vibrate?.(30); } catch { /* нет вибрации */ } }
         }, 480);
       }}
-      onPointerMove={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; moved.current = true; } }}
+      onPointerMove={(e) => {
+        if (!longPress.current) return;
+        /* Вертикальный скролл — не долгое нажатие: отменяем таймер только при
+           реальном смещении пальца (>8px), чтобы дрожание не ломало long-press. */
+        const dx = e.clientX - pressStart.current.x;
+        const dy = e.clientY - pressStart.current.y;
+        if (dx * dx + dy * dy > 64) {
+          window.clearTimeout(longPress.current);
+          longPress.current = null;
+          moved.current = true;
+        }
+      }}
       onPointerUp={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; } }}
-      className={`cv-row w-full text-left rounded-2xl px-3 py-3 flex items-center gap-3 control-motion cursor-pointer select-none touch-none ${
+      onPointerCancel={() => { if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; } moved.current = true; }}
+      className={`cv-row w-full text-left rounded-2xl px-3 py-3 flex items-center gap-3 control-motion cursor-pointer select-none touch-pan-y ${
         active ? "glass-flat" : "hover:bg-[var(--g-hover)]"} ${dimmed ? "opacity-70" : ""}`}>
       {saved ? (
         <span className="w-[50px] h-[50px] rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0"
@@ -310,7 +330,7 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
           <IconBookmark size={22} sw={2} />
         </span>
       ) : (
-        <Avatar name={name} avatar={avatar} size={50} online={online} />
+        <Avatar name={name} avatar={avatar} video={avatarVideo} size={50} online={online} />
       )}
       <span className="flex-1 min-w-0 block">
           <span className="flex items-baseline justify-between gap-2">
@@ -473,7 +493,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
                     <button key={p.id}
                       onClick={() => startDirect(p.id)}
                       className="w-full flex items-center gap-3 rounded-[var(--radius-card)] px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
-                      <Avatar name={p.name} avatar={p.avatar} size={42} />
+                      <Avatar name={p.name} avatar={p.avatar} video={p.video_avatar} size={42} />
                       <span className="flex-1 min-w-0">
                         <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{p.name}</span>
                         <span className="block text-[12.5px] text-[var(--tx-faint)]">@{p.username}{p.status ? ` · ${p.status}` : ""}</span>
@@ -507,7 +527,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
                     return (
                       <button key={p.id} onClick={() => setPicked((arr) => (on ? arr.filter((x) => x !== p.id) : [...arr, p.id]))}
                         className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
-                        <Avatar name={p.name} avatar={p.avatar} size={40} />
+                        <Avatar name={p.name} avatar={p.avatar} video={p.video_avatar} size={40} />
                         <span className="flex-1 min-w-0">
                           <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{p.name}</span>
                           <span className="block text-[12.5px] text-[var(--tx-faint)]">@{p.username}</span>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import * as db from "../lib/db";
-import { STICKER_PACKS, isPackInstalled, setPackInstalled, favoriteStickers, toggleFavoriteSticker, packStickers, addRecentSticker, stickerImageSrc } from "../lib/stickers";
+import { STICKER_PACKS, isPackInstalled, setPackInstalled, favoriteStickers, toggleFavoriteSticker, packStickers, addRecentSticker, stickerImageSrc, stickerAnimationClass } from "../lib/stickers";
 import { useApp } from "../state/store";
 import { IconBack, IconSticker } from "./ui";
 
@@ -115,8 +115,8 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                 >
                   <div className="w-10 h-10 mx-auto rounded-lg bg-[var(--g-panel)] flex items-center justify-center">
                     {stickerImageSrc(emoji)
-                      ? <img src={stickerImageSrc(emoji)!} alt="Стикер" className="w-9 h-9 object-contain select-none pointer-events-none" draggable={false} />
-                      : <span className="text-[26px]">{emoji}</span>}
+                      ? <img src={stickerImageSrc(emoji)!} alt="Стикер" className={`sticker-anim ${stickerAnimationClass(emoji)} w-9 h-9 object-contain select-none pointer-events-none`} draggable={false} />
+                      : <span className={`sticker-anim ${stickerAnimationClass(emoji)} inline-block text-[26px]`}>{emoji}</span>}
                   </div>
                   <button
                     onClick={(e) => { e.stopPropagation(); toggleFavoriteSticker(emoji); force((v) => v + 1); }}

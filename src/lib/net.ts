@@ -317,8 +317,7 @@ async function connectWs() {
       if (d.t === "db-refetch") { if (d.src !== clientId && typeof d.msgId === "string") handlers.onRefetch(d.msgId); return; }
       if (d.t === "resync") { void loadSnapshot(); return; }
       if (d.t === "call") {
-        console.log(`[call] Received signal from WebSocket:`, d);
-        callHandler?.(d);
+        for (const h of [...callHandlers]) { try { h(d); } catch (e) { console.error("[call] handler error:", e); } }
         return;
       }
       handlers.onRt(d);
@@ -1206,8 +1205,13 @@ export function rtDelivered(ids: string[]): boolean {
 }
 
 /* ---------- видеозвонки: WebRTC-сигнализация через WebSocket ---------- */
-let callHandler: ((msg: Record<string, unknown>) => void) | null = null;
-export function setCallHandler(fn: ((msg: Record<string, unknown>) => void) | null) { callHandler = fn; }
+const callHandlers = new Set<(msg: Record<string, unknown>) => void>();
+export function setCallHandler(fn: ((msg: Record<string, unknown>) => void) | null) { callHandlers.clear(); if (fn) callHandlers.add(fn); }
+/** Несколько обработчиков сигнализации (1:1 звонки и групповые звонки независимы). */
+export function addCallHandler(fn: (msg: Record<string, unknown>) => void): () => void {
+  callHandlers.add(fn);
+  return () => { callHandlers.delete(fn); };
+}
 export function rtCall(to: string, data: unknown) {
   if (mode !== "server") {
     console.log(`[call] Local mode: sending to ${to}`);

@@ -4,6 +4,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import * as stickers from "../lib/stickers";
+import * as groupCalls from "../lib/groupCalls";
+import { WALLPAPER_PRESETS } from "../lib/wallpapers";
 import { useApp } from "../state/store";
 import { compressImage, fileToDataURL, formatDayLabel, formatDuration, formatTime, plural } from "../lib/utils";
 import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
@@ -109,7 +111,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   
   // Mention autocomplete
   const [mentionQuery, setMentionQuery] = useState("");
-  const [mentionSuggestions, setMentionSuggestions] = useState<Array<{ id: string; name: string; username: string; avatar: string | null }>>([]);
+  const [mentionSuggestions, setMentionSuggestions] = useState<Array<{ id: string; name: string; username: string; avatar: string | null; video_avatar?: string | null }>>([]);
   const [showMentions, setShowMentions] = useState(false);
   const mentionTriggerRef = useRef<number>(-1);
 
@@ -135,6 +137,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const heightCacheRef = useRef<Map<string, number>>(new Map());
   const [headMenu, setHeadMenu] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
   const [forwardMsg, setForwardMsg] = useState<db.MessageRow | null>(null);
   const [confirmDel, setConfirmDel] = useState<db.MessageRow | null>(null);
   const [pinnedIndex, setPinnedIndex] = useState(0);
@@ -207,6 +210,17 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   /* чаты, для которых уже пробовали «долечить» битые вложения — чтобы не зациклиться */
   const healTried = useRef<Set<string>>(new Set());
   const taRef = useRef<HTMLTextAreaElement>(null);
+  /* Горячие клавиши: фокус в поле ввода и поиск по открытому чату. */
+  useEffect(() => {
+    const onFocus = () => { taRef.current?.focus(); };
+    const onSearch = () => { setSearchOpen(true); };
+    window.addEventListener("maxandra:focus-composer", onFocus);
+    window.addEventListener("maxandra:chat-search", onSearch);
+    return () => {
+      window.removeEventListener("maxandra:focus-composer", onFocus);
+      window.removeEventListener("maxandra:chat-search", onSearch);
+    };
+  }, []);
   const textRef = useRef("");
   const msgEls = useRef<Map<string, HTMLDivElement>>(new Map());
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -540,6 +554,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       }
       if (cur < totalMsgCount) { cur = Math.min(totalMsgCount, cur + 250); setLoadedCount(cur); }
     }, 200);
+  };
+  const launchGroupCall = async (kind: "audio" | "video") => {
+    try { await groupCalls.startGroupCall(chatId, kind); }
+    catch (e) { pushToast("error", kind === "video" ? "Не удалось начать групповой видеозвонок" : "Не удалось начать групповой аудиозвонок", e instanceof Error ? e.message : undefined); }
   };
   const launchCall = (video: boolean) => {
     if (!user || calling || !meta?.other) return;
@@ -1006,18 +1024,16 @@ function ChatViewInner({ chatId }: { chatId: string }) {
 
   return (
     <div className="relative flex flex-col h-full min-h-0 screen-enter" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
-      <div className="chat-decor-layer" aria-hidden="true" />
       <span className="screen-veil" aria-hidden="true" />
       {/* ======= Шапка ======= */}
       {/* relative+z-40: шапка (и её меню «…» z-30 внутри) рисуется ПОВЕРХ закреплённой панели — раньше glass/backdrop-filter шапки создавал свой stacking-context, и закреп позже в DOM перекрывал меню */}
       <div className="relative z-40 glass-panel glass-panel--top px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
-        <span className="chat-ny-strip" aria-hidden="true" />
         <button onClick={closeChat} className="md:hidden text-[var(--tx-dim)] hover:text-[var(--tx)] p-1 cursor-pointer" aria-label="Назад">
           <IconBack size={22} />
         </button>
         {isDirect && !saved && meta.other ? (
           <button onClick={() => openUserProfile(meta.other!.id)} className="flex items-center gap-3 min-w-0 cursor-pointer group text-left">
-            <Avatar name={title} avatar={meta.other.avatar} size={42} online={presence[meta.other.id] !== undefined} />
+            <Avatar name={title} avatar={meta.other.avatar} video={meta.other.video_avatar} size={42} online={presence[meta.other.id] !== undefined} />
             <span className="min-w-0">
               <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] control-motion">{title}</span>
               <span className={`text-[12.5px] truncate block ${presence[meta.other.id] !== undefined ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-faint)]"}`}>{subtitle}</span>
@@ -1035,7 +1051,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           </div>
         ) : meta.type === "group" ? (
           <button type="button" onClick={() => setGroupOpen(true)} className="flex items-center gap-3 min-w-0 cursor-pointer group text-left">
-            <Avatar name={title} avatar={meta.avatar} size={42} />
+            <Avatar name={title} avatar={meta.avatar} video={meta.videoAvatar} size={42} />
             <span className="min-w-0">
               <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] control-motion">{title}</span>
               <span className="text-[12.5px] truncate block text-[var(--tx-faint)]">
@@ -1045,7 +1061,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           </button>
         ) : (
           <div className="flex items-center gap-3 min-w-0">
-            <Avatar name={title} avatar={meta.avatar} size={42} />
+            <Avatar name={title} avatar={meta.avatar} video={meta.videoAvatar} size={42} />
             <span className="min-w-0">
               <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] control-motion">{title}</span>
               <span className={`text-[12.5px] truncate block ${presence[meta.members[0]?.id] !== undefined ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-faint)]"}`}>
@@ -1072,6 +1088,24 @@ function ChatViewInner({ chatId }: { chatId: string }) {
               onClick={() => launchCall(true)}
               className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               title="Видеозвонок"
+            >
+              <IconVideo size={20} />
+            </button>
+          </div>
+        )}
+        {!isDirect && meta.type === "group" && (
+          <div className="hidden lg:flex items-center gap-1 shrink-0">
+            <button
+              onClick={() => void launchGroupCall("audio")}
+              className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer"
+              title="Групповой аудиозвонок" aria-label="Групповой аудиозвонок"
+            >
+              <IconPhone size={20} />
+            </button>
+            <button
+              onClick={() => void launchGroupCall("video")}
+              className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer"
+              title="Групповой видеозвонок" aria-label="Групповой видеозвонок"
             >
               <IconVideo size={20} />
             </button>
@@ -1122,6 +1156,22 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                         launchCall(true);
                       }} />
                     </>
+                  )}
+                  {!isDirect && meta.type === "group" && (
+                    <>
+                      <MenuRow icon={<IconPhone size={16} />} label="Групповой аудиозвонок" onClick={() => {
+                        setHeadMenu(false);
+                        void launchGroupCall("audio");
+                      }} />
+                      <MenuRow icon={<IconVideo size={16} />} label="Групповой видеозвонок" onClick={() => {
+                        setHeadMenu(false);
+                        void launchGroupCall("video");
+                      }} />
+                    </>
+                  )}
+                  {((isDirect && !saved) || (meta.type === "group" && isManager)) && (
+                    <MenuRow icon={<IconImage size={16} />} label="Обои чата"
+                      onClick={() => { setHeadMenu(false); setWallpaperOpen(true); }} />
                   )}
                   <MenuRow icon={<IconFileText size={16} />} label="Экспорт истории (.txt)" onClick={exportChat} />
                   {!isDirect && myRole && myRole !== "owner" && (
@@ -1360,8 +1410,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                           <button key={emoji} onClick={() => sendSticker(emoji)} aria-label={img ? "Стикер" : emoji}
                             className="rounded-xl py-1.5 flex items-center justify-center hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                             {img
-                              ? <img src={img} alt="Стикер" className="w-11 h-11 object-contain select-none pointer-events-none" draggable={false} />
-                              : <span className="text-[26px]">{emoji}</span>}
+                              ? <img src={img} alt="Стикер" className={`sticker-anim ${stickers.stickerAnimationClass(emoji)} w-11 h-11 object-contain select-none pointer-events-none`} draggable={false} />
+                              : <span className={`sticker-anim ${stickers.stickerAnimationClass(emoji)} inline-block text-[26px]`}>{emoji}</span>}
                           </button>
                         );
                       })}
@@ -1525,7 +1575,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     }}
                     className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-[var(--g-hover)] cursor-pointer"
                   >
-                    <Avatar name={m.name} avatar={m.avatar} size={30} />
+                    <Avatar name={m.name} avatar={m.avatar} video={m.video_avatar} size={30} />
                     <span className="flex-1 min-w-0">
                       <span className="font-semibold text-[13.5px] text-[var(--tx)] truncate block">{m.name}</span>
                       <span className="text-[11.5px] text-[var(--tx-faint)] truncate block">@{m.username}</span>
@@ -1605,6 +1655,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         <GroupModal chatId={chatId} meId={user.id} type={meta.type} onClose={() => setGroupOpen(false)}
           onLeave={meta.myRole && meta.myRole !== "owner" ? () => { db.leaveChat(chatId, user.id); setGroupOpen(false); closeChat(); pushToast("info", meta.type === "channel" ? "Вы отписались" : "Вы покинули группу"); } : undefined} />
       )}</AnimatePresence>
+      <AnimatePresence>{wallpaperOpen && <ChatWallpaperModal chatId={chatId} current={meta.wallpaper} onClose={() => setWallpaperOpen(false)} />}</AnimatePresence>
       <AnimatePresence>{infoMsg && <InfoModal m={infoMsg} meId={user.id} members={memberById} onClose={() => setInfoMsg(null)} />}</AnimatePresence>
       <AnimatePresence>{pollOpen && <PollModal onClose={() => setPollOpen(false)} onSend={(q, opts) => {
         db.sendMessage({
@@ -1709,7 +1760,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: 0.22, ease: "easeOut" }}
             className="fixed inset-0 z-[66] flex items-center justify-center p-4" style={MODAL_BACKDROP}>
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.16, ease: "easeOut" }} className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[300px] text-center">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.36, ease: "easeOut" }} className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[300px] text-center">
               <Spinner size={30} className="text-[var(--acc)] mx-auto" />
               <div className="font-display font-bold text-[15px] text-[var(--tx)] mt-3">Готовим видео…</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mt-1.5 leading-relaxed">Конвертируем в универсальный формат со звуком</p>
@@ -1816,7 +1867,9 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
   const [editOpen, setEditOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [savingPhoto, setSavingPhoto] = useState(false);
+  const [savingVideo, setSavingVideo] = useState(false);
   const photoRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLInputElement>(null);
   const [ctab, setCtab] = useState<"info" | "subs" | "media" | "members" | "invite">(type === "channel" ? "info" : "members");
   const [shareOpen, setShareOpen] = useState(false);
   const [link, setLink] = useState(meta?.inviteLink ?? "");
@@ -1901,6 +1954,20 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
     } catch (e) { pushToast("error", "Не удалось обработать фото", e instanceof Error ? e.message : undefined); }
     finally { setSavingPhoto(false); }
   };
+  const pickVideo = async (f: File | undefined) => {
+    if (!f) return;
+    if (!/^video\/(mp4|webm)$/i.test(f.type)) { pushToast("error", "Нужен короткий видеофайл MP4 или WebM"); return; }
+    if (f.size > 8 * 1024 * 1024) { pushToast("error", "Видеоаватар — до 8 МБ"); return; }
+    setSavingVideo(true);
+    try {
+      const dataUrl = await fileToDataURL(f);
+      const id = await net.uploadFile(f.name || "chat-video-avatar.mp4", f.type, dataUrl);
+      db.updateChatMeta(chatId, { videoAvatar: id });
+      pushToast("success", "Видеоаватар обновлён");
+    } catch (e) {
+      pushToast("error", "Не удалось загрузить видеоаватар", e instanceof Error ? e.message : undefined);
+    } finally { setSavingVideo(false); }
+  };
   return (
     <ModalShell onClose={onClose} width={460}>
       {/* Верхняя панель как в Telegram: заголовок, редактирование, закрытие */}
@@ -1927,7 +1994,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
       <div className="flex flex-col items-center text-center pt-2">
         <button type="button" onClick={() => { if (isManager) (editOpen ? photoRef.current?.click() : setEditOpen(true)); }}
           className={`relative shrink-0 group ${isManager ? "cursor-pointer" : "cursor-default"}`} aria-label={isManager ? "Сменить фото" : undefined}>
-          <Avatar name={meta.title || "?"} avatar={meta.avatar} size={92} />
+          <Avatar name={meta.title || "?"} avatar={meta.avatar} video={meta.videoAvatar} size={92} />
           {isManager && (
             <span className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full flex items-center justify-center text-[var(--acc-ink)] border-2 border-[var(--bg-1)]" style={{ background: "var(--acc)" }}>
               {savingPhoto ? <Spinner size={15} /> : <IconCamera size={15} sw={2} />}
@@ -1980,12 +2047,27 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
       {/* Сворачиваемая форма редактирования */}
       <AnimatePresence initial={false}>
         {editOpen && (
-          <motion.div key="edit" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}
+          <motion.div key="edit" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.34 }}
             className="glass-soft rounded-2xl p-3 mt-3">
             <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Название</label>
             <input className="field mb-3" value={name} onChange={(e) => setName(e.target.value)} maxLength={48} />
             <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Описание</label>
             <textarea className="field mb-3 resize-none" rows={2} placeholder="О чём этот чат" value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={200} />
+            <input ref={videoRef} type="file" accept="video/mp4,video/webm" hidden aria-label="Видеоаватар чата"
+              onChange={(e) => { void pickVideo(e.target.files?.[0]); e.target.value = ""; }} />
+            <div className="flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 mb-3 bg-[var(--g-hover)]">
+              <span className="text-[var(--acc)] shrink-0"><IconVideo size={17} /></span>
+              <span className="min-w-[110px] flex-1 text-[12.5px] font-bold text-[var(--tx)]">
+                Видеоаватар
+                <span className="block text-[11px] font-medium text-[var(--tx-faint)]">MP4/WebM до 8 МБ · вместо фото</span>
+              </span>
+              <GlassButton variant="soft" size="sm" disabled={savingVideo} onClick={() => videoRef.current?.click()}>
+                {savingVideo ? <Spinner size={14} /> : (meta.videoAvatar ? "Заменить" : "Загрузить")}
+              </GlassButton>
+              {meta.videoAvatar && (
+                <GlassButton variant="ghost" size="sm" onClick={() => { db.updateChatMeta(chatId, { videoAvatar: null }); pushToast("info", "Видеоаватар убран"); }}>Убрать</GlassButton>
+              )}
+            </div>
             <GlassButton variant="primary" size="md" className="w-full" onClick={saveInfo} disabled={name.trim().length < 2}>
               <IconCheck size={16} /> Сохранить название и описание
             </GlassButton>
@@ -2013,12 +2095,12 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
 
           <AnimatePresence initial={false}>
             {ctab === "members" && (
-              <motion.div key="members" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
+              <motion.div key="members" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Участники · {meta.members.length}</label>
                 <div className="space-y-1 mb-4 max-h-[220px] overflow-y-auto scroll-slim">
                   {meta.members.map((m) => (
                     <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
-                      <Avatar name={m.name} avatar={m.avatar} size={36} />
+                      <Avatar name={m.name} avatar={m.avatar} video={m.video_avatar} size={36} />
                       <span className="flex-1 min-w-0">
                         <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">
                           {m.name}{m.id === meId && " (вы)"}
@@ -2053,7 +2135,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
                       {candidates.map((u) => (
                         <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Участник добавлен", u.name); }}
                           className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
-                          <Avatar name={u.name} avatar={u.avatar} size={36} />
+                          <Avatar name={u.name} avatar={u.avatar} video={u.video_avatar} size={36} />
                           <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{u.name}</span>
                           <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
                         </button>
@@ -2065,7 +2147,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
             )}
 
             {ctab === "media" && (
-              <motion.div key="gmedia" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+              <motion.div key="gmedia" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.34 }}>
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Медиа группы · {media.length}</label>
                 <MediaGrid items={media} onOpen={(p) => setLightboxSrc(p)}
                   emptyText={<>В группе пока нет фото, видео и файлов.<br />Отправьте первое вложение — оно появится здесь.</>} />
@@ -2073,7 +2155,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
             )}
 
             {ctab === "invite" && (
-              <motion.div key="invite" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+              <motion.div key="invite" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.34 }}>
                 {/* Ссылка-приглашение (группы всегда приватные — вход только по ссылке) */}
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Ссылка-приглашение</label>
                 {meta.inviteLink ? (
@@ -2118,7 +2200,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
 
           <AnimatePresence initial={false}>
             {ctab === "info" && (
-              <motion.div key="info" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
+              <motion.div key="info" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
                 {/* Приватность */}
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Тип канала</label>
                 <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-3">
@@ -2182,12 +2264,12 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
             )}
 
             {ctab === "subs" && (
-              <motion.div key="subs" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+              <motion.div key="subs" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.34 }}>
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Подписчики · {meta.members.length}</label>
                 <div className="space-y-1 mb-4 max-h-[240px] overflow-y-auto scroll-slim">
                   {meta.members.map((m) => (
                     <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
-                      <Avatar name={m.name} avatar={m.avatar} size={36} />
+                      <Avatar name={m.name} avatar={m.avatar} video={m.video_avatar} size={36} />
                       <span className="flex-1 min-w-0">
                         <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">{m.name}{m.id === meId && " (вы)"}</span>
                         <span className="block text-[11.5px] text-[var(--tx-faint)]">
@@ -2217,7 +2299,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
                       {candidates.map((u) => (
                         <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Подписчик добавлен", u.name); }}
                           className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
-                          <Avatar name={u.name} avatar={u.avatar} size={36} />
+                          <Avatar name={u.name} avatar={u.avatar} video={u.video_avatar} size={36} />
                           <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{u.name}</span>
                           <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
                         </button>
@@ -2232,7 +2314,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
             )}
 
             {ctab === "media" && (
-              <motion.div key="media" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }}>
+              <motion.div key="media" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.34 }}>
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Медиа канала · {media.length}</label>
                 <MediaGrid items={media} onOpen={(p) => setLightboxSrc(p)}
                   emptyText={<>В канале пока нет фото, видео и файлов.<br />Опубликуйте первый пост с вложением — оно появится здесь.</>} />
@@ -2312,7 +2394,7 @@ function ShareChatPicker({ meId, excludeChatId, onClose, onPick }: {
                   <IconCheck size={18} />
                 </span>
               ) : (
-                <Avatar name={name} avatar={c.type === "direct" ? c.other?.avatar : c.avatar} size={36} />
+                <Avatar name={name} avatar={c.type === "direct" ? c.other?.avatar : c.avatar} video={c.type === "direct" ? c.other?.video_avatar : c.videoAvatar} size={36} />
               )}
               <span className="flex-1 min-w-0">
                 <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">{name}</span>
@@ -2531,5 +2613,60 @@ export default function ChatView({ chatId }: { chatId: string }) {
     }>
       <ChatViewInner chatId={chatId} />
     </ErrorBoundary>
+  );
+}
+
+/* Обои чата: пресеты или своё фото; значение хранится в чате и одинаково у всех участников. */
+function ChatWallpaperModal({ chatId, current, onClose }: { chatId: string; current: string | null; onClose: () => void }) {
+  const { pushToast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const apply = (wallpaper: string | null, message: string) => {
+    db.updateChatMeta(chatId, { wallpaper });
+    pushToast("success", message);
+  };
+  const pick = async (f: File | undefined) => {
+    if (!f) return;
+    if (!f.type.startsWith("image/")) { pushToast("error", "Это не изображение"); return; }
+    if (f.size > 15 * 1024 * 1024) { pushToast("error", "Фото для обоев — до 15 МБ"); return; }
+    setBusy(true);
+    try {
+      const { compressImage } = await import("../lib/utils");
+      const b64 = await compressImage(f, 1400, 0.82);
+      const id = await net.uploadFile("wallpaper.jpg", "image/jpeg", b64);
+      apply(id, "Обои чата обновлены");
+    } catch (e) {
+      pushToast("error", "Не удалось загрузить обои", e instanceof Error ? e.message : undefined);
+    } finally { setBusy(false); }
+  };
+  return (
+    <ModalShell onClose={onClose} width={450}>
+      <div className="font-display font-bold text-[17px] text-[var(--tx)]">Обои чата</div>
+      <p className="text-[12.5px] text-[var(--tx-dim)] mt-1 mb-3 leading-relaxed">
+        Обои видны всем участникам одинаково. Новогодние снежинки и гирлянда рисуются поверх обоев на фоне и не мешают сообщениям.
+      </p>
+      <div className="grid grid-cols-3 gap-2">
+        {WALLPAPER_PRESETS.map((p) => {
+          const value = "preset:" + p.id;
+          const active = current === value;
+          return (
+            <button key={p.id} type="button" onClick={() => apply(value, "Обои чата обновлены")}
+              className={`relative rounded-xl overflow-hidden aspect-[4/3] border-2 cursor-pointer control-motion ${active ? "border-[var(--acc)]" : "border-[var(--g-border)] hover:border-[var(--g-border-hi)]"}`}
+              style={{ backgroundImage: p.background }} aria-pressed={active} title={p.name}>
+              <span className="absolute inset-x-0 bottom-0 px-2 py-1 text-[10.5px] font-bold text-white text-left bg-[rgba(2,6,12,0.55)] truncate">{p.name}</span>
+              {active && <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center text-[var(--acc-ink)]" style={{ background: "var(--acc)" }}><IconCheck size={12} /></span>}
+            </button>
+          );
+        })}
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" hidden aria-label="Загрузить фото обоев"
+        onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
+      <div className="flex flex-wrap gap-2 mt-4">
+        <GlassButton variant="soft" size="md" className="flex-1" disabled={busy} onClick={() => fileRef.current?.click()}>
+          {busy ? <Spinner size={16} /> : <IconImage size={16} />} Загрузить фото
+        </GlassButton>
+        <GlassButton variant="ghost" size="md" onClick={() => apply(null, "Обои чата убраны")}>Без обоев</GlassButton>
+      </div>
+    </ModalShell>
   );
 }
