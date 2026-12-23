@@ -25,6 +25,7 @@
 import * as net from "./net";
 import * as callNotifs from "./callNotifications";
 import * as db from "./db";
+import { startNativeScreenShare, stopNativeScreenShare, supportsNativeScreenShare } from "./screenCapture";
 
 /** Публичные ICE-серверы — без ключей, без своего сервера, без оплаты. */
 const ICE_SERVERS: RTCIceServer[] = [
@@ -60,6 +61,8 @@ export interface CallEvent {
   to?: string;
   callId?: string;
   callType?: CallType;
+  screenLocal?: boolean;
+  screenRemote?: boolean;
 }
 
 type CallListener = (ev: CallEvent) => void;
@@ -78,6 +81,14 @@ let bcChannel: BroadcastChannel | null = null;
 let currentPeerName: string = ""; // имя собеседника
 let pendingOffer: RTCSessionDescriptionInit | null = null; // сохранённый offer для входящего звонка
 let currentCallType: CallType = "video"; // тип текущего звонка
+let videoSender: RTCRtpSender | null = null;
+let screenStream: MediaStream | null = null;
+let cameraTrack: MediaStreamTrack | null = null;
+let localScreenActive = false;
+let remoteScreenActive = false;
+let negotiating = false;
+let negotiationPending = false;
+let ignoreNegotiationUntil = 0;
 /* ICE-кандидаты, пришедшие до создания pc / установки remoteDescription.
    Без буфера они терялись (pc?.addIceCandidate молча игнорировался) —
    в сетях, где нужен именно relay-кандидат, звонок не соединялся. */
@@ -128,6 +139,12 @@ export function getCurrentPeerId(): string | null { return currentPeerId; }
 export function getCurrentPeerName(): string { return currentPeerName; }
 /** Тип текущего звонка (video/audio). */
 export function getCallType(): CallType { return currentCallType; }
+/** Идёт ли сейчас демонстрация экрана с этого устройства. */
+export function isScreenSharing(): boolean { return localScreenActive; }
+/** Показывает ли собеседник свой экран. */
+export function isRemoteScreenSharing(): boolean { return remoteScreenActive; }
+/** Локальный поток демонстрации экрана (для превью). */
+export function getScreenStream(): MediaStream | null { return screenStream; }
 
 /** Инициализация модуля — подписка на входящие сигнальные сообщения. */
 export function initCalls(): void {
@@ -264,6 +281,26 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
   }
 
   if (data.type === "offer") {
+    /* Повторное согласование (renegotiation) во время активного звонка —
+       например, абонент на аудиозвонке включает демонстрацию экрана. */
+    if (currentState === "connected" && callId === currentCallId && pc) {
+      const renegSdp = typeof data.sdp === "object" ? (data.sdp as RTCSessionDescriptionInit).sdp : (data.sdp as string);
+      void (async () => {
+        try {
+          ignoreNegotiationUntil = Date.now() + 600;
+          await pc!.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: renegSdp }));
+          flushPendingIce();
+          const answer = await pc!.createAnswer();
+          await pc!.setLocalDescription(answer);
+          if (currentPeerId && currentCallId) {
+            sendSignal(currentPeerId, { type: "answer", sdp: pc!.localDescription ?? answer, callType: currentCallType }, currentCallId);
+          }
+        } catch (e) {
+          console.error(`[call] Renegotiation offer handling failed:`, e);
+        }
+      })();
+      return;
+    }
     /* Входящий звонок */
     if (currentState !== "idle") {
       /* Уже в звонке — отклоняем */
@@ -306,7 +343,7 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
   }
 
   if (data.type === "answer") {
-    if (currentState !== "outgoing" || callId !== currentCallId) {
+    if ((currentState !== "outgoing" && currentState !== "connected") || callId !== currentCallId) {
       console.log(`[call] Ignoring answer: state=${currentState}, callId=${callId}, currentCallId=${currentCallId}`);
       return;
     }
@@ -323,6 +360,13 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
       .catch((e) => {
         console.error(`[call] Error setting remote description (answer):`, e);
       });
+    return;
+  }
+
+  if (data.type === "screen") {
+    if (callId !== currentCallId) return;
+    remoteScreenActive = Boolean(data.active);
+    if (currentState === "connected") notify("connected", { screenLocal: localScreenActive, screenRemote: remoteScreenActive });
     return;
   }
 
@@ -374,6 +418,35 @@ export function ensureSignalHandler(): void {
 function createPeerConnection(): RTCPeerConnection {
   const config: RTCConfiguration = { iceServers: ICE_SERVERS };
   pc = new RTCPeerConnection(config);
+  remoteStream = new MediaStream();
+  let localNegotiating = false;
+  let pendingNegotiation = false;
+
+  const runNegotiation = async () => {
+    if (!pc || currentState !== "connected" || !currentPeerId || !currentCallId) { localNegotiating = false; return; }
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (currentPeerId && currentCallId && currentState === "connected") {
+        sendSignal(currentPeerId, { type: "offer", sdp: pc.localDescription ?? offer, callType: currentCallType }, currentCallId);
+      }
+    } catch (e) {
+      console.error("[call] Renegotiation offer failed:", e);
+    } finally {
+      localNegotiating = false;
+      if (pendingNegotiation) {
+        pendingNegotiation = false;
+        if (pc && currentState === "connected") { localNegotiating = true; void runNegotiation(); }
+      }
+    }
+  };
+  pc.onnegotiationneeded = () => {
+    if (currentState !== "connected") return;
+    if (Date.now() < ignoreNegotiationUntil) return;
+    if (localNegotiating) { pendingNegotiation = true; return; }
+    localNegotiating = true;
+    void runNegotiation();
+  };
 
   /* Диагностика ICE: типы собранных кандидатов (host/srflx/relay).
      Если relay не появился — публичный TURN в этой сети недоступен
@@ -385,13 +458,15 @@ function createPeerConnection(): RTCPeerConnection {
 
   pc.ontrack = (ev: RTCTrackEvent) => {
     console.log(`[call] Remote track received: ${ev.track.kind}`);
-    remoteStream = ev.streams[0] ?? remoteStream;
-    console.log(`[call] Remote stream set:`, remoteStream);
-    if (remoteStream) {
-      console.log(`[call] Remote stream tracks: video=${remoteStream.getVideoTracks().length}, audio=${remoteStream.getAudioTracks().length}`);
+    /* Все удалённые дорожки (камера, микрофон, демонстрация экрана) собираем в
+       один поток: иначе вторая дорожка перезаписывала первый поток и пропадал звук. */
+    if (!remoteStream) remoteStream = new MediaStream();
+    if (ev.track && !remoteStream.getTracks().some((t) => t.id === ev.track.id)) {
+      remoteStream.addTrack(ev.track);
     }
+    console.log(`[call] Remote stream tracks: video=${remoteStream.getVideoTracks().length}, audio=${remoteStream.getAudioTracks().length}`);
     // Уведомляем UI об обновлении
-    notify("connected");
+    notify("connected", { screenLocal: localScreenActive, screenRemote: remoteScreenActive });
   };
 
   pc.onicecandidate = (ev: { candidate: RTCIceCandidate | null }) => {
@@ -431,6 +506,16 @@ function cleanup(): void {
   if (currentCallId) void callNotifs.cancelCallNotification(currentCallId);
   localStream?.getTracks().forEach((t) => t.stop());
   localStream = null;
+  screenStream?.getTracks().forEach((t) => { try { t.stop(); } catch { /* noop */ } });
+  void stopNativeScreenShare();
+  screenStream = null;
+  videoSender = null;
+  cameraTrack = null;
+  localScreenActive = false;
+  remoteScreenActive = false;
+  negotiating = false;
+  negotiationPending = false;
+  ignoreNegotiationUntil = 0;
   remoteStream = null;
   pendingOffer = null;
   pendingIce = [];
@@ -543,6 +628,8 @@ export async function startCall(myId: string, peerId: string, callType: CallType
 
   const conn = createPeerConnection();
   localStream.getTracks().forEach((t) => conn.addTrack(t, localStream!));
+  videoSender = conn.getSenders().find((s) => s.track?.kind === "video") ?? null;
+  cameraTrack = localStream.getVideoTracks()[0] ?? null;
 
   const offer = await conn.createOffer({ offerToReceiveVideo: callType === "video", offerToReceiveAudio: true });
   await conn.setLocalDescription(offer);
@@ -603,6 +690,8 @@ export async function acceptCall(): Promise<void> {
   console.log(`[call] Creating peer connection and setting remote description`);
   const conn = createPeerConnection();
   localStream.getTracks().forEach((t) => conn.addTrack(t, localStream!));
+  videoSender = conn.getSenders().find((s) => s.track?.kind === "video") ?? null;
+  cameraTrack = localStream.getVideoTracks()[0] ?? null;
 
   // Устанавливаем удалённое описание (offer от звонящего)
   // pendingOffer уже десериализован в handleSignal как { type, sdp }
@@ -632,7 +721,65 @@ export async function acceptCall(): Promise<void> {
   sendSignal(currentPeerId, { type: "answer", sdp: answer, callType: currentCallType }, currentCallId);
   console.log(`[call] Answer sent to ${currentPeerId}`);
   
-  notify("connected");
+  notify("connected", { screenLocal: localScreenActive, screenRemote: remoteScreenActive });
+}
+
+/** Включить демонстрацию экрана (вкладки/окна на ПК или всего экрана на телефоне). */
+export async function startScreenShare(): Promise<void> {
+  if (currentState !== "connected" || !pc || !currentPeerId || !currentCallId) {
+    throw new Error("Звонок не активен");
+  }
+  if (localScreenActive || screenStream) return;
+  const md = navigator.mediaDevices as MediaDevices & { getDisplayMedia?: (constraints?: DisplayMediaStreamOptions) => Promise<MediaStream> };
+  let stream: MediaStream;
+  if (typeof md?.getDisplayMedia === "function") {
+    stream = await md.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: false });
+  } else if (supportsNativeScreenShare()) {
+    /* Android WebView без getDisplayMedia: нативный MediaProjection → canvas.captureStream. */
+    const native = await startNativeScreenShare();
+    if (!native) throw new Error("Демонстрация экрана не поддерживается на этом устройстве");
+    stream = native;
+  } else {
+    throw new Error("Демонстрация экрана не поддерживается на этом устройстве");
+  }
+  const track = stream.getVideoTracks()[0];
+  if (!track) {
+    stream.getTracks().forEach((t) => t.stop());
+    throw new Error("Не удалось захватить экран");
+  }
+  screenStream = stream;
+  track.addEventListener("ended", () => { void stopScreenShare(); });
+  if (videoSender && cameraTrack) {
+    /* Видеозвонок: подменяем видеодорожку камеры на экран без пересогласования. */
+    await videoSender.replaceTrack(track);
+  } else {
+    /* Аудиозвонок: добавляем видеодорожку — сработает onnegotiationneeded. */
+    videoSender = pc.addTrack(track, stream);
+  }
+  localScreenActive = true;
+  sendSignal(currentPeerId, { type: "screen", active: true }, currentCallId);
+  notify("connected", { screenLocal: true, screenRemote: remoteScreenActive });
+}
+
+/** Остановить демонстрацию экрана и вернуть камеру (если это видеозвонок). */
+export function stopScreenShare(): void {
+  if (!localScreenActive && !screenStream) return;
+  try { screenStream?.getTracks().forEach((t) => t.stop()); } catch { /* noop */ }
+  void stopNativeScreenShare();
+  screenStream = null;
+  localScreenActive = false;
+  if (videoSender) {
+    if (cameraTrack) {
+      void videoSender.replaceTrack(cameraTrack).catch(() => undefined);
+    } else if (pc) {
+      try { pc.removeTrack(videoSender); } catch { /* noop */ }
+      videoSender = null;
+    }
+  }
+  if (currentPeerId && currentCallId && currentState === "connected") {
+    sendSignal(currentPeerId, { type: "screen", active: false }, currentCallId);
+    notify("connected", { screenLocal: false, screenRemote: remoteScreenActive });
+  }
 }
 
 /** Отклонить входящий звонок. */

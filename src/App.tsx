@@ -371,8 +371,10 @@ function Shell() {
 
       {/* список чатов */}
       <aside className={`${adminOpen ? "hidden" : chatOpen ? "hidden md:flex" : "flex"} glass-panel glass-panel--side w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col`}>
-        <div key={tab} className="relative h-full min-h-0 overflow-hidden">
-          <span className={`screen-veil${navDirRef.current === "back" ? " screen-veil--back" : ""}`} aria-hidden="true" />
+        <div key={tab} className={`relative h-full min-h-0 overflow-hidden screen-swap${navDirRef.current === "back" ? " screen-swap--back" : ""}`}>
+          <div className="chat-decor-layer screen-side-decor" aria-hidden="true" />
+          <span className="screen-veil" aria-hidden="true" />
+          <div className="relative z-10 h-full min-h-0">
           {tab === "chats" && <ChatsList />}
           {tab === "friends" && (
             <Suspense fallback={<div className="h-full flex items-center justify-center"><Spinner size={28} /></div>}>
@@ -393,6 +395,7 @@ function Shell() {
               </Suspense>
             </div>
           )}
+          </div>
         </div>
       </aside>
 
@@ -508,8 +511,9 @@ function Toasts() {
       <AnimatePresence>
         {toasts.map((t) => (
           <motion.button key={t.id}
-            initial={{ opacity: 0, x: 28, scale: 0.97 }} animate={{ opacity: 1, x: 0, scale: 1 }} exit={{ opacity: 0, x: 20, scale: 0.98 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+  // Плавное появление тоста с лёгким подъёмом; выход чуть быстрее входа.
+            initial={{ opacity: 0, y: -8, x: 18, scale: 0.98 }} animate={{ opacity: 1, y: 0, x: 0, scale: 1 }} exit={{ opacity: 0, x: 16, scale: 0.985 }}
+            transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => dismissToast(t.id)}
             className="pointer-events-auto glass-deep rounded-[var(--radius-card)] px-4 py-3 text-left cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <div className="flex items-start gap-2.5">

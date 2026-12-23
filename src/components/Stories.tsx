@@ -27,11 +27,33 @@ function SendIcon({ size = 19 }: { size?: number }) {
   );
 }
 
+/* Кольцо историй автора: один кружок на пользователя, но с сегментами по числу
+   его историй (как в Instagram/Telegram): просмотренные сегменты приглушены. */
+function storyRingBackground(list: db.StoryRow[], viewerId: string, activeColor: string, viewedColor: string): string {
+  const n = list.length;
+  if (n <= 0) return "transparent";
+  if (n === 1) {
+    const viewed = db.storyViews(list[0].id).some((v) => v.user_id === viewerId);
+    return viewed ? viewedColor : activeColor;
+  }
+  const seg = 360 / n;
+  const gap = Math.min(5, seg * 0.24);
+  const stops: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const viewed = db.storyViews(list[i].id).some((v) => v.user_id === viewerId);
+    const col = viewed ? viewedColor : activeColor;
+    const a0 = i * seg;
+    const a1 = (i + 1) * seg;
+    stops.push(`transparent ${a0}deg ${a0 + gap / 2}deg`, `${col} ${a0 + gap / 2}deg ${a1 - gap / 2}deg`, `transparent ${a1 - gap / 2}deg ${a1}deg`);
+  }
+  return `conic-gradient(from -90deg, ${stops.join(", ")})`;
+}
+
 /** Горизонтальная лента историй над списком чатов. */
 export function StoriesBar() {
   const { user, tick } = useApp();
   const [publishOpen, setPublishOpen] = useState(false);
-  const [viewerFor, setViewerFor] = useState<string | null>(null);
+  const [viewerFor, setViewerFor] = useState<{ userId: string; authorIds: string[] } | null>(null);
 
   const stories = useMemo(() => (user ? db.visibleStories(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!user) return null;
@@ -44,13 +66,17 @@ export function StoriesBar() {
   }
   const groups = [...byAuthor.entries()];
   const myHas = byAuthor.has(user.id);
+  const myList = byAuthor.get(user.id) ?? [];
+  const orderedAuthors = [...(myHas ? [user.id] : []), ...groups.filter(([id]) => id !== user.id).map(([id]) => id)];
+  const viewedColor = "color-mix(in srgb, var(--tx-faint) 45%, transparent)";
+  const myRing = myHas ? storyRingBackground(myList, user.id, "var(--acc)", "var(--acc)") : "transparent";
 
   return (
     <div className="px-3 pb-2">
       <div className="flex gap-2.5 overflow-x-auto scroll-slim py-1">
-        <button onClick={() => (myHas ? setViewerFor(user.id) : setPublishOpen(true))} className="shrink-0 flex flex-col items-center gap-1 cursor-pointer group">
+        <button onClick={() => (myHas ? setViewerFor({ userId: user.id, authorIds: orderedAuthors }) : setPublishOpen(true))} className="shrink-0 flex flex-col items-center gap-1 cursor-pointer group">
           <span className="relative">
-            <span className="block rounded-full p-[2.5px]" style={{ background: myHas ? "var(--acc)" : "transparent" }}>
+            <span className="block rounded-full p-[2.5px]" style={{ background: myRing }}>
               <span className="block rounded-full p-[2px]" style={{ background: "var(--bg-1)" }}>
                 <Avatar name={user.name} avatar={user.avatar} size={52} />
               </span>
@@ -69,8 +95,8 @@ export function StoriesBar() {
           const author = db.getUser(authorId);
           const viewed = list.every((s) => db.storyViews(s.id).some((v) => v.user_id === user.id));
           return (
-            <button key={authorId} onClick={() => setViewerFor(authorId)} className="shrink-0 flex flex-col items-center gap-1 cursor-pointer">
-              <span className="rounded-full p-[2.5px]" style={{ background: viewed ? "color-mix(in srgb, var(--tx-faint) 45%, transparent)" : "var(--acc)" }}>
+            <button key={authorId} onClick={() => setViewerFor({ userId: authorId, authorIds: orderedAuthors })} className="shrink-0 flex flex-col items-center gap-1 cursor-pointer">
+              <span className="rounded-full p-[2.5px]" style={{ background: storyRingBackground(list, user.id, "var(--acc)", viewedColor) }}>
                 <span className="block rounded-full p-[2px]" style={{ background: "var(--bg-1)" }}>
                   <Avatar name={author ? db.displayName(author) : "?"} avatar={author?.avatar} size={48} />
                 </span>
@@ -84,7 +110,7 @@ export function StoriesBar() {
       </div>
 
       <AnimatePresence>{publishOpen && <StoryPublisher onClose={() => setPublishOpen(false)} />}</AnimatePresence>
-      <AnimatePresence>{viewerFor && <StoryViewer userId={viewerFor} onClose={() => setViewerFor(null)} />}</AnimatePresence>
+      <AnimatePresence>{viewerFor && <StoryViewer userId={viewerFor.userId} authorIds={viewerFor.authorIds} onClose={() => setViewerFor(null)} />}</AnimatePresence>
     </div>
   );
 }
@@ -200,8 +226,9 @@ export function StoryPublisher({ onClose }: { onClose: () => void }) {
 }
 
 /* ================= ПРОСМОТРЩИК ================= */
-export function StoryViewer({ userId, onClose, initialStoryId }: { userId: string; onClose: () => void; initialStoryId?: string | null }) {
+export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { userId: string; authorIds?: string[]; onClose: () => void; initialStoryId?: string | null }) {
   const { user, tick, pushToast } = useApp();
+  const [authorId, setAuthorId] = useState(userId);
   const [idx, setIdx] = useState(0);
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -213,15 +240,52 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
   const [burstVisible, setBurstVisible] = useState(false);
   const progressRef = useRef(0);
   const burstTimerRef = useRef<number | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
-  const author = useMemo(() => db.getUser(userId), [userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const list = useMemo(() => (user ? db.userProfileStories(userId, user.id).filter((s) => {
+  const author = useMemo(() => db.getUser(authorId), [authorId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const list = useMemo(() => (user ? db.userProfileStories(authorId, user.id).filter((s) => {
     const active = s.created_at + s.duration_h * 3600000 > Date.now();
     return active || s.saved;
-  }) : []), [user, userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const mine = user?.id === userId;
+  }) : []), [user, authorId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const authorIdx = authorIds ? authorIds.indexOf(authorId) : -1;
+  const mine = user?.id === authorId;
   const cur = list[idx];
+
+  const authorStories = (id: string) => (user ? db.userProfileStories(id, user.id).filter((s) => {
+    const active = s.created_at + s.duration_h * 3600000 > Date.now();
+    return active || s.saved;
+  }) : []);
+  /* Переход к следующему/предыдущему автору ленты (как в Instagram/Telegram):
+     пустые ленты пропускаем, на последнем авторе закрываем просмотрщик. */
+  const switchAuthor = (dir: 1 | -1, settleIdx: "first" | "last") => {
+    if (!authorIds || authorIds.length === 0) { onClose(); return; }
+    let pos = authorIds.indexOf(authorId);
+    if (pos < 0) pos = 0;
+    for (let step = 1; step < authorIds.length; step++) {
+      const nextPos = pos + dir * step;
+      if (nextPos < 0 || nextPos >= authorIds.length) break;
+      const nextId = authorIds[nextPos];
+      if (nextId === authorId) continue;
+      const nextList = authorStories(nextId);
+      if (!nextList.length) continue;
+      progressRef.current = 0;
+      setProgress(0);
+      setIdx(settleIdx === "last" ? nextList.length - 1 : 0);
+      setAuthorId(nextId);
+      return;
+    }
+    onClose();
+  };
+  const advanceStory = () => {
+    if (idx < list.length - 1) setIdx((i) => i + 1);
+    else if (authorIds && authorIdx >= 0 && authorIdx < authorIds.length - 1) switchAuthor(1, "first");
+    else onClose();
+  };
+  const previousStory = () => {
+    if (idx > 0) setIdx((i) => i - 1);
+    else if (authorIds && authorIdx > 0) switchAuthor(-1, "last");
+    else onClose();
+  };
 
   useEffect(() => {
     if (cur && user && cur.user_id !== user.id) db.markStoryViewed(cur.id, user.id);
@@ -246,12 +310,13 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
-      else if (e.key === "ArrowRight" && idx < list.length - 1) setIdx((i) => i + 1);
-      else if (e.key === "ArrowLeft" && idx > 0) setIdx((i) => i - 1);
+      else if (e.key === "ArrowRight") advanceStory();
+      else if (e.key === "ArrowLeft") previousStory();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, idx, list.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onClose, idx, list.length, authorIds, authorId, authorIdx]);
 
   const lastCurIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -266,12 +331,13 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
       setProgress(progressRef.current);
       if (progressRef.current >= 100) {
         if (idx < list.length - 1) setIdx((i) => i + 1);
+        else if (authorIds && authorIdx >= 0 && authorIdx < authorIds.length - 1) switchAuthor(1, "first");
         else onClose();
       }
     }, 60);
     return () => window.clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur?.id, paused, idx, showStats, replyOpen]);
+  }, [cur?.id, paused, idx, showStats, replyOpen, authorIds, authorId, authorIdx, list.length]);
 
   if (!user || !cur || !author) return null;
   const likes = db.storyLikes(cur.id);
@@ -321,6 +387,19 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
     <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.22, ease: "easeOut" }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onPointerDown={(e) => {
+        const el = e.target as HTMLElement;
+        if (el.closest("button,input")) return;
+        swipeStartRef.current = { x: e.clientX, y: e.clientY };
+        setPaused(true);
+      }}
+      onPointerUp={(e) => {
+        const s = swipeStartRef.current;
+        swipeStartRef.current = null;
+        setPaused(false);
+        if (s && e.clientY - s.y > 90 && Math.abs(e.clientX - s.x) < 80) onClose();
+      }}
+      onPointerCancel={() => { swipeStartRef.current = null; setPaused(false); }}
       className="fixed inset-0 z-[70] flex items-center justify-center story-shell" style={MODAL_BACKDROP}>
       <div className="relative h-full w-full max-w-[440px] flex flex-col overflow-hidden sm:rounded-[20px] sm:my-3 sm:h-[calc(100dvh-24px)]">
         {/* фото истории */}
@@ -380,11 +459,13 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
           </div>
         </div>
 
-        {/* переход по тапу */}
+        {/* переход по тапу: слева — назад, справа — вперёд; удержание ставит на паузу */}
         <button className="absolute left-0 top-16 bottom-20 w-1/3 z-10 cursor-pointer" aria-label="Назад"
-          onClick={() => (idx > 0 ? setIdx((i) => i - 1) : onClose())} />
+          onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)} onPointerLeave={() => setPaused(false)} onPointerCancel={() => setPaused(false)}
+          onClick={previousStory} />
         <button className="absolute right-0 top-16 bottom-20 w-1/3 z-10 cursor-pointer" aria-label="Далее"
-          onClick={() => (idx < list.length - 1 ? setIdx((i) => i + 1) : onClose())} />
+          onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)} onPointerLeave={() => setPaused(false)} onPointerCancel={() => setPaused(false)}
+          onClick={advanceStory} />
 
         {/* всплывающее сердце при лайке */}
         <AnimatePresence>

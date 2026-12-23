@@ -450,6 +450,16 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
 }
 
 /* ============ КОНТРОЛЫ ============ */
+/* Убираем системную прямоугольную подсветку нажатия (на Android/WebView она
+   выглядела как серая рамка «Windows 95» поверх скруглённых кнопок).
+   Вместо неё — мягкое собственное нажатие через opacity/scale у контролов. */
+html { -webkit-tap-highlight-color: transparent; }
+button, a, [role="button"], label, summary, input, textarea, select, [tabindex] {
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus:not(:focus-visible), a:focus:not(:focus-visible), [role="button"]:focus:not(:focus-visible) {
+  outline: none;
+}
 .control-motion {
   transition-property: opacity, transform, color, background-color, border-color;
   transition-duration: var(--motion-fast);
@@ -497,21 +507,15 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
   .liquid-hit:focus-visible::after {
     opacity: 0.85;
   }
-  button:not(:disabled):active::after,
-  [role="button"]:not([aria-disabled="true"]):active::after,
-  a:where(.glass, .glass-soft, .glass-deep, .glass-flat):not([aria-disabled="true"]):active::after,
-  .liquid-hit:active::after {
-    opacity: 1;
-  }
 }
-.liquid-btn:not(:disabled):active { transform: translateY(1px) scale(0.985); }
+.liquid-btn:not(:disabled):active { transform: scale(0.975); opacity: 0.9; }
 @media (hover: hover) {
   .liquid-btn:not(:disabled):hover { transform: translateY(-1px); }
   .nav-item:hover { transform: translateY(-1px); }
   .theme-card:hover { transform: translateY(-2px); }
 }
-.nav-item:active, .theme-card:active { transform: translateY(0) scale(0.985); }
-.mobile-tab:active { transform: scale(0.94); }
+.nav-item:active, .theme-card:active { transform: scale(0.975); background-color: var(--g-hover); }
+.mobile-tab:active { transform: scale(0.95); opacity: 0.85; }
 .liquid-btn--primary {
   background-color: var(--acc);
   color: var(--acc-ink);
@@ -570,24 +574,20 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
   box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 36%, transparent);
 }
 .screen-fade { animation: screenFade 220ms var(--motion-ease) both; }
-/* Лёгкая вуаль перехода: контент экрана появляется сразу (без transform/opacity
-   на всём тяжёлом контейнере — это заставляло заново растеризовать экран и
-   давало провалы кадров на телефонах), а поверх мягко растворяется градиент
-   со световым бликом. Анимируются только opacity и transform одного слоя. */
+/* Плавная смена экрана: мягкое растворение + короткий сдвиг по направлению
+   перехода. Анимируются только opacity и transform (композиторные свойства),
+   без бликов и резких обрывов — движение объясняет, куда ушёл экран. */
 .screen-veil {
   position: absolute; inset: 0; z-index: 35; pointer-events: none; overflow: hidden;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--bg-0) 78%, transparent) 0%, color-mix(in srgb, var(--bg-1) 26%, transparent) 44%, transparent 100%);
-  animation: screenVeil 280ms var(--motion-ease) both;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg-0) 62%, transparent) 0%, color-mix(in srgb, var(--bg-1) 18%, transparent) 46%, transparent 100%);
+  animation: screenVeil 250ms var(--motion-ease) both;
 }
-.screen-veil::after {
-  content: ""; position: absolute; top: -20%; bottom: -20%; left: 0; width: 55%;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--tx) 8%, transparent), transparent);
-  transform: translateX(-130%) skewX(-10deg);
-  animation: screenSweep 520ms var(--motion-ease);
-}
-.screen-veil--back::after { animation-name: screenSweepBack; }
-.screen-enter { animation: screenEnter 280ms var(--motion-ease); }
-.step-progress { transition: transform 220ms var(--motion-ease); }
+.screen-enter { animation: screenEnter 260ms var(--motion-ease); }
+.screen-swap { animation: screenSwapForward 250ms var(--motion-ease); }
+.screen-swap--back { animation-name: screenSwapBack; }
+.step-progress { transition: transform 260ms var(--motion-ease); }
+.liquid-segment { transition: color 180ms var(--motion-ease), background-color 200ms var(--motion-ease), border-color 200ms var(--motion-ease); }
+.liquid-segment:not(:disabled):active { transform: scale(0.97); }
 .step-digit {
   text-shadow: 0 1px 3px var(--bg-0), 0 0 10px var(--bg-0);
 }
@@ -625,30 +625,55 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
   animation: splashProgress 1900ms cubic-bezier(0.32, 0.72, 0, 1) 320ms both;
 }
 .splash-status { animation: splashRise 620ms var(--motion-ease) 420ms both; }
-/* Новогодние атрибуты внутри чатов: узкая гирлянда на кромке шапки и снежинки на фоне ленты. */
+/* Новогодние атрибуты внутри чатов: гирлянда на кромке шапки и снежинки на фоне ленты. */
 .chat-ny-strip {
-  position: absolute; left: 0; right: 0; bottom: -1px; height: 4px; pointer-events: none; overflow: hidden;
-  background-image: repeating-linear-gradient(90deg, transparent 0 14px, var(--acc) 14px 18px, transparent 18px 24px, var(--acc-2) 24px 27px, transparent 27px 36px);
-  opacity: 0.8;
-  animation: chatNyGlow 2.6s ease-in-out infinite;
+  position: absolute; left: 0; right: 0; bottom: 0; height: 9px; pointer-events: none; overflow: hidden;
+  background-color: transparent;
+  background-image:
+    radial-gradient(circle at 6px 4px, #FFF3D0 0 1.7px, transparent 2.6px),
+    radial-gradient(circle at 22px 4px, var(--acc) 0 2px, transparent 2.9px),
+    radial-gradient(circle at 38px 4px, #FFD9A0 0 1.7px, transparent 2.6px),
+    linear-gradient(90deg, transparent 0 2px, color-mix(in srgb, var(--acc) 45%, #9ACFC5) 2px 41px, transparent 41px);
+  background-size: 44px 9px, 44px 9px, 44px 9px, 44px 9px;
+  animation: chatNyGlow 3s ease-in-out infinite;
 }
 .chat-decor-layer {
-  position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; opacity: 0.55;
-  background-image:
-    radial-gradient(circle at 8% 16%, color-mix(in srgb, var(--tx) 55%, transparent) 0 1.2px, transparent 2px),
-    radial-gradient(circle at 24% 38%, color-mix(in srgb, var(--acc) 60%, transparent) 0 1.4px, transparent 2.4px),
-    radial-gradient(circle at 42% 12%, color-mix(in srgb, var(--tx) 45%, transparent) 0 1px, transparent 1.8px),
-    radial-gradient(circle at 62% 30%, color-mix(in srgb, var(--acc-2) 58%, transparent) 0 1.3px, transparent 2.2px),
-    radial-gradient(circle at 78% 18%, color-mix(in srgb, var(--tx) 50%, transparent) 0 1.1px, transparent 2px),
-    radial-gradient(circle at 92% 42%, color-mix(in srgb, var(--acc) 52%, transparent) 0 1.2px, transparent 2px),
-    radial-gradient(circle at 16% 68%, color-mix(in srgb, var(--acc-2) 48%, transparent) 0 1px, transparent 1.8px),
-    radial-gradient(circle at 54% 58%, color-mix(in srgb, var(--tx) 40%, transparent) 0 1px, transparent 1.8px),
-    radial-gradient(circle at 86% 72%, color-mix(in srgb, var(--tx) 45%, transparent) 0 1.2px, transparent 2px);
-  background-size: 210px 230px, 190px 250px, 230px 210px, 200px 240px, 220px 200px, 240px 260px, 180px 220px, 260px 240px, 200px 230px;
-  animation: chatSnowDrift 18s linear infinite;
+  position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: hidden;
 }
-@keyframes chatNyGlow { 0%,100% { opacity: 0.55; } 50% { opacity: 0.95; } }
-@keyframes chatSnowDrift { from { background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0; } to { background-position: 28px 46px, -22px 40px, 34px -36px, -30px 44px, 26px 38px, -24px 42px, 30px 36px, -28px 40px, 24px 38px; } }
+.chat-decor-layer::before {
+  content: ""; position: absolute; inset: -60px;
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27260%27%20height%3D%27260%27%20viewBox%3D%270%200%20260%20260%27%3E%3Cg%20stroke-opacity%3D%270.74%27%20fill-opacity%3D%270.74%27%3E%3Cg%20transform%3D%27translate%2848%2050%29%20rotate%2818%29%20scale%281.0%29%27%3E%3Cpath%20d%3D%27M2.40%200.00L20.00%200.00M10.00%200.00L14.88%20-3.49M10.00%200.00L14.88%203.49M14.80%200.00L18.38%20-2.56M14.80%200.00L18.38%202.56M1.20%202.08L10.00%2017.32M5.00%208.66L10.46%2011.15M5.00%208.66L4.42%2014.63M7.40%2012.82L11.40%2014.64M7.40%2012.82L6.98%2017.20M-1.20%202.08L-10.00%2017.32M-5.00%208.66L-4.42%2014.63M-5.00%208.66L-10.46%2011.15M-7.40%2012.82L-6.98%2017.20M-7.40%2012.82L-11.40%2014.64M-2.40%200.00L-20.00%200.00M-10.00%200.00L-14.88%203.49M-10.00%200.00L-14.88%20-3.49M-14.80%200.00L-18.38%202.56M-14.80%200.00L-18.38%20-2.56M-1.20%20-2.08L-10.00%20-17.32M-5.00%20-8.66L-10.46%20-11.15M-5.00%20-8.66L-4.42%20-14.63M-7.40%20-12.82L-11.40%20-14.64M-7.40%20-12.82L-6.98%20-17.20M1.20%20-2.08L10.00%20-17.32M5.00%20-8.66L4.42%20-14.63M5.00%20-8.66L10.46%20-11.15M7.40%20-12.82L6.98%20-17.20M7.40%20-12.82L11.40%20-14.64%27%20fill%3D%27none%27%20stroke%3D%27%23E8F7FF%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%23E8F7FF%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%28176%20104%29%20rotate%28-22%29%20scale%280.82%29%27%3E%3Cpath%20d%3D%27M1.56%200.00L13.00%200.00M6.50%200.00L9.67%20-2.27M6.50%200.00L9.67%202.27M9.62%200.00L11.95%20-1.66M9.62%200.00L11.95%201.66M0.78%201.35L6.50%2011.26M3.25%205.63L6.80%207.25M3.25%205.63L2.87%209.51M4.81%208.33L7.41%209.52M4.81%208.33L4.53%2011.18M-0.78%201.35L-6.50%2011.26M-3.25%205.63L-2.87%209.51M-3.25%205.63L-6.80%207.25M-4.81%208.33L-4.53%2011.18M-4.81%208.33L-7.41%209.52M-1.56%200.00L-13.00%200.00M-6.50%200.00L-9.67%202.27M-6.50%200.00L-9.67%20-2.27M-9.62%200.00L-11.95%201.66M-9.62%200.00L-11.95%20-1.66M-0.78%20-1.35L-6.50%20-11.26M-3.25%20-5.63L-6.80%20-7.25M-3.25%20-5.63L-2.87%20-9.51M-4.81%20-8.33L-7.41%20-9.52M-4.81%20-8.33L-4.53%20-11.18M0.78%20-1.35L6.50%20-11.26M3.25%20-5.63L2.87%20-9.51M3.25%20-5.63L6.80%20-7.25M4.81%20-8.33L4.53%20-11.18M4.81%20-8.33L7.41%20-9.52%27%20fill%3D%27none%27%20stroke%3D%27%23E8F7FF%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%23E8F7FF%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%2898%20188%29%20rotate%2834%29%20scale%280.68%29%27%3E%3Cpath%20d%3D%27M1.32%200.00L11.00%200.00M5.50%200.00L8.19%20-1.92M5.50%200.00L8.19%201.92M8.14%200.00L10.11%20-1.41M8.14%200.00L10.11%201.41M0.66%201.14L5.50%209.53M2.75%204.76L5.75%206.13M2.75%204.76L2.43%208.05M4.07%207.05L6.27%208.05M4.07%207.05L3.84%209.46M-0.66%201.14L-5.50%209.53M-2.75%204.76L-2.43%208.05M-2.75%204.76L-5.75%206.13M-4.07%207.05L-3.84%209.46M-4.07%207.05L-6.27%208.05M-1.32%200.00L-11.00%200.00M-5.50%200.00L-8.19%201.92M-5.50%200.00L-8.19%20-1.92M-8.14%200.00L-10.11%201.41M-8.14%200.00L-10.11%20-1.41M-0.66%20-1.14L-5.50%20-9.53M-2.75%20-4.76L-5.75%20-6.13M-2.75%20-4.76L-2.43%20-8.05M-4.07%20-7.05L-6.27%20-8.05M-4.07%20-7.05L-3.84%20-9.46M0.66%20-1.14L5.50%20-9.53M2.75%20-4.76L2.43%20-8.05M2.75%20-4.76L5.75%20-6.13M4.07%20-7.05L3.84%20-9.46M4.07%20-7.05L6.27%20-8.05%27%20fill%3D%27none%27%20stroke%3D%27%23E8F7FF%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%23E8F7FF%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%28208%20208%29%20rotate%288%29%20scale%280.55%29%27%3E%3Cpath%20d%3D%27M0.84%200.00L7.00%200.00M3.50%200.00L5.21%20-1.22M3.50%200.00L5.21%201.22M5.18%200.00L6.43%20-0.89M5.18%200.00L6.43%200.89M0.42%200.73L3.50%206.06M1.75%203.03L3.66%203.90M1.75%203.03L1.55%205.12M2.59%204.49L3.99%205.12M2.59%204.49L2.44%206.02M-0.42%200.73L-3.50%206.06M-1.75%203.03L-1.55%205.12M-1.75%203.03L-3.66%203.90M-2.59%204.49L-2.44%206.02M-2.59%204.49L-3.99%205.12M-0.84%200.00L-7.00%200.00M-3.50%200.00L-5.21%201.22M-3.50%200.00L-5.21%20-1.22M-5.18%200.00L-6.43%200.89M-5.18%200.00L-6.43%20-0.89M-0.42%20-0.73L-3.50%20-6.06M-1.75%20-3.03L-3.66%20-3.90M-1.75%20-3.03L-1.55%20-5.12M-2.59%20-4.49L-3.99%20-5.12M-2.59%20-4.49L-2.44%20-6.02M0.42%20-0.73L3.50%20-6.06M1.75%20-3.03L1.55%20-5.12M1.75%20-3.03L3.66%20-3.90M2.59%20-4.49L2.44%20-6.02M2.59%20-4.49L3.99%20-5.12%27%20fill%3D%27none%27%20stroke%3D%27%23E8F7FF%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%23E8F7FF%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3C%2Fg%3E%3C%2Fsvg%3E"), url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27260%27%20height%3D%27260%27%20viewBox%3D%270%200%20260%20260%27%3E%3Cg%20stroke-opacity%3D%270.74%27%20fill-opacity%3D%270.74%27%3E%3Cg%20transform%3D%27translate%2848%2050%29%20rotate%2818%29%20scale%281.0%29%27%3E%3Cpath%20d%3D%27M2.40%200.00L20.00%200.00M10.00%200.00L14.88%20-3.49M10.00%200.00L14.88%203.49M14.80%200.00L18.38%20-2.56M14.80%200.00L18.38%202.56M1.20%202.08L10.00%2017.32M5.00%208.66L10.46%2011.15M5.00%208.66L4.42%2014.63M7.40%2012.82L11.40%2014.64M7.40%2012.82L6.98%2017.20M-1.20%202.08L-10.00%2017.32M-5.00%208.66L-4.42%2014.63M-5.00%208.66L-10.46%2011.15M-7.40%2012.82L-6.98%2017.20M-7.40%2012.82L-11.40%2014.64M-2.40%200.00L-20.00%200.00M-10.00%200.00L-14.88%203.49M-10.00%200.00L-14.88%20-3.49M-14.80%200.00L-18.38%202.56M-14.80%200.00L-18.38%20-2.56M-1.20%20-2.08L-10.00%20-17.32M-5.00%20-8.66L-10.46%20-11.15M-5.00%20-8.66L-4.42%20-14.63M-7.40%20-12.82L-11.40%20-14.64M-7.40%20-12.82L-6.98%20-17.20M1.20%20-2.08L10.00%20-17.32M5.00%20-8.66L4.42%20-14.63M5.00%20-8.66L10.46%20-11.15M7.40%20-12.82L6.98%20-17.20M7.40%20-12.82L11.40%20-14.64%27%20fill%3D%27none%27%20stroke%3D%27%23E8F7FF%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%23E8F7FF%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%28176%20104%29%20rotate%28-22%29%20scale%280.82%29%27%3E%3Cpath%20d%3D%27M1.56%200.00L13.00%200.00M6.50%200.00L9.67%20-2.27M6.50%200.00L9.67%202.27M9.62%200.00L11.95%20-1.66M9.62%200.00L11.95%201.66M0.78%201.35L6.50%2011.26M3.25%205.63L6.80%207.25M3.25%205.63L2.87%209.51M4.81%208.33L7.41%209.52M4.81%208.33L4.53%2011.18M-0.78%201.35L-6.50%2011.26M-3.25%205.63L-2.87%209.51M-3.25%205.63L-6.80%207.25M-4.81%208.33L-4.53%2011.18M-4.81%208.33L-7.41%209.52M-1.56%200.00L-13.00%200.00M-6.50%200.00L-9.67%202.27M-6.50%200.00L-9.67%20-2.27M-9.62%200.00L-11.95%201.66M-9.62%200.00L-11.95%20-1.66M-0.78%20-1.35L-6.50%20-11.26M-3.25%20-5.63L-6.80%20-7.25M-3.25%20-5.63L-2.87%20-9.51M-4.81%20-8.33L-7.41%20-9.52M-4.81%20-8.33L-4.53%20-11.18M0.78%20-1.35L6.50%20-11.26M3.25%20-5.63L2.87%20-9.51M3.25%20-5.63L6.80%20-7.25M4.81%20-8.33L4.53%20-11.18M4.81%20-8.33L7.41%20-9.52%27%20fill%3D%27none%27%20stroke%3D%27%23E8F7FF%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%23E8F7FF%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%2898%20188%29%20rotate%2834%29%20scale%280.68%29%27%3E%3Cpath%20d%3D%27M1.32%200.00L11.00%200.00M5.50%200.00L8.19%20-1.92M5.50%200.00L8.19%201.92M8.14%200.00L10.11%20-1.41M8.14%200.00L10.11%201.41M0.66%201.14L5.50%209.53M2.75%204.76L5.75%206.13M2.75%204.76L2.43%208.05M4.07%207.05L6.27%208.05M4.07%207.05L3.84%209.46M-0.66%201.14L-5.50%209.53M-2.75%204.76L-2.43%208.05M-2.75%204.76L-5.75%206.13M-4.07%207.05L-3.84%209.46M-4.07%207.05L-6.27%208.05M-1.32%200.00L-11.00%200.00M-5.50%200.00L-8.19%201.92M-5.50%200.00L-8.19%20-1.92M-8.14%200.00L-10.11%201.41M-8.14%200.00L-10.11%20-1.41M-0.66%20-1.14L-5.50%20-9.53M-2.75%20-4.76L-5.75%20-6.13M-2.75%20-4.76L-2.43%20-8.05M-4.07%20-7.05L-6.27%20-8.05M-4.07%20-7.05L-3.84%20-9.46M0.66%20-1.14L5.50%20-9.53M2.75%20-4.76L2.43%20-8.05M2.75%20-4.76L5.75%20-6.13M4.07%20-7.05L3.84%20-9.46M4.07%20-7.05L6.27%20-8.05%27%20fill%3D%27none%27%20stroke%3D%27%23E8F7FF%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%23E8F7FF%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%28208%20208%29%20rotate%288%29%20scale%280.55%29%27%3E%3Cpath%20d%3D%27M0.84%200.00L7.00%200.00M3.50%200.00L5.21%20-1.22M3.50%200.00L5.21%201.22M5.18%200.00L6.43%20-0.89M5.18%200.00L6.43%200.89M0.42%200.73L3.50%206.06M1.75%203.03L3.66%203.90M1.75%203.03L1.55%205.12M2.59%204.49L3.99%205.12M2.59%204.49L2.44%206.02M-0.42%200.73L-3.50%206.06M-1.75%203.03L-1.55%205.12M-1.75%203.03L-3.66%203.90M-2.59%204.49L-2.44%206.02M-2.59%204.49L-3.99%205.12M-0.84%200.00L-7.00%200.00M-3.50%200.00L-5.21%201.22M-3.50%200.00L-5.21%20-1.22M-5.18%200.00L-6.43%200.89M-5.18%200.00L-6.43%20-0.89M-0.42%20-0.73L-3.50%20-6.06M-1.75%20-3.03L-3.66%20-3.90M-1.75%20-3.03L-1.55%20-5.12M-2.59%20-4.49L-3.99%20-5.12M-2.59%20-4.49L-2.44%20-6.02M0.42%20-0.73L3.50%20-6.06M1.75%20-3.03L1.55%20-5.12M1.75%20-3.03L3.66%20-3.90M2.59%20-4.49L2.44%20-6.02M2.59%20-4.49L3.99%20-5.12%27%20fill%3D%27none%27%20stroke%3D%27%23E8F7FF%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%23E8F7FF%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3C%2Fg%3E%3C%2Fsvg%3E");
+  background-size: 260px 260px, 390px 390px;
+  background-position: 0 0, 90px 130px;
+  opacity: 0.5;
+  animation: chatSnowDrift 42s linear infinite;
+}
+.theme-light .chat-decor-layer::before {
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27260%27%20height%3D%27260%27%20viewBox%3D%270%200%20260%20260%27%3E%3Cg%20stroke-opacity%3D%270.62%27%20fill-opacity%3D%270.62%27%3E%3Cg%20transform%3D%27translate%2848%2050%29%20rotate%2818%29%20scale%281.0%29%27%3E%3Cpath%20d%3D%27M2.40%200.00L20.00%200.00M10.00%200.00L14.88%20-3.49M10.00%200.00L14.88%203.49M14.80%200.00L18.38%20-2.56M14.80%200.00L18.38%202.56M1.20%202.08L10.00%2017.32M5.00%208.66L10.46%2011.15M5.00%208.66L4.42%2014.63M7.40%2012.82L11.40%2014.64M7.40%2012.82L6.98%2017.20M-1.20%202.08L-10.00%2017.32M-5.00%208.66L-4.42%2014.63M-5.00%208.66L-10.46%2011.15M-7.40%2012.82L-6.98%2017.20M-7.40%2012.82L-11.40%2014.64M-2.40%200.00L-20.00%200.00M-10.00%200.00L-14.88%203.49M-10.00%200.00L-14.88%20-3.49M-14.80%200.00L-18.38%202.56M-14.80%200.00L-18.38%20-2.56M-1.20%20-2.08L-10.00%20-17.32M-5.00%20-8.66L-10.46%20-11.15M-5.00%20-8.66L-4.42%20-14.63M-7.40%20-12.82L-11.40%20-14.64M-7.40%20-12.82L-6.98%20-17.20M1.20%20-2.08L10.00%20-17.32M5.00%20-8.66L4.42%20-14.63M5.00%20-8.66L10.46%20-11.15M7.40%20-12.82L6.98%20-17.20M7.40%20-12.82L11.40%20-14.64%27%20fill%3D%27none%27%20stroke%3D%27%2353798A%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%2353798A%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%28176%20104%29%20rotate%28-22%29%20scale%280.82%29%27%3E%3Cpath%20d%3D%27M1.56%200.00L13.00%200.00M6.50%200.00L9.67%20-2.27M6.50%200.00L9.67%202.27M9.62%200.00L11.95%20-1.66M9.62%200.00L11.95%201.66M0.78%201.35L6.50%2011.26M3.25%205.63L6.80%207.25M3.25%205.63L2.87%209.51M4.81%208.33L7.41%209.52M4.81%208.33L4.53%2011.18M-0.78%201.35L-6.50%2011.26M-3.25%205.63L-2.87%209.51M-3.25%205.63L-6.80%207.25M-4.81%208.33L-4.53%2011.18M-4.81%208.33L-7.41%209.52M-1.56%200.00L-13.00%200.00M-6.50%200.00L-9.67%202.27M-6.50%200.00L-9.67%20-2.27M-9.62%200.00L-11.95%201.66M-9.62%200.00L-11.95%20-1.66M-0.78%20-1.35L-6.50%20-11.26M-3.25%20-5.63L-6.80%20-7.25M-3.25%20-5.63L-2.87%20-9.51M-4.81%20-8.33L-7.41%20-9.52M-4.81%20-8.33L-4.53%20-11.18M0.78%20-1.35L6.50%20-11.26M3.25%20-5.63L2.87%20-9.51M3.25%20-5.63L6.80%20-7.25M4.81%20-8.33L4.53%20-11.18M4.81%20-8.33L7.41%20-9.52%27%20fill%3D%27none%27%20stroke%3D%27%2353798A%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%2353798A%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%2898%20188%29%20rotate%2834%29%20scale%280.68%29%27%3E%3Cpath%20d%3D%27M1.32%200.00L11.00%200.00M5.50%200.00L8.19%20-1.92M5.50%200.00L8.19%201.92M8.14%200.00L10.11%20-1.41M8.14%200.00L10.11%201.41M0.66%201.14L5.50%209.53M2.75%204.76L5.75%206.13M2.75%204.76L2.43%208.05M4.07%207.05L6.27%208.05M4.07%207.05L3.84%209.46M-0.66%201.14L-5.50%209.53M-2.75%204.76L-2.43%208.05M-2.75%204.76L-5.75%206.13M-4.07%207.05L-3.84%209.46M-4.07%207.05L-6.27%208.05M-1.32%200.00L-11.00%200.00M-5.50%200.00L-8.19%201.92M-5.50%200.00L-8.19%20-1.92M-8.14%200.00L-10.11%201.41M-8.14%200.00L-10.11%20-1.41M-0.66%20-1.14L-5.50%20-9.53M-2.75%20-4.76L-5.75%20-6.13M-2.75%20-4.76L-2.43%20-8.05M-4.07%20-7.05L-6.27%20-8.05M-4.07%20-7.05L-3.84%20-9.46M0.66%20-1.14L5.50%20-9.53M2.75%20-4.76L2.43%20-8.05M2.75%20-4.76L5.75%20-6.13M4.07%20-7.05L3.84%20-9.46M4.07%20-7.05L6.27%20-8.05%27%20fill%3D%27none%27%20stroke%3D%27%2353798A%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%2353798A%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%28208%20208%29%20rotate%288%29%20scale%280.55%29%27%3E%3Cpath%20d%3D%27M0.84%200.00L7.00%200.00M3.50%200.00L5.21%20-1.22M3.50%200.00L5.21%201.22M5.18%200.00L6.43%20-0.89M5.18%200.00L6.43%200.89M0.42%200.73L3.50%206.06M1.75%203.03L3.66%203.90M1.75%203.03L1.55%205.12M2.59%204.49L3.99%205.12M2.59%204.49L2.44%206.02M-0.42%200.73L-3.50%206.06M-1.75%203.03L-1.55%205.12M-1.75%203.03L-3.66%203.90M-2.59%204.49L-2.44%206.02M-2.59%204.49L-3.99%205.12M-0.84%200.00L-7.00%200.00M-3.50%200.00L-5.21%201.22M-3.50%200.00L-5.21%20-1.22M-5.18%200.00L-6.43%200.89M-5.18%200.00L-6.43%20-0.89M-0.42%20-0.73L-3.50%20-6.06M-1.75%20-3.03L-3.66%20-3.90M-1.75%20-3.03L-1.55%20-5.12M-2.59%20-4.49L-3.99%20-5.12M-2.59%20-4.49L-2.44%20-6.02M0.42%20-0.73L3.50%20-6.06M1.75%20-3.03L1.55%20-5.12M1.75%20-3.03L3.66%20-3.90M2.59%20-4.49L2.44%20-6.02M2.59%20-4.49L3.99%20-5.12%27%20fill%3D%27none%27%20stroke%3D%27%2353798A%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%2353798A%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3C%2Fg%3E%3C%2Fsvg%3E"), url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%27260%27%20height%3D%27260%27%20viewBox%3D%270%200%20260%20260%27%3E%3Cg%20stroke-opacity%3D%270.62%27%20fill-opacity%3D%270.62%27%3E%3Cg%20transform%3D%27translate%2848%2050%29%20rotate%2818%29%20scale%281.0%29%27%3E%3Cpath%20d%3D%27M2.40%200.00L20.00%200.00M10.00%200.00L14.88%20-3.49M10.00%200.00L14.88%203.49M14.80%200.00L18.38%20-2.56M14.80%200.00L18.38%202.56M1.20%202.08L10.00%2017.32M5.00%208.66L10.46%2011.15M5.00%208.66L4.42%2014.63M7.40%2012.82L11.40%2014.64M7.40%2012.82L6.98%2017.20M-1.20%202.08L-10.00%2017.32M-5.00%208.66L-4.42%2014.63M-5.00%208.66L-10.46%2011.15M-7.40%2012.82L-6.98%2017.20M-7.40%2012.82L-11.40%2014.64M-2.40%200.00L-20.00%200.00M-10.00%200.00L-14.88%203.49M-10.00%200.00L-14.88%20-3.49M-14.80%200.00L-18.38%202.56M-14.80%200.00L-18.38%20-2.56M-1.20%20-2.08L-10.00%20-17.32M-5.00%20-8.66L-10.46%20-11.15M-5.00%20-8.66L-4.42%20-14.63M-7.40%20-12.82L-11.40%20-14.64M-7.40%20-12.82L-6.98%20-17.20M1.20%20-2.08L10.00%20-17.32M5.00%20-8.66L4.42%20-14.63M5.00%20-8.66L10.46%20-11.15M7.40%20-12.82L6.98%20-17.20M7.40%20-12.82L11.40%20-14.64%27%20fill%3D%27none%27%20stroke%3D%27%2353798A%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%2353798A%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%28176%20104%29%20rotate%28-22%29%20scale%280.82%29%27%3E%3Cpath%20d%3D%27M1.56%200.00L13.00%200.00M6.50%200.00L9.67%20-2.27M6.50%200.00L9.67%202.27M9.62%200.00L11.95%20-1.66M9.62%200.00L11.95%201.66M0.78%201.35L6.50%2011.26M3.25%205.63L6.80%207.25M3.25%205.63L2.87%209.51M4.81%208.33L7.41%209.52M4.81%208.33L4.53%2011.18M-0.78%201.35L-6.50%2011.26M-3.25%205.63L-2.87%209.51M-3.25%205.63L-6.80%207.25M-4.81%208.33L-4.53%2011.18M-4.81%208.33L-7.41%209.52M-1.56%200.00L-13.00%200.00M-6.50%200.00L-9.67%202.27M-6.50%200.00L-9.67%20-2.27M-9.62%200.00L-11.95%201.66M-9.62%200.00L-11.95%20-1.66M-0.78%20-1.35L-6.50%20-11.26M-3.25%20-5.63L-6.80%20-7.25M-3.25%20-5.63L-2.87%20-9.51M-4.81%20-8.33L-7.41%20-9.52M-4.81%20-8.33L-4.53%20-11.18M0.78%20-1.35L6.50%20-11.26M3.25%20-5.63L2.87%20-9.51M3.25%20-5.63L6.80%20-7.25M4.81%20-8.33L4.53%20-11.18M4.81%20-8.33L7.41%20-9.52%27%20fill%3D%27none%27%20stroke%3D%27%2353798A%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%2353798A%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%2898%20188%29%20rotate%2834%29%20scale%280.68%29%27%3E%3Cpath%20d%3D%27M1.32%200.00L11.00%200.00M5.50%200.00L8.19%20-1.92M5.50%200.00L8.19%201.92M8.14%200.00L10.11%20-1.41M8.14%200.00L10.11%201.41M0.66%201.14L5.50%209.53M2.75%204.76L5.75%206.13M2.75%204.76L2.43%208.05M4.07%207.05L6.27%208.05M4.07%207.05L3.84%209.46M-0.66%201.14L-5.50%209.53M-2.75%204.76L-2.43%208.05M-2.75%204.76L-5.75%206.13M-4.07%207.05L-3.84%209.46M-4.07%207.05L-6.27%208.05M-1.32%200.00L-11.00%200.00M-5.50%200.00L-8.19%201.92M-5.50%200.00L-8.19%20-1.92M-8.14%200.00L-10.11%201.41M-8.14%200.00L-10.11%20-1.41M-0.66%20-1.14L-5.50%20-9.53M-2.75%20-4.76L-5.75%20-6.13M-2.75%20-4.76L-2.43%20-8.05M-4.07%20-7.05L-6.27%20-8.05M-4.07%20-7.05L-3.84%20-9.46M0.66%20-1.14L5.50%20-9.53M2.75%20-4.76L2.43%20-8.05M2.75%20-4.76L5.75%20-6.13M4.07%20-7.05L3.84%20-9.46M4.07%20-7.05L6.27%20-8.05%27%20fill%3D%27none%27%20stroke%3D%27%2353798A%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%2353798A%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3Cg%20transform%3D%27translate%28208%20208%29%20rotate%288%29%20scale%280.55%29%27%3E%3Cpath%20d%3D%27M0.84%200.00L7.00%200.00M3.50%200.00L5.21%20-1.22M3.50%200.00L5.21%201.22M5.18%200.00L6.43%20-0.89M5.18%200.00L6.43%200.89M0.42%200.73L3.50%206.06M1.75%203.03L3.66%203.90M1.75%203.03L1.55%205.12M2.59%204.49L3.99%205.12M2.59%204.49L2.44%206.02M-0.42%200.73L-3.50%206.06M-1.75%203.03L-1.55%205.12M-1.75%203.03L-3.66%203.90M-2.59%204.49L-2.44%206.02M-2.59%204.49L-3.99%205.12M-0.84%200.00L-7.00%200.00M-3.50%200.00L-5.21%201.22M-3.50%200.00L-5.21%20-1.22M-5.18%200.00L-6.43%200.89M-5.18%200.00L-6.43%20-0.89M-0.42%20-0.73L-3.50%20-6.06M-1.75%20-3.03L-3.66%20-3.90M-1.75%20-3.03L-1.55%20-5.12M-2.59%20-4.49L-3.99%20-5.12M-2.59%20-4.49L-2.44%20-6.02M0.42%20-0.73L3.50%20-6.06M1.75%20-3.03L1.55%20-5.12M1.75%20-3.03L3.66%20-3.90M2.59%20-4.49L2.44%20-6.02M2.59%20-4.49L3.99%20-5.12%27%20fill%3D%27none%27%20stroke%3D%27%2353798A%27%20stroke-width%3D%271.35%27%20stroke-linecap%3D%27round%27%2F%3E%3Ccircle%20r%3D%271.2%27%20fill%3D%27%2353798A%27%20stroke%3D%27none%27%2F%3E%3C%2Fg%3E%3C%2Fg%3E%3C%2Fsvg%3E");
+  opacity: 0.45;
+}
+@keyframes chatNyGlow { 0%,100% { opacity: 0.72; } 50% { opacity: 1; } }
+@keyframes chatSnowDrift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(260px, 260px, 0); } }
+/* На телефоне боковая панель занимает весь экран и закрывала глобальный
+   декор: дублируем снежинки внутри панели (на десктопе они не нужны). */
+.screen-side-decor { display: none; }
+@media (max-width: 767px) {
+  .screen-side-decor { display: block; }
+}
+/* Обложка профиля: статичный мягкий градиент без blur (как фон профиля в Telegram). */
+.profile-cover {
+  background-color: var(--bg-2);
+  background-image:
+    radial-gradient(120% 140% at 10% 0%, color-mix(in srgb, var(--acc) 34%, transparent) 0%, transparent 52%),
+    radial-gradient(90% 120% at 100% 10%, color-mix(in srgb, var(--acc-2) 26%, transparent) 0%, transparent 58%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg-2) 70%, transparent), var(--bg-1));
+}
+.theme-light .profile-cover {
+  background-image:
+    radial-gradient(120% 140% at 10% 0%, color-mix(in srgb, var(--acc) 22%, transparent) 0%, transparent 52%),
+    radial-gradient(90% 120% at 100% 10%, color-mix(in srgb, var(--acc-2) 18%, transparent) 0%, transparent 58%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg-2) 80%, transparent), var(--bg-1));
+}
 /* Истории в стиле Instagram: затемнение сверху/снизу, стеклянные панели без blur */
 .story-shell { background: #03060a; }
 .story-top-shade { background: linear-gradient(180deg, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.18) 55%, transparent 100%); }
@@ -715,34 +740,27 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
 }
 @keyframes screenFade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes screenEnter {
-  from { opacity: 0; transform: translate3d(0, 10px, 0); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes screenEnterRight {
-  from { opacity: 0; transform: translate3d(16px, 4px, 0); }
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
-@keyframes screenEnterLeft {
-  from { opacity: 0; transform: translate3d(-16px, 4px, 0); }
+@keyframes screenSwapForward {
+  from { opacity: 0.4; transform: translate3d(10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes screenSwapBack {
+  from { opacity: 0.4; transform: translate3d(-10px, 0, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @keyframes screenVeil {
   from { opacity: 1; visibility: visible; }
   to { opacity: 0; visibility: hidden; }
 }
-@keyframes screenSweep {
-  from { transform: translateX(-130%) skewX(-10deg); }
-  to { transform: translateX(260%) skewX(-10deg); }
-}
-@keyframes screenSweepBack {
-  from { transform: translateX(260%) skewX(10deg); }
-  to { transform: translateX(-130%) skewX(10deg); }
-}
 @media (prefers-reduced-motion: reduce) {
   .control-motion,
   .toggle-knob,
   .screen-fade,
   .screen-enter,
+  .screen-swap,
   .screen-veil,
   .splash-card,
   .splash-sheen,
@@ -767,7 +785,8 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
   }
   .screen-veil { display: none; }
   .liquid-btn:not(:disabled):hover, .liquid-btn:not(:disabled):active,
-  .nav-item:hover, .nav-item:active, .theme-card:hover, .theme-card:active, .mobile-tab:active { transform: none; }
+  .nav-item:hover, .nav-item:active, .theme-card:hover, .theme-card:active, .mobile-tab:active,
+  .liquid-segment:not(:disabled):active { transform: none; }
 }
 /* Ручной тумблер «Уменьшить движение интерфейса» в Настройках действует сразу,
    не только через системную настройку prefers-reduced-motion. */
@@ -775,6 +794,7 @@ html[data-reduced-motion="1"] .control-motion,
 html[data-reduced-motion="1"] .toggle-knob,
 html[data-reduced-motion="1"] .screen-fade,
 html[data-reduced-motion="1"] .screen-enter,
+html[data-reduced-motion="1"] .screen-swap,
 html[data-reduced-motion="1"] .screen-veil,
 html[data-reduced-motion="1"] .splash-card,
 html[data-reduced-motion="1"] .splash-sheen,
@@ -801,7 +821,8 @@ html[data-reduced-motion="1"] .screen-veil { display: none; }
 html[data-reduced-motion="1"] .liquid-btn:not(:disabled):hover, html[data-reduced-motion="1"] .liquid-btn:not(:disabled):active,
 html[data-reduced-motion="1"] .nav-item:hover, html[data-reduced-motion="1"] .nav-item:active,
 html[data-reduced-motion="1"] .theme-card:hover, html[data-reduced-motion="1"] .theme-card:active,
-html[data-reduced-motion="1"] .mobile-tab:active { transform: none !important; }
+html[data-reduced-motion="1"] .mobile-tab:active,
+html[data-reduced-motion="1"] .liquid-segment:not(:disabled):active { transform: none !important; }
 /* content-visibility для длинных скроллящихся списков (фаза A6):
    внеэкранные строки/пузыри не рендерятся; размер запоминается после
    первого рендера («auto» в contain-intrinsic-size), цифры — стартовые оценки.

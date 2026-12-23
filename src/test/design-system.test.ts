@@ -413,11 +413,12 @@ describe("glass surfaces and controls contract", () => {
     expect(stepper).not.toMatch(/IconCheck/);
     expect(css).toMatch(/\.screen-enter\s*\{\s*animation:\s*screenEnter/);
     expect(css).toMatch(/\.screen-veil\s*\{[\s\S]*?animation:\s*screenVeil/);
-    expect(css).toMatch(/\.screen-veil::after\s*\{[\s\S]*?animation:\s*screenSweep/);
-    expect(css).toContain("screen-veil--back");
-    expect(css).toMatch(/@keyframes\s+screenEnter\s*\{[\s\S]*?opacity:\s*0[\s\S]*?transform:\s*translateY/);
+    expect(css).toMatch(/\.screen-swap\s*\{[\s\S]*?animation:\s*screenSwapForward/);
+    expect(css).toMatch(/\.screen-swap--back\s*\{[\s\S]*?animation-name:\s*screenSwapBack/);
+    expect(css).toMatch(/@keyframes\s+screenEnter\s*\{[\s\S]*?opacity:\s*0[\s\S]*?translate3d\(0,\s*8px/);
     expect(css).toMatch(/@keyframes\s+screenVeil\s*\{[\s\S]*?opacity:\s*1[\s\S]*?opacity:\s*0/);
-    expect(css).toMatch(/@keyframes\s+screenSweep\s*\{[\s\S]*?translateX\(-130%\)/);
+    expect(css).toMatch(/@keyframes\s+screenSwapForward\s*\{[\s\S]*?translate3d\(10px/);
+    expect(css).toMatch(/@keyframes\s+screenSwapBack\s*\{[\s\S]*?translate3d\(-10px/);
     expect(cssNoComments).toMatch(/prefers-reduced-motion:[\s\S]*?\.screen-veil[\s\S]*?animation:\s*none/);
     expect(cssNoComments).toMatch(/data-reduced-motion="1"[\s\S]*?\.screen-veil[\s\S]*?animation:\s*none/);
     expect(cssNoComments).toMatch(/\.screen-veil\s*\{\s*display:\s*none/);
@@ -525,7 +526,7 @@ describe("production Toggle accessibility contract", () => {
     );
     const byFile = (name: string) => callers.filter((caller) => caller.path.endsWith(name));
 
-    expect(byFile("SettingsScreen.tsx")).toHaveLength(10);
+    expect(byFile("SettingsScreen.tsx")).toHaveLength(9);
     expect(byFile("AuthScreen.tsx")).toHaveLength(1);
     expect(callers.length).toBeGreaterThan(11);
     for (const caller of callers) {

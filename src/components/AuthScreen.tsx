@@ -39,7 +39,7 @@ export default function AuthScreen() {
   const [password, setPassword] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  const [remember, setRemember] = useState(false);
+  const [remember, setRemember] = useState(true);
   /* Согласия */
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
@@ -117,7 +117,7 @@ export default function AuthScreen() {
   };
 
   return (
-    <div className="min-h-full flex flex-col items-center justify-center px-4 py-8">
+    <div className="min-h-full flex flex-col items-center justify-center px-4 pt-[114px] pb-8 sm:pt-[122px]">
       {/* ===== Индикатор шагов ===== */}
       <div className="relative mb-7">
         <div className="flex items-start">

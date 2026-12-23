@@ -466,7 +466,7 @@ function SettingsScreenInner() {
   if (subView && user) {
     const back = () => { setSubView(null); setScheduledChatId(null); setReturnedFromSub(true); };
     return (
-      <div key={subView} className="relative h-full flex flex-col overflow-hidden">
+      <div key={subView} className="relative h-full flex flex-col overflow-hidden screen-swap">
         <span className="screen-veil" aria-hidden="true" />
         {subView === "stickers" && <StickersScreen onClose={back} />}
         {subView === "secret" && <SecretChatsScreen onClose={back} userId={user.id} />}
@@ -507,8 +507,8 @@ function SettingsScreenInner() {
   }
 
   return (
-    <div className="relative h-full overflow-y-auto scroll-slim">
-      {returnedFromSub && <span className="screen-veil screen-veil--back" aria-hidden="true" />}
+    <div className={`relative h-full overflow-y-auto scroll-slim${returnedFromSub ? " screen-swap screen-swap--back" : ""}`}>
+      {returnedFromSub && <span className="screen-veil" aria-hidden="true" />}
       <div className="space-y-5 p-4 pt-2">
         <div className="flex items-center justify-between glass-flat rounded-2xl px-3 py-2">
           <div>
@@ -642,31 +642,26 @@ function SettingsScreenInner() {
           </SettingRow>
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></svg>}
-            title="Новогодний декор"
-            sub="Снег, гирлянда и интерактивный зимний эффект"
-            last={false}
-          >
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(["off", "calm", "lively"] as const).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => updateSettings({ ...settings, prefs: { ...prefs, bgMotion: v } })}
-                  aria-pressed={prefs.bgMotion === v}
-                  className={`liquid-segment control-motion ${prefs.bgMotion === v ? "is-active" : "glass-soft"}`}
-                >
-                  {v === "off" ? "Выкл" : v === "calm" ? "Спокойный" : "Живой"}
-                </button>
-              ))}
-            </div>
-          </SettingRow>
-          <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 12c2-4.5 4-4.5 6 0s4 4.5 6 0 4-4.5 6 0" /></svg>}
-            title="Анимации"
-            sub="Уменьшить движение интерфейса"
+            title="Скорость анимации"
+            sub="Переходы, гирлянда, снежинки и движение интерфейса"
             last={true}
           >
-            <Toggle checked={prefs.reducedMotion} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, reducedMotion: v } })} label="Уменьшить движение интерфейса" />
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(["off", "calm", "lively"] as const).map((v) => {
+                const mode = prefs.bgMotion === "off" || prefs.reducedMotion ? "off" : prefs.bgMotion;
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => updateSettings({ ...settings, prefs: { ...prefs, bgMotion: v, reducedMotion: v === "off" } })}
+                    aria-pressed={mode === v}
+                    className={`liquid-segment control-motion ${mode === v ? "is-active" : "glass-soft"}`}
+                  >
+                    {v === "off" ? "Выкл" : v === "calm" ? "Спокойная" : "Живая"}
+                  </button>
+                );
+              })}
+            </div>
           </SettingRow>
         </Section>
 

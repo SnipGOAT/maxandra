@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Видимость пакетов (Android 11+): выбор контакта телефона из плагина ContactsPicker -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PICK" />
+            <data android:mimeType="vnd.android.cursor.dir/phone_v2" />
+        </intent>
+    </queries>
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -28,6 +35,12 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Захват экрана (демонстрация экрана в звонке): MediaProjection + foreground-сервис -->
+        <service
+            android:name=".ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
         <!-- Firebase Cloud Messaging Service для push-уведомлений -->
         <service
             android:name="com.capacitorjs.plugins.pushnotifications.MessagingService"
@@ -52,6 +65,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Запуск фоновых служб (Foreground Service для Android 9+) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Демонстрация экрана в звонке (Android 14+ требует тип mediaProjection) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Управление вибросигналом -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Установка обновлений приложения (APK скачивается плагином AppUpdate);

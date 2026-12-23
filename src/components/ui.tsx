@@ -446,11 +446,11 @@ export function ConfirmModal({ title, text, confirmLabel, onCancel, onConfirm }:
   return (
     <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-      transition={{ duration: 0.16, ease: "easeOut" }}
+      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
       className="fixed inset-0 z-[80] flex items-center justify-center p-4"
       style={MODAL_BACKDROP} onClick={onCancel}>
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-        transition={{ duration: 0.16, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
+      <motion.div initial={{ opacity: 0, y: 8, scale: 0.975 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6, scale: 0.985 }}
+        transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }} onClick={(e) => e.stopPropagation()}
         className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[360px]">
         <div className="font-display font-bold text-[17px] text-[var(--tx)]">{title}</div>
         <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">{text}</p>

@@ -410,51 +410,67 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
       // Инициализация модуля видеозвонков
       initCalls();
-      // восстановление сессии
-      let sid: string | null = null;
-      try { sid = sessionStorage.getItem(SESSION_KEY) ?? localStorage.getItem(SESSION_KEY); } catch { sid = null; }
+      // восстановление сессии: id из storage, либо sub из JWT, либо профиль с сервера
+      const readSessionUserId = (): string | null => {
+        try {
+          const stored = sessionStorage.getItem(SESSION_KEY) ?? localStorage.getItem(SESSION_KEY);
+          if (stored) return stored;
+          const tok = net.getToken();
+          const part = tok?.split(".")[1];
+          if (part) {
+            const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+            const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+            const payload = JSON.parse(atob(padded)) as { sub?: unknown; exp?: unknown };
+            if (payload.exp && Date.now() > Number(payload.exp) * 1000) return null;
+            if (typeof payload.sub === "string" && payload.sub) return payload.sub;
+          }
+        } catch { /* повреждённый storage/token — попробуем через сервер */ }
+        return null;
+      };
+      const applyRestoredUser = (row: { id: string; name: string; username: string; avatar?: string | null; status?: string | null; is_admin?: number | null; phone?: string | null; phone_verified?: number | null }) => {
+        db.setCurrentUser(row.id);
+        db.ensureSavedChat(row.id);
+        db.ackIncomingDeliveries(row.id);
+        setUser({ id: row.id, name: row.name, username: row.username, avatar: row.avatar ?? null, status: row.status ?? "", is_admin: Number(row.is_admin ?? 0), phone: row.phone ?? null, phone_verified: Number(row.phone_verified ?? 0) });
+        setSettings(db.getSettings(row.id));
+        /* Сессия запоминается в том же хранилище, где лежит токен: при
+           «Запомнить меня» — localStorage (переживает перезапуск браузера/приложения). */
+        try {
+          if (localStorage.getItem("maxandra.token")) {
+            sessionStorage.removeItem(SESSION_KEY);
+            localStorage.setItem(SESSION_KEY, row.id);
+          } else if (!sessionStorage.getItem(SESSION_KEY)) {
+            sessionStorage.setItem(SESSION_KEY, row.id);
+          }
+        } catch { /* noop */ }
+      };
+      const sid = readSessionUserId();
       if (sid) {
-        const u = db.getUser(sid);
+        let u = db.getUser(sid);
+        if (!u && net.isServer() && net.getToken()) {
+          // снапшот мог ещё не дойти до sql.js/IndexedDB — ждём и пробуем снова
+          await net.waitForSnapshot(2500);
+          u = db.getUser(sid);
+        }
         if (u) {
-          db.setCurrentUser(u.id);
-          db.ensureSavedChat(u.id);
-          db.ackIncomingDeliveries(u.id);
-          setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
-          setSettings(db.getSettings(u.id));
+          applyRestoredUser(u);
         } else if (net.isServer() && net.getToken()) {
-          // сессия есть, но снапшот ещё не пришёл — дождёмся и попробуем снова
-          await net.waitForSnapshot(6000);
-          const u2 = db.getUser(sid);
-          if (u2 && !cancelled) {
-            db.setCurrentUser(u2.id);
-            db.ensureSavedChat(u2.id);
-            db.ackIncomingDeliveries(u2.id);
-            setUser({ id: u2.id, name: u2.name, username: u2.username, avatar: u2.avatar, status: u2.status, is_admin: u2.is_admin, phone: u2.phone ?? null, phone_verified: u2.phone_verified ?? 0 });
-            setSettings(db.getSettings(u2.id));
-          } else if (!cancelled && net.getToken()) {
-            // fallback: профиль не попал в локальный снапшот — запрашиваем с сервера
-            try {
-              const me = await net.authMe();
-              if (me && me.id) {
-                const userRow = {
-                  id: String(me.id), name: String(me.name || ""), username: String(me.username || ""),
-                  avatar: me.avatar ?? null, status: String(me.status || ""), is_admin: Number(me.is_admin || 0),
-                  phone: typeof me.phone === "string" ? me.phone : null, phone_verified: Number(me.phone_verified || 0)
-                };
-                db.setCurrentUser(userRow.id);
-                db.ensureSavedChat(userRow.id);
-                db.ackIncomingDeliveries(userRow.id);
-                setUser({ id: userRow.id, name: userRow.name, username: userRow.username, avatar: userRow.avatar as string | null, status: userRow.status as string, is_admin: userRow.is_admin, phone: userRow.phone, phone_verified: userRow.phone_verified });
-                setSettings(db.getSettings(userRow.id) as any);
-                void db.resyncNow();
-              }
-            } catch (e) {
-              // Если токен невалиден/истек — чистим и показываем экран входа
-              if (e instanceof Error && (e.message.includes("401") || e.message.includes("403") || e.message.includes("Token expired"))) {
-                net.setToken(null);
-                try { localStorage.removeItem("maxandra.token"); sessionStorage.removeItem("maxandra.token"); } catch {}
-              }
-              // authMe не удалось — пользователь увидит экран входа
+          // fallback: профиль не попал в локальный снапшот — запрашиваем с сервера
+          try {
+            const me = await net.authMe();
+            if (me && me.id) {
+              applyRestoredUser({
+                id: String(me.id), name: String(me.name || ""), username: String(me.username || ""),
+                avatar: (me.avatar as string | null) ?? null, status: String(me.status || ""), is_admin: Number(me.is_admin || 0),
+                phone: typeof me.phone === "string" ? me.phone : null, phone_verified: Number(me.phone_verified || 0),
+              });
+              void db.resyncNow();
+            }
+          } catch (e) {
+            // Если токен невалиден/истек — чистим и показываем экран входа
+            if (e instanceof Error && (e.message.includes("401") || e.message.includes("403") || e.message.includes("Token expired"))) {
+              net.setToken(null);
+              try { localStorage.removeItem("maxandra.token"); sessionStorage.removeItem("maxandra.token"); localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* noop */ }
             }
           }
         }

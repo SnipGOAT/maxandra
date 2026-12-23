@@ -4,6 +4,7 @@ import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useApp } from "../state/store";
 import { Avatar, ConfirmModal, EmptyState, GlassButton, IconBookmark, IconChats, IconEdit, IconSearch, IconTrash, IconUsers, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
+import { isContactPickerSupported, pickPhoneContact, rememberPhoneContactName } from "../lib/contacts";
 
 interface SearchedPerson { id: string; name: string; username: string; avatar: string | null; status: string }
 
@@ -16,7 +17,9 @@ export default function FriendsScreen() {
   const [addWithRename, setAddWithRename] = useState<{ id: string; name: string } | null>(null);
   const [serverPeople, setServerPeople] = useState<SearchedPerson[]>([]);
   const [searching, setSearching] = useState(false);
+  const [pickedContact, setPickedContact] = useState<{ name: string; digits: string } | null>(null);
   const searchSeqRef = useRef(0);
+  const contactPickerSupported = useMemo(() => isContactPickerSupported(), []);
 
   const friends = useMemo(() => (user ? db.listFriends(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const incoming = useMemo(() => (user ? db.listIncomingFriends(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -107,19 +110,49 @@ export default function FriendsScreen() {
   const doAddFriend = (otherId: string, otherName: string, customName?: string) => {
     db.addFriend(user.id, otherId);
     if (customName && customName.trim()) db.setContactName(otherId, customName.trim());
-    pushToast("success", "Заявка отправлена", customName?.trim() || otherName);
+    pushToast("success", customName?.trim() ? "Добавлено в друзья" : "Заявка отправлена", customName?.trim() || otherName);
   };
+
+  /* Контакт из телефонной книги: ищем по номеру, а при добавлении автоматически
+     показываем имя из контактов вместо имени, которое установил пользователь. */
+  const pickFromContacts = async () => {
+    const picked = await pickPhoneContact();
+    if (!picked) return;
+    if (picked.digits.length < 10) {
+      pushToast("info", "В контакте нет номера телефона", picked.name || undefined);
+      return;
+    }
+    if (picked.name) rememberPhoneContactName(picked.phone, picked.name);
+    setPickedContact(picked.name ? { name: picked.name, digits: picked.digits } : null);
+    setQuery(picked.phone || picked.digits);
+  };
+  const pickedForQuery = pickedContact && qDigits.length >= 10 &&
+    (pickedContact.digits === qDigits || pickedContact.digits.endsWith(qDigits) || qDigits.endsWith(pickedContact.digits.slice(-10)))
+    ? pickedContact : null;
 
   return (
     <div className="flex flex-col h-full min-h-0">
       <div className="px-5 pt-5 pb-3">
         <h2 className="font-display font-bold text-[21px] text-[var(--tx)]">Друзья</h2>
       </div>
-      <div className="px-4 pb-3">
+      <div className="px-4 pb-2">
         <div className="relative">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={17} /></span>
-          <input className="field pl-10" placeholder="Имя, логин или телефон" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="field pl-10" placeholder="Имя, логин или телефон" value={query} onChange={(e) => { setPickedContact(null); setQuery(e.target.value); }} />
         </div>
+        {contactPickerSupported && (
+          <div className="flex items-center gap-2 mt-2">
+            <GlassButton variant="soft" size="sm" onClick={() => void pickFromContacts()}>
+              <IconUsers size={14} /> Из контактов
+            </GlassButton>
+            {pickedContact && (
+              <button type="button" onClick={() => { setPickedContact(null); setQuery(""); }}
+                className="min-w-0 text-[11.5px] font-semibold text-[var(--tx-faint)] hover:text-[var(--tx)] truncate cursor-pointer">
+                {pickedContact.name || "Контакт"} · сбросить
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-2.5 pb-4">
@@ -153,7 +186,7 @@ export default function FriendsScreen() {
                 people.map((p) => {
                   const added = friendIds.has(p.id);
                   const mutual = added && db.isFriend(p.id, user.id);
-                  const cname = db.getContactName(p.id);
+                  const cname = pickedForQuery?.name ?? db.getContactName(p.id);
                   /* скрывший время входа не отображается «в сети» */
                   const online = presence[p.id] !== undefined && !db.getSettings(p.id).prefs.hideLastSeen;
                   return (
@@ -171,6 +204,10 @@ export default function FriendsScreen() {
                         <span className={`text-[11.5px] font-bold px-2.5 py-1.5 rounded-lg ${mutual ? "text-[var(--acc)]" : "text-[var(--tx-dim)]"}`}>
                           {mutual ? "в друзьях" : "заявка"}
                         </span>
+                      ) : pickedForQuery?.name ? (
+                        <GlassButton variant="primary" size="sm" onClick={() => { doAddFriend(p.id, p.name, pickedForQuery.name); setPickedContact(null); }}>
+                          <IconUsers size={14} /> В друзья
+                        </GlassButton>
                       ) : (
                         <GlassButton variant="soft" size="sm" onClick={() => setAddWithRename({ id: p.id, name: p.name })}>
                           <IconUsers size={14} /> В друзья

@@ -2,22 +2,36 @@ import { useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
-import { formatBytes, formatDayLabel } from "../lib/utils";
+import { formatBytes, formatDayLabel, formatTime } from "../lib/utils";
 import { StoryPublisher, StoryViewer } from "./Stories";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import {
-  Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconImage, IconLogout, IconVideo, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
+  Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconGear, IconImage, IconLogout, IconPhone, IconVideo, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
 } from "./ui";
+
+/* Цвет и подпись бейджа файла — как в списках «Файлы» у Telegram/мессенджеров. */
+function fileBadge(name?: string | null): { label: string; color: string } {
+  const ext = String(name || "").split(".").pop()?.toLowerCase() || "";
+  if (ext === "pdf") return { label: "PDF", color: "#D64550" };
+  if (["doc", "docx", "rtf", "odt"].includes(ext)) return { label: ext.slice(0, 3).toUpperCase(), color: "#2F74C0" };
+  if (["xls", "xlsx", "csv", "ods"].includes(ext)) return { label: ext.slice(0, 3).toUpperCase(), color: "#2B9A66" };
+  if (["ppt", "pptx", "odp"].includes(ext)) return { label: ext.slice(0, 3).toUpperCase(), color: "#D1603D" };
+  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return { label: "ZIP", color: "#B07A2A" };
+  if (["png", "jpg", "jpeg", "webp", "gif", "heic"].includes(ext)) return { label: "IMG", color: "#7C5CD6" };
+  if (["mp3", "wav", "ogg", "opus", "m4a"].includes(ext)) return { label: "AUD", color: "#B05A8E" };
+  if (["mp4", "mov", "webm", "mkv"].includes(ext)) return { label: "VID", color: "#4E7FB8" };
+  return { label: (ext ? ext.slice(0, 3) : "FILE").toUpperCase(), color: "#4F7C8A" };
+}
 
 /** Страница профиля: карточка аккаунта, «Мой контент» и выход. Настройки мессенджера — на отдельной странице. */
 export default function ProfileScreen() {
-  const { user, saveProfile, logout, pushToast, tick } = useApp();
+  const { user, saveProfile, logout, pushToast, tick, setTab } = useApp();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(user?.name ?? "");
   const [username, setUsername] = useState(user?.username ?? "");
   const [status, setStatus] = useState(user?.status ?? "");
   const [savingAvatar, setSavingAvatar] = useState(false);
-  const [ctab, setCtab] = useState<"media" | "files" | "stories">("media");
+  const [ctab, setCtab] = useState<"media" | "files" | "stories">("stories");
   const [viewerOpen, setViewerOpen] = useState(false);
   const [storyViewerId, setStoryViewerId] = useState<string | null>(null);
   const [storyPublishOpen, setStoryPublishOpen] = useState(false);
@@ -48,24 +62,54 @@ export default function ProfileScreen() {
       setEditing(false);
     } catch (e) { pushToast("error", "Не получилось", e instanceof Error ? e.message : undefined); }
   };
+  const startEdit = () => {
+    setName(user.name); setUsername(user.username); setStatus(user.status);
+    setEditing((v) => !v);
+  };
 
   return (
     <div className="h-full overflow-y-auto scroll-slim">
-      <div className="max-w-[560px] mx-auto px-4 sm:px-6 py-6 space-y-4">
-        {/* ===== Карточка профиля ===== */}
-        <section className="glass-deep rounded-[var(--radius-panel)] p-6 text-center">
-          <div className="relative inline-block">
-            <Avatar name={user.name} avatar={user.avatar} size={96} />
-            <button onClick={() => avatarRef.current?.click()} aria-label="Сменить фото"
-              className="absolute -bottom-1 -right-1 w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion"
-              style={{ background: "var(--acc)" }}>
-              {savingAvatar ? <Spinner size={16} /> : <IconCamera size={17} sw={2} />}
-            </button>
-            <input ref={avatarRef} type="file" accept="image/*" hidden onChange={(e) => { void pickAvatar(e.target.files?.[0]); e.target.value = ""; }} />
-          </div>
+      <div className="max-w-[560px] mx-auto px-4 sm:px-6 py-5 space-y-4">
+        {/* ===== Шапка профиля (как в Telegram: обложка, крупный аватар, экшен-плитки) ===== */}
+        <section className="glass rounded-[var(--radius-panel)] overflow-hidden">
+          <div className="profile-cover h-28 relative" aria-hidden="true" />
+          <div className="px-5 pb-5 -mt-14 flex flex-col items-center text-center">
+            <div className="relative">
+              <span className="block rounded-full p-1 bg-[var(--bg-1)]">
+                <Avatar name={user.name} avatar={user.avatar} size={104} />
+              </span>
+              <input ref={avatarRef} type="file" accept="image/*" hidden onChange={(e) => { void pickAvatar(e.target.files?.[0]); e.target.value = ""; }} />
+              <button onClick={() => avatarRef.current?.click()} aria-label="Сменить фото" title="Сменить фото"
+                className="absolute bottom-1 right-1 w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion"
+                style={{ background: "var(--acc)" }}>
+                {savingAvatar ? <Spinner size={16} /> : <IconCamera size={17} sw={2} />}
+              </button>
+            </div>
 
-            {editing ? (
-              <div className="mt-4 text-left space-y-3">
+            <h2 className="font-display font-bold text-[23px] text-[var(--tx)] mt-3 leading-tight [overflow-wrap:anywhere]">{user.name}</h2>
+            <div className="text-[13.5px] text-[var(--acc)] font-semibold mt-0.5 [overflow-wrap:anywhere]">@{user.username}</div>
+            <div className="text-[13.5px] text-[var(--tx-dim)] mt-1 min-h-[20px] [overflow-wrap:anywhere]">{user.status || "Статус не указан"}</div>
+
+            <div className="grid grid-cols-3 gap-2 w-full mt-4">
+              <button type="button" onClick={() => avatarRef.current?.click()}
+                className="glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+                <IconCamera size={21} />
+                <span className="text-[11.5px] font-bold">Выбрать фото</span>
+              </button>
+              <button type="button" onClick={startEdit}
+                className={`rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 control-motion cursor-pointer ${editing ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "glass-soft text-[var(--tx)] hover:border-[var(--g-border-hi)]"}`}>
+                <IconEdit size={20} />
+                <span className="text-[11.5px] font-bold">{editing ? "Отмена" : "Изменить"}</span>
+              </button>
+              <button type="button" onClick={() => setTab("settings")}
+                className="glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+                <IconGear size={21} />
+                <span className="text-[11.5px] font-bold">Настройки</span>
+              </button>
+            </div>
+
+            {editing && (
+              <div className="mt-4 w-full text-left space-y-3">
                 <div>
                   <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">Имя</label>
                   <input className="field" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
@@ -75,7 +119,7 @@ export default function ProfileScreen() {
                   <input className="field" value={username} onChange={(e) => setUsername(e.target.value)} maxLength={24} />
                 </div>
                 <div>
-                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">Статус</label>
+                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">О себе</label>
                   <input className="field" placeholder="Пара слов о себе" value={status} onChange={(e) => setStatus(e.target.value)} maxLength={70} />
                 </div>
                 <div className="flex gap-2 pt-1">
@@ -83,88 +127,104 @@ export default function ProfileScreen() {
                   <GlassButton variant="primary" className="flex-1" onClick={() => void applyEdit()}>Сохранить</GlassButton>
                 </div>
               </div>
-            ) : (
-              <div className="mt-4">
-                <h2 className="font-display font-bold text-[22px] text-[var(--tx)] [overflow-wrap:anywhere]">{user.name}</h2>
-                <div className="text-[13.5px] text-[var(--acc)] font-semibold mt-0.5 [overflow-wrap:anywhere]">@{user.username}</div>
-                <div className="text-[14px] text-[var(--tx-dim)] mt-1.5 min-h-[20px] [overflow-wrap:anywhere]">{user.status || "Статус не указан"}</div>
-                <GlassButton variant="soft" size="sm" className="mt-4" onClick={() => setEditing(true)}>
-                  <IconEdit size={15} /> Редактировать профиль
-                </GlassButton>
-              </div>
             )}
+          </div>
+        </section>
+
+        {/* ===== Информация профиля (карточка-список как в Telegram) ===== */}
+        <section className="glass rounded-[var(--radius-panel)] overflow-hidden">
+          <div className="px-4 py-3.5 flex items-center gap-3 border-b border-[var(--g-border)]">
+            <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconPhone size={18} /></span>
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block text-[11.5px] font-bold text-[var(--tx-faint)]">Телефон</span>
+              <span className="block text-[14px] font-bold text-[var(--tx)] truncate">{user.phone || "Не указан"}</span>
+            </span>
+            <button type="button" onClick={() => setTab("settings")}
+              className="text-[12px] font-bold text-[var(--acc)] hover:underline cursor-pointer shrink-0">Изменить</button>
+          </div>
+          <div className="px-4 py-3.5 flex items-center gap-3">
+            <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconEdit size={18} /></span>
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block text-[11.5px] font-bold text-[var(--tx-faint)]">Имя пользователя</span>
+              <span className="block text-[14px] font-bold text-[var(--tx)] truncate">@{user.username}</span>
+            </span>
+          </div>
         </section>
 
         {/* ===== Мой контент ===== */}
-        <section className="glass rounded-[var(--radius-panel)] p-2.5">
-          <div className="px-3 pt-2">
-            <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5">
-              {([["media", `Медиа · ${media.length}`], ["files", `Файлы · ${files.length}`], ["stories", `Истории · ${stories.length}`]] as const).map(([t, label]) => (
-                <button key={t} onClick={() => setCtab(t)}
-                  className={`rounded-[var(--radius-control)] py-2 text-[12px] font-bold control-motion cursor-pointer ${ctab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                  <span className="relative z-10">{label}</span>
-                </button>
-              ))}
-            </div>
+        <section className="glass rounded-[var(--radius-panel)] p-3">
+          <div className="glass-soft rounded-full p-1.5 flex gap-1.5 overflow-x-auto scroll-slim">
+            {([["stories", `Истории · ${stories.length}`], ["media", `Медиа · ${media.length}`], ["files", `Файлы · ${files.length}`]] as const).map(([t, label]) => (
+              <button key={t} onClick={() => setCtab(t)}
+                className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ctab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                <span className="relative z-10">{label}</span>
+              </button>
+            ))}
           </div>
-          <div className="p-3">
-              {ctab === "media" && (
-                <div>
-                  {media.length === 0 ? <EmptyMini icon={<IconImage size={22} />} text="Отправленные фото и видеокружки появятся здесь" /> : (
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {media.map((m) => (
-                        <button key={m.id} onClick={() => setLightbox(db.attachmentUrl(m))}
-                          className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer group">
-                          {m.kind === "video" ? (
-                            <>
-                              {db.parseExtra(m).poster
-                                ? <img src={db.parseExtra(m).poster ?? ""} alt="" className="w-full h-full object-cover" loading="lazy" />
-                                : <div className="w-full h-full bg-[var(--bg-1)]" />}
-                              <span className="absolute inset-0 flex items-center justify-center">
-                                <span className="w-8 h-8 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(4,10,19,0.55)", border: "1px solid rgba(255,255,255,0.3)" }}>
-                                  <IconVideo size={15} />
-                                </span>
+          <div className="p-2 pt-3">
+            {ctab === "media" && (
+              <div>
+                {media.length === 0 ? <EmptyMini icon={<IconImage size={22} />} text="Отправленные фото и видеокружки появятся здесь" /> : (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {media.map((m) => (
+                      <button key={m.id} onClick={() => setLightbox(db.attachmentUrl(m))}
+                        className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer group">
+                        {m.kind === "video" ? (
+                          <>
+                            {db.parseExtra(m).poster
+                              ? <img src={db.parseExtra(m).poster ?? ""} alt="" className="w-full h-full object-cover" loading="lazy" />
+                              : <div className="w-full h-full bg-[var(--bg-1)]" />}
+                            <span className="absolute inset-0 flex items-center justify-center">
+                              <span className="w-8 h-8 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(4,10,19,0.55)", border: "1px solid rgba(255,255,255,0.3)" }}>
+                                <IconVideo size={15} />
                               </span>
-                            </>
-                          ) : (
-                            <img src={db.attachmentUrl(m) ?? ""} alt="" loading="lazy" className="w-full h-full object-cover" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-              {ctab === "files" && (
-                <div>
-                  {files.length === 0 ? <EmptyMini icon={<IconFileText size={22} />} text="Отправленные файлы появятся здесь" /> : (
-                    <div className="space-y-1.5">
-                      {files.map((f) => (
+                            </span>
+                          </>
+                        ) : (
+                          <img src={db.attachmentUrl(m) ?? ""} alt="" loading="lazy" className="w-full h-full object-cover" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {ctab === "files" && (
+              <div>
+                {files.length === 0 ? <EmptyMini icon={<IconFileText size={22} />} text="Отправленные файлы появятся здесь" /> : (
+                  <div className="space-y-1.5">
+                    {files.map((f) => {
+                      const badge = fileBadge(f.file_name);
+                      const bytes = Number(db.parseExtra(f).size) || (f.file_data ? Math.round(((f.file_data.length - f.file_data.indexOf(",") - 1) * 3) / 4) : 0);
+                      return (
                         <a key={f.id} href={db.attachmentUrl(f) ?? "#"} download={f.file_name ?? "file"}
                           className="glass-soft rounded-xl px-3 py-2.5 flex items-center gap-3 hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
-                          <span className="w-9 h-9 rounded-lg flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
-                            <IconFileText size={16} />
+                          <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[10px] font-bold text-white shrink-0" style={{ background: badge.color }}>
+                            {badge.label}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block font-bold text-[13px] text-[var(--tx)] truncate">{f.file_name}</span>
-                            <span className="block text-[11px] text-[var(--tx-faint)]">{formatDayLabel(f.created_at)} · {f.file_data ? formatBytes(Math.round(((f.file_data.length - f.file_data.indexOf(",") - 1) * 3) / 4)) : ""}</span>
+                            <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">{f.file_name}</span>
+                            <span className="block text-[11.5px] text-[var(--tx-faint)] truncate">
+                              {formatDayLabel(f.created_at)}, {formatTime(f.created_at)}{bytes > 0 ? ` · ${formatBytes(bytes)}` : ""}
+                            </span>
                           </span>
                         </a>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-              {ctab === "stories" && (() => {
-                const activeCount = stories.filter((st) => st.created_at + st.duration_h * 3600000 > Date.now()).length;
-                const viewsTotal = stories.reduce((n, st) => n + db.storyViews(st.id).length, 0);
-                const likesTotal = stories.reduce((n, st) => n + db.storyLikes(st.id).length, 0);
-                return (
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+            {ctab === "stories" && (() => {
+              const activeCount = stories.filter((st) => st.created_at + st.duration_h * 3600000 > Date.now()).length;
+              const viewsTotal = stories.reduce((n, st) => n + db.storyViews(st.id).length, 0);
+              const likesTotal = stories.reduce((n, st) => n + db.storyLikes(st.id).length, 0);
+              return (
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="min-w-0">
                       <div className="font-bold text-[14px] text-[var(--tx)]">Мои истории</div>
-                      <div className="text-[11px] text-[var(--tx-faint)] mt-0.5">
+                      <div className="text-[11.5px] text-[var(--tx-faint)] mt-0.5">
                         {stories.length === 0 ? "Пока нет историй" : "Активных: " + activeCount + " · Просмотров: " + viewsTotal + " · Лайков: " + likesTotal}
                       </div>
                     </div>
@@ -211,8 +271,8 @@ export default function ProfileScreen() {
                     </div>
                   )}
                 </div>
-                );
-              })()}
+              );
+            })()}
           </div>
         </section>
 

@@ -106,7 +106,8 @@ export default function ChatsList() {
   return (
     <div className="flex flex-col h-full min-h-0" onClick={() => { setChatMenu(null); }}>
       {/* Шапка */}
-      <div className="px-5 pt-5 pb-2 flex items-center justify-between gap-3">
+      <div className="relative px-5 pt-5 pb-2 flex items-center justify-between gap-3">
+        <span className="chat-ny-strip" aria-hidden="true" />
         <div className="flex items-center gap-2.5 min-w-0">
           <button type="button" onClick={() => setTab("profile")}
             aria-label="Мой профиль" title="Мой профиль"

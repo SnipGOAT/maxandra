@@ -1278,7 +1278,7 @@ function requireAdmin(req, res, next) {
 
 /* ================= JWT ================= */
 const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString("hex");
-const JWT_EXPIRES_IN = 7 * 24 * 3600 * 1000; // 7 дней
+const JWT_EXPIRES_IN = 30 * 24 * 3600 * 1000; // 30 дней (сессия отзывается через jti/sessions)
 
 function base64UrlEncode(obj) {
   const json = JSON.stringify(obj);
@@ -2878,6 +2878,14 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
   console.log(`🔔 [notifyNewMessage] Начинаем отправку уведомлений для чата ${chatId}, сообщение ${messageId}`);
   console.log(`🔔 [notifyNewMessage] Получатели: ${recipientIds.join(', ')}`);
   /* текст сообщения и push-токены в логи НЕ пишем: только длины/хеши тел. */
+  /* Заголовок системного уведомления: в личке — имя собеседника, в группе/канале —
+     название чата (иначе в групповых пушах было непонятно, откуда сообщение). */
+  const chatMetaRow = prep("SELECT title, type FROM chats WHERE id = ?").get(chatId);
+  const chatType = String(chatMetaRow?.type || "direct");
+  const chatTitle = String(chatMetaRow?.title || "").trim();
+  const isDirectChat = chatType === "direct";
+  const isChannelChat = chatType === "channel";
+  const pushTitle = isDirectChat ? (senderName || "MAXandra") : (chatTitle || senderName || "MAXandra");
   
   for (const recipientId of recipientIds) {
     // Проверяем, не заглушил ли пользователь уведомления для этого чата
@@ -2909,13 +2917,18 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
       console.log(`🔕 [notifyNewMessage] Уведомления выключены пользователем ${recipientId}, пропускаем`);
       continue;
     }
-    const notifBody = previewOn ? (preview || 'Новое сообщение') : 'Новое сообщение';
+    const rawPreview = preview || 'Новое сообщение';
+    /* В группах в теле пуша добавляем автора: «Имя: текст». */
+    const notifBody = previewOn
+      ? (isDirectChat || isChannelChat ? rawPreview : `${senderName || "Сообщение"}: ${rawPreview}`)
+      : 'Новое сообщение';
     const bodyHash = crypto.createHash("sha256").update(String(notifBody || "")).digest("hex").slice(0, 16);
     console.log(`📱 [notifyNewMessage] Уведомление bodyLen=${String(notifBody || "").length} bodyHash=${bodyHash}`);
     const payload = {
-      title: senderName || 'MAXandra',
+      title: pushTitle,
       body: notifBody,
       chatId,
+      chatTitle,
       messageId,
       senderName,
       /* PNG-иконки: Chrome не показывает SVG в уведомлениях, а favicon.svg ещё и весит 1.1 МБ. */
@@ -3085,11 +3098,15 @@ function dispatchNewMessageNotifications(row, { includeInfo = true } = {}) {
   const senderId = String((row && row.sender_id) || "");
   if (!chatId || !senderId) return null;
   const sender = db.prepare("SELECT name FROM users WHERE id=?").get(senderId);
-  const chat = db.prepare("SELECT id FROM chats WHERE id=?").get(chatId);
+  const chat = db.prepare("SELECT id, title, type FROM chats WHERE id=?").get(chatId);
   if (!sender || !chat) return null;
+  const isDirectChat = String(chat.type || "direct") === "direct";
+  const chatTitle = String(chat.title || "").trim();
   const members = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=?").all(chatId);
   const recipientIds = members.map((m) => String(m.user_id)).filter((id) => id && id !== senderId);
   const preview = messagePreviewFor(row);
+  const inAppTitle = isDirectChat || !chatTitle ? String(sender.name || "MAXandra") : chatTitle;
+  const inAppBody = isDirectChat || !chatTitle ? preview : `${sender.name || "Сообщение"}: ${preview}`;
   const info = {
     chatId,
     senderId,
@@ -3119,11 +3136,11 @@ function dispatchNewMessageNotifications(row, { includeInfo = true } = {}) {
     const st = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(recipientId);
     if (st && Number(st.notifications) === 0) continue;
     if (mentionedIds.has(recipientId)) {
-      createNotification(recipientId, "mention", "Упоминание", `${sender.name} упомянул вас`, {
+      createNotification(recipientId, "mention", isDirectChat ? "Упоминание" : (chatTitle || "Упоминание"), `${sender.name} упомянул вас`, {
         chatId, messageId: String(row.id || ""), senderId, senderName: sender.name,
       }).catch((err) => console.error("[createNotification] mention error:", err));
     } else {
-      createNotification(recipientId, "message", sender.name, preview, {
+      createNotification(recipientId, "message", inAppTitle, inAppBody, {
         chatId, messageId: String(row.id || ""), senderId, senderName: sender.name,
       }).catch((err) => console.error("[createNotification] error:", err));
     }

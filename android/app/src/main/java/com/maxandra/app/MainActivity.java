@@ -19,6 +19,8 @@ public class MainActivity extends BridgeActivity {
         // Наш плагин скачивания/установки обновлений (AppUpdate) — регистрируется
         // до super.onCreate, чтобы мост Capacitor его подхватил при инициализации.
         registerPlugin(UpdatePlugin.class);
+        registerPlugin(ContactsPickerPlugin.class);
+        registerPlugin(ScreenCapturePlugin.class);
         super.onCreate(savedInstanceState);
         ensureSilentChannel();
         requestRuntimePermissions();

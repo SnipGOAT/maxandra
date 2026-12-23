@@ -8,8 +8,8 @@ import { useApp } from "../state/store";
 import { compressImage, fileToDataURL, formatDayLabel, formatDuration, formatTime, plural } from "../lib/utils";
 import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
 import {
-  Avatar, GlassButton, IconAttach, IconBack, IconCamera, IconCheck, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
-  IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconPhone, IconPin, IconPoll, IconReply, IconSearch,
+  Avatar, GlassButton, IconAttach, IconBack, IconCamera, IconChats, IconCheck, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
+  IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconPhone, IconPin, IconPlus, IconPoll, IconReply, IconSearch,
   IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconWarning, IconLogout, MenuRow, Spinner,
   ErrorBoundary, MODAL_BACKDROP, useEscapeClose,
 } from "./ui";
@@ -1005,7 +1005,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
 
   return (
-    <div className="relative flex flex-col h-full min-h-0" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
+    <div className="relative flex flex-col h-full min-h-0 screen-enter" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
       <div className="chat-decor-layer" aria-hidden="true" />
       <span className="screen-veil" aria-hidden="true" />
       {/* ======= Шапка ======= */}
@@ -1033,6 +1033,16 @@ function ChatViewInner({ chatId }: { chatId: string }) {
               <span className="text-[12.5px] text-[var(--tx-faint)] truncate block">{subtitle}</span>
             </span>
           </div>
+        ) : meta.type === "group" ? (
+          <button type="button" onClick={() => setGroupOpen(true)} className="flex items-center gap-3 min-w-0 cursor-pointer group text-left">
+            <Avatar name={title} avatar={meta.avatar} size={42} />
+            <span className="min-w-0">
+              <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] control-motion">{title}</span>
+              <span className="text-[12.5px] truncate block text-[var(--tx-faint)]">
+                {meta.members.length} {plural(meta.members.length, "участник", "участника", "участников")}
+              </span>
+            </span>
+          </button>
         ) : (
           <div className="flex items-center gap-3 min-w-0">
             <Avatar name={title} avatar={meta.avatar} size={42} />
@@ -1592,7 +1602,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       )}</AnimatePresence>
       <AnimatePresence>{forwardMsg && <ForwardModal meId={user.id} onClose={() => setForwardMsg(null)} onPick={doForward} />}</AnimatePresence>
       <AnimatePresence>{groupOpen && (meta.type === "group" || meta.type === "channel") && (
-        <GroupModal chatId={chatId} meId={user.id} type={meta.type} onClose={() => setGroupOpen(false)} />
+        <GroupModal chatId={chatId} meId={user.id} type={meta.type} onClose={() => setGroupOpen(false)}
+          onLeave={meta.myRole && meta.myRole !== "owner" ? () => { db.leaveChat(chatId, user.id); setGroupOpen(false); closeChat(); pushToast("info", meta.type === "channel" ? "Вы отписались" : "Вы покинули группу"); } : undefined} />
       )}</AnimatePresence>
       <AnimatePresence>{infoMsg && <InfoModal m={infoMsg} meId={user.id} members={memberById} onClose={() => setInfoMsg(null)} />}</AnimatePresence>
       <AnimatePresence>{pollOpen && <PollModal onClose={() => setPollOpen(false)} onSend={(q, opts) => {
@@ -1797,11 +1808,12 @@ function PendingVideoPreview({ src }: { src: string }) {
 }
 
 /* ================= ГРУППА / КАНАЛ ================= */
-function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: string; type: "group" | "channel"; onClose: () => void }) {
+function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; meId: string; type: "group" | "channel"; onClose: () => void; onLeave?: () => void }) {
   const { tick, pushToast } = useApp();
   const meta = useMemo(() => db.getChatMeta(chatId, meId), [chatId, meId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const [name, setName] = useState(meta?.title ?? "");
   const [desc, setDesc] = useState(meta?.description ?? "");
+  const [editOpen, setEditOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [savingPhoto, setSavingPhoto] = useState(false);
   const photoRef = useRef<HTMLInputElement>(null);
@@ -1871,6 +1883,12 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
   const saveInfo = () => {
     db.updateChatMeta(chatId, { title: name, description: desc });
     pushToast("success", "Сохранено", "Название и описание обновлены");
+    setEditOpen(false);
+  };
+  const mutedNow = db.isMuted(chatId, meId);
+  const toggleMuteChat = () => {
+    db.setMuted(meId, chatId, !mutedNow);
+    pushToast("info", !mutedNow ? "Уведомления чата выключены" : "Уведомления чата включены");
   };
   const pickPhoto = async (f: File | undefined) => {
     if (!f || !f.type.startsWith("image/")) { if (f) pushToast("error", "Это не изображение"); return; }
@@ -1884,43 +1902,113 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
     finally { setSavingPhoto(false); }
   };
   return (
-    <ModalShell onClose={onClose} width={440}>
-      <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2">
-        {type === "channel" ? <IconMegaphone size={19} /> : <IconUsers size={19} />}
-        {type === "channel" ? "Управление каналом" : "Управление группой"}
-      </div>
-
-      {/* Фото + название */}
-      <div className="flex items-center gap-3 mb-4">
-        <button onClick={() => photoRef.current?.click()} className="relative shrink-0 cursor-pointer group" aria-label="Сменить фото">
-          <Avatar name={meta.title || "?"} avatar={meta.avatar} size={64} />
-          <span className="absolute inset-0 rounded-full flex items-center justify-center bg-[rgba(2,6,12,0.45)] opacity-0 group-hover:opacity-100 transition-opacity text-white">
-            {savingPhoto ? <Spinner size={20} /> : <IconCamera size={20} />}
-          </span>
-        </button>
-        <input ref={photoRef} type="file" accept="image/*" hidden onChange={(e) => { void pickPhoto(e.target.files?.[0]); e.target.value = ""; }} />
-        <div className="flex-1 min-w-0">
-          <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Название</label>
-          <input className="field" value={name} onChange={(e) => setName(e.target.value)} maxLength={48} />
+    <ModalShell onClose={onClose} width={460}>
+      {/* Верхняя панель как в Telegram: заголовок, редактирование, закрытие */}
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <div className="font-display font-bold text-[16px] text-[var(--tx)] flex items-center gap-2">
+          {type === "channel" ? <IconMegaphone size={18} /> : <IconUsers size={18} />}
+          {type === "channel" ? "Информация о канале" : "Информация о группе"}
+        </div>
+        <div className="flex items-center gap-1.5">
+          {isManager && (
+            <button type="button" onClick={() => setEditOpen((v) => !v)} aria-label={editOpen ? "Закрыть редактирование" : "Редактировать"} title="Редактировать"
+              className={`rounded-full p-2 control-motion cursor-pointer ${editOpen ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "glass-soft text-[var(--tx)] hover:border-[var(--g-border-hi)]"}`}>
+              <IconEdit size={16} />
+            </button>
+          )}
+          <button type="button" onClick={onClose} aria-label="Закрыть" title="Закрыть"
+            className="glass-soft rounded-full p-2 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+            <IconClose size={17} />
+          </button>
         </div>
       </div>
 
-      <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Описание</label>
-      <textarea className="field mb-3 resize-none" rows={2} placeholder="О чём этот чат" value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={200} />
-      <GlassButton variant="primary" size="md" className="w-full mb-4" onClick={saveInfo} disabled={name.trim().length < 2}>
-        <IconCheck size={16} /> Сохранить название и описание
-      </GlassButton>
+      {/* Шапка: крупный аватар, название, счётчик участников */}
+      <div className="flex flex-col items-center text-center pt-2">
+        <button type="button" onClick={() => { if (isManager) (editOpen ? photoRef.current?.click() : setEditOpen(true)); }}
+          className={`relative shrink-0 group ${isManager ? "cursor-pointer" : "cursor-default"}`} aria-label={isManager ? "Сменить фото" : undefined}>
+          <Avatar name={meta.title || "?"} avatar={meta.avatar} size={92} />
+          {isManager && (
+            <span className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full flex items-center justify-center text-[var(--acc-ink)] border-2 border-[var(--bg-1)]" style={{ background: "var(--acc)" }}>
+              {savingPhoto ? <Spinner size={15} /> : <IconCamera size={15} sw={2} />}
+            </span>
+          )}
+        </button>
+        <input ref={photoRef} type="file" accept="image/*" hidden onChange={(e) => { void pickPhoto(e.target.files?.[0]); e.target.value = ""; }} />
+        <h3 className="font-display font-bold text-[20px] text-[var(--tx)] mt-3 leading-tight [overflow-wrap:anywhere]">{meta.title || "Без названия"}</h3>
+        <div className="text-[12.5px] text-[var(--tx-faint)] mt-1">
+          {type === "channel" ? "Канал" : "Группа"} · {meta.members.length} {plural(meta.members.length, "участник", "участника", "участников")}
+        </div>
+        {meta.description && !editOpen && (
+          <p className="text-[13px] text-[var(--tx-dim)] mt-2 max-w-[360px] leading-relaxed [overflow-wrap:anywhere]">{meta.description}</p>
+        )}
+      </div>
+
+      {/* Экшен-плитки как в Telegram */}
+      <div className={`grid ${onLeave ? "grid-cols-3" : "grid-cols-2"} gap-2 mt-4`}>
+        <button type="button" onClick={onClose}
+          className="glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+          <IconChats size={20} />
+          <span className="text-[11px] font-bold">Чат</span>
+        </button>
+        <button type="button" onClick={toggleMuteChat}
+          className={`glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 control-motion cursor-pointer hover:border-[var(--g-border-hi)] ${mutedNow ? "text-[var(--tx-faint)]" : "text-[var(--tx)]"}`}>
+          <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10.3 21a2 2 0 0 0 3.4 0" />{mutedNow && <path d="m3 3 18 18" />}
+          </svg>
+          <span className="text-[11px] font-bold">{mutedNow ? "Звук выкл." : "Звук"}</span>
+        </button>
+        {onLeave && (
+          <button type="button" onClick={onLeave}
+            className="glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--danger)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+            <IconLogout size={20} />
+            <span className="text-[11px] font-bold">{type === "channel" ? "Отписаться" : "Покинуть"}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Добавить участников (широкая кнопка как в Telegram) */}
+      {type === "group" && isManager && (
+        <button type="button" onClick={() => { setCtab("members"); setEditOpen(false); }}
+          className="glass-soft w-full rounded-2xl px-4 py-3 mt-2 flex items-center gap-3 text-left hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+          <span className="glass-flat rounded-xl p-2 text-[var(--acc)] shrink-0"><IconUsers size={18} /></span>
+          <span className="flex-1 text-[13.5px] font-bold text-[var(--tx)]">Добавить участников</span>
+          <IconPlus size={18} />
+        </button>
+      )}
+
+      {/* Сворачиваемая форма редактирования */}
+      <AnimatePresence initial={false}>
+        {editOpen && (
+          <motion.div key="edit" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}
+            className="glass-soft rounded-2xl p-3 mt-3">
+            <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Название</label>
+            <input className="field mb-3" value={name} onChange={(e) => setName(e.target.value)} maxLength={48} />
+            <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Описание</label>
+            <textarea className="field mb-3 resize-none" rows={2} placeholder="О чём этот чат" value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={200} />
+            <GlassButton variant="primary" size="md" className="w-full" onClick={saveInfo} disabled={name.trim().length < 2}>
+              <IconCheck size={16} /> Сохранить название и описание
+            </GlassButton>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {type === "group" ? (
         <>
-          {/* Вкладки управления группой */}
-          <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5 mb-4">
-            {([["members", `Участники · ${meta.members.length}`], ["media", `Медиа · ${media.length}`], ["invite", "Приглашение"]] as const).map(([t, label]) => (
+          {/* Вкладки управления группой — пилюли как в Telegram */}
+          <div className="glass-soft rounded-full p-1.5 flex gap-1.5 overflow-x-auto scroll-slim my-3">
+            {([["members", `Участники · ${meta.members.length}`], ["media", `Медиа · ${media.length}`]] as const).map(([t, label]) => (
               <button key={t} onClick={() => setCtab(t)}
-                className={`rounded-[var(--radius-control)] py-2 text-[12.5px] font-bold control-motion cursor-pointer ${ctab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ctab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                 <span className="relative z-10">{label}</span>
               </button>
             ))}
+            {isManager && (
+              <button onClick={() => setCtab("invite")}
+                className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ctab === "invite" ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                <span className="relative z-10">Приглашение</span>
+              </button>
+            )}
           </div>
 
           <AnimatePresence initial={false}>
@@ -1957,18 +2045,22 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
                     </div>
                   ))}
                 </div>
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Добавить</label>
-                <input className="field mb-2" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
-                <div className="space-y-1 max-h-[160px] overflow-y-auto scroll-slim">
-                  {candidates.map((u) => (
-                    <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Участник добавлен", u.name); }}
-                      className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
-                      <Avatar name={u.name} avatar={u.avatar} size={36} />
-                      <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{u.name}</span>
-                      <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
-                    </button>
-                  ))}
-                </div>
+                {isManager && (
+                  <>
+                    <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Добавить</label>
+                    <input className="field mb-2" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
+                    <div className="space-y-1 max-h-[160px] overflow-y-auto scroll-slim">
+                      {candidates.map((u) => (
+                        <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Участник добавлен", u.name); }}
+                          className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
+                          <Avatar name={u.name} avatar={u.avatar} size={36} />
+                          <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{u.name}</span>
+                          <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </motion.div>
             )}
 
@@ -2015,10 +2107,10 @@ function GroupModal({ chatId, meId, type, onClose }: { chatId: string; meId: str
       ) : (
         <>
           {/* Вкладки управления каналом */}
-          <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5 mb-4">
+          <div className="glass-soft rounded-full p-1.5 flex gap-1.5 overflow-x-auto scroll-slim my-3">
             {([["info", "Инфо"], ["subs", `Подписчики · ${meta.members.length}`], ["media", `Медиа · ${media.length}`]] as const).map(([t, label]) => (
               <button key={t} onClick={() => setCtab(t)}
-                className={`rounded-[var(--radius-control)] py-2 text-[12.5px] font-bold control-motion cursor-pointer ${ctab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ctab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                 <span className="relative z-10">{label}</span>
               </button>
             ))}
