@@ -505,6 +505,13 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
   }
 }
 .liquid-btn:not(:disabled):active { transform: translateY(1px) scale(0.985); }
+@media (hover: hover) {
+  .liquid-btn:not(:disabled):hover { transform: translateY(-1px); }
+  .nav-item:hover { transform: translateY(-1px); }
+  .theme-card:hover { transform: translateY(-2px); }
+}
+.nav-item:active, .theme-card:active { transform: translateY(0) scale(0.985); }
+.mobile-tab:active { transform: scale(0.94); }
 .liquid-btn--primary {
   background-color: var(--acc);
   color: var(--acc-ink);
@@ -585,6 +592,71 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
   text-shadow: 0 1px 3px var(--bg-0), 0 0 10px var(--bg-0);
 }
 .step-digit.is-current { transform: translateY(-1px); }
+/* ============ Интро-заставка ============ */
+.splash-card { animation: splashCardIn 760ms var(--motion-ease) both; }
+.splash-sheen {
+  position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(105deg, transparent 32%, color-mix(in srgb, var(--tx) 12%, transparent) 50%, transparent 68%);
+  transform: translateX(-130%) skewX(-12deg);
+  animation: splashSheen 1500ms var(--motion-ease) 280ms;
+}
+.splash-logo-wrap {
+  width: 110px; height: 126px; margin-top: 2px;
+  animation: splashLogoIn 900ms var(--motion-ease-spring) both;
+}
+.splash-logo { position: relative; display: inline-flex; animation: splashFloat 3600ms ease-in-out 900ms infinite; }
+.splash-halo {
+  position: absolute; width: 136px; height: 136px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, color-mix(in srgb, var(--acc) 36%, transparent) 0%, transparent 68%);
+  opacity: 0.4; transform: scale(0.84);
+  animation: splashHalo 2300ms ease-in-out 450ms infinite;
+}
+.splash-title { animation: splashRise 620ms var(--motion-ease) 200ms both; }
+.splash-sub { margin-top: -8px; animation: splashRise 620ms var(--motion-ease) 280ms both; }
+.splash-progress {
+  width: 176px; height: 4px; border-radius: 999px; overflow: hidden; margin-top: 2px;
+  background: color-mix(in srgb, var(--tx) 10%, transparent);
+  animation: splashFadeIn 520ms ease 360ms both;
+}
+.splash-progress-bar {
+  display: block; width: 100%; height: 100%; border-radius: inherit;
+  background: linear-gradient(90deg, var(--acc), var(--acc-2));
+  transform-origin: left center;
+  animation: splashProgress 1900ms cubic-bezier(0.32, 0.72, 0, 1) 320ms both;
+}
+.splash-status { animation: splashRise 620ms var(--motion-ease) 420ms both; }
+@keyframes splashCardIn {
+  from { opacity: 0; transform: translateY(16px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes splashLogoIn {
+  from { opacity: 0; transform: scale(0.7) rotate(-6deg); }
+  to { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+@keyframes splashFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes splashHalo {
+  0%, 100% { opacity: 0.32; transform: scale(0.82); }
+  50% { opacity: 0.68; transform: scale(1.08); }
+}
+@keyframes splashSheen {
+  from { transform: translateX(-130%) skewX(-12deg); }
+  to { transform: translateX(260%) skewX(-12deg); }
+}
+@keyframes splashRise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes splashFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes splashProgress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
 @keyframes screenFade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes screenEnter {
   from { opacity: 0; transform: translate3d(0, 10px, 0); }
@@ -616,6 +688,16 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
   .screen-fade,
   .screen-enter,
   .screen-veil,
+  .splash-card,
+  .splash-sheen,
+  .splash-logo-wrap,
+  .splash-logo,
+  .splash-halo,
+  .splash-title,
+  .splash-sub,
+  .splash-progress,
+  .splash-progress-bar,
+  .splash-status,
   .step-progress,
   .typing-dot,
   button::after,
@@ -626,6 +708,8 @@ html[data-perf="low"] .app-root.no-glass .glass-flat {
     animation: none;
   }
   .screen-veil { display: none; }
+  .liquid-btn:not(:disabled):hover, .liquid-btn:not(:disabled):active,
+  .nav-item:hover, .nav-item:active, .theme-card:hover, .theme-card:active, .mobile-tab:active { transform: none; }
 }
 /* Ручной тумблер «Уменьшить движение интерфейса» в Настройках действует сразу,
    не только через системную настройку prefers-reduced-motion. */
@@ -634,6 +718,16 @@ html[data-reduced-motion="1"] .toggle-knob,
 html[data-reduced-motion="1"] .screen-fade,
 html[data-reduced-motion="1"] .screen-enter,
 html[data-reduced-motion="1"] .screen-veil,
+html[data-reduced-motion="1"] .splash-card,
+html[data-reduced-motion="1"] .splash-sheen,
+html[data-reduced-motion="1"] .splash-logo-wrap,
+html[data-reduced-motion="1"] .splash-logo,
+html[data-reduced-motion="1"] .splash-halo,
+html[data-reduced-motion="1"] .splash-title,
+html[data-reduced-motion="1"] .splash-sub,
+html[data-reduced-motion="1"] .splash-progress,
+html[data-reduced-motion="1"] .splash-progress-bar,
+html[data-reduced-motion="1"] .splash-status,
 html[data-reduced-motion="1"] .step-progress,
 html[data-reduced-motion="1"] .typing-dot,
 html[data-reduced-motion="1"] button::after,
@@ -644,6 +738,10 @@ html[data-reduced-motion="1"] .liquid-hit::after {
   animation: none !important;
 }
 html[data-reduced-motion="1"] .screen-veil { display: none; }
+html[data-reduced-motion="1"] .liquid-btn:not(:disabled):hover, html[data-reduced-motion="1"] .liquid-btn:not(:disabled):active,
+html[data-reduced-motion="1"] .nav-item:hover, html[data-reduced-motion="1"] .nav-item:active,
+html[data-reduced-motion="1"] .theme-card:hover, html[data-reduced-motion="1"] .theme-card:active,
+html[data-reduced-motion="1"] .mobile-tab:active { transform: none !important; }
 /* content-visibility для длинных скроллящихся списков (фаза A6):
    внеэкранные строки/пузыри не рендерятся; размер запоминается после
    первого рендера («auto» в contain-intrinsic-size), цифры — стартовые оценки.

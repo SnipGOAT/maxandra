@@ -43,4 +43,22 @@ describe("performance audit contracts", () => {
     expect(app).toContain("screen-veil");
     expect(app).not.toContain("screen-enter-right h-full");
   });
+
+  it("intro splash always runs on every load/reload with a minimum duration and compositor-friendly motion", () => {
+    const app = readFileSync("src/App.tsx", "utf8");
+    expect(app).toContain("SPLASH_MIN_MS");
+    expect(app).toContain("window.setTimeout(() => setSplashElapsed(true), SPLASH_MIN_MS)");
+    expect(app).toContain("const showSplash = !booted || !splashElapsed");
+    expect(app).toContain('<AnimatePresence mode="wait">');
+    expect(app).toContain('className="splash-screen');
+    expect(app).toContain('Подключаемся к серверу…');
+    expect(app).toContain("exit={{ opacity: 0, scale: 0.985 }}");
+    const css = readFileSync("src/index.css", "utf8");
+    for (const cls of [".splash-card", ".splash-sheen", ".splash-logo-wrap", ".splash-halo", ".splash-progress-bar", ".splash-status"]) {
+      expect(css, `${cls} missing`).toContain(cls);
+    }
+    expect(css).toContain("@keyframes splashCardIn");
+    expect(css).toContain("@keyframes splashProgress");
+    expect(css).not.toContain("splash-screen { perspective");
+  });
 });

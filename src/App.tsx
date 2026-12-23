@@ -56,6 +56,8 @@ export default function App() {
   );
 }
 
+/* Минимальная длительность интро-заставки при каждом запуске/перезагрузке. */
+const SPLASH_MIN_MS = 2000;
 function Root() {
   const { booted, user, settings, effectiveTheme, profileUserId, closeUserProfile, invitePreview, closeInvitePreview, tab, setTab, openChat, chatId } = useApp();
   const route = useRoute();
@@ -63,6 +65,14 @@ function Root() {
   const isResetPassword = route.name === "resetPassword";
   const [searchOpen, setSearchOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
+  /* Интро-заставка показывается при каждом запуске/перезагрузке страницы:
+     минимум SPLASH_MIN_MS, а если загрузка дольше — до готовности приложения. */
+  const [splashElapsed, setSplashElapsed] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSplashElapsed(true), SPLASH_MIN_MS);
+    return () => window.clearTimeout(t);
+  }, []);
+  const showSplash = !booted || !splashElapsed;
 
   /* Прогреваем код частых экранов после входа: первое переключение не тормозит на догрузке чанка. */
   const loggedIn = !!user;
@@ -229,7 +239,8 @@ function Root() {
         <MotionConfig reducedMotion={settings.prefs.reducedMotion || (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "always" : "never"}>
           <ErrorBoundary>
             <TitleManager />
-            {!booted ? (
+            <AnimatePresence mode="wait">
+            {showSplash ? (
               <Splash key="splash" />
             ) : isVerifyEmail ? (
               <FadeScreen key="verify-email" className="overflow-y-auto scroll-slim">
@@ -248,6 +259,7 @@ function Root() {
                 <Shell />
               </FadeScreen>
             )}
+            </AnimatePresence>
             <Suspense fallback={<div className="fixed inset-0 z-[80] flex items-center justify-center"><Spinner size={28} /></div>}>
               <AnimatePresence>
                 {user && profileUserId && (
@@ -266,8 +278,8 @@ function Root() {
             <Suspense fallback={null}>
               <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
             </Suspense>
-            {/* Cookie Consent Banner — показывается только если пользователь не дал согласия */}
-            <CookieConsentBanner />
+            {/* Cookie Consent Banner — показывается только если пользователь не дал согласия и интро уже завершилось */}
+            {!showSplash && <CookieConsentBanner />}
             {/* Автообновление нативного приложения (на вебе компонент сам ничего не делает) */}
             <AppUpdatePrompt />
           </ErrorBoundary>
@@ -289,21 +301,31 @@ function FadeScreen({ children, className = "" }: { children: ReactNode; classNa
 
 function Splash() {
   return (
-    <div className="relative z-10 h-full flex items-center justify-center px-4">
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3, ease: "easeOut" }}
-        className="glass rounded-[var(--radius-panel)] w-full max-w-[340px] px-8 py-8 flex flex-col items-center gap-4 text-center"
-      >
-        <LogoMark size={76} />
-        <div className="font-display font-bold text-[24px] text-[var(--tx)]">MAXandra</div>
-        <div className="flex items-center gap-2.5 text-[13px] text-[var(--tx-dim)]">
+    <motion.div
+      initial={{ opacity: 1 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0, scale: 0.985 }}
+      transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+      className="splash-screen relative z-10 h-full w-full flex items-center justify-center px-4"
+      role="status"
+      aria-live="polite"
+      aria-label="Загрузка MAXandra"
+    >
+      <div className="splash-card glass rounded-[var(--radius-panel)] w-full max-w-[340px] px-8 py-9 flex flex-col items-center gap-4 text-center relative overflow-hidden">
+        <span className="splash-sheen" aria-hidden="true" />
+        <div className="splash-logo-wrap relative flex items-center justify-center">
+          <span className="splash-halo" aria-hidden="true" />
+          <span className="splash-logo"><LogoMark size={82} /></span>
+        </div>
+        <div className="splash-title font-display font-bold text-[25px] text-[var(--tx)]">MAXandra</div>
+        <div className="splash-sub text-[12.5px] text-[var(--tx-dim)]">Мессенджер</div>
+        <div className="splash-progress" aria-hidden="true"><span className="splash-progress-bar" /></div>
+        <div className="splash-status flex items-center gap-2.5 text-[13px] text-[var(--tx-dim)]">
           <Spinner size={16} className="text-[var(--acc)]" />
           <span>Подключаемся к серверу…</span>
         </div>
-      </motion.div>
-    </div>
+      </div>
+    </motion.div>
   );
 }
 
