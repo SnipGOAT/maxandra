@@ -27,6 +27,7 @@ export interface Snapshot {
   friends?: Array<Record<string, unknown>>;
   stories?: Array<Record<string, unknown>>;
   storyViews?: Array<Record<string, unknown>>;
+  storyLikes?: Array<Record<string, unknown>>;
   blocked?: Array<{ user_id: string; blocked_user_id: string; blocked_at: number }>;
   ts?: number;
   /** true, если снапшот инкрементальный (только изменения с since_ts) — импорт без wipe */

@@ -73,6 +73,7 @@ let currentPeerId: string | null = null;
 let isCaller = false;
 let listeners = new Set<CallListener>();
 let callTimeout: number | null = null;
+let idleTimer: number | null = null;
 let bcChannel: BroadcastChannel | null = null;
 let currentPeerName: string = ""; // имя собеседника
 let pendingOffer: RTCSessionDescriptionInit | null = null; // сохранённый offer для входящего звонка
@@ -441,7 +442,16 @@ function cleanup(): void {
   currentPeerName = "";
   isCaller = false;
   if (currentState !== "ended") notify("idle");
-  else window.setTimeout(() => notify("idle"), 200);
+  else {
+    if (idleTimer) window.clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(() => { idleTimer = null; notify("idle"); }, 2500);
+  }
+}
+
+/** Закрыть экран «Звонок завершён» и сразу разрешить новый звонок. */
+export function dismissEnded(): void {
+  if (idleTimer) { window.clearTimeout(idleTimer); idleTimer = null; }
+  if (currentState === "ended") notify("idle");
 }
 
 /** Инициировать исходящий звонок. */
@@ -449,6 +459,7 @@ export async function startCall(myId: string, peerId: string, callType: CallType
   console.log(`[call] Starting call: me=${myId}, peer=${peerId}, type=${callType}`);
   
   // Защита от двойного вызова
+  if (currentState === "ended") dismissEnded();
   if (currentState !== "idle") {
     console.warn(`[call] Cannot start call: current state is ${currentState}`);
     return;

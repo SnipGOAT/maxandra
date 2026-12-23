@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel } from "../lib/utils";
-import { StoryViewer } from "./Stories";
+import { StoryPublisher, StoryViewer } from "./Stories";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import {
   Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconImage, IconLogout, IconVideo, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
@@ -18,6 +19,8 @@ export default function ProfileScreen() {
   const [savingAvatar, setSavingAvatar] = useState(false);
   const [ctab, setCtab] = useState<"media" | "files" | "stories">("media");
   const [viewerOpen, setViewerOpen] = useState(false);
+  const [storyViewerId, setStoryViewerId] = useState<string | null>(null);
+  const [storyPublishOpen, setStoryPublishOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   useEscapeClose(!!lightbox, () => setLightbox(null));
   const [showTerms, setShowTerms] = useState(false);
@@ -152,26 +155,64 @@ export default function ProfileScreen() {
                   )}
                 </div>
               )}
-              {ctab === "stories" && (
+              {ctab === "stories" && (() => {
+                const activeCount = stories.filter((st) => st.created_at + st.duration_h * 3600000 > Date.now()).length;
+                const viewsTotal = stories.reduce((n, st) => n + db.storyViews(st.id).length, 0);
+                const likesTotal = stories.reduce((n, st) => n + db.storyLikes(st.id).length, 0);
+                return (
                 <div>
-                  {stories.length === 0 ? <EmptyMini icon={<IconBookmark size={22} />} text="Публикуйте истории и сохраняйте их в профиль — они появятся здесь" /> : (
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {stories.map((s) => (
-                        <button key={s.id} onClick={() => setViewerOpen(true)}
-                          className="relative aspect-[3/4] rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer">
-                          <img src={s.data} alt="" loading="lazy" className="w-full h-full object-cover" />
-                          <div className="absolute inset-x-0 bottom-0 p-1.5 bg-[rgba(2,6,12,0.72)]">
-                            <div className="flex items-center gap-1">
-                              {s.saved && <span className="text-[var(--acc)]"><IconBookmark size={11} sw={2.4} /></span>}
-                              <span className="text-[10px] font-bold text-white">{formatDayLabel(s.created_at)}</span>
-                            </div>
-                          </div>
-                        </button>
-                      ))}
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <div className="min-w-0">
+                      <div className="font-bold text-[14px] text-[var(--tx)]">Мои истории</div>
+                      <div className="text-[11px] text-[var(--tx-faint)] mt-0.5">
+                        {stories.length === 0 ? "Пока нет историй" : "Активных: " + activeCount + " · Просмотров: " + viewsTotal + " · Лайков: " + likesTotal}
+                      </div>
+                    </div>
+                    <GlassButton variant="primary" size="sm" className="shrink-0" onClick={() => setStoryPublishOpen(true)}>
+                      <IconCamera size={15} /> Новая
+                    </GlassButton>
+                  </div>
+                  {stories.length === 0 ? (
+                    <button onClick={() => setStoryPublishOpen(true)} className="story-add-btn w-full flex flex-col items-center justify-center gap-2 py-7 text-[var(--tx-dim)] hover:text-[var(--acc)] hover:border-[var(--acc)] control-motion cursor-pointer">
+                      <IconCamera size={26} />
+                      <span className="text-[13px] font-bold">Добавить первую историю</span>
+                      <span className="text-[11px] text-[var(--tx-faint)]">Фото исчезнет через 24 или 48 часов</span>
+                    </button>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      {stories.map((st) => {
+                        const active = st.created_at + st.duration_h * 3600000 > Date.now();
+                        const vCount = db.storyViews(st.id).length;
+                        const lCount = db.storyLikes(st.id).length;
+                        return (
+                          <button key={st.id} onClick={() => { setStoryViewerId(st.id); setViewerOpen(true); }}
+                            className="story-card aspect-[3/4] text-left cursor-pointer control-motion">
+                            <img src={st.data} alt="" loading="lazy" className="w-full h-full object-cover" />
+                            <span className="story-card-shade" aria-hidden="true" />
+                            <span className="absolute top-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-bold"
+                              style={active ? { background: "var(--acc)", color: "var(--acc-ink)" } : { background: "rgba(2,6,12,0.72)", color: "#fff" }}>
+                              {active ? "Активна" : "Архив"}
+                            </span>
+                            {st.saved && (
+                              <span className="absolute top-2 right-2 rounded-full p-1.5 text-white" style={{ background: "rgba(2,6,12,0.6)" }}>
+                                <IconBookmark size={13} />
+                              </span>
+                            )}
+                            <span className="absolute inset-x-2 bottom-2 flex flex-col gap-1">
+                              <span className="text-[11px] font-bold text-white truncate">{formatDayLabel(st.created_at)}</span>
+                              <span className="flex items-center gap-2 text-[11px] font-bold text-white/95">
+                                <span>Просмотры: {vCount}</span>
+                                <span>♥ {lCount}</span>
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
-              )}
+                );
+              })()}
           </div>
         </section>
 
@@ -190,7 +231,8 @@ export default function ProfileScreen() {
         </div>
       </div>
 
-      {viewerOpen && <StoryViewer userId={user.id} onClose={() => setViewerOpen(false)} />}
+      {viewerOpen && <StoryViewer userId={user.id} initialStoryId={storyViewerId} onClose={() => { setViewerOpen(false); setStoryViewerId(null); }} />}
+      <AnimatePresence>{storyPublishOpen && <StoryPublisher onClose={() => setStoryPublishOpen(false)} />}</AnimatePresence>
       {lightbox && (
         <ModalPortal>
         <div className="screen-fade fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"

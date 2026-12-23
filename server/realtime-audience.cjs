@@ -56,6 +56,9 @@ function opAudience(op, lookup) {
     case "msg.delete":
       addChats(...chatsOfMessages([op.id ?? row.id]));
       break;
+    case "msg.hide":
+      addUsers(row.user_id ?? op.user_id);
+      break;
     case "react.set":
     case "react.del":
       addChats(...chatsOfMessages([op.message_id ?? row.message_id]));
@@ -111,7 +114,16 @@ function opAudience(op, lookup) {
       break;
 
     /* ---------- истории ---------- */
-    case "story.add":
+    case "story.add": {
+      const st = lookup.story(row.id ?? op.id);
+      const owner = String(row.user_id ?? op.user_id ?? st?.user_id ?? "");
+      if (!owner) break;
+      addUsers(owner);
+      const privacy = String(row.privacy ?? op.privacy ?? st?.privacy ?? "all");
+      if (privacy === "friends") addUsers(...(lookup.friendsOf(owner) || []));
+      else if (privacy !== "private") return ALL;
+      break;
+    }
     case "story.update":
     case "story.del": {
       const st = lookup.story(row.id ?? op.id);
@@ -124,6 +136,12 @@ function opAudience(op, lookup) {
     case "storyview.add": {
       const st = lookup.story(row.story_id ?? op.story_id);
       if (st) addUsers(st.user_id);
+      break;
+    }
+    case "storylike.set": {
+      const st = lookup.story(row.story_id ?? op.story_id);
+      if (st) addUsers(st.user_id);
+      addUsers(row.user_id ?? op.user_id);
       break;
     }
 

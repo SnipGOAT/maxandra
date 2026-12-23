@@ -91,6 +91,7 @@ export interface StoryRow {
   created_at: number; duration_h: number; privacy: "all" | "friends" | "private"; saved: boolean;
 }
 export interface StoryViewRow { story_id: string; user_id: string; viewed_at: number }
+export interface StoryLikeRow { story_id: string; user_id: string; liked_at: number }
 export interface FriendRow { user_id: string; friend_id: string; created_at: number }
 export interface NotificationRow {
   id: string; user_id: string; type: string; title: string; body: string | null;
@@ -238,6 +239,7 @@ const SCHEMA = `
     kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
     reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
   CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+  CREATE TABLE IF NOT EXISTS message_hides(message_id TEXT NOT NULL, user_id TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS reactions(message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
@@ -252,6 +254,7 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS stories(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, data TEXT NOT NULL, caption TEXT,
     created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
+  CREATE TABLE IF NOT EXISTS story_likes(story_id TEXT NOT NULL, user_id TEXT NOT NULL, liked_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
   CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL,
     title TEXT NOT NULL, body TEXT, payload TEXT, read INTEGER DEFAULT 0, created_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, name TEXT, mime TEXT, size INTEGER DEFAULT 0,
@@ -699,7 +702,7 @@ export function logoutLocal(): void {
   try { localStorage.removeItem(SETTINGS_CACHE); } catch { /* noop */ }
   if (serverMode && db) {
     for (const t of ["users", "chats", "chat_members", "messages", "message_reads", "message_deliveries", "reactions", "settings",
-      "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views", "blocked_users"]) {
+      "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views", "story_likes", "blocked_users"]) {
       try { db.run(`DELETE FROM ${t}`); } catch { /* table may not exist */ }
     }
     sendStates.clear();
@@ -1676,10 +1679,26 @@ export function deleteMessage(id: string): void {
     d.run("DELETE FROM message_reads WHERE message_id=?", [id]);
     d.run("DELETE FROM message_deliveries WHERE message_id=?", [id]);
     d.run("DELETE FROM poll_votes WHERE message_id=?", [id]);
+    d.run("DELETE FROM message_hides WHERE message_id=?", [id]);
     d.run("DELETE FROM pinned_messages WHERE message_id=?", [id]);
   });
   void idbDelBlob(id);
   net.push({ kind: "msg.delete", id });
+}
+/* Удалить сообщение только для себя (скрыто на сервере для моего аккаунта и удалено локально). */
+export function hideMessageForMe(id: string, userId: string): void {
+  const nowTs = Date.now();
+  mutate((d) => {
+    d.run("INSERT OR REPLACE INTO message_hides(message_id,user_id,hidden_at) VALUES(?,?,?)", [id, userId, nowTs]);
+    d.run("DELETE FROM messages WHERE id=?", [id]);
+    d.run("DELETE FROM reactions WHERE message_id=?", [id]);
+    d.run("DELETE FROM message_reads WHERE message_id=?", [id]);
+    d.run("DELETE FROM message_deliveries WHERE message_id=?", [id]);
+    d.run("DELETE FROM poll_votes WHERE message_id=?", [id]);
+    d.run("DELETE FROM pinned_messages WHERE message_id=?", [id]);
+  });
+  void idbDelBlob(id);
+  net.push({ kind: "msg.hide", id });
 }
 export function reactionsForChat(chatId: string): ReactionRow[] {
   return all<ReactionRow>("SELECT r.* FROM reactions r JOIN messages m ON m.id=r.message_id WHERE m.chat_id=?", [chatId]);
@@ -1993,6 +2012,7 @@ export function deleteStory(id: string): void {
   mutate((d) => {
     d.run("DELETE FROM stories WHERE id=?", [id]);
     d.run("DELETE FROM story_views WHERE story_id=?", [id]);
+    d.run("DELETE FROM story_likes WHERE story_id=?", [id]);
   });
   net.push({ kind: "story.del", id });
 }
@@ -2030,6 +2050,22 @@ export function markStoryViewed(storyId: string, viewerId: string): void {
   const nowTs = Date.now();
   mutate((d) => d.run("INSERT OR IGNORE INTO story_views(story_id,user_id,viewed_at) VALUES(?,?,?)", [storyId, viewerId, nowTs]));
   net.push({ kind: "storyview.add", row: { story_id: storyId, user_id: viewerId, viewed_at: nowTs } });
+}
+export function storyLikes(storyId: string): StoryLikeRow[] {
+  return all<StoryLikeRow>("SELECT story_id, user_id, liked_at FROM story_likes WHERE story_id=? ORDER BY liked_at DESC", [storyId]);
+}
+export function isStoryLiked(storyId: string, userId: string): boolean {
+  return !!get<{ user_id: string }>("SELECT user_id FROM story_likes WHERE story_id=? AND user_id=?", [storyId, userId]);
+}
+export function toggleStoryLike(storyId: string, userId: string): boolean {
+  const liked = !isStoryLiked(storyId, userId);
+  const likedAt = Date.now();
+  mutate((d) => {
+    if (liked) d.run("INSERT OR REPLACE INTO story_likes(story_id,user_id,liked_at) VALUES(?,?,?)", [storyId, userId, likedAt]);
+    else d.run("DELETE FROM story_likes WHERE story_id=? AND user_id=?", [storyId, userId]);
+  });
+  net.push({ kind: "storylike.set", row: { story_id: storyId, user_id: userId, liked: liked ? 1 : 0, liked_at: likedAt } });
+  return liked;
 }
 export interface StoryViewDetail { user_id: string; name: string; avatar: string | null; viewed_at: number }
 export function storyViews(storyId: string): StoryViewDetail[] {
@@ -2127,6 +2163,18 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       );
       break;
     }
+    case "msg.hide": {
+      const id = str(g(o, "id")) ?? "";
+      const r = (o.row ?? o) as Record<string, unknown>;
+      if (id && r.user_id) d.run("INSERT OR REPLACE INTO message_hides(message_id,user_id,hidden_at) VALUES(?,?,?)", [id, str(r.user_id), num(r.hidden_at) || Date.now()]);
+      d.run("DELETE FROM messages WHERE id=?", [id]);
+      d.run("DELETE FROM reactions WHERE message_id=?", [id]);
+      d.run("DELETE FROM message_reads WHERE message_id=?", [id]);
+      d.run("DELETE FROM message_deliveries WHERE message_id=?", [id]);
+      d.run("DELETE FROM poll_votes WHERE message_id=?", [id]);
+      d.run("DELETE FROM pinned_messages WHERE message_id=?", [id]);
+      break;
+    }
     case "msg.delete": {
       const id = str(g(o, "id"));
       d.run("DELETE FROM messages WHERE id=?", [id]);
@@ -2134,6 +2182,7 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       d.run("DELETE FROM message_reads WHERE message_id=?", [id]);
       d.run("DELETE FROM message_deliveries WHERE message_id=?", [id]);
       d.run("DELETE FROM poll_votes WHERE message_id=?", [id]);
+      d.run("DELETE FROM message_hides WHERE message_id=?", [id]);
       d.run("DELETE FROM pinned_messages WHERE message_id=?", [id]);
       break;
     }
@@ -2279,11 +2328,19 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       const id = str(g(o, "id"));
       d.run("DELETE FROM stories WHERE id=?", [id]);
       d.run("DELETE FROM story_views WHERE story_id=?", [id]);
+      d.run("DELETE FROM story_likes WHERE story_id=?", [id]);
       break;
     }
     case "storyview.add": {
       const r = (o.row ?? o) as Record<string, unknown>;
       d.run("INSERT OR IGNORE INTO story_views(story_id,user_id,viewed_at) VALUES(?,?,?)", [str(r.story_id), str(r.user_id), num(r.viewed_at)]);
+      break;
+    }
+    case "storylike.set": {
+      const r = (o.row ?? o) as Record<string, unknown>;
+      if (!r.story_id || !r.user_id) break;
+      if (Number(r.liked)) d.run("INSERT OR REPLACE INTO story_likes(story_id,user_id,liked_at) VALUES(?,?,?)", [str(r.story_id), str(r.user_id), num(r.liked_at) || Date.now()]);
+      else d.run("DELETE FROM story_likes WHERE story_id=? AND user_id=?", [str(r.story_id), str(r.user_id)]);
       break;
     }
     case "user.upsert": {
@@ -2365,6 +2422,12 @@ function applyRemoteOp(op: SyncOpLike): void {
     /* friend.add: у получателя ещё нет профиля заявителя в users (он не в чатах),
        без ресинка входящая заявка не отрисуется до перезагрузки. */
     if (op.kind === "chat.upsert" || op.kind === "member.add" || op.kind === "friend.add") scheduleChatResync();
+    /* Публичная история от незнакомого автора: строки users для него ещё нет —
+       без ресинка в ленте историй вместо имени показывается «…». */
+    if (op.kind === "story.add") {
+      const authorId = String(((op.row ?? op) as Record<string, unknown>).user_id ?? "");
+      if (authorId && !get("SELECT 1 FROM users WHERE id=?", [authorId])) scheduleChatResync();
+    }
     /* Живое сообщение подтверждаем сразу при получении, не дожидаясь, пока
        получатель откроет чат: иначе отправитель долго видит одну галочку. */
     if (op.kind === "msg.upsert" && currentUser) {
@@ -2447,7 +2510,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     db.run("BEGIN");
     if (!incremental) {
       for (const t of ["users", "chats", "chat_members", "messages", "message_reads", "message_deliveries", "reactions", "settings",
-        "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views", "blocked_users"]) {
+        "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views", "story_likes", "blocked_users"]) {
         db.run(`DELETE FROM ${t}`);
       }
     }
@@ -2469,6 +2532,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
       friend: db.prepare("INSERT OR REPLACE INTO friends(user_id,friend_id,created_at) VALUES(?,?,?)"),
       story: db.prepare("INSERT OR REPLACE INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved) VALUES(?,?,?,?,?,?,?,?)"),
       sview: db.prepare("INSERT OR REPLACE INTO story_views(story_id,user_id,viewed_at) VALUES(?,?,?)"),
+      slike: db.prepare("INSERT OR REPLACE INTO story_likes(story_id,user_id,liked_at) VALUES(?,?,?)"),
       blocked: db.prepare("INSERT OR IGNORE INTO blocked_users(user_id,blocked_user_id,blocked_at) VALUES(?,?,?)"),
     };
     /* is_admin обязан пережить импорт снапшота: иначе после перезагрузки
@@ -2506,6 +2570,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     for (const f of s.friends ?? []) ins.friend.run([str(f.user_id), str(f.friend_id), num(f.created_at)]);
     for (const st of s.stories ?? []) ins.story.run([str(st.id), str(st.user_id), str(st.data), str(st.caption), num(st.created_at), num(st.duration_h) || 24, str(st.privacy) ?? "all", num(st.saved)]);
     for (const sv of s.storyViews ?? []) ins.sview.run([str(sv.story_id), str(sv.user_id), num(sv.viewed_at)]);
+    for (const sl of s.storyLikes ?? []) ins.slike.run([str(sl.story_id), str(sl.user_id), num(sl.liked_at)]);
     for (const b of (s as { blocked?: Array<Record<string, unknown>> }).blocked ?? []) ins.blocked.run([str(b.user_id), str(b.blocked_user_id), num(b.blocked_at)]);
     for (const m of pending) {
       ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl)]);

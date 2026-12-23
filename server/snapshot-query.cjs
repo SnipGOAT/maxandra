@@ -9,11 +9,12 @@ function loadFullSnapshotMessages(db, chatIds, me, nowTs, limit = 500) {
     `SELECT m.*, m.rowid AS __rowid FROM messages m
      WHERE m.chat_id=?
        AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+       AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
      ORDER BY m.created_at DESC, m.rowid DESC
      LIMIT ?`
   );
   const rows = [];
-  for (const chatId of uniqueChats) rows.push(...stmt.all(chatId, me, nowTs, cap));
+  for (const chatId of uniqueChats) rows.push(...stmt.all(chatId, me, nowTs, me, cap));
   rows.sort((a, b) => (Number(a.created_at) - Number(b.created_at)) || (Number(a.__rowid) - Number(b.__rowid)));
   for (const row of rows) delete row.__rowid;
   return rows;

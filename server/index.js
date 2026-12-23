@@ -541,6 +541,7 @@ db.exec(`
     kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
     reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, scheduled_ts INTEGER);
   CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+  CREATE TABLE IF NOT EXISTS message_hides(message_id TEXT NOT NULL, user_id TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS reactions(message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
@@ -555,6 +556,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS stories(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, data TEXT NOT NULL, caption TEXT,
     created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
+  CREATE TABLE IF NOT EXISTS story_likes(story_id TEXT NOT NULL, user_id TEXT NOT NULL, liked_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
   CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, name TEXT, mime TEXT, size INTEGER DEFAULT 0,
     created_at INTEGER NOT NULL, owner_id TEXT);
   CREATE TABLE IF NOT EXISTS daily_stats(
@@ -1505,6 +1507,7 @@ function initShardSchemas() {
     CREATE INDEX IF NOT EXISTS idx_shard_messages_chat ON messages(chat_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_sender ON messages(sender_id);
     CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+    CREATE TABLE IF NOT EXISTS message_hides(message_id TEXT NOT NULL, user_id TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
     CREATE INDEX IF NOT EXISTS idx_shard_reads_message ON message_reads(message_id);
     CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
     CREATE INDEX IF NOT EXISTS idx_shard_deliveries_message ON message_deliveries(message_id);
@@ -1654,7 +1657,8 @@ function normalizeSyncOp(op) {
       break;
     }
     case "msg.update":
-    case "msg.delete": {
+    case "msg.delete":
+    case "msg.hide": {
       const id = resolve(["id"]); if (id.err) return id.err;
       put(["id"], id.v);
       break;
@@ -1758,6 +1762,13 @@ function normalizeSyncOp(op) {
       put(["story_id"], sid.v);
       break;
     }
+    case "storylike.set": {
+      const sid = resolve(["story_id"]); if (sid.err) return sid.err;
+      put(["story_id"], sid.v);
+      const liked = field(["liked"]); if (liked.err) return "bad liked";
+      setField(["liked"], liked.present && Number(liked.v) ? 1 : 0);
+      break;
+    }
     case "chat.upsert": {
       const id = resolve(["id"]); if (id.err) return id.err;
       put(["id"], id.v);
@@ -1842,10 +1853,19 @@ function applyOp(op) {
       } catch { /* игнорируем ошибки подсчёта статистики */ }
       break;
     }
+    case "msg.hide": {
+      const r = op.row && typeof op.row === "object" ? op.row : op;
+      const id = String(g(op, "id") || r.id || "");
+      const uid = String(r.user_id || op.user_id || "");
+      if (id && uid) {
+        db.prepare("INSERT OR REPLACE INTO message_hides(message_id,user_id,hidden_at) VALUES(?,?,?)").run(id, uid, Number(r.hidden_at ?? op.hidden_at) || now());
+      }
+      break;
+    }
     case "msg.delete": {
       const id = g(op, "id");
       const msg = db.prepare("SELECT file_ref, extra FROM messages WHERE id=?").get(id);
-      for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes"]) {
+      for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "message_hides"]) {
         db.prepare(`DELETE FROM ${t} WHERE message_id=?`).run(id);
       }
       db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(id);
@@ -2032,12 +2052,20 @@ function applyOp(op) {
       const id = g(op, "id");
       db.prepare("DELETE FROM stories WHERE id=?").run(id);
       db.prepare("DELETE FROM story_views WHERE story_id=?").run(id);
+      db.prepare("DELETE FROM story_likes WHERE story_id=?").run(id);
       break;
     }
     case "storyview.add": {
       const r = op.row ?? op;
       db.prepare("INSERT OR IGNORE INTO story_views(story_id,user_id,viewed_at) VALUES(?,?,?)")
         .run(r.story_id, r.user_id, r.viewed_at ?? now());
+      break;
+    }
+    case "storylike.set": {
+      const r = op.row ?? op;
+      if (!r.story_id || !r.user_id) break;
+      if (Number(r.liked)) db.prepare("INSERT OR REPLACE INTO story_likes(story_id,user_id,liked_at) VALUES(?,?,?)").run(r.story_id, r.user_id, Number(r.liked_at) || now());
+      else db.prepare("DELETE FROM story_likes WHERE story_id=? AND user_id=?").run(r.story_id, r.user_id);
       break;
     }
     case "settings.upsert": {
@@ -2316,6 +2344,7 @@ function initShardSchemas() {
     CREATE INDEX IF NOT EXISTS idx_shard_messages_chat ON messages(chat_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_sender ON messages(sender_id);
     CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+    CREATE TABLE IF NOT EXISTS message_hides(message_id TEXT NOT NULL, user_id TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
     CREATE INDEX IF NOT EXISTS idx_shard_reads_message ON message_reads(message_id);
     CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
     CREATE INDEX IF NOT EXISTS idx_shard_deliveries_message ON message_deliveries(message_id);
@@ -2357,6 +2386,7 @@ initShardSchemas();
         kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
         reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
       CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+      CREATE TABLE IF NOT EXISTS message_hides(message_id TEXT NOT NULL, user_id TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
       CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
       CREATE TABLE IF NOT EXISTS reactions(message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
       CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
@@ -2371,6 +2401,7 @@ initShardSchemas();
       CREATE TABLE IF NOT EXISTS stories(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, data TEXT NOT NULL, caption TEXT,
         created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
+      CREATE TABLE IF NOT EXISTS story_likes(story_id TEXT NOT NULL, user_id TEXT NOT NULL, liked_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
       CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, name TEXT, mime TEXT, size INTEGER DEFAULT 0,
         created_at INTEGER NOT NULL, owner_id TEXT);
       CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, created_at);
@@ -2817,7 +2848,7 @@ async function sendPushNotification(userId, payload) {
               apns: {
                 payload: {
                   aps: {
-                    sound: 'notification-sound.mp3'
+                    sound: soundOn ? 'notification-sound.mp3' : undefined
                   }
                 }
               }
@@ -2861,10 +2892,12 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
        (prefs.notifPreview) решает, показывать ли текст сообщения в пуше. */
     let notifOn = true;
     let previewOn = true;
+    let soundOn = true;
     try {
-      const st = prep("SELECT notifications, prefs FROM settings WHERE user_id = ?").get(recipientId);
+      const st = prep("SELECT notifications, prefs, sound FROM settings WHERE user_id = ?").get(recipientId);
       if (st) {
         notifOn = Number(st.notifications) !== 0;
+        soundOn = Number(st.sound) !== 0;
         if (st.prefs) {
           try { previewOn = (JSON.parse(st.prefs) || {}).notifPreview !== false; } catch { /* игнорируем */ }
         }
@@ -2892,8 +2925,8 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
          раньше уникальный tag плодил стопку уведомлений на каждое сообщение. */
       tag: `chat-${chatId}`,
       requireInteraction: false,
-      silent: false,
-      vibrate: [200, 100, 200],
+      silent: !soundOn,
+      vibrate: soundOn ? [200, 100, 200] : [],
       timestamp: Date.now()
     };
 
@@ -2951,17 +2984,15 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
               android: {
                 priority: 'high',
                 notification: {
-                  sound: 'notification_sound',
-                  channelId: (payload.data && payload.data.type === 'call') || String(payload.type || '') === 'call' ? 'calls' : 'messages',
+                  sound: soundOn ? 'notification_sound' : undefined,
+                  channelId: (payload.data && payload.data.type === 'call') || String(payload.type || '') === 'call' ? 'calls' : (soundOn ? 'messages' : 'silent'),
                   icon: 'ic_notification',
                   color: '#45e0c0'
                 }
               },
               apns: {
                 payload: {
-                  aps: {
-                    sound: 'notification-sound.mp3'
-                  }
+                  aps: soundOn ? { sound: 'notification-sound.mp3' } : {}
                 }
               }
             };
@@ -4441,6 +4472,10 @@ function isPrivateIp(ip) {
     const tail = addr.slice("::ffff:".length);
     if (/^\d+\.\d+\.\d+\.\d+$/.test(tail)) return isPrivateIp(tail);
   }
+  /* Глобальные IPv6 (2000::/3 и т.п.) после отсева приватных префиксов выше —
+     публичные: раньше они попадали в parts.length !== 4 и блокировали,
+     например, fcm.googleapis.com (web push) на dual-stack DNS. */
+  if (addr.includes(":")) return false;
   const parts = addr.split(".").map(Number);
   if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
   const [a, b] = parts;
@@ -5414,7 +5449,7 @@ function deleteMessageCascade(messageId) {
   /* Всё нужное для аудитории/файлов читаем ДО удаления строки. */
   const msg = db.prepare("SELECT chat_id, file_ref, extra FROM messages WHERE id=?").get(messageId);
   const audience = msg ? chatMembersOf(msg.chat_id) : [];
-  for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes"]) {
+  for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "message_hides"]) {
     db.prepare(`DELETE FROM ${t} WHERE message_id=?`).run(messageId);
   }
   db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(messageId);
@@ -5454,9 +5489,10 @@ function purgeUserAccountData(userId) {
     for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes"]) db.prepare(`DELETE FROM ${t} WHERE message_id=?`).run(m.id);
     db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(m.id);
   }
+  try { db.prepare("DELETE FROM message_hides WHERE user_id=?").run(userId); } catch { /* optional */ }
   db.prepare("DELETE FROM messages WHERE sender_id=?").run(userId);
   for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "sessions", "ws_tokens", "settings", "drafts",
-    "pinned_chats", "archived_chats", "muted_chats", "friends", "stories", "story_views", "push_subscriptions", "notifications",
+    "pinned_chats", "archived_chats", "muted_chats", "friends", "stories", "story_views", "story_likes", "push_subscriptions", "notifications",
     "chat_folders", "support_tickets"]) {
     try { db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(userId); } catch { /* optional table */ }
   }
@@ -6308,10 +6344,11 @@ app.get("/api/snapshot", (req, res) => {
   const userArgs = visibleIds.length ? [...visibleIds, ...(isIncremental ? [sinceTs] : [])] : [];
   const chatArgs = isIncremental ? [me, sinceTs] : [me];
   const memberArgs = isIncremental ? [me, sinceTs] : [me];
-  const pinnedMsgArgs = isIncremental ? [me, sinceTs] : [me];
+  const pinnedMsgArgs = isIncremental ? [me, me, sinceTs] : [me, me];
   const friendsArgs = isIncremental ? [me, me, sinceTs] : [me, me];
   const storiesArgs = isIncremental ? [me, me, me, now(), sinceTs] : [me, me, me, now()];
   const storyViewsArgs = isIncremental ? [me, sinceTs] : [me];
+  const storyLikesArgs = isIncremental ? [me, me, me, now(), sinceTs] : [me, me, me, now()];
   const deliveriesArgs = isIncremental ? [me, sinceTs] : [me];
   const snapNow = now();
   const chatRows = db.prepare(`SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=?${incChats}`)
@@ -6322,8 +6359,8 @@ app.get("/api/snapshot", (req, res) => {
   let votes;
   if (isIncremental) {
     messages = db.prepare(
-      `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND (created_at > ? OR updated_at > ?) AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) ORDER BY m.created_at ASC, m.rowid ASC`
-    ).all(me, sinceTs, sinceTs, me, snapNow);
+      `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND (created_at > ? OR updated_at > ?) AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?) ORDER BY m.created_at ASC, m.rowid ASC`
+    ).all(me, sinceTs, sinceTs, me, snapNow, me);
     const msgChildArgs = [me, me, snapNow, sinceTs];
     reads = db.prepare(`SELECT r.* FROM message_reads r WHERE r.message_id IN (${myMessages})${incReads}`)
       .all(...msgChildArgs).filter((r) => r.user_id === me || !receiptOff.has(r.user_id));
@@ -6359,7 +6396,7 @@ app.get("/api/snapshot", (req, res) => {
     drafts: db.prepare("SELECT * FROM drafts WHERE user_id=?").all(me).filter(d => !isIncremental || d.updated_at > sinceTs),
     votes,
     pinnedMessages: db.prepare(
-      `SELECT pm.* FROM pinned_messages pm WHERE pm.chat_id IN (${myChats})${incPinnedMsgs}`
+      `SELECT pm.* FROM pinned_messages pm WHERE pm.chat_id IN (${myChats}) AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=pm.message_id AND mh.user_id=?)${incPinnedMsgs}`
     ).all(...pinnedMsgArgs),
     archived: db.prepare("SELECT * FROM archived_chats WHERE user_id=?").all(me).filter(a => !isIncremental || a.archived_at > sinceTs),
     muted: db.prepare("SELECT * FROM muted_chats WHERE user_id=?").all(me).filter(m => !isIncremental || m.updated_at > sinceTs),
@@ -6378,6 +6415,13 @@ app.get("/api/snapshot", (req, res) => {
     storyViews: db.prepare(
       `SELECT sv.* FROM story_views sv JOIN stories s ON s.id=sv.story_id WHERE s.user_id=?${incStoryViews}`
     ).all(...storyViewsArgs),
+    storyLikes: db.prepare(
+      `SELECT sl.* FROM story_likes sl JOIN stories s ON s.id=sl.story_id
+       WHERE (s.user_id=? OR ((s.privacy='all' OR (s.privacy='friends' AND EXISTS(
+         SELECT 1 FROM friends f WHERE f.user_id=s.user_id AND f.friend_id=?
+           AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=s.user_id)
+       ))) AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)))${isIncremental ? " AND sl.liked_at > ?" : ""}`
+    ).all(...storyLikesArgs),
     deliveries: db.prepare(
       `SELECT d.* FROM message_deliveries d JOIN messages m ON m.id=d.message_id WHERE m.sender_id=?${incDeliveries}`
     ).all(...deliveriesArgs),
@@ -6394,8 +6438,8 @@ app.get("/api/message/:id", (req, res) => {
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const m = db.prepare(
     `SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-     WHERE m.id=? AND cm.user_id=?`
-  ).get(req.params.id, me);
+     WHERE m.id=? AND cm.user_id=? AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)`
+  ).get(req.params.id, me, me);
   if (!m) return res.status(404).json({ error: "not found" });
   if (String(m.sender_id) !== me && isFutureScheduledRow(m)) return res.status(404).json({ error: "not found" });
   res.json({ message: m });
@@ -6412,9 +6456,10 @@ app.get("/api/message/:id/replies", (req, res) => {
       `SELECT m.* FROM messages m
        JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
        WHERE m.reply_to=? AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+         AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
        ORDER BY m.created_at ASC, m.rowid ASC
        LIMIT ? OFFSET ?`
-    ).all(me, req.params.id, me, now(), limit, offset);
+    ).all(me, req.params.id, me, now(), me, limit, offset);
     res.json({ replies, limit, offset });
   } catch (e) {
     res.status(500).json({ error: "internal error" });
@@ -6438,15 +6483,17 @@ app.get("/api/chats/:id/messages/search", (req, res) => {
            JOIN messages_fts ON messages_fts.rowid = m.rowid
            WHERE m.chat_id=? AND m.kind IN ('text','image')
              AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+             AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
              AND messages_fts MATCH ?
            ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`
-        ).all(chatId, me, now(), phrase, limit)
+        ).all(chatId, me, now(), me, phrase, limit)
       : db.prepare(
           `SELECT * FROM messages WHERE chat_id=? AND kind IN ('text','image')
              AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
+             AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)
              AND instr(ulower(COALESCE(text,'')), ?) > 0
            ORDER BY created_at DESC, rowid DESC LIMIT ?`
-        ).all(chatId, me, now(), q, limit);
+        ).all(chatId, me, now(), me, q, limit);
     res.json({ messages });
   } catch (e) {
     console.error("Chat search error:", e);
@@ -6478,9 +6525,10 @@ app.get("/api/messages/search", (req, res) => {
       JOIN chats c ON c.id=m.chat_id
       WHERE cm.user_id=? AND m.kind IN ('text','image')
         AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+        AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
         AND ${matchClause}
       ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?
-    `).all(me, me, me, now(), matchArg, limit);
+    `).all(me, me, me, now(), me, matchArg, limit);
     res.json({ messages });
   } catch (e) {
     console.error("Global message search error:", e);
@@ -6497,8 +6545,9 @@ app.get("/api/chats/:id/messages/export", (req, res) => {
     if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(chatId, me)) return res.status(403).json({ error: "not a member" });
     const messages = db.prepare(
       `SELECT * FROM messages WHERE chat_id=? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
+         AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)
        ORDER BY created_at ASC, rowid ASC LIMIT 100000`
-    ).all(chatId, me, now());
+    ).all(chatId, me, now(), me);
     res.json({ messages, truncated: messages.length >= 100000 });
   } catch (e) {
     console.error("Chat export error:", e);
@@ -6520,20 +6569,20 @@ app.get("/api/chats/:id/messages", (req, res) => {
     const beforeTs = Number(req.query.before_ts || 0) || 0;
     const beforeId = String(req.query.before_id || "");
     const t = now();
-    const notFuture = "(sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)";
+    const notFuture = "(sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?) AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)";
     let rows;
     if (beforeTs > 0) {
       const br = beforeId ? db.prepare("SELECT rowid FROM messages WHERE id=? AND chat_id=?").get(beforeId, chatId) : null;
       if (br) {
         rows = db.prepare(`SELECT * FROM messages WHERE chat_id=? AND ${notFuture} AND (created_at < ? OR (created_at = ? AND rowid < ?)) ORDER BY created_at DESC, rowid DESC LIMIT ?`)
-          .all(chatId, me, t, beforeTs, beforeTs, br.rowid, limit + 1);
+          .all(chatId, me, t, me, beforeTs, beforeTs, br.rowid, limit + 1);
       } else {
         rows = db.prepare(`SELECT * FROM messages WHERE chat_id=? AND ${notFuture} AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?`)
-          .all(chatId, me, t, beforeTs, limit + 1);
+          .all(chatId, me, t, me, beforeTs, limit + 1);
       }
     } else {
       rows = db.prepare(`SELECT * FROM messages WHERE chat_id=? AND ${notFuture} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
-        .all(chatId, me, t, limit + 1);
+        .all(chatId, me, t, me, limit + 1);
     }
     const hasMore = rows.length > limit;
     const messages = rows.slice(0, limit).reverse();
@@ -6566,8 +6615,8 @@ app.post("/api/message/:id/translate", async (req, res) => {
   try {
     const m = db.prepare(
       `SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-       WHERE m.id=? AND cm.user_id=?`
-    ).get(req.params.id, me);
+       WHERE m.id=? AND cm.user_id=? AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)`
+    ).get(req.params.id, me, me);
     if (!m) return res.status(404).json({ error: "сообщение не найдено" });
     if (String(m.sender_id) !== me && isFutureScheduledRow(m)) return res.status(404).json({ error: "сообщение не найдено" });
     if (!m.text) return res.status(400).json({ error: "сообщение не содержит текста" });
@@ -6871,6 +6920,19 @@ app.post("/api/sync", async (req, res) => {
           op.sender_id = me;
         }
         break;
+      case "msg.hide": {
+        const mid = op.id ?? opRow.id;
+        const prev = db.prepare("SELECT chat_id FROM messages WHERE id=?").get(mid);
+        if (!prev) return res.status(403).json({ error: "not a member" });
+        const mChat = String(prev.chat_id);
+        if (!memberOf(mChat)) return res.status(403).json({ error: "not a member" });
+        const cht = chatTypeOf(mChat);
+        const cnt = Number(db.prepare("SELECT COUNT(*) AS n FROM chat_members WHERE chat_id=?").get(mChat)?.n || 0);
+        if (cht && cht.type === "direct" && cnt <= 1) return res.status(403).json({ error: "saved chat" });
+        op.user_id = me; opRow.user_id = me;
+        op.hidden_at = now(); opRow.hidden_at = op.hidden_at;
+        break;
+      }
       case "msg.update":
       case "msg.delete": {
         const mid = op.id ?? opRow.id;
@@ -7137,6 +7199,26 @@ app.post("/api/sync", async (req, res) => {
         opRow.user_id = me; op.user_id = me;
         break;
       }
+      case "storylike.set": {
+        const sid = opRow.story_id;
+        const st = db.prepare("SELECT user_id, privacy FROM stories WHERE id=?").get(sid);
+        if (!st) return res.status(404).json({ error: "story not found" });
+        const ownerId = String(st.user_id);
+        if (ownerId !== me) {
+          const priv = String(st.privacy || "all");
+          if (priv === "private") return res.status(403).json({ error: "story is private" });
+          if (priv === "friends") {
+            const fr = db.prepare(
+              "SELECT 1 FROM friends WHERE user_id=? AND friend_id=? AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=?) LIMIT 1"
+            ).get(ownerId, me, me, ownerId);
+            if (!fr) return res.status(403).json({ error: "story is for friends" });
+          }
+        }
+        opRow.user_id = me; op.user_id = me;
+        opRow.liked = Number(opRow.liked) ? 1 : 0; op.liked = opRow.liked;
+        opRow.liked_at = now(); op.liked_at = opRow.liked_at;
+        break;
+      }
       case "chat.upsert": {
         const cid = opRow.id;
         if (!cid) return res.status(400).json({ error: "bad chat.upsert" });
@@ -7193,7 +7275,7 @@ app.post("/api/sync", async (req, res) => {
 
     /* Неизвестный kind отклоняем: раньше такая операция молча применялась
        (no-op) и могла рассылать info-кадры всем клиентам. */
-    const KNOWN_OPS = new Set(["user.upsert", "user.patch", "msg.upsert", "msg.delete", "msg.update", "react.set", "react.del", "read.add", "chat.upsert", "chat.rename", "chat.meta", "chat.auto_delete", "member.role", "chat.delete", "member.add", "member.remove", "pin.set", "pin.del", "draft.set", "draft.del", "vote.set", "vote.del", "pinmsg.add", "pinmsg.del", "archive.set", "archive.del", "mute.set", "mute.del", "friend.add", "friend.del", "story.add", "story.update", "story.del", "storyview.add", "settings.upsert", "delivery.add"]);
+    const KNOWN_OPS = new Set(["user.upsert", "user.patch", "msg.upsert", "msg.delete", "msg.update", "react.set", "react.del", "read.add", "chat.upsert", "chat.rename", "chat.meta", "chat.auto_delete", "member.role", "chat.delete", "member.add", "member.remove", "pin.set", "pin.del", "draft.set", "draft.del", "vote.set", "vote.del", "pinmsg.add", "pinmsg.del", "archive.set", "archive.del", "mute.set", "mute.del", "friend.add", "friend.del", "story.add", "story.update", "story.del", "storyview.add", "storylike.set", "msg.hide", "settings.upsert", "delivery.add"]);
     if (!KNOWN_OPS.has(op.kind)) return res.status(400).json({ error: "unknown op" });
 
     /* Новое ли сообщение и не отложено ли оно на будущее — считаем ДО applyOp:
@@ -7227,6 +7309,7 @@ app.post("/api/sync", async (req, res) => {
        чтобы счётчики непрочитанного синхронизировались. Собеседники не получают
        ни галочку, ни факт прочтения. */
     if (op.kind === "read.add" && !readReceiptsEnabledFor(me)) audience = [me];
+    if (op.kind === "msg.hide") audience = [me];
     let opKindPrevReactionEmoji = null;
     if (op.kind === "react.set") {
       try {
@@ -7741,6 +7824,7 @@ const presenceTimer = setInterval(() => { void sendPresenceAll(); }, 15000);
 const cleanupTimer = setInterval(() => {
   db.prepare("DELETE FROM sessions WHERE created_at < ?").run(now() - 90 * 86400000);
   db.prepare("DELETE FROM ws_tokens WHERE expires_at < ?").run(now());
+  db.prepare(`DELETE FROM story_likes WHERE story_id IN (SELECT id FROM stories WHERE saved=0 AND created_at + duration_h*3600000 <= ?)`).run(now());
   db.prepare(`DELETE FROM story_views WHERE story_id IN (SELECT id FROM stories WHERE saved=0 AND created_at + duration_h*3600000 <= ?)`).run(now());
   db.prepare("DELETE FROM stories WHERE saved=0 AND created_at + duration_h*3600000 <= ?").run(now());
   /* очистка карантина: файлы старше 30 дней */
@@ -7762,6 +7846,7 @@ const cleanupTimer = setInterval(() => {
       const cutoff = nowTs - ch.auto_delete_timer * 1000;
       const oldMessages = db.prepare("SELECT id FROM messages WHERE chat_id=? AND created_at < ?").all(ch.id, cutoff);
       for (const m of oldMessages) {
+        db.prepare("DELETE FROM message_hides WHERE message_id=?").run(m.id);
         db.prepare("DELETE FROM message_reads WHERE message_id=?").run(m.id);
         db.prepare("DELETE FROM message_deliveries WHERE message_id=?").run(m.id);
         db.prepare("DELETE FROM reactions WHERE message_id=?").run(m.id);

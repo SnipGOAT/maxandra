@@ -2,8 +2,30 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
-import { compressImage, fileToDataURL, formatDayLabel, formatTime } from "../lib/utils";
+import { compressImage, formatDayLabel, formatTime } from "../lib/utils";
 import { Avatar, GlassButton, IconBookmark, IconCamera, IconClose, IconPlus, IconTrash, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose } from "./ui";
+
+function HeartIcon({ size = 22, filled = false }: { size?: number; filled?: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8Z" />
+    </svg>
+  );
+}
+function EyeIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.8" />
+    </svg>
+  );
+}
+function SendIcon({ size = 19 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 3 10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5 21 3Z" />
+    </svg>
+  );
+}
 
 /** Горизонтальная лента историй над списком чатов. */
 export function StoriesBar() {
@@ -14,7 +36,6 @@ export function StoriesBar() {
   const stories = useMemo(() => (user ? db.visibleStories(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!user) return null;
 
-  /* группируем по авторам */
   const byAuthor = new Map<string, db.StoryRow[]>();
   for (const s of stories) {
     const arr = byAuthor.get(s.user_id) ?? [];
@@ -27,13 +48,14 @@ export function StoriesBar() {
   return (
     <div className="px-3 pb-2">
       <div className="flex gap-2.5 overflow-x-auto scroll-slim py-1">
-        {/* Моя история / добавить */}
         <button onClick={() => (myHas ? setViewerFor(user.id) : setPublishOpen(true))} className="shrink-0 flex flex-col items-center gap-1 cursor-pointer group">
           <span className="relative">
-            <Avatar name={user.name} avatar={user.avatar} size={56} />
-            {myHas ? (
-              <span className="absolute -inset-[3px] rounded-full pointer-events-none" style={{ border: "2px solid var(--acc)", opacity: 0.9 }} />
-            ) : (
+            <span className="block rounded-full p-[2.5px]" style={{ background: myHas ? "var(--acc)" : "transparent" }}>
+              <span className="block rounded-full p-[2px]" style={{ background: "var(--bg-1)" }}>
+                <Avatar name={user.name} avatar={user.avatar} size={52} />
+              </span>
+            </span>
+            {!myHas && (
               <span className="absolute -bottom-0.5 -right-0.5 w-[20px] h-[20px] rounded-full flex items-center justify-center text-[var(--acc-ink)] control-motion"
                 style={{ background: "var(--acc)" }}>
                 <IconPlus size={13} sw={3} />
@@ -68,7 +90,7 @@ export function StoriesBar() {
 }
 
 /* ================= ПУБЛИКАЦИЯ ================= */
-function StoryPublisher({ onClose }: { onClose: () => void }) {
+export function StoryPublisher({ onClose }: { onClose: () => void }) {
   const { user, pushToast } = useApp();
   const [img, setImg] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
@@ -131,7 +153,7 @@ function StoryPublisher({ onClose }: { onClose: () => void }) {
 
         <input className="field mb-4" placeholder="Подпись (необязательно)" value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={120} />
 
-        <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Срок истории</label>
+        <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Время истории</label>
         <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-4">
           {([24, 48] as const).map((h) => (
             <button key={h} onClick={() => setDuration(h)}
@@ -159,10 +181,10 @@ function StoryPublisher({ onClose }: { onClose: () => void }) {
           className="w-full flex items-center gap-3 glass-soft rounded-xl px-3.5 py-3 mb-5 cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
           <span className="text-[var(--acc)]"><IconBookmark size={18} /></span>
           <span className="flex-1 text-left">
-            <span className="block text-[13.5px] font-bold text-[var(--tx)]">Сохранить в профиле</span>
-            <span className="block text-[11.5px] text-[var(--tx-faint)]">История останется в профиле после истечения срока</span>
+            <span className="block text-[13.5px] font-bold text-[var(--tx)]">Сохранить в профиль</span>
+            <span className="block text-[11.5px] text-[var(--tx-faint)]">История останется в разделе «Истории» даже после 24/48 часов</span>
           </span>
-          <span className={`w-[40px] h-[23px] rounded-full control-motion relative shrink-0 ${saved ? "" : "opacity-60"}`}
+          <span className="w-[40px] h-[23px] rounded-full control-motion relative shrink-0"
             style={{ background: saved ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 30%, transparent)" }}>
             <span className="toggle-knob absolute top-[2.5px] left-[2px] w-[18px] h-[18px] rounded-full bg-white" style={{ transform: saved ? "translateX(17px)" : "translateX(0)" }} />
           </span>
@@ -184,7 +206,13 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
   const [showStats, setShowStats] = useState(false);
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const [replySending, setReplySending] = useState(false);
+  const [burstKey, setBurstKey] = useState(0);
+  const [burstVisible, setBurstVisible] = useState(false);
   const progressRef = useRef(0);
+  const burstTimerRef = useRef<number | null>(null);
 
   const author = useMemo(() => db.getUser(userId), [userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = useMemo(() => (user ? db.userProfileStories(userId, user.id).filter((s) => {
@@ -200,7 +228,7 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cur?.id]);
 
-  /* Старт с конкретной истории (клик по тайлу в профиле), а не всегда с первой */
+  /* Стартовый initialStoryId применяем один раз */
   const initAppliedRef = useRef(false);
   useEffect(() => {
     if (initAppliedRef.current || !initialStoryId || list.length === 0) return;
@@ -209,7 +237,12 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
     if (i > 0) setIdx(i);
   }, [list, initialStoryId]);
 
-  /* Escape — закрыть, стрелки — навигация */
+  useEffect(() => {
+    setReplyOpen(false); setReplyText(""); setShowStats(false); setPaused(false);
+  }, [cur?.id]);
+
+  useEffect(() => () => { if (burstTimerRef.current) window.clearTimeout(burstTimerRef.current); }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -220,11 +253,9 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, idx, list.length]);
 
-  /* Прогресс сбрасываем ТОЛЬКО при смене истории. Раньше эффект зависел от paused
-     и на каждом unpause обнулял прогресс — история начиналась заново. */
   const lastCurIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!cur || paused) return;
+    if (!cur || paused || showStats || replyOpen) return;
     if (lastCurIdRef.current !== cur.id) {
       lastCurIdRef.current = cur.id;
       progressRef.current = 0;
@@ -240,107 +271,236 @@ export function StoryViewer({ userId, onClose, initialStoryId }: { userId: strin
     }, 60);
     return () => window.clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur?.id, paused, idx]);
+  }, [cur?.id, paused, idx, showStats, replyOpen]);
 
   if (!user || !cur || !author) return null;
+  const likes = db.storyLikes(cur.id);
+  const liked = likes.some((l) => l.user_id === user.id);
   const views = mine ? db.storyViews(cur.id) : [];
+  const viewerIds = new Set<string>([...views.map((v) => v.user_id), ...likes.map((l) => l.user_id)]);
+  const people = [...viewerIds].map((id) => ({ id, user: db.getUser(id) }));
+
+  const popHeart = () => {
+    setBurstKey((k) => k + 1);
+    setBurstVisible(true);
+    if (burstTimerRef.current) window.clearTimeout(burstTimerRef.current);
+    burstTimerRef.current = window.setTimeout(() => setBurstVisible(false), 900);
+  };
+  const likeCurrent = () => {
+    if (cur.user_id === user.id) return;
+    if (!db.isStoryLiked(cur.id, user.id)) {
+      db.toggleStoryLike(cur.id, user.id);
+      popHeart();
+    }
+  };
+  const toggleLike = () => {
+    if (cur.user_id === user.id) return;
+    const nowLiked = db.toggleStoryLike(cur.id, user.id);
+    if (nowLiked) popHeart();
+  };
+  const sendReply = async () => {
+    const text = replyText.trim();
+    if (!text || replySending || cur.user_id === user.id) return;
+    setReplySending(true);
+    try {
+      const cid = db.openDirectChat(user.id, cur.user_id);
+      db.sendMessage({ chatId: cid, senderId: user.id, senderName: user.name, kind: "text", text });
+      setReplyText(""); setReplyOpen(false);
+      pushToast("success", "Ответ отправлен", "Сообщение доставлено в личный чат");
+    } catch { pushToast("error", "Не удалось отправить ответ"); }
+    finally { setReplySending(false); }
+  };
+  const deleteCurrent = () => {
+    const wasLast = idx >= list.length - 1;
+    db.deleteStory(cur.id); pushToast("info", "История удалена");
+    if (list.length <= 1) onClose();
+    else if (wasLast && idx > 0) setIdx(idx - 1);
+  };
 
   return (
     <ModalPortal>
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
       transition={{ duration: 0.22, ease: "easeOut" }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      className="fixed inset-0 z-[70] flex items-center justify-center" style={MODAL_BACKDROP}>
-      <div className="relative h-full w-full max-w-[440px] flex flex-col">
+      className="fixed inset-0 z-[70] flex items-center justify-center story-shell" style={MODAL_BACKDROP}>
+      <div className="relative h-full w-full max-w-[440px] flex flex-col overflow-hidden sm:rounded-[20px] sm:my-3 sm:h-[calc(100dvh-24px)]">
+        {/* фото истории */}
+        <div className="absolute inset-0 z-0"
+          onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)} onPointerLeave={() => setPaused(false)}>
+          <motion.img key={cur.id} initial={{ opacity: 0, scale: 1.015 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.25, ease: "easeOut" }}
+            src={cur.data} alt={cur.caption ?? ""} draggable={false}
+            onDoubleClick={likeCurrent}
+            className="h-full w-full object-cover select-none" />
+        </div>
+        <div className="story-top-shade absolute inset-x-0 top-0 h-36 z-10 pointer-events-none" aria-hidden="true" />
+        <div className="story-bottom-shade absolute inset-x-0 bottom-0 h-48 z-10 pointer-events-none" aria-hidden="true" />
+
         {/* прогресс-бары */}
-        <div className="absolute top-3 left-3 right-3 z-20 flex gap-1">
+        <div className="absolute top-2.5 left-2.5 right-2.5 z-30 flex gap-1">
           {list.map((s, i) => (
-            <span key={s.id} className="h-[3px] flex-1 rounded-full overflow-hidden bg-[rgba(255,255,255,0.25)]">
-              <span className="block h-full w-full origin-left rounded-full" style={{ background: "var(--acc)", transform: `scaleX(${i < idx ? 1 : i === idx ? Math.min(progress, 100) / 100 : 0})` }} />
+            <span key={s.id} className="h-[3px] flex-1 rounded-full overflow-hidden bg-[rgba(255,255,255,0.28)]">
+              <span className="block h-full w-full origin-left rounded-full" style={{ background: "#fff", transform: `scaleX(${i < idx ? 1 : i === idx ? Math.min(progress, 100) / 100 : 0})` }} />
             </span>
           ))}
         </div>
 
         {/* шапка */}
-        <div className="absolute top-7 left-4 right-4 z-20 flex items-center gap-3">
-          <Avatar name={db.displayName(author)} avatar={author.avatar} size={38} />
-          <div className="min-w-0">
-            <div className="font-bold text-[14px] text-white truncate">{mine ? "Моя история" : db.displayName(author)}</div>
-            <div className="text-[11.5px] text-[rgba(255,255,255,0.6)]">
-              {mine
-                ? `${formatDayLabel(cur.created_at)}, ${formatTime(cur.created_at)} · ${cur.duration_h} ч`
-                : `${formatDayLabel(cur.created_at)}, ${formatTime(cur.created_at)}`}
+        <div className="absolute top-6 left-3 right-3 z-30 flex items-center gap-2.5">
+          <span className="rounded-full p-[2px]" style={{ background: "var(--acc)" }}>
+            <span className="block rounded-full p-[1.5px]" style={{ background: "rgba(2,6,12,0.7)" }}>
+              <Avatar name={db.displayName(author)} avatar={author.avatar} size={34} />
+            </span>
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-bold text-[13.5px] text-white truncate drop-shadow-sm">{mine ? "Моя история" : db.displayName(author)}</div>
+            <div className="text-[11px] text-[rgba(255,255,255,0.72)] truncate">
+              {mine ? `${formatDayLabel(cur.created_at)}, ${formatTime(cur.created_at)} · ${cur.duration_h} ч` : `${formatDayLabel(cur.created_at)}, ${formatTime(cur.created_at)}`}
             </div>
           </div>
-          <div className="ml-auto flex items-center gap-1">
+          <div className="flex items-center gap-0.5 shrink-0">
             {mine && (
               <>
-                <button onClick={() => setShowStats((v) => !v)} title="Статистика просмотров"
-                  className={`rounded-full p-2 cursor-pointer control-motion ${showStats ? "text-[var(--acc)] bg-[rgba(255,255,255,0.12)]" : "text-white/80 hover:text-white"}`}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M5 19V13M12 19V5M19 19v-8" /></svg>
+                <button onClick={() => { setShowStats((v) => !v); setReplyOpen(false); }} title="Статистика истории" aria-label="Статистика истории"
+                  className={`rounded-full p-2 cursor-pointer control-motion ${showStats ? "text-[var(--acc)] bg-[rgba(255,255,255,0.16)]" : "text-white/85 hover:text-white"}`}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><path d="M5 19V13M12 19V5M19 19v-8" /></svg>
                 </button>
                 <button onClick={() => { db.toggleStorySaved(cur.id); pushToast("info", cur.saved ? "Убрано из профиля" : "Сохранено в профиле"); }}
-                  title={cur.saved ? "Убрать из профиля" : "Сохранить в профиле"}
-                  className={`rounded-full p-2 cursor-pointer control-motion ${cur.saved ? "text-[var(--acc)] bg-[rgba(255,255,255,0.12)]" : "text-white/80 hover:text-white"}`}>
-                  <IconBookmark size={18} />
+                  title={cur.saved ? "Убрать из профиля" : "Сохранить в профиле"} aria-label={cur.saved ? "Убрать из профиля" : "Сохранить в профиле"}
+                  className={`rounded-full p-2 cursor-pointer control-motion ${cur.saved ? "text-[var(--acc)] bg-[rgba(255,255,255,0.16)]" : "text-white/85 hover:text-white"}`}>
+                  <IconBookmark size={17} />
                 </button>
-                <button onClick={() => {
-                  const wasLast = idx >= list.length - 1;
-                  db.deleteStory(cur.id); pushToast("info", "История удалена");
-                  if (list.length <= 1) onClose();
-                  else if (wasLast && idx > 0) setIdx(idx - 1);
-                }}
-                  title="Удалить историю" className="rounded-full p-2 text-white/80 hover:text-[var(--danger)] cursor-pointer control-motion">
-                  <IconTrash size={18} />
+                <button onClick={deleteCurrent} title="Удалить историю" aria-label="Удалить историю"
+                  className="rounded-full p-2 text-white/85 hover:text-[var(--danger)] cursor-pointer control-motion">
+                  <IconTrash size={17} />
                 </button>
               </>
             )}
-            <button onClick={onClose} aria-label="Закрыть" className="rounded-full p-2 text-white/80 hover:text-white cursor-pointer">
+            <button onClick={onClose} aria-label="Закрыть" className="rounded-full p-2 text-white/85 hover:text-white cursor-pointer control-motion">
               <IconClose size={20} />
             </button>
           </div>
         </div>
 
-        {/* фото истории */}
-        <motion.img key={cur.id} initial={{ opacity: 0, scale: 1.02 }} animate={{ opacity: 1, scale: 1 }}
-          src={cur.data} alt={cur.caption ?? ""}
-          onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)} onPointerLeave={() => setPaused(false)}
-          className="flex-1 w-full object-cover select-none" draggable={false} />
-
         {/* переход по тапу */}
-        <button className="absolute left-0 top-20 bottom-16 w-1/3 z-10 cursor-pointer" aria-label="Назад"
+        <button className="absolute left-0 top-16 bottom-20 w-1/3 z-10 cursor-pointer" aria-label="Назад"
           onClick={() => (idx > 0 ? setIdx((i) => i - 1) : onClose())} />
-        <button className="absolute right-0 top-20 bottom-16 w-1/3 z-10 cursor-pointer" aria-label="Далее"
+        <button className="absolute right-0 top-16 bottom-20 w-1/3 z-10 cursor-pointer" aria-label="Далее"
           onClick={() => (idx < list.length - 1 ? setIdx((i) => i + 1) : onClose())} />
 
+        {/* всплывающее сердце при лайке */}
+        <AnimatePresence>
+          {burstVisible && (
+            <motion.div key={burstKey} initial={{ opacity: 0, scale: 0.4, y: 0 }} animate={{ opacity: [0, 1, 1, 0], scale: [0.4, 1.28, 1, 1.08], y: [0, -10, -22, -34] }}
+              transition={{ duration: 0.9, ease: "easeOut" }} exit={{ opacity: 0 }}
+              className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center text-white">
+              <span className="drop-shadow-lg"><HeartIcon size={92} filled /></span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* подпись */}
         {cur.caption && (
-          <div className="absolute bottom-5 left-4 right-4 z-20 glass-deep rounded-2xl px-4 py-3 text-[14px] text-[var(--tx)] font-medium">
+          <div className="absolute bottom-[92px] left-3 right-3 z-20 story-caption-glass rounded-2xl px-3.5 py-2.5 text-[13.5px] text-white font-medium leading-snug">
             {cur.caption}
           </div>
         )}
 
-        {/* статистика (только автор) */}
+        {/* нижняя панель действий */}
+        <div className="absolute bottom-0 left-0 right-0 z-30 px-3 pb-[calc(10px+env(safe-area-inset-bottom))] pt-3">
+          {replyOpen ? (
+            <div className="flex items-center gap-2">
+              <input autoFocus className="story-reply-input flex-1 min-w-0 rounded-full px-4 py-2.5 text-[13.5px] text-white placeholder:text-white/60 outline-none"
+                placeholder="Написать ответ…" value={replyText} onChange={(e) => setReplyText(e.target.value)} maxLength={500}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void sendReply(); } if (e.key === "Escape") setReplyOpen(false); }} />
+              <button onClick={() => void sendReply()} disabled={!replyText.trim() || replySending} aria-label="Отправить ответ"
+                className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-ink)] disabled:opacity-50 cursor-pointer control-motion" style={{ background: "var(--acc)" }}>
+                {replySending ? <Spinner size={16} /> : <SendIcon size={18} />}
+              </button>
+              <button onClick={() => setReplyOpen(false)} aria-label="Отмена" className="w-9 h-9 rounded-full flex items-center justify-center text-white/85 cursor-pointer" style={{ background: "rgba(255,255,255,0.14)" }}>
+                <IconClose size={16} />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              {!mine ? (
+                <button onClick={() => setReplyOpen(true)} className="story-reply-pill flex-1 min-w-0 text-left rounded-full px-4 py-2.5 text-[13px] text-white/85 truncate cursor-pointer control-motion">
+                  Ответить…
+                </button>
+              ) : (
+                <button onClick={() => setShowStats((v) => !v)} className="story-reply-pill flex-1 min-w-0 flex items-center gap-2 rounded-full px-4 py-2.5 text-[13px] text-white/90 cursor-pointer control-motion">
+                  <EyeIcon size={17} /><span>{views.length}</span>
+                  <span className="ml-1 opacity-70">просмотров</span>
+                  <span className="ml-auto flex items-center gap-1"><HeartIcon size={16} filled /> {likes.length}</span>
+                </button>
+              )}
+              {!mine && (
+                <>
+                  <span className="flex items-center gap-1 text-[13px] font-bold text-white shrink-0" title="Нравится">
+                    <button onClick={toggleLike} aria-label={liked ? "Убрать лайк" : "Нравится"} aria-pressed={liked}
+                      className={`w-10 h-10 rounded-full flex items-center justify-center cursor-pointer control-motion ${liked ? "text-[var(--danger)]" : "text-white"}`}
+                      style={{ background: "rgba(2,6,12,0.34)" }}>
+                      <HeartIcon size={23} filled={liked} />
+                    </button>
+                    {likes.length > 0 && <span>{likes.length}</span>}
+                  </span>
+                  <button onClick={() => { setReplyOpen(true); }} aria-label="Ответить" className="w-10 h-10 rounded-full flex items-center justify-center text-white cursor-pointer control-motion" style={{ background: "rgba(2,6,12,0.34)" }}>
+                    <SendIcon size={20} />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* статистика истории (владелец) */}
         <AnimatePresence>
           {mine && showStats && (
             <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }}
-              className="absolute bottom-0 left-0 right-0 z-30 glass-deep rounded-t-[24px] p-5 max-h-[46%] overflow-y-auto scroll-slim">
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute bottom-0 left-0 right-0 z-40 story-sheet-glass rounded-t-[24px] p-5 max-h-[62%] overflow-y-auto scroll-slim">
               <div className="w-10 h-1 rounded-full mx-auto mb-4 bg-[var(--g-border-hi)]" />
-              <div className="flex items-center justify-between mb-3">
-                <span className="font-display font-bold text-[15px] text-[var(--tx)]">
-                  {views.length === 0 ? "Просмотров пока нет" : `${views.length} ${views.length === 1 ? "просмотр" : views.length < 5 ? "просмотра" : "просмотров"}`}
-                </span>
-                <button onClick={() => setShowStats(false)} className="text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={17} /></button>
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <div>
+                  <div className="font-display font-bold text-[16px] text-white">Статистика истории</div>
+                  <div className="text-[11.5px] text-white/60 mt-0.5">{formatDayLabel(cur.created_at)}, {formatTime(cur.created_at)}</div>
+                </div>
+                <button onClick={() => setShowStats(false)} aria-label="Закрыть статистику" className="rounded-full p-2 text-white/75 hover:text-white cursor-pointer" style={{ background: "rgba(255,255,255,0.12)" }}>
+                  <IconClose size={17} />
+                </button>
               </div>
-              {views.length === 0 ? (
-                <p className="text-[13px] text-[var(--tx-dim)]">Когда вашу историю посмотрят, здесь появится список зрителей.</p>
+              <div className="grid grid-cols-3 gap-2 mb-4">
+                <div className="story-stat-tile rounded-2xl p-3 text-center">
+                  <div className="text-[22px] font-bold text-white">{views.length}</div>
+                  <div className="text-[11px] text-white/65">просмотров</div>
+                </div>
+                <div className="story-stat-tile rounded-2xl p-3 text-center">
+                  <div className="text-[22px] font-bold text-[var(--danger)] flex items-center justify-center gap-1"><HeartIcon size={20} filled />{likes.length}</div>
+                  <div className="text-[11px] text-white/65">лайков</div>
+                </div>
+                <div className="story-stat-tile rounded-2xl p-3 text-center">
+                  <div className="text-[22px] font-bold text-[var(--acc)]">{people.length}</div>
+                  <div className="text-[11px] text-white/65">откликнулись</div>
+                </div>
+              </div>
+              {people.length === 0 ? (
+                <p className="text-[13px] text-white/65 text-center py-4">Пока нет просмотров и лайков — история появится в лентах у других пользователей.</p>
               ) : (
-                <div className="space-y-1">
-                  {views.map((v) => (
-                    <div key={v.user_id} className="flex items-center gap-3 rounded-xl px-2 py-2">
-                      <Avatar name={v.name} avatar={v.avatar} size={36} />
-                      <span className="flex-1 font-bold text-[13.5px] text-[var(--tx)] truncate">{v.name}</span>
-                      <span className="text-[11.5px] text-[var(--tx-faint)]">{formatDayLabel(v.viewed_at)}, {formatTime(v.viewed_at)}</span>
-                    </div>
-                  ))}
+                <div className="space-y-0.5">
+                  {people.map(({ id, user: u }) => {
+                    const v = views.find((x) => x.user_id === id);
+                    const l = likes.find((x) => x.user_id === id);
+                    return (
+                      <div key={id} className="flex items-center gap-3 rounded-xl px-2 py-2">
+                        <Avatar name={u?.name ?? "?"} avatar={u?.avatar} size={36} />
+                        <div className="flex-1 min-w-0">
+                          <div className="font-bold text-[13.5px] text-white truncate">{u?.name ?? (id === user.id ? user.name : "Пользователь")}</div>
+                          <div className="text-[11px] text-white/55 truncate">
+                            {v ? `Просмотр · ${formatDayLabel(v.viewed_at)}, ${formatTime(v.viewed_at)}` : "Только лайк"}
+                          </div>
+                        </div>
+                        {l && <span className="text-[var(--danger)] shrink-0" title="Нравится"><HeartIcon size={18} filled /></span>}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </motion.div>

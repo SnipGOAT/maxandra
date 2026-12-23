@@ -256,6 +256,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   /* ---------- подписка на изменения БД ---------- */
   useEffect(() => db.subscribe(() => setTick((t) => t + 1)), []);
 
+  const lastDingAtRef = useRef(0);
+  const dingNotification = useCallback(() => {
+    const t = Date.now();
+    if (t - lastDingAtRef.current < 1200) return;
+    lastDingAtRef.current = t;
+    try { playPing("msg"); } catch { /* без звука */ }
+  }, []);
   /* ---------- тосты ---------- */
   const dismissToast = useCallback((id: string) => setToasts((arr) => arr.filter((t) => t.id !== id)), []);
   const pushToast = useCallback((kind: Toast["kind"], title: string, text?: string) => {
@@ -284,8 +291,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (db.isMuted(info.chatId, me.id)) return;
     if (!s.notifications) return;
     const chatOpen = chatIdRef.current === info.chatId;
-    if (s.sound && !chatOpen) playPing("msg");
-    if (!chatOpen)
+    const chatVisible = chatOpen && typeof document !== "undefined" && !document.hidden && document.hasFocus();
+    /* Звук — один раз на событие (второй WS-кадр notification гасит throttle выше). */
+    if (s.sound) dingNotification();
+    if (!chatVisible)
       pushToast("info", info.senderName, s.prefs.notifPreview ? info.preview : "Новое сообщение");
     /* На Tauri desktop в фоне/свёрнутом окне показываем системное уведомление:
        встроенный Web Push в WebView недоступен, а локальные уведомления работают. */
@@ -295,6 +304,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         title: info.senderName,
         body: s.prefs.notifPreview ? info.preview : "Новое сообщение",
         notification_id: 70000 + Math.floor(Math.random() * 9999),
+        channel_id: s.sound ? "messages" : "silent",
+        sound: s.sound ? "notification_sound" : undefined,
       })).catch(() => undefined);
     }
   }, [pushToast]);
@@ -358,9 +369,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setUnreadNotificationsCount((prev) => prev + 1);
       // Play notification sound if enabled
       const s = settingsRef.current;
-      if (s.sound && s.notifications) {
-        try { playPing("msg"); } catch { /* ignore */ }
-      }
+      if (s.sound && s.notifications) dingNotification();
       // Show toast if not in app or not focused
       if (s.notifications && document.hidden) {
         pushToast("info", n.title, s.prefs.notifPreview ? (n.body || "") : "Новое уведомление");

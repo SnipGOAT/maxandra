@@ -117,34 +117,64 @@ let notificationAudio: HTMLAudioElement | null = null;
    При первом pointerdown/keydown «разблокируем» аудио (тихий play+pause и
    resume AudioContext) — после этого звуки уведомлений смогут играть сами. */
 let audioUnlockArmed = false;
+function ensureAudioCtx(): AudioContext | null {
+  try {
+    audioCtx = audioCtx ?? new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+    if (audioCtx.state === "suspended") void audioCtx.resume();
+    return audioCtx;
+  } catch { return null; }
+}
+function playSynthDing(): void {
+  try {
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [880, 1174.66].forEach((freq, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t + i * 0.12);
+      g.gain.exponentialRampToValueAtTime(0.11, t + i * 0.12 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.12 + 0.28);
+      o.connect(g).connect(ctx.destination);
+      o.start(t + i * 0.12);
+      o.stop(t + i * 0.12 + 0.32);
+    });
+  } catch { /* без звука */ }
+}
+function unlockAudio(): void {
+  try {
+    if (!notificationAudio) {
+      notificationAudio = new Audio('/notification-sound.mp3');
+      notificationAudio.preload = 'auto';
+    }
+    const a = notificationAudio;
+    a.volume = 0;
+    const p = a.play();
+    if (p) void p.then(() => { a.pause(); a.currentTime = 0; a.volume = 0.7; }).catch(() => { a.volume = 0.7; });
+    else a.volume = 0.7;
+  } catch { /* без звука */ }
+  ensureAudioCtx();
+}
 function armAudioUnlockOnFirstGesture(): void {
   if (audioUnlockArmed || typeof window === "undefined") return;
   audioUnlockArmed = true;
-  const unlock = () => {
-    try {
-      if (!notificationAudio) {
-        notificationAudio = new Audio('/notification-sound.mp3');
-        notificationAudio.preload = 'auto';
-      }
-      const a = notificationAudio;
-      a.volume = 0;
-      const p = a.play();
-      if (p) {
-        void p.then(() => { a.pause(); a.currentTime = 0; a.volume = 0.7; }).catch(() => { a.volume = 0.7; });
-      }
-    } catch { /* без звука */ }
-    try {
-      audioCtx = audioCtx ?? new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-      if (audioCtx.state === "suspended") void audioCtx.resume();
-    } catch { /* без звука */ }
-  };
-  window.addEventListener("pointerdown", unlock, { once: true });
-  window.addEventListener("keydown", unlock, { once: true });
+  window.addEventListener("pointerdown", unlockAudio, { once: true });
+  window.addEventListener("keydown", unlockAudio, { once: true });
+  window.addEventListener("touchstart", unlockAudio, { once: true, passive: true });
 }
-
-/** Звук уведомления из public/notification-sound.mp3 (с откатом на wav). */
+/** Звук уведомления из public/notification-sound.mp3 (wav и синтез как запасные варианты). */
 export function playNotificationSound(): void {
   armAudioUnlockOnFirstGesture();
+  const fallback = () => {
+    try {
+      const wav = new Audio('/notification-sound.wav');
+      wav.volume = 0.7;
+      const p = wav.play();
+      if (p) void p.catch(() => playSynthDing());
+    } catch { playSynthDing(); }
+  };
   try {
     if (!notificationAudio) {
       notificationAudio = new Audio('/notification-sound.mp3');
@@ -153,14 +183,9 @@ export function playNotificationSound(): void {
     const audio = notificationAudio;
     audio.volume = 0.7;
     audio.currentTime = 0;
-    void audio.play().catch(() => {
-      try {
-        const fallback = new Audio('/notification-sound.wav');
-        fallback.volume = 0.7;
-        void fallback.play().catch(() => undefined);
-      } catch { /* без звука */ }
-    });
-  } catch { /* без звука */ }
+    const p = audio.play();
+    if (p) void p.catch(() => { fallback(); playSynthDing(); });
+  } catch { fallback(); playSynthDing(); }
 }
 
 /* ---------- санитизация отображаемого имени ---------- */

@@ -157,17 +157,17 @@ export function NotificationBell({
 >
             
             {/* Header */}
-            <div className="flex items-center justify-between p-4 border-b border-[var(--g-border)]">
-              <div className="font-display font-semibold text-[16px] text-[var(--tx)]">Уведомления</div>
-              <div className="flex items-center gap-2">
+            <div className="p-4 border-b border-[var(--g-border)]">
+              <div className="font-display font-semibold text-[16px] text-[var(--tx)] mb-2.5">Уведомления</div>
+              <div className="flex flex-wrap items-center gap-2">
                 {notifications.some(n => !n.read) && (
-                  <GlassButton variant="ghost" size="sm" onClick={onMarkAllRead}>
+                  <GlassButton variant="ghost" size="sm" className="flex-1 min-w-[128px] justify-center whitespace-nowrap" onClick={onMarkAllRead}>
                     <IconCheck size={14} sw={2.5} />
                     <span>Прочитать всё</span>
                   </GlassButton>
                 )}
                 {notifications.length > 0 && (
-                  <GlassButton variant="danger" size="sm" onClick={onClearAll}>
+                  <GlassButton variant="danger" size="sm" className="flex-1 min-w-[110px] justify-center whitespace-nowrap" onClick={onClearAll}>
                     <IconTrash size={14} sw={2.5} />
                     <span>Очистить</span>
                   </GlassButton>

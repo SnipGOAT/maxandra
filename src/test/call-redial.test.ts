@@ -16,4 +16,12 @@ describe("call redial", () => {
     expect(src).toContain("}).finally(() => setCalling(false));");
     expect(src).not.toContain("setTimeout(() => setCalling(false), 2000)");
   });
+
+  it("closing the ended screen resets the call state so a redial works immediately", () => {
+    const src = readFileSync("src/lib/calls.ts", "utf8");
+    const ui = readFileSync("src/components/CallUI.tsx", "utf8");
+    expect(src).toContain("export function dismissEnded");
+    expect(src).toContain('if (currentState === "ended") dismissEnded();');
+    expect(ui).toContain("calls.dismissEnded()");
+  });
 });

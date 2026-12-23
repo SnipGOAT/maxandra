@@ -13,7 +13,7 @@ import {
   IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconWarning, IconLogout, MenuRow, Spinner,
   ErrorBoundary, MODAL_BACKDROP, useEscapeClose,
 } from "./ui";
-import { Bubble, DangerConfirm, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
+import { Bubble, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
 import { NotificationBell } from "./NotificationBell";
 
 const INPUT_EMOJIS = ["😀", "😂", "🥰", "😎", "🤔", "😅", "👍", "🙏", "👏", "💪", "❤️", "🔥", "🎉", "✨", "🌊", "☕", "🍕", "⚽", "🚀", "😴", "🤝", "💡", "🎵", "🌸"];
@@ -996,13 +996,22 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     );
 
   const pinnedCur = pinnedMsgs.length ? pinnedMsgs[Math.min(pinnedIndex, pinnedMsgs.length - 1)] : null;
+  const clearDeletedRefs = (id: string) => {
+    if (replyTo?.id === id) setReplyTo(null);
+    if (editing?.id === id) { setEditing(null); setEditReplace(null); editReplaceRef.current = false; setText(""); }
+    setForwardMsg(null);
+    setInfoMsg(null);
+    if (pickerFor === id) setPickerFor(null);
+  };
 
   return (
     <div className="relative flex flex-col h-full min-h-0" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
+      <div className="chat-decor-layer" aria-hidden="true" />
       <span className="screen-veil" aria-hidden="true" />
       {/* ======= Шапка ======= */}
       {/* relative+z-40: шапка (и её меню «…» z-30 внутри) рисуется ПОВЕРХ закреплённой панели — раньше glass/backdrop-filter шапки создавал свой stacking-context, и закреп позже в DOM перекрывал меню */}
       <div className="relative z-40 glass-panel glass-panel--top px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
+        <span className="chat-ny-strip" aria-hidden="true" />
         <button onClick={closeChat} className="md:hidden text-[var(--tx-dim)] hover:text-[var(--tx)] p-1 cursor-pointer" aria-label="Назад">
           <IconBack size={22} />
         </button>
@@ -1550,7 +1559,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
               <MenuRow icon={<IconInfo size={16} />} label="Отложить…" onClick={() => { setScheduleText(menu.msg.text); setMenu(null); }} />
             )}
             <MenuRow icon={<IconInfo size={16} />} label="Подробнее" onClick={() => { setInfoMsg(menu.msg); setMenu(null); }} />
-            {(menu.msg.sender_id === user.id || (isManager && (meta.type === "group" || meta.type === "channel"))) && (
+            {!saved && (
               <MenuRow danger icon={<IconTrash size={16} />} label="Удалить" onClick={() => { setConfirmDel(menu.msg); setMenu(null); }} />
             )}
           </motion.div>
@@ -1558,9 +1567,29 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       </AnimatePresence>
 
       {/* ======= Модалки ======= */}
-      <DangerConfirm open={!!confirmDel} title="Удалить сообщение?" text="Сообщение будет удалено без возможности восстановления."
-        confirmLabel="Удалить" onCancel={() => setConfirmDel(null)}
-        onConfirm={() => { if (confirmDel) db.deleteMessage(confirmDel.id); setConfirmDel(null); }} />
+      <AnimatePresence>{confirmDel && (
+        <ModalShell onClose={() => setConfirmDel(null)} width={380}>
+          <div className="font-display font-bold text-[18px] text-[var(--tx)]">Удалить сообщение?</div>
+          <p className="text-[13.5px] text-[var(--tx-dim)] mt-2 leading-relaxed">
+            «Удалить у всех» — сообщение исчезнет у всех участников чата. «Только у меня» — скроется только в вашем аккаунте.
+          </p>
+          <div className="flex flex-col gap-2 mt-5">
+            {(confirmDel.sender_id === user.id || (isManager && (meta.type === "group" || meta.type === "channel"))) && (
+              <GlassButton variant="danger" onClick={() => {
+                const id = confirmDel.id;
+                db.deleteMessage(id); clearDeletedRefs(id); setConfirmDel(null);
+                pushToast("info", "Сообщение удалено у всех");
+              }}>Удалить у всех</GlassButton>
+            )}
+            <GlassButton variant={(confirmDel.sender_id === user.id || (isManager && (meta.type === "group" || meta.type === "channel"))) ? "soft" : "danger"} onClick={() => {
+              const id = confirmDel.id;
+              db.hideMessageForMe(id, user.id); clearDeletedRefs(id); setConfirmDel(null);
+              pushToast("info", "Сообщение удалено только у вас");
+            }}>Удалить только у меня</GlassButton>
+            <GlassButton variant="ghost" onClick={() => setConfirmDel(null)}>Отмена</GlassButton>
+          </div>
+        </ModalShell>
+      )}</AnimatePresence>
       <AnimatePresence>{forwardMsg && <ForwardModal meId={user.id} onClose={() => setForwardMsg(null)} onPick={doForward} />}</AnimatePresence>
       <AnimatePresence>{groupOpen && (meta.type === "group" || meta.type === "channel") && (
         <GroupModal chatId={chatId} meId={user.id} type={meta.type} onClose={() => setGroupOpen(false)} />

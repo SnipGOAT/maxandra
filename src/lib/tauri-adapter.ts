@@ -133,15 +133,20 @@ export async function initCapacitorPush(): Promise<boolean> {
         console.error("[Capacitor Push] registration error:", e);
       }));
       hs.push(await PushNotifications.addListener("pushNotificationReceived", (n: any) => {
-        if (document.hidden) {
-          void showLocalNotification({
-            title: n.title || "MAXandra",
-            body: n.body || "Новое сообщение",
-            channel_id: "messages",
-            sound: "notification_sound",
-            extra: n.data,
-          });
-        }
+        if (!document.hidden) return;
+        let soundOn = true, notifOn = true;
+        try {
+          const c = JSON.parse(localStorage.getItem("maxandra.settings.cache") || "null");
+          if (c) { soundOn = c.sound !== false; notifOn = c.notifications !== false; }
+        } catch { /* настройки не прочитаны — как включено */ }
+        if (!notifOn) return;
+        void showLocalNotification({
+          title: n.title || "MAXandra",
+          body: n.body || "Новое сообщение",
+          channel_id: soundOn ? "messages" : "silent",
+          sound: soundOn ? "notification_sound" : undefined,
+          extra: n.data,
+        });
       }));
       hs.push(await PushNotifications.addListener("pushNotificationActionPerformed", (a: any) => {
         const chatId = a?.notification?.data?.chatId;
@@ -294,6 +299,7 @@ export async function initLocalNotifications(): Promise<void> {
         }
         await LocalNotifications.createChannel({ id: "messages", name: "Сообщения", description: "Уведомления о новых сообщениях", importance: 5, sound: "notification_sound", vibration: true });
         await LocalNotifications.createChannel({ id: "calls", name: "Звонки", description: "Входящие звонки", importance: 5, sound: "default", vibration: true, bypassDnd: true });
+        await LocalNotifications.createChannel({ id: "silent", name: "Без звука", description: "Тихие уведомления", importance: 3, vibration: false });
         if (!localNotifActionBound) {
           localNotifActionBound = true;
           void LocalNotifications.addListener("localNotificationActionPerformed", (a: any) => {

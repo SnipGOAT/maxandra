@@ -1,7 +1,10 @@
 package com.maxandra.app;
 
 import android.Manifest;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -17,7 +20,32 @@ public class MainActivity extends BridgeActivity {
         // до super.onCreate, чтобы мост Capacitor его подхватил при инициализации.
         registerPlugin(UpdatePlugin.class);
         super.onCreate(savedInstanceState);
+        ensureSilentChannel();
         requestRuntimePermissions();
+    }
+
+    /**
+     * Capacitor LocalNotifications.createChannel без sound оставляет у канала
+     * системный звук по умолчанию, поэтому тихий канал для уведомлений при
+     * выключенном звуке создаём нативно с setSound(null, null).
+     */
+    private void ensureSilentChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        NotificationChannel existing = nm.getNotificationChannel("silent");
+        if (existing != null && existing.getSound() != null) {
+            // старый канал с дефолтным звуком пересоздаём без звука
+            nm.deleteNotificationChannel("silent");
+            existing = null;
+        }
+        if (existing == null) {
+            NotificationChannel ch = new NotificationChannel("silent", "Без звука", NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription("Тихие уведомления");
+            ch.setSound(null, null);
+            ch.enableVibration(false);
+            nm.createNotificationChannel(ch);
+        }
     }
 
     /**
