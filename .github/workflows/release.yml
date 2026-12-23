@@ -200,7 +200,10 @@ jobs:
   # ---------------- iOS (Capacitor, unsigned IPA) ----------------
   ios:
     name: iOS unsigned IPA
-    runs-on: macos-latest
+    # macos-latest (arm64) на публичных репозиториях часто отменяется в очереди
+    # («not acquired by Runner» за 15 мин); macos-15-intel стабильно выделяется
+    # (на нём же собирается Tauri macOS). Xcode 16 + iOS SDK там есть.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
