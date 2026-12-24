@@ -196,6 +196,8 @@ public class CacheManagerPlugin: CAPPlugin, CAPBridgedPlugin {
         if name.hasSuffix(".gif")
             || hasPrefixBytes(head, [0x47, 0x49, 0x46, 0x38, 0x37, 0x61])
             || hasPrefixBytes(head, [0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+            || containsBytesWindow(head, [0x47, 0x49, 0x46, 0x38, 0x37, 0x61], maxWindow: 1024)
+            || containsBytesWindow(head, [0x47, 0x49, 0x46, 0x38, 0x39, 0x61], maxWindow: 1024)
             || ascii1024.contains("image/gif") {
             return "gifs"
         }
@@ -205,15 +207,42 @@ public class CacheManagerPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let imageExts: Set<String> = ["png", "jpg", "jpeg", "webp", "avif", "bmp"]
         let isPng = hasPrefixBytes(head, [0x89, 0x50, 0x4E, 0x47])
+            || containsBytesWindow(head, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], maxWindow: 1024)
         let isJpeg = hasPrefixBytes(head, [0xFF, 0xD8, 0xFF])
-        let isWebp = head.count >= 12
-            && Array(head.prefix(4)) == Array("RIFF".utf8)
-            && Array(head.subdata(in: 8..<12)) == Array("WEBP".utf8)
+            || containsBytesWindow(head, [0xFF, 0xD8, 0xFF], maxWindow: 1024)
+        let isWebp = containsWebpWindow(head, maxWindow: 1024)
         if imageExts.contains(ext) || isPng || isJpeg || isWebp
             || ascii.contains("image/png") || ascii.contains("image/jpeg") || ascii.contains("image/webp") {
             return "images"
         }
         return "other"
+    }
+
+    private func containsBytesWindow(_ data: Data, _ needle: [UInt8], maxWindow: Int) -> Bool {
+        let bytes = [UInt8](data.prefix(maxWindow))
+        guard needle.count > 0, bytes.count >= needle.count else { return false }
+        let last = bytes.count - needle.count
+        for i in 0...last {
+            var match = true
+            for j in 0..<needle.count {
+                if bytes[i + j] != needle[j] { match = false; break }
+            }
+            if match { return true }
+        }
+        return false
+    }
+
+    private func containsWebpWindow(_ data: Data, maxWindow: Int) -> Bool {
+        let bytes = [UInt8](data.prefix(maxWindow))
+        guard bytes.count >= 12 else { return false }
+        let riff: [UInt8] = [0x52, 0x49, 0x46, 0x46]
+        let webp: [UInt8] = [0x57, 0x45, 0x42, 0x50]
+        for i in 0...(bytes.count - 12) {
+            if Array(bytes[i..<(i + 4)]) == riff && Array(bytes[(i + 8)..<(i + 12)]) == webp {
+                return true
+            }
+        }
+        return false
     }
 
     private func computeStats() -> [String: Any] {
