@@ -245,7 +245,7 @@ public class CacheManagerPlugin: CAPPlugin, CAPBridgedPlugin {
         return false
     }
 
-    private func computeStats() -> [String: Any] {
+    private func computeStats() -> JSObject {
         var bytesByCat: [String: Int] = ["images": 0, "stickers": 0, "gifs": 0, "other": 0]
         var countByCat: [String: Int] = ["images": 0, "stickers": 0, "gifs": 0, "other": 0]
         var totalBytes = 0
@@ -258,12 +258,13 @@ public class CacheManagerPlugin: CAPPlugin, CAPBridgedPlugin {
             totalBytes += size
         }
 
-        var categories: [String: Any] = [:]
+        var categories: JSObject = [:]
         for key in categoryKeys {
-            categories[key] = [
+            let entry: JSObject = [
                 "bytes": bytesByCat[key] ?? 0,
                 "count": countByCat[key] ?? 0
             ]
+            categories[key] = entry
         }
         return [
             "totalBytes": totalBytes,
