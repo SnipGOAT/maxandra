@@ -13,6 +13,7 @@ import { createLocalDbPersistence } from "./localDbPersistence";
 import * as net from "./net";
 import { DEFAULT_HOTKEYS } from "./hotkeys";
 import type { HotkeyAction } from "./hotkeys";
+import { isBirthdayToday, calculateAge } from "./birthDate";
 
 const DB_KEY = "maxandra.db.v1";
 const SETTINGS_CACHE = "maxandra.settings.cache";
@@ -25,6 +26,8 @@ export interface UserRow {
   /** Дата рождения YYYY-MM-DD (показывается в профиле) и параметр её отображения владельцем профиля. */
   birth_date?: string | null;
   birth_date_display?: string | null;
+  profile_stories_audience?: string | null;
+  profile_saved_stories?: number | null;
   status: string; created_at: number; last_seen: number;
   phone: string | null; phone_verified: number;
   /** Согласие с Пользовательским соглашением */
@@ -239,7 +242,7 @@ if (typeof document !== "undefined") {
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
-    pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, video_avatar TEXT, birth_date TEXT, birth_date_display TEXT DEFAULT 'full', status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
+    pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, video_avatar TEXT, birth_date TEXT, birth_date_display TEXT DEFAULT 'full', profile_stories_audience TEXT DEFAULT 'all', profile_saved_stories INTEGER DEFAULT 1, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
     terms_accepted INTEGER DEFAULT 0, privacy_accepted INTEGER DEFAULT 0, legal_version TEXT DEFAULT '', legal_accepted_at INTEGER DEFAULT 0,
     is_admin INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
@@ -336,6 +339,8 @@ function schema(d: Database) {
     "ALTER TABLE users ADD COLUMN video_avatar TEXT",
     "ALTER TABLE users ADD COLUMN birth_date TEXT",
     "ALTER TABLE users ADD COLUMN birth_date_display TEXT DEFAULT 'full'",
+    "ALTER TABLE users ADD COLUMN profile_stories_audience TEXT DEFAULT 'all'",
+    "ALTER TABLE users ADD COLUMN profile_saved_stories INTEGER DEFAULT 1",
     "ALTER TABLE chats ADD COLUMN video_avatar TEXT",
     "ALTER TABLE chats ADD COLUMN wallpaper TEXT",
     "ALTER TABLE messages ADD COLUMN send_at INTEGER",
@@ -562,7 +567,8 @@ function get<T>(sql: string, params: SqlValue[] = []): T | null {
 type RawUser = UserRow & { avatar: unknown; status: unknown; last_seen: unknown };
 function toUser(r: RawUser): UserRow {
   const bd = ["full", "dayMonth", "age", "hidden"].includes(String(r.birth_date_display || "")) ? String(r.birth_date_display) : "full";
-  return { ...r, avatar: typeof r.avatar === "string" ? r.avatar : null, video_avatar: typeof r.video_avatar === "string" ? r.video_avatar : null, birth_date: typeof r.birth_date === "string" && r.birth_date ? r.birth_date : null, birth_date_display: bd, status: typeof r.status === "string" ? r.status : "", last_seen: Number(r.last_seen) || 0, phone: typeof r.phone === "string" ? r.phone : null, phone_verified: Number(r.phone_verified) || 0 };
+  const psa = ["all", "friends", "none"].includes(String(r.profile_stories_audience || "")) ? String(r.profile_stories_audience) : "all";
+  return { ...r, avatar: typeof r.avatar === "string" ? r.avatar : null, video_avatar: typeof r.video_avatar === "string" ? r.video_avatar : null, birth_date: typeof r.birth_date === "string" && r.birth_date ? r.birth_date : null, birth_date_display: bd, profile_stories_audience: psa, profile_saved_stories: Number(r.profile_saved_stories ?? 1) ? 1 : 0, status: typeof r.status === "string" ? r.status : "", last_seen: Number(r.last_seen) || 0, phone: typeof r.phone === "string" ? r.phone : null, phone_verified: Number(r.phone_verified) || 0 };
 }
 function normMsg(m: Record<string, unknown>): MessageRow {
   return {
@@ -764,13 +770,13 @@ export function cachePublicUsers(rows: Array<Record<string, unknown>>): void {
       const id = str(r.id);
       if (!id) continue;
       d.run(
-        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin)
-         VALUES(?,?,?,'','',?,?,?,?,?,?,?,?,?,?,?,?)
+        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username,
            avatar=excluded.avatar, video_avatar=excluded.video_avatar, birth_date=excluded.birth_date,
-           birth_date_display=excluded.birth_date_display, status=excluded.status, last_seen=excluded.last_seen`,
-        [id, str(r.name) ?? "", str(r.username) ?? "", str(r.avatar), str(r.video_avatar), str(r.birth_date),
-          str(r.birth_date_display) || "full", str(r.status) ?? "",
+           birth_date_display=excluded.birth_date_display, profile_stories_audience=excluded.profile_stories_audience, profile_saved_stories=excluded.profile_saved_stories, status=excluded.status, last_seen=excluded.last_seen`,
+        [id, str(r.name) ?? "", str(r.username) ?? "", str(r.pass_hash) ?? "", str(r.salt) ?? "", str(r.avatar), str(r.video_avatar), str(r.birth_date),
+          str(r.birth_date_display) || "full", str(r.profile_stories_audience) || "all", num(r.profile_saved_stories ?? 1) ? 1 : 0, str(r.status) ?? "",
           num(r.created_at), num(r.last_seen), num(r.terms_accepted), num(r.privacy_accepted),
           str(r.legal_version) ?? "", num(r.legal_accepted_at), num(r.is_admin)]
       );
@@ -804,7 +810,7 @@ export function searchUsers(q: string, excludeId: string): UserRow[] {
     .filter((u) => u.name.toLowerCase().includes(needle) || u.username.toLowerCase().includes(needle))
     .slice(0, 30);
 }
-export function updateUserProfile(id: string, patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string }): Promise<boolean> {
+export function updateUserProfile(id: string, patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string; profileStoriesAudience?: string; profileSavedStories?: boolean | number }): Promise<boolean> {
   mutate((d) => {
     if (patch.name !== undefined) d.run("UPDATE users SET name=? WHERE id=?", [sanitizeDisplayName(patch.name), id]);
     if (patch.username !== undefined) d.run("UPDATE users SET username=? WHERE id=?", [patch.username.trim().toLowerCase(), id]);
@@ -813,10 +819,12 @@ export function updateUserProfile(id: string, patch: { name?: string; username?:
     if (patch.videoAvatar !== undefined) d.run("UPDATE users SET video_avatar=? WHERE id=?", [patch.videoAvatar, id]);
     if (patch.birthDate !== undefined) d.run("UPDATE users SET birth_date=? WHERE id=?", [patch.birthDate, id]);
     if (patch.birthDateDisplay !== undefined) d.run("UPDATE users SET birth_date_display=? WHERE id=?", [patch.birthDateDisplay, id]);
+    if (patch.profileStoriesAudience !== undefined) d.run("UPDATE users SET profile_stories_audience=? WHERE id=?", [patch.profileStoriesAudience || "all", id]);
+    if (patch.profileSavedStories !== undefined) d.run("UPDATE users SET profile_saved_stories=? WHERE id=?", [patch.profileSavedStories ? 1 : 0, id]);
   });
   return net.push({
     kind: "user.patch",
-    row: { id, name: patch.name, username: patch.username, status: patch.status, avatar: patch.avatar, ...(patch.videoAvatar !== undefined ? { video_avatar: patch.videoAvatar } : {}), ...(patch.birthDate !== undefined ? { birth_date: patch.birthDate } : {}), ...(patch.birthDateDisplay !== undefined ? { birth_date_display: patch.birthDateDisplay } : {}), last_seen: null },
+    row: { id, name: patch.name, username: patch.username, status: patch.status, avatar: patch.avatar, ...(patch.videoAvatar !== undefined ? { video_avatar: patch.videoAvatar } : {}), ...(patch.birthDate !== undefined ? { birth_date: patch.birthDate } : {}), ...(patch.birthDateDisplay !== undefined ? { birth_date_display: patch.birthDateDisplay } : {}), ...(patch.profileStoriesAudience !== undefined ? { profile_stories_audience: patch.profileStoriesAudience || "all" } : {}), ...(patch.profileSavedStories !== undefined ? { profile_saved_stories: patch.profileSavedStories ? 1 : 0 } : {}), last_seen: null },
   });
 }
 export function touchLastSeen(id: string): void {
@@ -2016,6 +2024,18 @@ export function listIncomingFriends(meId: string): Array<UserRow & { added_at: n
 export function isFriend(meId: string, otherId: string): boolean {
   return !!get("SELECT 1 FROM friends WHERE user_id=? AND friend_id=?", [meId, otherId]);
 }
+export function birthdayFriendsToday(meId: string): Array<UserRow & { age: number | null }> {
+  return listFriends(meId)
+    .filter((u) => isBirthdayToday(u.birth_date))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((u) => ({ ...u, age: calculateAge(u.birth_date) }));
+}
+export function chatAudioMessages(chatId: string): MessageRow[] {
+  return all<Record<string, unknown>>(
+    "SELECT * FROM messages WHERE chat_id=? AND (kind='audio' OR (kind='file' AND file_mime LIKE 'audio/%')) ORDER BY created_at DESC LIMIT 100",
+    [chatId]
+  ).map(normMsg).filter((m) => !isScheduledPending(m) && !!(m.file_ref || m.file_data));
+}
 export function addFriend(meId: string, otherId: string): void {
   const nowTs = Date.now();
   mutate((d) => d.run("INSERT OR IGNORE INTO friends(user_id,friend_id,created_at) VALUES(?,?,?)", [meId, otherId, nowTs]));
@@ -2393,9 +2413,9 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
     case "user.upsert": {
       const r = (o.row ?? o) as Record<string, unknown>;
       d.run(
-        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username, avatar=excluded.avatar, video_avatar=excluded.video_avatar, birth_date=excluded.birth_date, birth_date_display=excluded.birth_date_display, status=excluded.status, last_seen=excluded.last_seen`,
-        [str(r.id), str(r.name), str(r.username), str(r.pass_hash) ?? "", str(r.salt) ?? "", str(r.avatar), str(r.video_avatar), str(r.birth_date), str(r.birth_date_display) || "full", str(r.status) ?? "", num(r.created_at), num(r.last_seen), num(r.terms_accepted), num(r.privacy_accepted), str(r.legal_version), num(r.legal_accepted_at), num(r.is_admin)]
+        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username, avatar=excluded.avatar, video_avatar=excluded.video_avatar, birth_date=excluded.birth_date, birth_date_display=excluded.birth_date_display, profile_stories_audience=excluded.profile_stories_audience, profile_saved_stories=excluded.profile_saved_stories, status=excluded.status, last_seen=excluded.last_seen`,
+        [str(r.id), str(r.name), str(r.username), str(r.pass_hash) ?? "", str(r.salt) ?? "", str(r.avatar), str(r.video_avatar), str(r.birth_date), str(r.birth_date_display) || "full", str(r.profile_stories_audience) || "all", num(r.profile_saved_stories ?? 1) ? 1 : 0, str(r.status) ?? "", num(r.created_at), num(r.last_seen), num(r.terms_accepted), num(r.privacy_accepted), str(r.legal_version), num(r.legal_accepted_at), num(r.is_admin)]
       );
       break;
     }
@@ -2409,6 +2429,10 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       if ("birthDate" in r) d.run("UPDATE users SET birth_date=? WHERE id=?", [str(r.birthDate), str(r.id)]);
       if ("birth_date_display" in r) d.run("UPDATE users SET birth_date_display=? WHERE id=?", [str(r.birth_date_display) || "full", str(r.id)]);
       if ("birthDateDisplay" in r) d.run("UPDATE users SET birth_date_display=? WHERE id=?", [str(r.birthDateDisplay) || "full", str(r.id)]);
+      if ("profile_stories_audience" in r && r.profile_stories_audience !== undefined) d.run("UPDATE users SET profile_stories_audience=? WHERE id=?", [str(r.profile_stories_audience) || "all", str(r.id)]);
+      if ("profileStoriesAudience" in r && r.profileStoriesAudience !== undefined) d.run("UPDATE users SET profile_stories_audience=? WHERE id=?", [str(r.profileStoriesAudience) || "all", str(r.id)]);
+      if ("profile_saved_stories" in r && r.profile_saved_stories !== undefined) d.run("UPDATE users SET profile_saved_stories=? WHERE id=?", [num(r.profile_saved_stories) ? 1 : 0, str(r.id)]);
+      if ("profileSavedStories" in r && r.profileSavedStories !== undefined) d.run("UPDATE users SET profile_saved_stories=? WHERE id=?", [r.profileSavedStories ? 1 : 0, str(r.id)]);
       break;
     }
     case "settings.upsert": {
@@ -2568,7 +2592,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
       }
     }
     const ins = {
-      user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+      user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,video_avatar,wallpaper,description,privacy,invite_link,created_by,created_at,auto_delete_timer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"),
       member: db.prepare("INSERT OR REPLACE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)"),
       msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
@@ -2597,7 +2621,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     for (let i = 0; i < s.users.length; i += 200) {
       for (let j = i; j < Math.min(i + 200, s.users.length); j++) {
         const u = s.users[j];
-        ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.video_avatar), str(u.birth_date), str(u.birth_date_display) || "full", str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin)]);
+        ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.video_avatar), str(u.birth_date), str(u.birth_date_display) || "full", str(u.profile_stories_audience) || "all", num(u.profile_saved_stories ?? 1) ? 1 : 0, str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin)]);
       }
       if (i + 200 < s.users.length) await yieldToMain();
     }

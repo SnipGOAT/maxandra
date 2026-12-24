@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { calculateAge, formatBirthDate, isValidBirthDate, parseBirthDate, pluralYears } from "../lib/birthDate";
+import { calculateAge, formatBirthDate, isBirthdayToday, isValidBirthDate, parseBirthDate, pluralYears } from "../lib/birthDate";
 
 describe("дата рождения: форматирование и валидация", () => {
   const now = new Date(2026, 11, 24);
@@ -28,5 +28,17 @@ describe("дата рождения: форматирование и валид�
     expect(isValidBirthDate("2099-01-01")).toBe(false);
     expect(isValidBirthDate("15.03.1990")).toBe(false);
     expect(isValidBirthDate("")).toBe(false);
+  });
+
+  it("определяет день рождения сегодня, включая 29 февраля", () => {
+    expect(isBirthdayToday("1990-12-24", new Date(2026, 11, 24))).toBe(true);
+    expect(isBirthdayToday("1990-12-25", new Date(2026, 11, 24))).toBe(false);
+    expect(isBirthdayToday(null, new Date(2026, 11, 24))).toBe(false);
+    expect(isBirthdayToday("", new Date(2026, 11, 24))).toBe(false);
+    expect(isBirthdayToday("1990-02-30", new Date(2026, 1, 28))).toBe(false);
+    expect(isBirthdayToday("2000-02-29", new Date(2026, 1, 28))).toBe(true);
+    expect(isBirthdayToday("2000-02-29", new Date(2026, 1, 27))).toBe(false);
+    expect(isBirthdayToday("2000-02-29", new Date(2028, 1, 28))).toBe(false);
+    expect(isBirthdayToday("2000-02-29", new Date(2028, 1, 29))).toBe(true);
   });
 });

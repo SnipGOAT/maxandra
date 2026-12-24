@@ -528,7 +528,8 @@ db.exec(`
     pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
     terms_accepted INTEGER DEFAULT 0, privacy_accepted INTEGER DEFAULT 0, legal_version TEXT DEFAULT '', legal_accepted_at INTEGER DEFAULT 0,
     is_admin INTEGER DEFAULT 0, is_bot INTEGER DEFAULT 0,
-    phone TEXT, phone_verified INTEGER DEFAULT 0, video_avatar TEXT, birth_date TEXT, birth_date_display TEXT DEFAULT 'full');
+    phone TEXT, phone_verified INTEGER DEFAULT 0, video_avatar TEXT, birth_date TEXT, birth_date_display TEXT DEFAULT 'full',
+    profile_stories_audience TEXT DEFAULT 'all', profile_saved_stories INTEGER DEFAULT 1);
   CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
   CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT, platform TEXT);
   CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, sid TEXT);
@@ -558,7 +559,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
   CREATE TABLE IF NOT EXISTS story_likes(story_id TEXT NOT NULL, user_id TEXT NOT NULL, liked_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
   CREATE TABLE IF NOT EXISTS user_music(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, file_ref TEXT NOT NULL,
-    title TEXT NOT NULL, artist TEXT DEFAULT '', pinned INTEGER DEFAULT 0, created_at INTEGER NOT NULL);
+    title TEXT NOT NULL, artist TEXT DEFAULT '', pinned INTEGER DEFAULT 0, created_at INTEGER NOT NULL, position INTEGER DEFAULT 0);
   CREATE INDEX IF NOT EXISTS idx_user_music_user ON user_music(user_id, created_at);
   CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, name TEXT, mime TEXT, size INTEGER DEFAULT 0,
     created_at INTEGER NOT NULL, owner_id TEXT);
@@ -646,6 +647,9 @@ for (const sql of [
     "ALTER TABLE users ADD COLUMN video_avatar TEXT",
     "ALTER TABLE users ADD COLUMN birth_date TEXT",
     "ALTER TABLE users ADD COLUMN birth_date_display TEXT DEFAULT 'full'",
+    "ALTER TABLE users ADD COLUMN profile_stories_audience TEXT DEFAULT 'all'",
+    "ALTER TABLE users ADD COLUMN profile_saved_stories INTEGER DEFAULT 1",
+    "ALTER TABLE user_music ADD COLUMN position INTEGER DEFAULT 0",
     "ALTER TABLE chats ADD COLUMN video_avatar TEXT",
     "ALTER TABLE chats ADD COLUMN wallpaper TEXT",
   "ALTER TABLE stories ADD COLUMN saved INTEGER DEFAULT 0",
@@ -1093,6 +1097,8 @@ const pub = (u, self = false) => ({
   id: u.id, name: u.name, username: u.username, avatar: u.avatar ?? null, video_avatar: u.video_avatar ?? null,
   birth_date: u.birth_date ?? null,
   birth_date_display: ["full", "dayMonth", "age", "hidden"].includes(String(u.birth_date_display || "")) ? String(u.birth_date_display) : "full",
+  profile_stories_audience: ["all", "friends", "none"].includes(String(u.profile_stories_audience || "")) ? String(u.profile_stories_audience) : "all",
+  profile_saved_stories: Number(u.profile_saved_stories ?? 1) ? 1 : 0,
   status: u.status ?? "", created_at: u.created_at, last_seen: u.last_seen ?? 0,
   terms_accepted: u.terms_accepted ?? 0, privacy_accepted: u.privacy_accepted ?? 0,
   legal_version: u.legal_version ?? "", legal_accepted_at: u.legal_accepted_at ?? 0,
@@ -1576,6 +1582,24 @@ function mutualFriendIds(userId) {
     ).all(userId, userId, userId, userId).map((r) => r.friend_id || r.user_id);
   } catch { return []; }
 }
+function isMutualFriend(a, b) {
+  if (!a || !b || a === b) return false;
+  try {
+    return !!db.prepare(
+      "SELECT 1 FROM friends f WHERE f.user_id=? AND f.friend_id=? AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=?) LIMIT 1"
+    ).get(a, b, b, a);
+  } catch { return false; }
+}
+function ownerAllowsSavedStories(ownerId, viewerId) {
+  if (!ownerId || !viewerId) return false;
+  if (String(ownerId) === String(viewerId)) return true;
+  try {
+    const u = db.prepare("SELECT profile_stories_audience, profile_saved_stories FROM users WHERE id=?").get(ownerId);
+    if (!u || Number(u.profile_saved_stories ?? 1) === 0) return false;
+    const aud = ["all", "friends", "none"].includes(String(u.profile_stories_audience || "")) ? String(u.profile_stories_audience) : "all";
+    return aud === "all" || (aud === "friends" && isMutualFriend(ownerId, viewerId));
+  } catch { return false; }
+}
 /** Будущее отложенное сообщение: видно только отправителю (и его устройствам). */
 function isFutureScheduledRow(row) {
   const ts = scheduledTsOf(row && row.extra);
@@ -1856,6 +1880,22 @@ function validateProfileFields(r, me) {
     if (v === null || v === "") r.birth_date_display = "full";
     else if (!["full", "dayMonth", "age", "hidden"].includes(String(v))) return { error: "bad birth_date_display" };
   }
+  if (r.profileStoriesAudience !== undefined && r.profile_stories_audience === undefined) r.profile_stories_audience = r.profileStoriesAudience;
+  delete r.profileStoriesAudience;
+  if (r.profile_stories_audience !== undefined) {
+    const v = r.profile_stories_audience;
+    if (v === null || v === "") r.profile_stories_audience = "all";
+    else if (!["all", "friends", "none"].includes(String(v))) return { error: "bad profile_stories_audience" };
+    else r.profile_stories_audience = String(v);
+  }
+  if (r.profileSavedStories !== undefined && r.profile_saved_stories === undefined) r.profile_saved_stories = r.profileSavedStories;
+  delete r.profileSavedStories;
+  if (r.profile_saved_stories !== undefined) {
+    const v = r.profile_saved_stories;
+    if (v === true || v === 1 || v === "1") r.profile_saved_stories = 1;
+    else if (v === false || v === 0 || v === "0") r.profile_saved_stories = 0;
+    else return { error: "bad profile_saved_stories" };
+  }
   return null;
 }
 
@@ -1866,9 +1906,9 @@ function applyOp(op) {
     switch (op.kind) {
     case "user.upsert": {
       const r = op.row ?? op;
-      db.prepare(`INSERT INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username, avatar=excluded.avatar, video_avatar=excluded.video_avatar, birth_date=excluded.birth_date, birth_date_display=excluded.birth_date_display, status=excluded.status, last_seen=excluded.last_seen`)
-        .run(r.id, r.name, r.username, r.pass_hash ?? "", r.salt ?? "", r.avatar ?? null, r.video_avatar ?? null, r.birth_date ?? null, r.birth_date_display ?? "full", r.status ?? "", r.created_at ?? now(), r.last_seen ?? 0, r.terms_accepted ?? 0, r.privacy_accepted ?? 0, r.legal_version ?? "", r.legal_accepted_at ?? 0);
+      db.prepare(`INSERT INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username, avatar=excluded.avatar, video_avatar=excluded.video_avatar, birth_date=excluded.birth_date, birth_date_display=excluded.birth_date_display, profile_stories_audience=excluded.profile_stories_audience, profile_saved_stories=excluded.profile_saved_stories, status=excluded.status, last_seen=excluded.last_seen`)
+        .run(r.id, r.name, r.username, r.pass_hash ?? "", r.salt ?? "", r.avatar ?? null, r.video_avatar ?? null, r.birth_date ?? null, r.birth_date_display ?? "full", r.profile_stories_audience ?? "all", r.profile_saved_stories ?? 1, r.status ?? "", r.created_at ?? now(), r.last_seen ?? 0, r.terms_accepted ?? 0, r.privacy_accepted ?? 0, r.legal_version ?? "", r.legal_accepted_at ?? 0);
       break;
     }
     case "user.patch": {
@@ -1884,6 +1924,12 @@ function applyOp(op) {
       }
       if (Object.prototype.hasOwnProperty.call(r, "birth_date_display") && r.birth_date_display !== undefined) {
         db.prepare("UPDATE users SET birth_date_display=? WHERE id=?").run(r.birth_date_display ?? "full", r.id);
+      }
+      if (Object.prototype.hasOwnProperty.call(r, "profile_stories_audience") && r.profile_stories_audience !== undefined) {
+        db.prepare("UPDATE users SET profile_stories_audience=? WHERE id=?").run(r.profile_stories_audience ?? "all", r.id);
+      }
+      if (Object.prototype.hasOwnProperty.call(r, "profile_saved_stories") && r.profile_saved_stories !== undefined) {
+        db.prepare("UPDATE users SET profile_saved_stories=? WHERE id=?").run(Number(r.profile_saved_stories) ? 1 : 0, r.id);
       }
       break;
     }
@@ -2205,6 +2251,9 @@ function initializeDatabase() {
     "ALTER TABLE users ADD COLUMN video_avatar TEXT",
     "ALTER TABLE users ADD COLUMN birth_date TEXT",
     "ALTER TABLE users ADD COLUMN birth_date_display TEXT DEFAULT 'full'",
+    "ALTER TABLE users ADD COLUMN profile_stories_audience TEXT DEFAULT 'all'",
+    "ALTER TABLE users ADD COLUMN profile_saved_stories INTEGER DEFAULT 1",
+    "ALTER TABLE user_music ADD COLUMN position INTEGER DEFAULT 0",
     "ALTER TABLE chats ADD COLUMN video_avatar TEXT",
     "ALTER TABLE chats ADD COLUMN wallpaper TEXT",
     "ALTER TABLE stories ADD COLUMN saved INTEGER DEFAULT 0",
@@ -2443,7 +2492,7 @@ initShardSchemas();
     // Создаём все таблицы
     db.exec(`
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
-        pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, video_avatar TEXT, birth_date TEXT, birth_date_display TEXT DEFAULT 'full', status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0);
+        pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, video_avatar TEXT, birth_date TEXT, birth_date_display TEXT DEFAULT 'full', profile_stories_audience TEXT DEFAULT 'all', profile_saved_stories INTEGER DEFAULT 1, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT, platform TEXT);
       CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
         title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
@@ -2471,7 +2520,7 @@ initShardSchemas();
       CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
       CREATE TABLE IF NOT EXISTS story_likes(story_id TEXT NOT NULL, user_id TEXT NOT NULL, liked_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
       CREATE TABLE IF NOT EXISTS user_music(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, file_ref TEXT NOT NULL,
-        title TEXT NOT NULL, artist TEXT DEFAULT '', pinned INTEGER DEFAULT 0, created_at INTEGER NOT NULL);
+        title TEXT NOT NULL, artist TEXT DEFAULT '', pinned INTEGER DEFAULT 0, created_at INTEGER NOT NULL, position INTEGER DEFAULT 0);
       CREATE INDEX IF NOT EXISTS idx_user_music_user ON user_music(user_id, created_at);
       CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, name TEXT, mime TEXT, size INTEGER DEFAULT 0,
         created_at INTEGER NOT NULL, owner_id TEXT);
@@ -4439,10 +4488,12 @@ app.post("/api/auth/logout", (req, res) => {
 app.get("/api/auth/me", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
-  const row = db.prepare("SELECT id,name,username,avatar,video_avatar,birth_date,birth_date_display,status,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,banned_until,locked_until,phone,phone_verified FROM users WHERE id=?").get(me);
+  const row = db.prepare("SELECT id,name,username,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,banned_until,locked_until,phone,phone_verified FROM users WHERE id=?").get(me);
   if (!row) return res.status(404).json({ error: "user not found" });
   res.json({
-    id: row.id, name: row.name, username: row.username, avatar: row.avatar, video_avatar: row.video_avatar ?? null, birth_date: row.birth_date ?? null, birth_date_display: row.birth_date_display || "full", status: row.status,
+    id: row.id, name: row.name, username: row.username, avatar: row.avatar, video_avatar: row.video_avatar ?? null, birth_date: row.birth_date ?? null, birth_date_display: row.birth_date_display || "full",
+    profile_stories_audience: ["all", "friends", "none"].includes(String(row.profile_stories_audience || "")) ? row.profile_stories_audience : "all",
+    profile_saved_stories: Number(row.profile_saved_stories ?? 1) ? 1 : 0, status: row.status,
     email: row.email, email_verified: row.email_verified, terms_accepted: row.terms_accepted,
     privacy_accepted: row.privacy_accepted, legal_version: row.legal_version,
     legal_accepted_at: row.legal_accepted_at, is_admin: row.is_admin,
@@ -6433,7 +6484,7 @@ app.get("/api/snapshot", (req, res) => {
   const myMessages = `SELECT m.id FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id WHERE cm.user_id=? AND ${notFutureScheduled}`;
   const myMemberRows = db.prepare(`SELECT * FROM chat_members WHERE chat_id IN (${myChats})`).all(me);
   const friendRows = db.prepare("SELECT * FROM friends WHERE user_id=? OR friend_id=?").all(me, me);
-  const storyRows = db.prepare(
+  let storyRows = db.prepare(
     `SELECT * FROM stories s
      WHERE s.user_id=?
         OR (
@@ -6443,7 +6494,7 @@ app.get("/api/snapshot", (req, res) => {
           )))
           AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)
         )`
-  ).all(me, me, me, now());
+  ).all(me, me, me, now()).filter((s) => s.user_id === me || Number(s.saved) !== 1 || ownerAllowsSavedStories(s.user_id, me));
   const visibleUserIds = new Set([me]);
   for (const m of myMemberRows) visibleUserIds.add(m.user_id);
   for (const f of friendRows) { visibleUserIds.add(f.user_id); visibleUserIds.add(f.friend_id); }
@@ -6556,7 +6607,7 @@ app.get("/api/snapshot", (req, res) => {
             )))
             AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)
           )${incStories}`
-    ).all(...storiesArgs),
+    ).all(...storiesArgs).filter((s) => s.user_id === me || Number(s.saved) !== 1 || ownerAllowsSavedStories(s.user_id, me)),
     storyViews: db.prepare(
       `SELECT sv.* FROM story_views sv JOIN stories s ON s.id=sv.story_id WHERE s.user_id=?${incStoryViews}`
     ).all(...storyViewsArgs),
@@ -8103,6 +8154,7 @@ function musicTrackJson(r) {
   return {
     id: String(r.id), fileRef: String(r.file_ref), title: String(r.title || "Трек"),
     artist: String(r.artist || ""), pinned: Number(r.pinned) === 1, createdAt: Number(r.created_at) || 0,
+    position: Number(r.position) || 0,
   };
 }
 
@@ -8111,38 +8163,146 @@ app.get("/api/users/:id/music", (req, res) => {
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const uid = String(req.params.id || "");
   if (!/^[0-9a-f-]{36}$/.test(uid)) return res.status(400).json({ error: "bad user id" });
-  const rows = db.prepare("SELECT * FROM user_music WHERE user_id=? ORDER BY pinned DESC, created_at DESC").all(uid);
+  const rows = db.prepare("SELECT * FROM user_music WHERE user_id=? ORDER BY position ASC, created_at ASC").all(uid);
   res.json({ tracks: rows.map(musicTrackJson) });
+});
+
+app.get("/api/users/:id/profile-stories", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const uid = String(req.params.id || "");
+  if (!/^[0-9a-f-]{36}$/.test(uid)) return res.status(400).json({ error: "bad user id" });
+  const target = db.prepare("SELECT * FROM users WHERE id=?").get(uid);
+  if (!target) return res.status(404).json({ error: "user not found" });
+  const ts = now();
+  const audience = ["all", "friends", "none"].includes(String(target.profile_stories_audience || "")) ? String(target.profile_stories_audience) : "all";
+  let rows = [];
+  if (String(target.id) === String(me)) {
+    rows = db.prepare("SELECT * FROM stories WHERE user_id=? AND (saved=1 OR created_at + duration_h*3600000 > ?) ORDER BY created_at ASC LIMIT 30").all(me, ts);
+  } else if (!isBlockedBetween(me, target.id) && audience !== "none") {
+    const mutual = isMutualFriend(me, target.id);
+    if (audience !== "friends" || mutual) {
+      const showSaved = Number(target.profile_saved_stories ?? 1) !== 0 ? 1 : 0;
+      rows = db.prepare(
+        `SELECT * FROM stories WHERE user_id=? AND (saved=1 OR created_at + duration_h*3600000 > ?)
+         AND privacy != 'private' AND (privacy != 'friends' OR ? = 1)
+         ORDER BY created_at ASC`
+      ).all(target.id, ts, mutual ? 1 : 0)
+        .filter((s) => Number(s.saved) !== 1 || showSaved === 1)
+        .slice(0, 30);
+    }
+  }
+  res.json({
+    stories: rows.map((s) => ({
+      id: String(s.id), user_id: String(s.user_id), data: s.data, caption: s.caption ?? null,
+      created_at: Number(s.created_at) || 0, duration_h: Number(s.duration_h) || 24,
+      privacy: ["all", "friends", "private"].includes(String(s.privacy)) ? String(s.privacy) : "all",
+      saved: Number(s.saved) ? 1 : 0,
+    })),
+  });
 });
 
 app.post("/api/music", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
-  const fileRef = String((req.body || {}).fileRef || "");
-  if (!/^[0-9a-f-]{36}$/.test(fileRef)) return res.status(400).json({ error: "bad fileRef" });
+  const body = req.body || {};
+  let fileRef = "";
+  let source = null;
+  if (body.fromUserTrackId !== undefined && body.fromUserTrackId !== null && body.fromUserTrackId !== "") {
+    if (typeof body.fromUserTrackId !== "string") return res.status(400).json({ error: "bad fromUserTrackId" });
+    source = db.prepare("SELECT * FROM user_music WHERE id=?").get(body.fromUserTrackId);
+    if (!source) return res.status(404).json({ error: "track not found" });
+    fileRef = String(source.file_ref || "");
+  } else {
+    fileRef = String(body.fileRef || "");
+    if (!/^[0-9a-f-]{36}$/.test(fileRef)) return res.status(400).json({ error: "bad fileRef" });
+  }
   const metaPath = path.join(UPLOADS_DIR, fileRef + ".meta");
   if (!fs.existsSync(metaPath)) return res.status(404).json({ error: "file not found" });
   let meta;
   try { meta = JSON.parse(fs.readFileSync(metaPath, "utf8")); } catch { return res.status(500).json({ error: "bad meta" }); }
-  if (String(meta.owner || "") !== me) return res.status(403).json({ error: "forbidden" });
+  if (!meta.s3 && !fs.existsSync(path.join(UPLOADS_DIR, fileRef))) return res.status(404).json({ error: "file not found" });
+  if (!source && String(meta.owner || "") !== me && !canAttachFileRef(fileRef, me)) {
+    return res.status(403).json({ error: "forbidden" });
+  }
   const mime = String(meta.mime || "");
   const name = String(meta.name || "track");
-  const ext = name.split(".").pop().toLowerCase();
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
   const audioExt = ["mp3", "wav", "ogg", "oga", "opus", "m4a", "aac", "flac", "weba", "webm"].includes(ext);
-  if (!/^audio\//i.test(mime) && !audioExt) return res.status(400).json({ error: "Можно добавить только аудиофайл" });
+  if (!mime.toLowerCase().startsWith("audio/") && !audioExt) return res.status(400).json({ error: "Можно добавить только аудиофайл" });
+  if (body.title !== undefined && body.title !== null && typeof body.title !== "string") return res.status(400).json({ error: "bad title" });
+  if (body.artist !== undefined && body.artist !== null && typeof body.artist !== "string") return res.status(400).json({ error: "bad artist" });
+  const bodyTitle = typeof body.title === "string" ? body.title.trim() : "";
+  const bodyArtist = typeof body.artist === "string" ? body.artist.trim() : "";
+  if (bodyTitle.length > 120 || bodyArtist.length > 120) return res.status(400).json({ error: "Слишком длинное название или исполнитель" });
+  const pin = !!body.pin;
+  const sourceTitle = source ? String(source.title || "").trim() : "";
+  const sourceArtist = source ? String(source.artist || "").trim() : "";
+  const title = (bodyTitle || sourceTitle || name.replace(/\.[^.]+$/, "").trim() || "Трек").slice(0, 120);
+  const artist = (body.artist !== undefined && body.artist !== null ? bodyArtist : sourceArtist).slice(0, 120);
+
+  const existing = db.prepare("SELECT * FROM user_music WHERE user_id=? AND file_ref=? ORDER BY created_at ASC LIMIT 1").get(me, fileRef);
+  if (existing) {
+    const exTx = db.transaction(() => {
+      if (pin) {
+        db.prepare("UPDATE user_music SET pinned=0 WHERE user_id=?").run(me);
+        db.prepare("UPDATE user_music SET pinned=1 WHERE id=? AND user_id=?").run(existing.id, me);
+      }
+      const updTitle = bodyTitle || null;
+      const updArtist = bodyArtist || null;
+      if (updTitle || updArtist) {
+        db.prepare("UPDATE user_music SET title=COALESCE(?,title), artist=COALESCE(?,artist) WHERE id=? AND user_id=?")
+          .run(updTitle, updArtist, existing.id, me);
+      }
+    });
+    exTx();
+    const row = db.prepare("SELECT * FROM user_music WHERE id=?").get(existing.id);
+    return res.json({ track: musicTrackJson(row), already: true });
+  }
+
   const cnt = db.prepare("SELECT COUNT(*) AS n FROM user_music WHERE user_id=?").get(me).n;
   if (Number(cnt) >= 50) return res.status(400).json({ error: "В профиле уже максимум 50 треков" });
-  const rawTitle = String((req.body || {}).title ?? "");
-  const rawArtist = String((req.body || {}).artist ?? "");
-  if (rawTitle.length > 120 || rawArtist.length > 120) return res.status(400).json({ error: "Слишком длинное название или исполнитель" });
-  const title = (rawTitle.trim() || name.replace(/\.[^.]+$/, "").trim() || "Трек").slice(0, 120);
-  const artist = rawArtist.trim().slice(0, 120);
+  const position = Number(db.prepare("SELECT COALESCE(MAX(position),0)+1 AS p FROM user_music WHERE user_id=?").get(me).p) || 1;
   const id = crypto.randomUUID();
   const createdAt = now();
-  db.prepare("INSERT INTO user_music(id,user_id,file_ref,title,artist,pinned,created_at) VALUES(?,?,?,?,?,0,?)")
-    .run(id, me, fileRef, title, artist, createdAt);
+  const insTx = db.transaction(() => {
+    if (pin) db.prepare("UPDATE user_music SET pinned=0 WHERE user_id=?").run(me);
+    db.prepare("INSERT INTO user_music(id,user_id,file_ref,title,artist,pinned,created_at,position) VALUES(?,?,?,?,?,?,?,?)")
+      .run(id, me, fileRef, title, artist, pin ? 1 : 0, createdAt, position);
+  });
+  insTx();
   const row = db.prepare("SELECT * FROM user_music WHERE id=?").get(id);
   res.json({ track: musicTrackJson(row) });
+});
+
+app.post("/api/music/reorder", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const rawIds = (req.body || {}).ids !== undefined ? req.body.ids : (req.body || {}).order;
+  if (!Array.isArray(rawIds)) return res.status(400).json({ error: "ids must be array" });
+  const mine = db.prepare("SELECT * FROM user_music WHERE user_id=? ORDER BY position ASC, created_at ASC").all(me);
+  const byId = new Map(mine.map((r) => [String(r.id), r]));
+  const seen = new Set();
+  const ordered = [];
+  for (const v of rawIds) {
+    if (v === null || v === undefined || typeof v === "object") continue;
+    const id = String(v);
+    if (!byId.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(byId.get(id));
+  }
+  for (const r of mine) {
+    const id = String(r.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(r);
+  }
+  const upd = db.prepare("UPDATE user_music SET position=? WHERE id=? AND user_id=?");
+  db.transaction(() => {
+    ordered.forEach((r, idx) => upd.run(idx + 1, String(r.id), me));
+  })();
+  const fresh = db.prepare("SELECT * FROM user_music WHERE user_id=? ORDER BY position ASC, created_at ASC").all(me);
+  res.json({ tracks: fresh.map(musicTrackJson) });
 });
 
 app.post("/api/music/:id/pin", (req, res) => {

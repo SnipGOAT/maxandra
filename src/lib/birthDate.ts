@@ -65,3 +65,16 @@ export function formatBirthDate(value: string | null | undefined, mode: BirthDat
   if (mode === "dayMonth") return `${p.day} ${MONTHS_GENITIVE[p.month - 1]}`;
   return `${p.day} ${MONTHS_GENITIVE[p.month - 1]} ${p.year}`;
 }
+
+/** День рождения сегодня (29 февраля в невисокосный год празднуем 28 февраля). */
+export function isBirthdayToday(value: string | null | undefined, now = new Date()): boolean {
+  const p = parseBirthDate(value);
+  if (!p) return false;
+  const m = now.getMonth() + 1, d = now.getDate();
+  if (p.month === m && p.day === d) return true;
+  if (p.month === 2 && p.day === 29 && m === 2 && d === 28) {
+    const y = now.getFullYear();
+    return !((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0);
+  }
+  return false;
+}

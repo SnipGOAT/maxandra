@@ -1254,7 +1254,7 @@ export function apiUnblockUser(userId: string): Promise<Record<string, unknown>>
 
 /* ================= ПРЕВЬЮ ССЫЛОК ================= */
 /* ================= Любимая музыка в профиле ================= */
-export interface MusicTrack { id: string; fileRef: string; title: string; artist: string; pinned: boolean; createdAt: number }
+export interface MusicTrack { id: string; fileRef: string; title: string; artist: string; pinned: boolean; createdAt: number; position: number }
 function mapMusicTrack(r: Record<string, unknown>): MusicTrack | null {
   const id = String(r.id || "");
   const fileRef = String(r.fileRef ?? r.file_ref ?? "");
@@ -1265,6 +1265,7 @@ function mapMusicTrack(r: Record<string, unknown>): MusicTrack | null {
     artist: String(r.artist || ""),
     pinned: Number(r.pinned) === 1 || r.pinned === true,
     createdAt: Number(r.createdAt ?? r.created_at) || 0,
+    position: Number(r.position) || 0,
   };
 }
 export function apiUserMusic(userId: string): Promise<MusicTrack[]> {
@@ -1273,13 +1274,41 @@ export function apiUserMusic(userId: string): Promise<MusicTrack[]> {
     .then((r) => (r.tracks || []).map(mapMusicTrack).filter((x): x is MusicTrack => !!x))
     .catch(() => []);
 }
-export function apiAddMusic(fileRef: string, title: string, artist: string): Promise<MusicTrack> {
-  return apiJson<{ track: Record<string, unknown> }>("/api/music", { method: "POST", body: JSON.stringify({ fileRef, title, artist }) })
+export function apiAddMusic(fileRef: string, title: string, artist: string, opts?: { pin?: boolean }): Promise<MusicTrack> {
+  return apiJson<{ track: Record<string, unknown> }>("/api/music", { method: "POST", body: JSON.stringify({ fileRef, title, artist, pin: !!opts?.pin }) })
     .then((r) => {
       const t = mapMusicTrack(r.track || {});
       if (!t) throw new Error("Некорректный ответ сервера");
       return t;
     });
+}
+export function apiAddMusicFromUserTrack(sourceTrackId: string, opts?: { pin?: boolean; title?: string; artist?: string }): Promise<MusicTrack> {
+  return apiJson<{ track: Record<string, unknown> }>("/api/music", { method: "POST", body: JSON.stringify({ fromUserTrackId: sourceTrackId, ...opts }) })
+    .then((r) => {
+      const t = mapMusicTrack(r.track || {});
+      if (!t) throw new Error("Некорректный ответ сервера");
+      return t;
+    });
+}
+export function apiReorderMusic(ids: string[]): Promise<MusicTrack[]> {
+  return apiJson<{ tracks?: Array<Record<string, unknown>> }>("/api/music/reorder", { method: "POST", body: JSON.stringify({ ids }) })
+    .then((r) => (r.tracks || []).map(mapMusicTrack).filter((x): x is MusicTrack => !!x));
+}
+export interface ProfileStoryItem { id: string; user_id: string; data: string; caption: string | null; created_at: number; duration_h: number; privacy: "all" | "friends" | "private"; saved: boolean }
+export function apiProfileStories(userId: string): Promise<ProfileStoryItem[]> {
+  if (mode !== "server" || !token) return Promise.resolve([]);
+  return apiJson<{ stories?: Array<Record<string, unknown>> }>("/api/users/" + encodeURIComponent(userId) + "/profile-stories")
+    .then((r) => (r.stories || []).map((s) => ({
+      id: String(s.id || ""),
+      user_id: String(s.user_id || ""),
+      data: String(s.data || ""),
+      caption: s.caption == null ? null : String(s.caption),
+      created_at: Number(s.created_at) || 0,
+      duration_h: Number(s.duration_h) || 24,
+      privacy: (s.privacy === "friends" || s.privacy === "private" ? s.privacy : "all") as ProfileStoryItem["privacy"],
+      saved: s.saved === true || Number(s.saved) === 1,
+    })).filter((s) => !!s.id))
+    .catch(() => []);
 }
 export function apiPinMusic(id: string): Promise<boolean> {
   return apiJson<{ pinned?: boolean }>("/api/music/" + encodeURIComponent(id) + "/pin", { method: "POST", body: "{}" })
