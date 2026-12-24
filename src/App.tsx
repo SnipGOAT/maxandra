@@ -45,6 +45,7 @@ import { CookieConsentBanner } from "./components/LegalDocuments";
 import AppUpdatePrompt from "./components/AppUpdatePrompt";
 import GlobalPlayerBar from "./components/GlobalPlayerBar";
 import PlaylistSheet from "./components/PlaylistSheet";
+import FloatingVideoPlayer from "./components/FloatingVideoPlayer";
 import { HotkeysHelpModal } from "./components/HotkeysModal";
 import { comboMatches, isEditableTarget, normalizeHotkeys } from "./lib/hotkeys";
 import { NewYearDecorations } from "./components/NewYearDecorations";
@@ -327,6 +328,7 @@ function Root() {
             <Toasts />
             {user && !showSplash && <GlobalPlayerBar />}
             <PlaylistSheet />
+            <FloatingVideoPlayer />
             {supportOpen && user && <SupportChat onClose={() => setSupportOpen(false)} />}
             <HotkeysHelpModal open={hotkeysHelpOpen && !!user} onClose={() => setHotkeysHelpOpen(false)} />
             <Suspense fallback={null}>

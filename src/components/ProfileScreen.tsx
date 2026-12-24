@@ -3,7 +3,8 @@ import { AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
-import { formatBirthDate } from "../lib/birthDate";
+import { formatBirthDate, isBirthdayToday } from "../lib/birthDate";
+import BirthdayCelebration from "./BirthdayEffects";
 import * as net from "../lib/net";
 import { StoryPublisher, StoryViewer } from "./Stories";
 import ProfileMusic, { PinnedMusicPill } from "./ProfileMusic";
@@ -350,6 +351,7 @@ export default function ProfileScreen() {
       )}
       <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
       <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
+      <BirthdayCelebration active={isBirthdayToday(meUser?.birth_date)} userId={user.id} />
     </div>
   );
 }

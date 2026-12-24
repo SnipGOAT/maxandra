@@ -7,6 +7,7 @@ import * as router from "../lib/router";
 import { useApp } from "../state/store";
 import { globalPlayer } from "../lib/globalPlayer";
 import type { PlayerTrack } from "../lib/globalPlayer";
+import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import { stickerImageSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
 import {
@@ -399,6 +400,28 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
           onPointerCancel={() => { dragRef.current = false; }}
         />
       </svg>
+      <button
+        type="button"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          clearRetry();
+          const v = ref.current;
+          if (v) v.pause();
+          setPlaying(false);
+          /* исходный src для data:, а не локальный blob-url: VideoCircle отзывает url при размонтировании */
+          globalVideoPlayer.open({ src: src.startsWith("data:") ? src : url, title: "Видеосообщение", poster: poster || undefined });
+        }}
+        className="absolute top-1.5 left-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer control-motion z-10"
+        style={{ background: "rgba(2,6,12,0.74)", border: "1px solid rgba(255,255,255,0.2)" }}
+        aria-label="В плавающем плеере"
+        title="Открыть в плавающем плеере"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="2.5" y="4" width="19" height="16" rx="3" />
+          <rect x="12" y="12" width="7.5" height="5.5" rx="1.3" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
       <span className="absolute bottom-1.5 left-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white z-10" style={{ background: "rgba(2,6,12,0.74)" }}>
         {formatDuration(Math.round(dur))}
       </span>
@@ -552,6 +575,16 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
       </div>
       <div className="flex items-center gap-2 mt-1.5 px-1">
         <span className="text-[11.5px] text-[var(--tx-dim)] truncate flex-1 min-w-0">{m.file_name ?? "видео"}{size ? ` · ${formatBytes(size)}` : ""}</span>
+        <button type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => { e.stopPropagation(); e.preventDefault(); globalVideoPlayer.open({ src, title: m.file_name || "Видео", poster: poster || undefined }); }}
+          aria-label="В плавающем плеере" title="Открыть в плавающем плеере"
+          className="p-1.5 rounded-lg glass-soft text-[var(--acc)] cursor-pointer shrink-0">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="2.5" y="4" width="19" height="16" rx="3" />
+            <rect x="12" y="12" width="7.5" height="5.5" rx="1.3" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
         <a href={src} download={m.file_name ?? "video.mp4"} onClick={(e) => e.stopPropagation()} className="p-1.5 rounded-lg text-[var(--acc-ink)] cursor-pointer shrink-0"
           style={{ background: "var(--acc)" }} aria-label="Скачать" title="Скачать">
           <IconDownload size={14} sw={2.2} />

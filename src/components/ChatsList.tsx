@@ -13,6 +13,7 @@ import {
 } from "./ui";
 import { NotificationBell } from "./NotificationBell";
 import { StoriesBar } from "./Stories";
+import { BirthdayFriendsBanner } from "./BirthdayEffects";
 
 type Folder = "all" | "direct" | "group" | "channel" | `custom:${string}`;
 interface CustomFolder { id: string; title: string; emoji: string; chat_ids: string[] }
@@ -167,6 +168,7 @@ export default function ChatsList() {
 
       {/* Истории */}
       <StoriesBar />
+      <BirthdayFriendsBanner />
 
       {/* Список */}
       <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-2.5 pb-4">

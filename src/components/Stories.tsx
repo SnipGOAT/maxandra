@@ -239,7 +239,7 @@ export function StoryPublisher({ onClose }: { onClose: () => void }) {
 }
 
 /* ================= ПРОСМОТРЩИК ================= */
-export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { userId: string; authorIds?: string[]; onClose: () => void; initialStoryId?: string | null }) {
+export function StoryViewer({ userId, authorIds, onClose, initialStoryId, storiesOverride }: { userId: string; authorIds?: string[]; onClose: () => void; initialStoryId?: string | null; storiesOverride?: db.StoryRow[] }) {
   const { user, tick, pushToast } = useApp();
   const [authorId, setAuthorId] = useState(userId);
   const [idx, setIdx] = useState(0);
@@ -257,10 +257,13 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { us
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const author = useMemo(() => db.getUser(authorId), [authorId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const list = useMemo(() => sortStoriesAsc(user ? db.userProfileStories(authorId, user.id).filter((s) => {
-    const active = s.created_at + s.duration_h * 3600000 > Date.now();
-    return active || s.saved;
-  }) : []), [user, authorId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const list = useMemo(() => {
+    if (storiesOverride) return sortStoriesAsc(storiesOverride.filter((s) => s.user_id === authorId));
+    return sortStoriesAsc(user ? db.userProfileStories(authorId, user.id).filter((s) => {
+      const active = s.created_at + s.duration_h * 3600000 > Date.now();
+      return active || s.saved;
+    }) : []);
+  }, [user, authorId, tick, storiesOverride]); // eslint-disable-line react-hooks/exhaustive-deps
   const authorIdx = authorIds ? authorIds.indexOf(authorId) : -1;
   const mine = user?.id === authorId;
   const cur = startReady ? list[idx] : undefined;
@@ -279,7 +282,7 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { us
       const nextPos = pos + dir * step;
       if (nextPos < 0 || nextPos >= authorIds.length) break;
       const nextId = authorIds[nextPos];
-      if (nextId === authorId) continue;
+      if (nextId === authorId || (storiesOverride && nextId !== userId)) continue;
       const nextList = authorStories(nextId);
       if (!nextList.length) continue;
       progressRef.current = 0;

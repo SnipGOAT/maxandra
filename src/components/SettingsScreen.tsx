@@ -3,14 +3,14 @@ import QRCode from "qrcode-generator";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useApp } from "../state/store";
-import { formatDayLabel, formatTime } from "../lib/utils";
+import { formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
 import { BIRTH_DATE_DISPLAY_OPTIONS, formatBirthDate, isValidBirthDate } from "../lib/birthDate";
 import { isNativeCacheManagementAvailable } from "../lib/nativeCache";
 import MemoryStorageModal from "./MemoryStorageModal";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
-import { GlassButton, IconBell, IconCheck, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, MODAL_BACKDROP, ModalPortal } from "./ui";
+import { GlassButton, IconBell, IconCheck, IconClose, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, MODAL_BACKDROP, ModalPortal } from "./ui";
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import { HotkeysSettingsModal } from "./HotkeysModal";
 import StickersScreen from "./StickersScreen";
@@ -379,7 +379,7 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
 type SettingsSubView = "stickers" | "secret" | "folders" | "blocked" | "scheduled" | null;
 
 function SettingsScreenInner() {
-  const { settings, updateSettings, cloud, user, isAdmin, pushToast, setPhoneNumber, saveProfile, chatId } = useApp();
+  const { settings, updateSettings, cloud, user, isAdmin, pushToast, setPhoneNumber, saveProfile, chatId, tick } = useApp();
   /* Вторичные разделы (бывшие отдельные вкладки навигации) живут внутри
      настроек под-экранами, а не отдельными кнопками в панели навигации. */
   const [subView, setSubView] = useState<SettingsSubView>(null);
@@ -404,6 +404,12 @@ function SettingsScreenInner() {
   const [phoneError, setPhoneError] = useState<string | null>(null);
   /* Управление памятью (категории кэша и очистка) — только в нативном приложении. */
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
+  const [storiesAudience, setStoriesAudience] = useState<string>(() => (user ? (db.getUser(user.id)?.profile_stories_audience ?? "all") : "all"));
+  const [savedStoriesVisible, setSavedStoriesVisible] = useState<boolean>(() => (user ? Number(db.getUser(user.id)?.profile_saved_stories ?? 1) !== 0 : true));
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [myTracks, setMyTracks] = useState<net.MusicTrack[]>([]);
+  const [pinBusy, setPinBusy] = useState(false);
+  const pinFileRef = useRef<HTMLInputElement | null>(null);
   const nativeMemoryManager = isNativeCacheManagementAvailable();
   const prefs = settings.prefs;
 
@@ -443,6 +449,91 @@ function SettingsScreenInner() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [birthOpen]);
+
+  useEffect(() => {
+    if (!pinModalOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !pinBusy) setPinModalOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pinModalOpen, pinBusy]);
+
+  useEffect(() => {
+    if (!user) return;
+    const row = db.getUser(user.id);
+    setStoriesAudience(row?.profile_stories_audience ?? "all");
+    setSavedStoriesVisible(Number(row?.profile_saved_stories ?? 1) !== 0);
+  }, [user, tick]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!user || !net.isServer()) { setMyTracks([]); return; }
+    const load = () => {
+      void net.apiUserMusic(user.id).then((list) => { if (alive) setMyTracks(list); }).catch(() => {});
+    };
+    load();
+    window.addEventListener("maxandra:music-changed", load);
+    return () => { alive = false; window.removeEventListener("maxandra:music-changed", load); };
+  }, [user]);
+
+  const changeStoriesAudience = async (v: string) => {
+    if (!user) return;
+    setStoriesAudience(v);
+    try {
+      await saveProfile({ profileStoriesAudience: v });
+    } catch { /* saveProfile показывает ошибку */ }
+    const row = db.getUser(user.id);
+    if (row) setStoriesAudience(row.profile_stories_audience ?? "all");
+  };
+
+  const changeSavedStoriesVisible = async (v: boolean) => {
+    if (!user) return;
+    setSavedStoriesVisible(v);
+    try {
+      await saveProfile({ profileSavedStories: v ? 1 : 0 });
+    } catch { /* saveProfile показывает ошибку */ }
+    const row = db.getUser(user.id);
+    if (row) setSavedStoriesVisible(Number(row.profile_saved_stories ?? 1) !== 0);
+  };
+
+  const toggleTrackPin = async (t: net.MusicTrack) => {
+    if (pinBusy || !user) return;
+    setPinBusy(true);
+    try {
+      await net.apiPinMusic(t.id);
+      setMyTracks(await net.apiUserMusic(user.id));
+      window.dispatchEvent(new Event("maxandra:music-changed"));
+      if (t.pinned) pushToast("success", "Трек откреплён");
+      else pushToast("success", "Закреплённый трек обновлён", t.title);
+      setPinModalOpen(false);
+    } catch (e) {
+      pushToast("error", "Не удалось обновить закреплённый трек", e instanceof Error ? e.message : undefined);
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  const uploadAndPinTrack = async (f: File | undefined) => {
+    if (!f || pinBusy || !user) return;
+    const okMime = f.type.startsWith("audio/") || /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|webm)$/i.test(f.name || "");
+    if (!okMime) { pushToast("error", "Можно выбрать только аудиофайл"); return; }
+    if (f.size <= 0 || f.size > 20 * 1024 * 1024) { pushToast("error", "Аудиофайл до 20 МБ"); return; }
+    setPinBusy(true);
+    try {
+      const dataUrl = await fileToDataURL(f);
+      const fileId = await net.uploadFile(f.name || "track.mp3", f.type || "audio/mpeg", dataUrl);
+      const title = (f.name || "Трек").replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 120) || "Трек";
+      await net.apiAddMusic(fileId, title, "", { pin: true });
+      setMyTracks(await net.apiUserMusic(user.id));
+      window.dispatchEvent(new Event("maxandra:music-changed"));
+      pushToast("success", "Трек загружен и закреплён", title);
+      setPinModalOpen(false);
+    } catch (e) {
+      pushToast("error", "Не удалось загрузить трек", e instanceof Error ? e.message : undefined);
+    } finally {
+      setPinBusy(false);
+      if (pinFileRef.current) pinFileRef.current.value = "";
+    }
+  };
 
   const userConsent = user ? db.getUser(user.id) : null;
   const myBirth = userConsent?.birth_date ?? null;
@@ -755,6 +846,64 @@ function SettingsScreenInner() {
             </div>
           </SettingRow>
           <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3.5" /></svg>}
+            title="Истории в профиле"
+            sub="Кому видны истории в вашем профиле и сохранённые истории"
+            last={false}
+          >
+            <div className="flex flex-wrap items-center gap-1.5 justify-end">
+              {([["all", "Все"], ["friends", "Друзья"], ["none", "Никто"]] as const).map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={storiesAudience === v}
+                  onClick={() => void changeStoriesAudience(v)}
+                  className={`liquid-segment control-motion ${storiesAudience === v ? "is-active" : "glass-soft"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 3h12v18l-6-4-6 4V3Z" /></svg>}
+            title="Сохранённые истории в профиле"
+            sub="Показывать другим людям сохранённые вами истории в разделе профиля"
+            last={false}
+          >
+            <div className="flex flex-wrap items-center gap-1.5 justify-end">
+              <button
+                type="button"
+                aria-pressed={savedStoriesVisible}
+                onClick={() => void changeSavedStoriesVisible(true)}
+                className={`liquid-segment control-motion ${savedStoriesVisible ? "is-active" : "glass-soft"}`}
+              >
+                Показывать
+              </button>
+              <button
+                type="button"
+                aria-pressed={!savedStoriesVisible}
+                onClick={() => void changeSavedStoriesVisible(false)}
+                className={`liquid-segment control-motion ${!savedStoriesVisible ? "is-active" : "glass-soft"}`}
+              >
+                Скрывать
+              </button>
+            </div>
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>}
+            title="Закреплённый трек"
+            sub={(() => {
+              const pinned = myTracks.find((t) => t.pinned);
+              return pinned ? (pinned.artist ? `${pinned.title} — ${pinned.artist}` : pinned.title) : "Не выбран";
+            })()}
+            last={false}
+          >
+            <GlassButton variant="ghost" size="sm" aria-label="Изменить закреплённый трек" onClick={() => setPinModalOpen(true)}>
+              {myTracks.some((t) => t.pinned) ? "Изменить" : "Выбрать"}
+            </GlassButton>
+          </SettingRow>
+          <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline d="M14 2v20" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline d="M10 9 9 9 8 9" /></svg>}
             title="Условия использования"
             sub={termsAccepted ? `Принято ${legalAcceptedAt} (v${legalVersion})` : "Не принято"}
@@ -1020,6 +1169,52 @@ function SettingsScreenInner() {
       </div>
     )}
     <MemoryStorageModal open={memoryModalOpen} onClose={() => setMemoryModalOpen(false)} />
+    {pinModalOpen && user && (
+      <ModalPortal>
+        <div className="fixed inset-0 z-[85] flex items-center justify-center p-4" style={MODAL_BACKDROP} onClick={() => { if (!pinBusy) setPinModalOpen(false); }}>
+          <div
+            role="dialog" aria-modal="true" aria-label="Закреплённый трек"
+            className="glass-panel rounded-[24px] w-full max-w-[420px] max-h-[85dvh] flex flex-col p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div className="font-display font-bold text-[17px] text-[var(--tx)]">Закреплённый трек</div>
+              <button type="button" onClick={() => setPinModalOpen(false)} aria-label="Закрыть выбор закреплённого трека" className="p-2 rounded-lg text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer">
+                <IconClose size={18} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto scroll-slim max-h-[45dvh] space-y-1.5">
+              {myTracks.length === 0 ? (
+                <div className="text-[13px] text-[var(--tx-faint)] py-6 text-center">У вас пока нет добавленных треков</div>
+              ) : myTracks.map((t) => (
+                <div key={t.id} className="glass-flat rounded-xl px-3 py-2.5 flex items-center gap-3">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">{t.title}</span>
+                    {t.artist && <span className="block text-[11.5px] text-[var(--tx-faint)] truncate">{t.artist}</span>}
+                  </span>
+                  {t.pinned ? (
+                    <GlassButton variant="soft" size="sm" disabled={pinBusy} aria-label={"Открепить трек: " + t.title} onClick={() => void toggleTrackPin(t)}>Открепить</GlassButton>
+                  ) : (
+                    <GlassButton variant="ghost" size="sm" disabled={pinBusy} aria-label={"Выбрать закреплённым: " + t.title} onClick={() => void toggleTrackPin(t)}>Закрепить</GlassButton>
+                  )}
+                </div>
+              ))}
+            </div>
+            <input
+              ref={pinFileRef}
+              type="file"
+              accept="audio/*"
+              aria-label="Аудиофайл для закрепления"
+              className="hidden"
+              onChange={(e) => void uploadAndPinTrack(e.target.files?.[0])}
+            />
+            <GlassButton variant="primary" className="w-full mt-3" disabled={pinBusy} onClick={() => pinFileRef.current?.click()}>
+              {pinBusy ? <Spinner size={16} /> : "Загрузить с устройства и закрепить"}
+            </GlassButton>
+          </div>
+        </div>
+      </ModalPortal>
+    )}
     </>
   );
 }

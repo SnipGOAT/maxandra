@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel, formatLastSeen, formatTime } from "../lib/utils";
-import { formatBirthDate } from "../lib/birthDate";
+import { formatBirthDate, isBirthdayToday } from "../lib/birthDate";
+import BirthdayCelebration from "./BirthdayEffects";
 import { StoryViewer } from "./Stories";
 import ProfileMusic, { PinnedMusicPill } from "./ProfileMusic";
 import * as net from "../lib/net";
@@ -51,9 +52,23 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
 
   const media = useMemo(() => (sharedChatId ? db.chatMedia(sharedChatId).filter((m) => m.kind !== "file") : []), [sharedChatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const files = useMemo(() => (sharedChatId ? db.chatMedia(sharedChatId).filter((m) => m.kind === "file") : []), [sharedChatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const stories = useMemo(() => (user ? db.userProfileStories(userId, user.id) : []), [user, userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const localStories = useMemo(() => (user ? db.userProfileStories(userId, user.id) : []), [user, userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [profileStories, setProfileStories] = useState<db.StoryRow[] | null>(null);
+  const [storiesReload, setStoriesReload] = useState(0);
+  const serverStories = net.isServer();
+  useEffect(() => {
+    if (!user || !serverStories) { setProfileStories(null); return; }
+    let alive = true;
+    setProfileStories(null);
+    net.apiProfileStories(userId)
+      .then((rows) => { if (alive) setProfileStories(rows); })
+      .catch(() => { if (alive) setProfileStories([]); });
+    return () => { alive = false; };
+  }, [userId, user?.id, serverStories, storiesReload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!user || !person) return null;
+  /* На сервере список строго с сервера (пока грузится — пусто, чтобы не мелькали скрытые истории из кэша). */
+  const stories: db.StoryRow[] = serverStories ? (profileStories ?? []) : localStories;
   const birthText = person.birth_date ? formatBirthDate(person.birth_date, (person.birth_date_display as "full" | "dayMonth" | "age" | "hidden") ?? "full") : null;
   /* «Скрыл(а) время входа» — онлайн не показываем даже при устаревшей записи presence */
   const online = userId === user.id || (presence[userId] !== undefined && !personSettings.prefs.hideLastSeen);
@@ -212,7 +227,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
           <div className="px-4 pb-2">
             <div className="glass-soft rounded-full p-1.5 flex gap-1.5 overflow-x-auto scroll-slim">
               {([["media", `Медиа · ${media.length}`], ["files", `Файлы · ${files.length}`], ["stories", `Истории · ${stories.length}`]] as const).map(([t, label]) => (
-                <button key={t} onClick={() => setPtab(t)}
+                <button key={t} onClick={() => { setPtab(t); if (t === "stories") setStoriesReload((n) => n + 1); }}
                   className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ptab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                   <span className="relative z-10">{label}</span>
                 </button>
@@ -284,7 +299,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
             {ptab === "stories" && (
               <div>
                 {stories.length === 0 ? (
-                  <EmptyTab icon={<IconImage size={26} />} title="Историй нет" text="У пользователя нет доступных вам историй." />
+                  <EmptyTab icon={<IconImage size={26} />} title="Историй нет" text="Истории скрыты настройками профиля или пока отсутствуют" />
                 ) : (
                   <div className="space-y-3">
                     <p className="text-[12px] text-[var(--tx-faint)] font-medium">Активные и сохранённые истории @{person.username}</p>
@@ -355,7 +370,8 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
         </div>
       </motion.div>
 
-      <AnimatePresence>{viewerOpen && <StoryViewer userId={userId} onClose={() => setViewerOpen(false)} initialStoryId={viewerStoryId} />}</AnimatePresence>
+      <BirthdayCelebration active={isBirthdayToday(person.birth_date)} userId={userId} />
+      <AnimatePresence>{viewerOpen && <StoryViewer userId={userId} onClose={() => { setViewerOpen(false); setViewerStoryId(null); }} initialStoryId={viewerStoryId} storiesOverride={stories} />}</AnimatePresence>
       <ReportModal
         open={reportOpen}
         targetType="user"
