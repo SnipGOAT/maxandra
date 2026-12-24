@@ -291,7 +291,7 @@ body {
   .glass-panel--top {
     border-width: 0 0 1px 0;
     border-radius: 0;
-    /* Без верхней светлой кромки: переход от гирлянды делает .shell-garland-fade. */
+    /* Без верхней светлой кромки: верхняя зона гирлянды одного тона с панелью (.shell-garland-band). */
     box-shadow: 0 4px 16px var(--glass-shadow);
   }
   .glass-panel--side {
@@ -1054,22 +1054,20 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
 /* ============ ЕДИНЫЙ ФОН-ДЕКОР И ОБОИ ЧАТОВ ============ */
 /* Панели Shell без размытия: новогодний декор за ними виден так же чётко, как на входе. */
 .glass-panel--side, .glass-panel--top, .glass-panel--bar { -webkit-backdrop-filter: none; backdrop-filter: none; }
-/* Мягкий переход в шапке основного интерфейса: от гирлянды и обоев (прозрачный верх)
-   к тону стеклянных панелей Shell на уровне их верхней кромки. Работает и с кастомными
-   обоями чата: слой лежит внутри z-10 Shell, поверх декора (z-1), не перехватывает клики. */
-.shell-garland-fade {
+.glass-panel--side, .glass-panel--top { background: var(--bg-1); background-color: var(--bg-1); }
+/* Однотонная лента верхней зоны гирлянды в цвет панелей Shell: лежит под декором (z-2)
+   и под интерфейсом (z-10), накрывая обои чата (z-0). */
+.shell-garland-band {
   position: fixed;
   left: 0; right: 0; top: 0;
   height: calc(var(--garland-zone, 0px) + env(safe-area-inset-top));
-  z-index: 2;
+  z-index: 1;
   pointer-events: none;
-  background: linear-gradient(180deg,
-    transparent 0%,
-    color-mix(in srgb, var(--glass-panel-tint-a) 10%, transparent) 24%,
-    color-mix(in srgb, var(--glass-panel-tint-a) 48%, transparent) 60%,
-    var(--glass-panel-tint-a) 100%);
+  background-color: var(--bg-1);
 }
-html[data-motion="off"] .shell-garland-fade { display: none; }
+html[data-motion="off"] .shell-garland-band { display: none; }
+/* Без системной/жёлтой обводки фокуса у кружков историй; фон кольца (inline) не трогаем. */
+.story-feed-btn, .story-feed-btn:focus, .story-feed-btn:focus-visible, .story-feed-btn:active, .story-feed-btn:focus-within { outline: none !important; box-shadow: none !important; }
 /* Кастомные обои активного чата лежат под новогодним декором и под интерфейсом. */
 .chat-wallpaper-layer {
   position: fixed; inset: 0; z-index: 0; pointer-events: none;

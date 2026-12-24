@@ -3,7 +3,6 @@ import QRCode from "qrcode-generator";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useApp } from "../state/store";
-import { navigate } from "../lib/router";
 import { formatDayLabel, formatTime } from "../lib/utils";
 import { BIRTH_DATE_DISPLAY_OPTIONS, formatBirthDate, isValidBirthDate } from "../lib/birthDate";
 import { clearNativeMediaCache, isNativeCacheManagementAvailable } from "../lib/nativeCache";
@@ -383,7 +382,6 @@ function SettingsScreenInner() {
   /* Вторичные разделы (бывшие отдельные вкладки навигации) живут внутри
      настроек под-экранами, а не отдельными кнопками в панели навигации. */
   const [subView, setSubView] = useState<SettingsSubView>(null);
-  const [returnedFromSub, setReturnedFromSub] = useState(false);
   const [scheduledChatId, setScheduledChatId] = useState<string | null>(null);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [twoFactorOpen, setTwoFactorOpen] = useState(false);
@@ -511,62 +509,16 @@ function SettingsScreenInner() {
     }
   };
 
-  /* Под-экраны раздела «Управление» */
-  if (subView && user) {
-    const back = () => { setSubView(null); setScheduledChatId(null); setReturnedFromSub(true); };
-    return (
-      <div key={subView} className="relative h-full flex flex-col overflow-hidden screen-swap">
-        <span className="screen-veil" aria-hidden="true" />
-        {subView === "stickers" && <StickersScreen onClose={back} />}
-        {subView === "secret" && <SecretChatsScreen onClose={back} userId={user.id} />}
-        {subView === "folders" && <ChatFoldersScreen onClose={back} userId={user.id} />}
-        {subView === "blocked" && <BlockedUsersScreen onClose={back} userId={user.id} />}
-        {subView === "scheduled" && (
-          scheduledChatId ? (
-            <ScheduledScreen chatId={scheduledChatId} onClose={() => setScheduledChatId(null)} userId={user.id} />
-          ) : (
-            <div className="flex-1 flex flex-col min-h-0">
-              <header className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] glass-soft">
-                <button onClick={back} className="glass p-2 rounded-lg cursor-pointer" aria-label="Назад в настройки">
-                  <IconBack size={20} />
-                </button>
-                <div className="font-medium text-[var(--tx)]">Отложенные сообщения</div>
-              </header>
-              <div className="flex-1 overflow-y-auto scroll-slim p-4 space-y-2">
-                <div className="text-[12.5px] text-[var(--tx-faint)] px-1 pb-1">Выберите чат, чтобы посмотреть запланированные сообщения:</div>
-                {db.listChats(user.id).map((c) => (
-                  <button key={c.id} onClick={() => setScheduledChatId(c.id)}
-                    className="w-full text-left glass rounded-2xl px-4 py-3 cursor-pointer hover:bg-[var(--g-hover)] control-motion">
-                    <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{c.title}</span>
-                    <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">{c.type === "channel" ? "Канал" : c.type === "group" ? "Группа" : "Личный чат"}</span>
-                  </button>
-                ))}
-                {chatId && !db.listChats(user.id).some((c) => c.id === chatId) && (
-                  <button onClick={() => setScheduledChatId(chatId)}
-                    className="w-full text-left glass rounded-2xl px-4 py-3 cursor-pointer">
-                    <span className="block font-bold text-[14px] text-[var(--tx)]">Текущий открытый чат</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          )
-        )}
-      </div>
-    );
-  }
+  /* Под-экраны раздела «Управление»: основной контейнер остаётся смонтированным (hidden), чтобы не терять scrollTop. */
+  const backFromSub = () => { setSubView(null); setScheduledChatId(null); };
 
   return (
-    <div className={`relative h-full overflow-y-auto scroll-slim${returnedFromSub ? " screen-swap screen-swap--back" : ""}`}>
-      {returnedFromSub && <span className="screen-veil" aria-hidden="true" />}
+    <>
+    <div className={`relative h-full overflow-y-auto scroll-slim${subView && user ? " hidden" : ""}`}>
       <div className="space-y-5 p-4 pt-2">
-        <div className="flex items-center justify-between glass-flat rounded-2xl px-3 py-2">
-          <div>
-            <div className="font-display font-bold text-[24px] text-[var(--tx)]">Настройки</div>
-            <div className="text-[13px] text-[var(--tx-dim)] mt-0.5">Оформление, чаты, уведомления, приватность, устройства</div>
-          </div>
-          <GlassButton variant="ghost" size="sm" onClick={() => navigate("/chats")} aria-label="К чатам" title="К чатам">
-            <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
-          </GlassButton>
+        <div className="glass-flat rounded-2xl px-3 py-2">
+          <div className="font-display font-bold text-[24px] text-[var(--tx)]">Настройки</div>
+          <div className="text-[13px] text-[var(--tx-dim)] mt-0.5">Оформление, чаты, уведомления, приватность, устройства</div>
         </div>
 
         <Section title="Оформление">
@@ -737,7 +689,7 @@ function SettingsScreenInner() {
             { view: "blocked" as const, icon: <IconBan size={19} />, title: "Заблокированные пользователи", sub: "Список заблокированных аккаунтов" },
           ]).map((row, i, arr) => (
             <SettingRow key={row.view} icon={row.icon} title={row.title} sub={row.sub} last={i === arr.length - 1}>
-              <GlassButton variant="soft" size="sm" onClick={() => { setReturnedFromSub(false); setSubView(row.view); }}>Открыть</GlassButton>
+              <GlassButton variant="soft" size="sm" onClick={() => setSubView(row.view)}>Открыть</GlassButton>
             </SettingRow>
           ))}
         </LazySection>
@@ -1038,6 +990,46 @@ function SettingsScreenInner() {
         )}
       </div>
     </div>
+    {subView && user && (
+      <div key={subView} className="relative h-full flex flex-col overflow-hidden screen-swap">
+        <span className="screen-veil" aria-hidden="true" />
+        {subView === "stickers" && <StickersScreen onClose={backFromSub} />}
+        {subView === "secret" && <SecretChatsScreen onClose={backFromSub} userId={user.id} />}
+        {subView === "folders" && <ChatFoldersScreen onClose={backFromSub} userId={user.id} />}
+        {subView === "blocked" && <BlockedUsersScreen onClose={backFromSub} userId={user.id} />}
+        {subView === "scheduled" && (
+          scheduledChatId ? (
+            <ScheduledScreen chatId={scheduledChatId} onClose={() => setScheduledChatId(null)} userId={user.id} />
+          ) : (
+            <div className="flex-1 flex flex-col min-h-0">
+              <header className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] glass-soft">
+                <button onClick={backFromSub} className="glass p-2 rounded-lg cursor-pointer" aria-label="Назад в настройки">
+                  <IconBack size={20} />
+                </button>
+                <div className="font-medium text-[var(--tx)]">Отложенные сообщения</div>
+              </header>
+              <div className="flex-1 overflow-y-auto scroll-slim p-4 space-y-2">
+                <div className="text-[12.5px] text-[var(--tx-faint)] px-1 pb-1">Выберите чат, чтобы посмотреть запланированные сообщения:</div>
+                {db.listChats(user.id).map((c) => (
+                  <button key={c.id} onClick={() => setScheduledChatId(c.id)}
+                    className="w-full text-left glass rounded-2xl px-4 py-3 cursor-pointer hover:bg-[var(--g-hover)] control-motion">
+                    <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{c.title}</span>
+                    <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">{c.type === "channel" ? "Канал" : c.type === "group" ? "Группа" : "Личный чат"}</span>
+                  </button>
+                ))}
+                {chatId && !db.listChats(user.id).some((c) => c.id === chatId) && (
+                  <button onClick={() => setScheduledChatId(chatId)}
+                    className="w-full text-left glass rounded-2xl px-4 py-3 cursor-pointer">
+                    <span className="block font-bold text-[14px] text-[var(--tx)]">Текущий открытый чат</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        )}
+      </div>
+    )}
+    </>
   );
 }
 

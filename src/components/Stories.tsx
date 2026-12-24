@@ -87,7 +87,7 @@ export function StoriesBar() {
   return (
     <div className="px-3 pb-2">
       <div className="flex gap-2.5 overflow-x-auto scroll-slim py-1">
-        <button onClick={() => (myHas ? setViewerFor({ userId: user.id, authorIds: orderedAuthors }) : setPublishOpen(true))} className="shrink-0 flex flex-col items-center gap-1 cursor-pointer group">
+        <button onClick={() => (myHas ? setViewerFor({ userId: user.id, authorIds: orderedAuthors }) : setPublishOpen(true))} className="story-feed-btn shrink-0 flex flex-col items-center gap-1 cursor-pointer group">
           <span className="relative">
             <span className="block rounded-full p-[3px]" style={{ background: myRing }}>
               <span className="block rounded-full p-[2px]" style={{ background: "var(--bg-1)" }}>
@@ -108,7 +108,7 @@ export function StoriesBar() {
           const author = db.getUser(authorId);
           const viewed = list.every((s) => db.storyViews(s.id).some((v) => v.user_id === user.id));
           return (
-            <button key={authorId} onClick={() => setViewerFor({ userId: authorId, authorIds: orderedAuthors })} className="shrink-0 flex flex-col items-center gap-1 cursor-pointer">
+            <button key={authorId} onClick={() => setViewerFor({ userId: authorId, authorIds: orderedAuthors })} className="story-feed-btn shrink-0 flex flex-col items-center gap-1 cursor-pointer">
               <span className="rounded-full p-[3px]" style={{ background: storyRingBackground(list, user.id, STORY_RING_NEW, viewedColor) }}>
                 <span className="block rounded-full p-[2px]" style={{ background: "var(--bg-1)" }}>
                   <Avatar name={author ? db.displayName(author) : "?"} avatar={author?.avatar} video={author?.video_avatar} size={48} />
@@ -462,21 +462,21 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { us
             {mine && (
               <>
                 <button onClick={() => { setShowStats((v) => !v); setReplyOpen(false); }} title="Статистика истории" aria-label="Статистика истории"
-                  className={`rounded-full p-2 cursor-pointer control-motion ${showStats ? "text-[var(--acc)] bg-[rgba(255,255,255,0.16)]" : "text-white/85 hover:text-white"}`}>
+                  className={`story-feed-btn rounded-full p-2 cursor-pointer control-motion ${showStats ? "text-[var(--acc)] bg-[rgba(255,255,255,0.16)]" : "text-white/85 hover:text-white"}`}>
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><path d="M5 19V13M12 19V5M19 19v-8" /></svg>
                 </button>
                 <button onClick={() => { db.toggleStorySaved(cur.id); pushToast("info", cur.saved ? "Убрано из профиля" : "Сохранено в профиле"); }}
                   title={cur.saved ? "Убрать из профиля" : "Сохранить в профиле"} aria-label={cur.saved ? "Убрать из профиля" : "Сохранить в профиле"}
-                  className={`rounded-full p-2 cursor-pointer control-motion ${cur.saved ? "text-[var(--acc)] bg-[rgba(255,255,255,0.16)]" : "text-white/85 hover:text-white"}`}>
+                  className={`story-feed-btn rounded-full p-2 cursor-pointer control-motion ${cur.saved ? "text-[var(--acc)] bg-[rgba(255,255,255,0.16)]" : "text-white/85 hover:text-white"}`}>
                   <IconBookmark size={17} />
                 </button>
                 <button onClick={deleteCurrent} title="Удалить историю" aria-label="Удалить историю"
-                  className="rounded-full p-2 text-white/85 hover:text-[var(--danger)] cursor-pointer control-motion">
+                  className="story-feed-btn rounded-full p-2 text-white/85 hover:text-[var(--danger)] cursor-pointer control-motion">
                   <IconTrash size={17} />
                 </button>
               </>
             )}
-            <button onClick={onClose} aria-label="Закрыть" className="rounded-full p-2 text-white/85 hover:text-white cursor-pointer control-motion">
+            <button onClick={onClose} aria-label="Закрыть" className="story-feed-btn rounded-full p-2 text-white/85 hover:text-white cursor-pointer control-motion">
               <IconClose size={20} />
             </button>
           </div>

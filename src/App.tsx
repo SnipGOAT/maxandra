@@ -279,9 +279,10 @@ function Root() {
         style={{ fontFamily: "var(--font-body)" }}>
         <LiquidBackground />
         <ChatWallpaperLayer />
-        {/* Между фоном и экраном z-10: декор виден, но не закрывает UI. */}
+        {/* Однотонная полоса под гирлянду (z-1) накрывает обои, декор (z-2) рисуется поверх неё, UI (z-10) — над декором. */}
+        {!showSplash && user && !isVerifyEmail && !isResetPassword && <div className="shell-garland-band" aria-hidden="true" />}
         {!booted && <NewYearDecorations splashOnly style={{ zIndex: 1 }} />}
-        {booted && <NewYearDecorations style={{ zIndex: 1 }} />}
+        {booted && <NewYearDecorations style={{ zIndex: 2 }} />}
         {/* Уважаем системную настройку prefers-reduced-motion для доступности (WCAG).
             Always блокирует exit-анимации модалок, поэтому оставляем "never" по умолчанию,
             но отключаем анимации если пользователь 요청ил減 movement. */}
@@ -407,8 +408,6 @@ function Shell() {
       paddingLeft: "env(safe-area-inset-left)",
       paddingRight: "env(safe-area-inset-right)",
     }}>
-      {/* Мягкий переход от гирлянды/обоев к панелям Shell (в том числе при кастомных обоях). */}
-      <div className="shell-garland-fade" aria-hidden="true" />
       {/* левая навигация (desktop) */}
       <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-1.5 glass-panel glass-panel--side overflow-y-auto scroll-slim">
         <div className="mb-4"><LogoMark size={42} /></div>

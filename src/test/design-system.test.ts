@@ -154,7 +154,7 @@ describe("theme palette tokens", () => {
 describe("New Year decoration stacking", () => {
   it("mounts decoration after the background but before screen content", () => {
     const background = appSource.indexOf("<LiquidBackground />");
-    const decorations = appSource.indexOf("<NewYearDecorations style={{ zIndex: 1 }} />");
+    const decorations = appSource.indexOf("<NewYearDecorations style={{ zIndex: 2 }} />");
     const screen = appSource.indexOf("<MotionConfig");
 
     expect(background).toBeGreaterThanOrEqual(0);
