@@ -5,6 +5,8 @@ import * as net from "../lib/net";
 import { useApp } from "../state/store";
 import { navigate } from "../lib/router";
 import { formatDayLabel, formatTime } from "../lib/utils";
+import { BIRTH_DATE_DISPLAY_OPTIONS, formatBirthDate, isValidBirthDate } from "../lib/birthDate";
+import { clearNativeMediaCache, isNativeCacheManagementAvailable } from "../lib/nativeCache";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
@@ -377,7 +379,7 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
 type SettingsSubView = "stickers" | "secret" | "folders" | "blocked" | "scheduled" | null;
 
 function SettingsScreenInner() {
-  const { settings, updateSettings, cloud, user, isAdmin, pushToast, setPhoneNumber, chatId } = useApp();
+  const { settings, updateSettings, cloud, user, isAdmin, pushToast, setPhoneNumber, saveProfile, chatId } = useApp();
   /* Вторичные разделы (бывшие отдельные вкладки навигации) живут внутри
      настроек под-экранами, а не отдельными кнопками в панели навигации. */
   const [subView, setSubView] = useState<SettingsSubView>(null);
@@ -393,9 +395,27 @@ function SettingsScreenInner() {
   /* Номер телефона (без SMS — только для поиска контактов) */
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
+  /* Дата рождения: модалка ввода/изменения (формат YYYY-MM-DD). */
+  const [birthOpen, setBirthOpen] = useState(false);
+  const [birthValue, setBirthValue] = useState("");
+  const [birthBusy, setBirthBusy] = useState(false);
+  const [birthError, setBirthError] = useState<string | null>(null);
   const [phone, setPhone] = useState("");
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [phoneError, setPhoneError] = useState<string | null>(null);
+  /* Управление памятью (очистка скачанных файлов) — только в нативном приложении. */
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const nativeMemoryManager = isNativeCacheManagementAvailable();
+  const handleClearNativeCache = async () => {
+    if (cacheBusy) return;
+    setCacheBusy(true);
+    try {
+      await clearNativeMediaCache();
+      pushToast("success", "Скачанные файлы очищены", "Медиа останется в чатах и скачается заново при открытии");
+    } catch (e) {
+      pushToast("error", "Не удалось очистить память", e instanceof Error ? e.message : undefined);
+    } finally { setCacheBusy(false); }
+  };
   const prefs = settings.prefs;
 
   /* Размер шрифта: пока тянем ползунок — только локальный черновик и мгновенный
@@ -428,8 +448,35 @@ function SettingsScreenInner() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [phoneModalOpen]);
+  useEffect(() => {
+    if (!birthOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setBirthOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [birthOpen]);
 
   const userConsent = user ? db.getUser(user.id) : null;
+  const myBirth = userConsent?.birth_date ?? null;
+  const birthDisplayMode = userConsent?.birth_date_display ?? "full";
+  const openBirthModal = () => {
+    setBirthValue(myBirth ?? "");
+    setBirthError(null);
+    setBirthOpen(true);
+  };
+  const saveBirth = async () => {
+    const v = birthValue.trim();
+    if (v && !isValidBirthDate(v)) { setBirthError("Укажите корректную дату рождения (не в будущем)"); return; }
+    if (!user) return;
+    setBirthBusy(true); setBirthError(null);
+    try {
+      await saveProfile({ birthDate: v || null });
+      const saved = db.getUser(user.id)?.birth_date ?? null;
+      if (saved !== (v || null)) { setBirthError("Не удалось сохранить дату рождения"); return; }
+      setBirthOpen(false);
+    } catch (e) {
+      setBirthError(e instanceof Error ? e.message : "Не удалось сохранить дату рождения");
+    } finally { setBirthBusy(false); }
+  };
   const termsAccepted = userConsent?.terms_accepted === 1;
   const privacyAccepted = userConsent?.privacy_accepted === 1;
   const legalVersion = userConsent?.legal_version || "—";
@@ -735,6 +782,36 @@ function SettingsScreenInner() {
             </GlassButton>
           </SettingRow>
           <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /><path d="M12 14v4M10 16h4" /></svg>}
+            title="Дата рождения"
+            sub={myBirth ? `Указана: ${formatBirthDate(myBirth, "full") || myBirth}` : "Не указана — добавьте, чтобы показать в профиле"}
+            last={false}
+          >
+            <GlassButton variant="ghost" size="sm" onClick={openBirthModal}>
+              {myBirth ? "Изменить" : "Указать"}
+            </GlassButton>
+          </SettingRow>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z" /><circle cx="12" cy="12" r="2.6" /></svg>}
+            title="Отображение даты рождения"
+            sub="Как дата рождения показывается в вашем профиле"
+            last={false}
+          >
+            <div className="flex flex-wrap items-center gap-1.5 justify-end">
+              {BIRTH_DATE_DISPLAY_OPTIONS.map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={birthDisplayMode === v}
+                  onClick={() => void saveProfile({ birthDateDisplay: v })}
+                  className={`liquid-segment control-motion ${birthDisplayMode === v ? "is-active" : "glass-soft"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </SettingRow>
+          <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline d="M14 2v20" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline d="M10 9 9 9 8 9" /></svg>}
             title="Условия использования"
             sub={termsAccepted ? `Принято ${legalAcceptedAt} (v${legalVersion})` : "Не принято"}
@@ -819,6 +896,19 @@ function SettingsScreenInner() {
               ))}
             </div>
           </SettingRow>
+          {nativeMemoryManager && (
+            <SettingRow
+              icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" /><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></svg>}
+              title="Управление памятью"
+              sub="Очистить скачанные на устройство файлы (фото, видео, музыка, документы). Они останутся в чатах и скачаются заново при открытии."
+              last={false}
+            >
+              <GlassButton variant="ghost" size="sm" onClick={() => void handleClearNativeCache()} disabled={cacheBusy}
+                aria-label="Очистить скачанные файлы">
+                {cacheBusy ? <Spinner size={14} /> : "Очистить"}
+              </GlassButton>
+            </SettingRow>
+          )}
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>}
             title="Экспорт данных"
@@ -897,6 +987,49 @@ function SettingsScreenInner() {
                   finally { setPhoneBusy(false); }
                 }} disabled={phoneBusy}>
                   {phoneBusy ? <Spinner size={16} /> : "Сохранить"}
+                </GlassButton>
+              </div>
+            </div>
+          </div>
+          </ModalPortal>
+        )}
+        {/* Дата рождения: ввод и сохранение в профиль */}
+        {birthOpen && (
+          <ModalPortal>
+          <div
+            className="screen-fade fixed inset-0 z-[80] flex items-center justify-center p-6"
+            style={MODAL_BACKDROP} onClick={() => setBirthOpen(false)}>
+            <div
+              role="dialog" aria-modal="true" aria-label="Дата рождения"
+              className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
+              <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Дата рождения</div>
+              <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
+                Укажите дату рождения — она будет показываться в вашем профиле в выбранном ниже формате.
+              </p>
+              <input
+                className="field mb-3"
+                type="date"
+                min="1900-01-01"
+                max={new Date().toISOString().slice(0, 10)}
+                value={birthValue}
+                onChange={(e) => { setBirthValue(e.target.value); setBirthError(null); }}
+                aria-label="Дата рождения"
+                autoFocus
+              />
+              {birthError && (
+                <div className="rounded-xl px-3.5 py-2.5 mt-1 mb-3 text-[13px] font-semibold notice-error">
+                  {birthError}
+                </div>
+              )}
+              <div className="flex gap-2">
+                <GlassButton variant="soft" className="flex-1" onClick={() => setBirthOpen(false)}>Отмена</GlassButton>
+                {myBirth && (
+                  <GlassButton variant="danger" size="sm" onClick={() => { setBirthValue(""); setBirthError(null); }} disabled={birthBusy}>
+                    Очистить
+                  </GlassButton>
+                )}
+                <GlassButton variant="primary" className="flex-1" onClick={() => void saveBirth()} disabled={birthBusy}>
+                  {birthBusy ? <Spinner size={16} /> : "Сохранить"}
                 </GlassButton>
               </div>
             </div>

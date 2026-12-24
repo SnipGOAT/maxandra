@@ -407,6 +407,8 @@ function Shell() {
       paddingLeft: "env(safe-area-inset-left)",
       paddingRight: "env(safe-area-inset-right)",
     }}>
+      {/* Мягкий переход от гирлянды/обоев к панелям Shell (в том числе при кастомных обоях). */}
+      <div className="shell-garland-fade" aria-hidden="true" />
       {/* левая навигация (desktop) */}
       <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-1.5 glass-panel glass-panel--side overflow-y-auto scroll-slim">
         <div className="mb-4"><LogoMark size={42} /></div>

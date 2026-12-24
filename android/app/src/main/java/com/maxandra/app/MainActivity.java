@@ -21,6 +21,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(UpdatePlugin.class);
         registerPlugin(ContactsPickerPlugin.class);
         registerPlugin(ScreenCapturePlugin.class);
+        registerPlugin(CacheManagerPlugin.class);
         super.onCreate(savedInstanceState);
         ensureSilentChannel();
         requestRuntimePermissions();

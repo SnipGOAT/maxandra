@@ -2,6 +2,27 @@
    если GoogleService-Info.plist присутствует. Локально файл CapApp-SPM генерируется
    `npx cap sync ios`, поэтому патч применяется в релизном workflow после sync. */
 const fs = require("fs");
+
+/* Нативный плагин управления памятью (CacheManagerPlugin.swift): после `cap sync`
+   список классов плагинов в capacitor.config.json пересобирается из npm-пакетов,
+   поэтому добавляем наш собственный Swift-плагин обратно (идемпотентно). */
+try {
+  const capCfgPath = "ios/App/App/capacitor.config.json";
+  if (fs.existsSync(capCfgPath)) {
+    const cfg = JSON.parse(fs.readFileSync(capCfgPath, "utf8"));
+    const list = Array.isArray(cfg.packageClassList) ? cfg.packageClassList : [];
+    if (!list.includes("CacheManagerPlugin")) {
+      list.push("CacheManagerPlugin");
+      cfg.packageClassList = list;
+      fs.writeFileSync(capCfgPath, JSON.stringify(cfg, null, "\t") + "\n");
+      console.log("capacitor.config.json: added CacheManagerPlugin");
+    }
+  }
+} catch (e) {
+  console.error("capacitor.config.json patch failed:", e && e.message ? e.message : e);
+  process.exit(1);
+}
+
 const p = "ios/App/CapApp-SPM/Package.swift";
 if (!fs.existsSync(p)) {
   console.log("Package.swift не найден — пропускаем");

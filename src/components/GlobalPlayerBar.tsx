@@ -3,11 +3,10 @@ import { globalPlayer } from "../lib/globalPlayer";
 import { formatDuration } from "../lib/utils";
 import { IconClose, IconDownload, IconPause, IconPlay } from "./ui";
 
-/**
- * Глобальная планка аудиоплеера: остаётся поверх интерфейса при переходах
- * между чатами/экранами, пока играет голосовое или музыкальный файл.
- * z-40 — ниже модалок (z-50) и звонков (z-[85]).
- */
+/** Глобальная планка аудиоплеера: остаётся поверх интерфейса при переходах между
+ *  чатами/экранами (и поверх открытого профиля/шторки z-70, чтобы музыку из
+ *  чужого профиля было видно и можно было управлять ей на телефоне — до модалок
+ *  z-80, звонков z-85 и тостов z-90). */
 export default function GlobalPlayerBar() {
   const st = useSyncExternalStore(globalPlayer.subscribe, globalPlayer.getState);
   if (!st.track) return null;
@@ -15,7 +14,7 @@ export default function GlobalPlayerBar() {
   const frac = duration > 0 ? Math.min(1, currentTime / duration) : 0;
 
   return (
-    <div className="fixed left-1/2 -translate-x-1/2 bottom-[calc(76px+env(safe-area-inset-bottom))] sm:bottom-[calc(88px+env(safe-area-inset-bottom))] z-40 w-[min(560px,calc(100vw-1.5rem))]" role="region" aria-label="Аудиоплеер">
+    <div className="fixed left-1/2 -translate-x-1/2 bottom-[calc(76px+env(safe-area-inset-bottom))] sm:bottom-[calc(88px+env(safe-area-inset-bottom))] z-[72] w-[min(560px,calc(100vw-1.5rem))]" role="region" aria-label="Аудиоплеер">
       <div className="glass-deep rounded-[var(--radius-panel)] px-3.5 py-3 flex items-center gap-3">
         <button
           onClick={() => globalPlayer.toggle()}

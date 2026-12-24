@@ -169,7 +169,7 @@ export interface AppActions {
   cancelTotp: () => void;
   setPhoneNumber: (phone: string) => Promise<void>;
   logout: () => void;
-  saveProfile: (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null }) => Promise<void>;
+  saveProfile: (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string }) => Promise<void>;
   updateSettings: (patch: Partial<Omit<Settings, "prefs">> & { prefs?: db.Prefs }) => void;
   sendTyping: (chatId: string) => void;
   /** Снимает отметку «печатает…» для пользователя (например, когда пришло его сообщение). */
@@ -787,7 +787,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     router.navigate("/", true); // сброс адреса на список чатов
   }, []);
 
-  const saveProfile = useCallback(async (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null }) => {
+  const saveProfile = useCallback(async (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string }) => {
     const me = userRef.current;
     if (!me) return;
     if (patch.name !== undefined && patch.name.trim().length < 2) throw new Error("Имя: минимум 2 символа");
@@ -798,6 +798,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
        «сохранено», а после перезагрузки всё откатывалось. */
     const before: { name: string; username: string; status: string; avatar: string | null; videoAvatar?: string | null } = { name: me.name, username: me.username, status: me.status, avatar: me.avatar };
     if (patch.videoAvatar !== undefined) before.videoAvatar = me.video_avatar ?? null;
+    const beforeBirth = db.getUser(me.id)?.birth_date ?? null;
+    const beforeBirthDisplay = db.getUser(me.id)?.birth_date_display ?? "full";
     const pending = db.updateUserProfile(me.id, patch);
     const fresh = db.getUser(me.id);
     if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, video_avatar: fresh.video_avatar ?? null, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
@@ -805,7 +807,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const ok = await pending;
     if (ok) { pushToast("success", "Профиль обновлён"); return; }
     /* Сервер отклонил (или не достучались) — откатываем локальное изменение. */
-    await db.updateUserProfile(me.id, before);
+    await db.updateUserProfile(me.id, { ...before, ...(patch.birthDate !== undefined ? { birthDate: beforeBirth } : {}), ...(patch.birthDateDisplay !== undefined ? { birthDateDisplay: beforeBirthDisplay } : {}) });
     const back = db.getUser(me.id);
     if (back) setUser({ id: back.id, name: back.name, username: back.username, avatar: back.avatar, status: back.status, is_admin: back.is_admin, phone: back.phone ?? null, phone_verified: back.phone_verified ?? 0 });
     pushToast("error", "Профиль не сохранён", "Проверьте данные или соединение");

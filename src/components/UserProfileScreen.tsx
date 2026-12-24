@@ -3,7 +3,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel, formatLastSeen, formatTime } from "../lib/utils";
+import { formatBirthDate } from "../lib/birthDate";
 import { StoryViewer } from "./Stories";
+import ProfileMusic from "./ProfileMusic";
 import * as net from "../lib/net";
 import { Avatar, GlassButton, IconBan, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconShield, IconUsers, IconVideo, IconWarning, MODAL_BACKDROP, useEscapeClose } from "./ui";
 import { ReportModal } from "./ReportModal";
@@ -52,6 +54,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
   const stories = useMemo(() => (user ? db.userProfileStories(userId, user.id) : []), [user, userId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!user || !person) return null;
+  const birthText = person.birth_date ? formatBirthDate(person.birth_date, (person.birth_date_display as "full" | "dayMonth" | "age" | "hidden") ?? "full") : null;
   /* «Скрыл(а) время входа» — онлайн не показываем даже при устаревшей записи presence */
   const online = userId === user.id || (presence[userId] !== undefined && !personSettings.prefs.hideLastSeen);
   const seenTs = Math.max(person.last_seen ?? 0, lastSeen[userId] ?? 0);
@@ -182,6 +185,14 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                   <span className="block text-[11.5px] text-[var(--tx-faint)]">Имя пользователя</span>
                 </span>
               </div>
+              {birthText && (
+                <div className="px-3.5 py-3 flex items-center gap-3 border-b border-[var(--g-border)]">
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{birthText}</span>
+                    <span className="block text-[11.5px] text-[var(--tx-faint)]">Дата рождения</span>
+                  </span>
+                </div>
+              )}
               <div className="px-3.5 py-3 flex items-center gap-3">
                 <span className="min-w-0 flex-1 text-left">
                   <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{person.status || "Статус не указан"}</span>
@@ -189,6 +200,11 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* Любимая музыка: любой пользователь может посмотреть и включить треки */}
+          <div className="px-4 pb-3">
+            <ProfileMusic userId={userId} />
           </div>
 
           {/* Вкладки-пилюли */}

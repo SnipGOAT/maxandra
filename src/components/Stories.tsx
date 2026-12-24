@@ -28,7 +28,17 @@ function SendIcon({ size = 19 }: { size?: number }) {
 }
 
 /* Кольцо историй автора: один кружок на пользователя, но с сегментами по числу
-   его историй (как в Instagram/Telegram): просмотренные сегменты приглушены. */
+   его историй (как в Instagram/Telegram): новые (непросмотренные) — зелёные,
+   просмотренные — серые. */
+export const STORY_RING_NEW = "var(--success)";
+export const STORY_RING_VIEWED = "color-mix(in srgb, var(--tx-faint) 70%, transparent)";
+export function sortStoriesAsc<T extends { created_at: number }>(list: T[]): T[] {
+  return [...list].sort((a, b) => a.created_at - b.created_at);
+}
+export function firstUnviewedStoryIndex(list: db.StoryRow[], viewerId: string): number {
+  const i = list.findIndex((s) => !db.storyViews(s.id).some((v) => v.user_id === viewerId));
+  return i >= 0 ? i : 0;
+}
 function storyRingBackground(list: db.StoryRow[], viewerId: string, activeColor: string, viewedColor: string): string {
   const n = list.length;
   if (n <= 0) return "transparent";
@@ -37,7 +47,7 @@ function storyRingBackground(list: db.StoryRow[], viewerId: string, activeColor:
     return viewed ? viewedColor : activeColor;
   }
   const seg = 360 / n;
-  const gap = Math.min(5, seg * 0.24);
+  const gap = Math.min(14, seg * 0.24);
   const stops: string[] = [];
   for (let i = 0; i < n; i++) {
     const viewed = db.storyViews(list[i].id).some((v) => v.user_id === viewerId);
@@ -64,21 +74,24 @@ export function StoriesBar() {
     arr.push(s);
     byAuthor.set(s.user_id, arr);
   }
+  /* Один пользователь — один кружок; его истории идут в хронологическом порядке
+     (тот же порядок, что и сегменты кольца/прогресс-бары просмотрщика). */
+  for (const [id, arr] of byAuthor) byAuthor.set(id, sortStoriesAsc(arr));
   const groups = [...byAuthor.entries()];
   const myHas = byAuthor.has(user.id);
   const myList = byAuthor.get(user.id) ?? [];
   const orderedAuthors = [...(myHas ? [user.id] : []), ...groups.filter(([id]) => id !== user.id).map(([id]) => id)];
-  const viewedColor = "color-mix(in srgb, var(--tx-faint) 45%, transparent)";
-  const myRing = myHas ? storyRingBackground(myList, user.id, "var(--acc)", "var(--acc)") : "transparent";
+  const viewedColor = STORY_RING_VIEWED;
+  const myRing = myHas ? storyRingBackground(myList, user.id, STORY_RING_NEW, viewedColor) : "transparent";
 
   return (
     <div className="px-3 pb-2">
       <div className="flex gap-2.5 overflow-x-auto scroll-slim py-1">
         <button onClick={() => (myHas ? setViewerFor({ userId: user.id, authorIds: orderedAuthors }) : setPublishOpen(true))} className="shrink-0 flex flex-col items-center gap-1 cursor-pointer group">
           <span className="relative">
-            <span className="block rounded-full p-[2.5px]" style={{ background: myRing }}>
+            <span className="block rounded-full p-[3px]" style={{ background: myRing }}>
               <span className="block rounded-full p-[2px]" style={{ background: "var(--bg-1)" }}>
-                <Avatar name={user.name} avatar={user.avatar} size={52} />
+                <Avatar name={user.name} avatar={user.avatar} video={user.video_avatar} size={52} />
               </span>
             </span>
             {!myHas && (
@@ -96,9 +109,9 @@ export function StoriesBar() {
           const viewed = list.every((s) => db.storyViews(s.id).some((v) => v.user_id === user.id));
           return (
             <button key={authorId} onClick={() => setViewerFor({ userId: authorId, authorIds: orderedAuthors })} className="shrink-0 flex flex-col items-center gap-1 cursor-pointer">
-              <span className="rounded-full p-[2.5px]" style={{ background: storyRingBackground(list, user.id, "var(--acc)", viewedColor) }}>
+              <span className="rounded-full p-[3px]" style={{ background: storyRingBackground(list, user.id, STORY_RING_NEW, viewedColor) }}>
                 <span className="block rounded-full p-[2px]" style={{ background: "var(--bg-1)" }}>
-                  <Avatar name={author ? db.displayName(author) : "?"} avatar={author?.avatar} size={48} />
+                  <Avatar name={author ? db.displayName(author) : "?"} avatar={author?.avatar} video={author?.video_avatar} size={48} />
                 </span>
               </span>
               <span className={`text-[11px] font-bold max-w-[64px] truncate ${viewed ? "text-[var(--tx-faint)]" : "text-[var(--tx-dim)]"}`}>
@@ -230,6 +243,7 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { us
   const { user, tick, pushToast } = useApp();
   const [authorId, setAuthorId] = useState(userId);
   const [idx, setIdx] = useState(0);
+  const [startReady, setStartReady] = useState(false);
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
   const [showStats, setShowStats] = useState(false);
@@ -243,15 +257,15 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { us
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const author = useMemo(() => db.getUser(authorId), [authorId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const list = useMemo(() => (user ? db.userProfileStories(authorId, user.id).filter((s) => {
+  const list = useMemo(() => sortStoriesAsc(user ? db.userProfileStories(authorId, user.id).filter((s) => {
     const active = s.created_at + s.duration_h * 3600000 > Date.now();
     return active || s.saved;
   }) : []), [user, authorId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const authorIdx = authorIds ? authorIds.indexOf(authorId) : -1;
   const mine = user?.id === authorId;
-  const cur = list[idx];
+  const cur = startReady ? list[idx] : undefined;
 
-  const authorStories = (id: string) => (user ? db.userProfileStories(id, user.id).filter((s) => {
+  const authorStories = (id: string) => sortStoriesAsc(user ? db.userProfileStories(id, user.id).filter((s) => {
     const active = s.created_at + s.duration_h * 3600000 > Date.now();
     return active || s.saved;
   }) : []);
@@ -270,7 +284,7 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { us
       if (!nextList.length) continue;
       progressRef.current = 0;
       setProgress(0);
-      setIdx(settleIdx === "last" ? nextList.length - 1 : 0);
+      setIdx(settleIdx === "last" ? nextList.length - 1 : firstUnviewedStoryIndex(nextList, user?.id ?? ""));
       setAuthorId(nextId);
       return;
     }
@@ -288,18 +302,27 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { us
   };
 
   useEffect(() => {
-    if (cur && user && cur.user_id !== user.id) db.markStoryViewed(cur.id, user.id);
+    if (!startReady || !cur || !user) return;
+    if (cur.user_id !== user.id) db.markStoryViewed(cur.id, user.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur?.id]);
+  }, [cur?.id, startReady]);
 
-  /* Стартовый initialStoryId применяем один раз */
+  /* Стартовая история: из профиля — конкретная (initialStoryId), из ленты — первая
+     непросмотренная история автора; если все просмотрены — с первой. */
   const initAppliedRef = useRef(false);
   useEffect(() => {
-    if (initAppliedRef.current || !initialStoryId || list.length === 0) return;
-    const i = list.findIndex((s) => s.id === initialStoryId);
+    if (initAppliedRef.current || !user || list.length === 0) return;
     initAppliedRef.current = true;
-    if (i > 0) setIdx(i);
-  }, [list, initialStoryId]);
+    let i = 0;
+    if (initialStoryId) {
+      const found = list.findIndex((s) => s.id === initialStoryId);
+      if (found >= 0) i = found;
+    } else if (userId !== user.id) {
+      i = firstUnviewedStoryIndex(list, user.id);
+    }
+    setIdx(i);
+    setStartReady(true);
+  }, [list, initialStoryId, user, userId]);
 
   useEffect(() => {
     setReplyOpen(false); setReplyText(""); setShowStats(false); setPaused(false);
@@ -320,7 +343,7 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { us
 
   const lastCurIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!cur || paused || showStats || replyOpen) return;
+    if (!startReady || !cur || paused || showStats || replyOpen) return;
     if (lastCurIdRef.current !== cur.id) {
       lastCurIdRef.current = cur.id;
       progressRef.current = 0;
@@ -337,7 +360,7 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId }: { us
     }, 60);
     return () => window.clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur?.id, paused, idx, showStats, replyOpen, authorIds, authorId, authorIdx, list.length]);
+  }, [cur?.id, paused, idx, showStats, replyOpen, authorIds, authorId, authorIdx, list.length, startReady]);
 
   if (!user || !cur || !author) return null;
   const likes = db.storyLikes(cur.id);

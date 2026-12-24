@@ -291,7 +291,8 @@ body {
   .glass-panel--top {
     border-width: 0 0 1px 0;
     border-radius: 0;
-    box-shadow: inset 0 1px 0 var(--glass-inset), 0 4px 16px var(--glass-shadow);
+    /* Без верхней светлой кромки: переход от гирлянды делает .shell-garland-fade. */
+    box-shadow: 0 4px 16px var(--glass-shadow);
   }
   .glass-panel--side {
     border-width: 0 1px 0 0;
@@ -1053,6 +1054,22 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
 /* ============ ЕДИНЫЙ ФОН-ДЕКОР И ОБОИ ЧАТОВ ============ */
 /* Панели Shell без размытия: новогодний декор за ними виден так же чётко, как на входе. */
 .glass-panel--side, .glass-panel--top, .glass-panel--bar { -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* Мягкий переход в шапке основного интерфейса: от гирлянды и обоев (прозрачный верх)
+   к тону стеклянных панелей Shell на уровне их верхней кромки. Работает и с кастомными
+   обоями чата: слой лежит внутри z-10 Shell, поверх декора (z-1), не перехватывает клики. */
+.shell-garland-fade {
+  position: fixed;
+  left: 0; right: 0; top: 0;
+  height: calc(var(--garland-zone, 0px) + env(safe-area-inset-top));
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--glass-panel-tint-a) 10%, transparent) 24%,
+    color-mix(in srgb, var(--glass-panel-tint-a) 48%, transparent) 60%,
+    var(--glass-panel-tint-a) 100%);
+}
+html[data-motion="off"] .shell-garland-fade { display: none; }
 /* Кастомные обои активного чата лежат под новогодним декором и под интерфейсом. */
 .chat-wallpaper-layer {
   position: fixed; inset: 0; z-index: 0; pointer-events: none;
