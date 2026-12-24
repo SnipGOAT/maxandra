@@ -5,7 +5,8 @@ import * as net from "../lib/net";
 import { useApp } from "../state/store";
 import { formatDayLabel, formatTime } from "../lib/utils";
 import { BIRTH_DATE_DISPLAY_OPTIONS, formatBirthDate, isValidBirthDate } from "../lib/birthDate";
-import { clearNativeMediaCache, isNativeCacheManagementAvailable } from "../lib/nativeCache";
+import { isNativeCacheManagementAvailable } from "../lib/nativeCache";
+import MemoryStorageModal from "./MemoryStorageModal";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
@@ -401,19 +402,9 @@ function SettingsScreenInner() {
   const [phone, setPhone] = useState("");
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [phoneError, setPhoneError] = useState<string | null>(null);
-  /* Управление памятью (очистка скачанных файлов) — только в нативном приложении. */
-  const [cacheBusy, setCacheBusy] = useState(false);
+  /* Управление памятью (категории кэша и очистка) — только в нативном приложении. */
+  const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const nativeMemoryManager = isNativeCacheManagementAvailable();
-  const handleClearNativeCache = async () => {
-    if (cacheBusy) return;
-    setCacheBusy(true);
-    try {
-      await clearNativeMediaCache();
-      pushToast("success", "Скачанные файлы очищены", "Медиа останется в чатах и скачается заново при открытии");
-    } catch (e) {
-      pushToast("error", "Не удалось очистить память", e instanceof Error ? e.message : undefined);
-    } finally { setCacheBusy(false); }
-  };
   const prefs = settings.prefs;
 
   /* Размер шрифта: пока тянем ползунок — только локальный черновик и мгновенный
@@ -852,12 +843,11 @@ function SettingsScreenInner() {
             <SettingRow
               icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" /><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></svg>}
               title="Управление памятью"
-              sub="Очистить скачанные на устройство файлы (фото, видео, музыка, документы). Они останутся в чатах и скачаются заново при открытии."
+              sub="Просмотр занятого места по категориям и выборочная очистка кэша."
               last={false}
             >
-              <GlassButton variant="ghost" size="sm" onClick={() => void handleClearNativeCache()} disabled={cacheBusy}
-                aria-label="Очистить скачанные файлы">
-                {cacheBusy ? <Spinner size={14} /> : "Очистить"}
+              <GlassButton variant="ghost" size="sm" onClick={() => setMemoryModalOpen(true)} aria-label="Открыть память устройства">
+                Очистить
               </GlassButton>
             </SettingRow>
           )}
@@ -1029,6 +1019,7 @@ function SettingsScreenInner() {
         )}
       </div>
     )}
+    <MemoryStorageModal open={memoryModalOpen} onClose={() => setMemoryModalOpen(false)} />
     </>
   );
 }
