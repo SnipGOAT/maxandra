@@ -384,7 +384,7 @@ export default function PlaylistSheet() {
                               className="p-2 rounded-lg text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer control-motion disabled:opacity-50">
                               <IconTrash size={15} />
                             </button>
-                            <span title="Перетащить или кнопки порядка" className="px-1 text-[var(--tx-faint)] cursor-grab select-none hidden sm:inline-flex">
+                            <span title="Перетащить или кнопки порядка" className="px-0.5 text-[var(--tx-dim)] cursor-grab select-none inline-flex items-center shrink-0">
                               <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 8h14M5 12h14M5 16h14" /></svg>
                             </span>
                             <button type="button" onClick={() => void moveTrack(realIdx, realIdx - 1)} disabled={reorderBusy || realIdx <= 0 || !!q}
