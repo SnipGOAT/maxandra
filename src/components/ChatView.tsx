@@ -5,6 +5,7 @@ import * as db from "../lib/db";
 import * as net from "../lib/net";
 import * as stickers from "../lib/stickers";
 import * as groupCalls from "../lib/groupCalls";
+import { globalPlayer } from "../lib/globalPlayer";
 import { WALLPAPER_PRESETS } from "../lib/wallpapers";
 import { useApp } from "../state/store";
 import { compressImage, fileToDataURL, formatDayLabel, formatDuration, formatTime, plural } from "../lib/utils";
@@ -19,6 +20,11 @@ import { Bubble, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, r
 import { NotificationBell } from "./NotificationBell";
 
 const INPUT_EMOJIS = ["😀", "😂", "🥰", "😎", "🤔", "😅", "👍", "🙏", "👏", "💪", "❤️", "🔥", "🎉", "✨", "🌊", "☕", "🍕", "⚽", "🚀", "😴", "🤝", "💡", "🎵", "🌸"];
+const MUSIC_MENU_ICON = (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" />
+  </svg>
+);
 
 interface MenuState { msg: db.MessageRow; x: number; y: number }
 type FeedItem = { type: "day"; label: string; key: string } | { type: "unread"; key: string } | { type: "msg"; m: db.MessageRow };
@@ -617,6 +623,21 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     navigator.clipboard?.writeText(m.text).then(() => pushToast("success", "Скопировано"), () => pushToast("error", "Не удалось скопировать"));
     setMenu(null);
   };
+  const pinAudioToProfile = async (m: db.MessageRow, pin = true) => {
+    try {
+      let fileRef = m.file_ref || "";
+      if (!fileRef && m.file_data) {
+        fileRef = await net.uploadFile(m.file_name || "track.mp3", m.file_mime || "audio/mpeg", m.file_data);
+      }
+      if (!fileRef) throw new Error("Аудиофайл недоступен");
+      const title = ((m.file_name ? m.file_name.replace(/\.[^.]+$/, "") : m.text) || "Трек").trim().slice(0, 120) || "Трек";
+      await net.apiAddMusic(fileRef, title, "", { pin });
+      pushToast("success", pin ? "Трек закреплён в профиле" : "Добавлено в любимую музыку", title);
+      window.dispatchEvent(new Event("maxandra:music-changed"));
+    } catch (e) {
+      pushToast("error", pin ? "Не удалось закрепить трек" : "Не удалось добавить трек", e instanceof Error ? e.message : undefined);
+    }
+  };
   /* Скачивание любого вложения (фото/видео/голос/файл) — через blob, чтобы
      браузер именно сохранял файл, а не открывал его в новой вкладке. */
   const downloadAttachment = async (m: db.MessageRow) => {
@@ -1173,6 +1194,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     <MenuRow icon={<IconImage size={16} />} label="Обои чата"
                       onClick={() => { setHeadMenu(false); setWallpaperOpen(true); }} />
                   )}
+                  <MenuRow icon={MUSIC_MENU_ICON} label="Музыка чата" onClick={() => { setHeadMenu(false); globalPlayer.openPlaylist({ type: "chat", chatId }); }} />
                   <MenuRow icon={<IconFileText size={16} />} label="Экспорт истории (.txt)" onClick={exportChat} />
                   {!isDirect && myRole && myRole !== "owner" && (
                     <MenuRow icon={<IconLogout size={16} />} label={meta.type === "channel" ? "Отписаться" : "Покинуть группу"}
@@ -1614,6 +1636,12 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             {menu.msg.kind === "text" && <MenuRow icon={<IconCopy size={16} />} label="Копировать" onClick={() => copyMsg(menu.msg)} />}
             {(menu.msg.kind === "image" || menu.msg.kind === "file" || menu.msg.kind === "voice" || menu.msg.kind === "video") && (menu.msg.file_data || menu.msg.file_ref) && (
               <MenuRow icon={<IconDownload size={16} />} label="Скачать" onClick={() => { setMenu(null); void downloadAttachment(menu.msg); }} />
+            )}
+            {(menu.msg.kind === "audio" || (menu.msg.kind === "file" && String(menu.msg.file_mime || "").startsWith("audio/"))) && (menu.msg.file_ref || menu.msg.file_data) && (
+              <>
+                <MenuRow icon={MUSIC_MENU_ICON} label="Закрепить в профиле" onClick={() => { const target = menu.msg; setMenu(null); void pinAudioToProfile(target, true); }} />
+                <MenuRow icon={MUSIC_MENU_ICON} label="В любимую музыку" onClick={() => { const target = menu.msg; setMenu(null); void pinAudioToProfile(target, false); }} />
+              </>
             )}
             {menu.msg.sender_id === user.id && menu.msg.kind === "text" && !db.isScheduledPending(menu.msg) && (
               <MenuRow icon={<IconInfo size={16} />} label="Отложить…" onClick={() => { setScheduleText(menu.msg.text); setMenu(null); }} />

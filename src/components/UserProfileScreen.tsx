@@ -5,7 +5,7 @@ import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel, formatLastSeen, formatTime } from "../lib/utils";
 import { formatBirthDate } from "../lib/birthDate";
 import { StoryViewer } from "./Stories";
-import ProfileMusic from "./ProfileMusic";
+import ProfileMusic, { PinnedMusicPill } from "./ProfileMusic";
 import * as net from "../lib/net";
 import { Avatar, GlassButton, IconBan, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconShield, IconUsers, IconVideo, IconWarning, MODAL_BACKDROP, useEscapeClose } from "./ui";
 import { ReportModal } from "./ReportModal";
@@ -174,6 +174,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                 <span className="text-[11px] font-bold">Видео</span>
               </button>
             </div>
+            <div className="w-full flex justify-center"><PinnedMusicPill userId={userId} /></div>
           </div>
 
           {/* Инфо-карточка */}

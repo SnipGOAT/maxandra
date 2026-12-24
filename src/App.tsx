@@ -44,6 +44,7 @@ import SupportChat from "./components/SupportChat";
 import { CookieConsentBanner } from "./components/LegalDocuments";
 import AppUpdatePrompt from "./components/AppUpdatePrompt";
 import GlobalPlayerBar from "./components/GlobalPlayerBar";
+import PlaylistSheet from "./components/PlaylistSheet";
 import { HotkeysHelpModal } from "./components/HotkeysModal";
 import { comboMatches, isEditableTarget, normalizeHotkeys } from "./lib/hotkeys";
 import { NewYearDecorations } from "./components/NewYearDecorations";
@@ -324,7 +325,8 @@ function Root() {
               </AnimatePresence>
             </Suspense>
             <Toasts />
-            <GlobalPlayerBar />
+            {user && !showSplash && <GlobalPlayerBar />}
+            <PlaylistSheet />
             {supportOpen && user && <SupportChat onClose={() => setSupportOpen(false)} />}
             <HotkeysHelpModal open={hotkeysHelpOpen && !!user} onClose={() => setHotkeysHelpOpen(false)} />
             <Suspense fallback={null}>
@@ -403,11 +405,12 @@ function Shell() {
   const chatOpen = tab === "chats" && !!chatId;
   const adminOpen = tab === "admin";
   return (
-    <div className="h-full flex" style={{
-      paddingTop: "calc(var(--garland-zone, 0px) + env(safe-area-inset-top))",
+    <div className="h-full flex flex-col" style={{
+      paddingTop: "calc(var(--garland-zone, 0px) + env(safe-area-inset-top) + var(--player-bar-h, 0px))",
       paddingLeft: "env(safe-area-inset-left)",
       paddingRight: "env(safe-area-inset-right)",
     }}>
+      <div className="flex-1 min-h-0 flex">
       {/* левая навигация (desktop) */}
       <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-1.5 glass-panel glass-panel--side overflow-y-auto scroll-slim">
         <div className="mb-4"><LogoMark size={42} /></div>
@@ -486,6 +489,7 @@ function Shell() {
           </div>
         )}
       </main>
+      </div>
 
       {/* нижняя навигация (mobile) */}
       {/* flex (не grid): кнопки MobileTabBtn уже flex-1 и делят ширину поровну;

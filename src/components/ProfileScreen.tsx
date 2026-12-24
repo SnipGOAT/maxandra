@@ -6,7 +6,7 @@ import { formatBytes, formatDayLabel, formatTime, fileToDataURL } from "../lib/u
 import { formatBirthDate } from "../lib/birthDate";
 import * as net from "../lib/net";
 import { StoryPublisher, StoryViewer } from "./Stories";
-import ProfileMusic from "./ProfileMusic";
+import ProfileMusic, { PinnedMusicPill } from "./ProfileMusic";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import {
   Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconGear, IconImage, IconLogout, IconPhone, IconVideo, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
@@ -133,6 +133,7 @@ export default function ProfileScreen() {
                 <span className="text-[11.5px] font-bold">Настройки</span>
               </button>
             </div>
+            <div className="w-full flex justify-center"><PinnedMusicPill userId={user.id} /></div>
 
             <input ref={videoAvatarRef} type="file" accept="video/mp4,video/webm" hidden aria-label="Загрузить видеоаватар"
               onChange={(e) => { void pickVideoAvatar(e.target.files?.[0]); e.target.value = ""; }} />

@@ -22,18 +22,18 @@ function useTrackUrl(fileRef: string): string | null {
   return url;
 }
 
-function TrackItem({ track, own, featured, busy, onPin, onDelete }: {
-  track: net.MusicTrack; own: boolean; featured?: boolean; busy?: boolean;
-  onPin?: (t: net.MusicTrack) => void; onDelete?: (t: net.MusicTrack) => void;
+function TrackItem({ track, own, featured, busy, playBusy, onPlayTrack, onPin, onDelete }: {
+  track: net.MusicTrack; own: boolean; featured?: boolean; busy?: boolean; playBusy?: boolean;
+  onPlayTrack?: (t: net.MusicTrack) => void; onPin?: (t: net.MusicTrack) => void; onDelete?: (t: net.MusicTrack) => void;
 }) {
   const url = useTrackUrl(track.fileRef);
   const pstate = useSyncExternalStore(globalPlayer.subscribe, globalPlayer.getState);
-  const isCurrent = !!url && pstate.track?.src === url;
+  const isCurrent = pstate.track?.userTrackId === track.id || pstate.track?.fileRef === track.fileRef || (!!url && pstate.track?.src === url);
   const playing = isCurrent && pstate.playing;
   const toggle = () => {
-    if (!url) return;
-    if (isCurrent) globalPlayer.toggle();
-    else globalPlayer.playTrack({ src: url, title: track.title, subtitle: track.artist || "Любимая музыка", kind: "audio" });
+    if (isCurrent) { globalPlayer.toggle(); return; }
+    if (onPlayTrack) { onPlayTrack(track); return; }
+    if (url) globalPlayer.playTrack({ src: url, title: track.title, subtitle: track.artist || "Любимая музыка", kind: "audio", fileRef: track.fileRef });
   };
   const playClass = featured
     ? "w-12 h-12 rounded-full flex items-center justify-center shrink-0 control-motion cursor-pointer bg-[var(--acc)] text-[var(--acc-ink)] disabled:opacity-50 disabled:cursor-not-allowed"
@@ -47,9 +47,9 @@ function TrackItem({ track, own, featured, busy, onPin, onDelete }: {
         ? "glass-soft rounded-2xl p-3 flex items-center gap-3"
         : "rounded-xl px-1.5 py-2 flex items-center gap-2.5 hover:bg-[var(--g-hover)] control-motion"}
     >
-      <button type="button" onClick={toggle} disabled={!url} aria-label={playing ? `Пауза: ${track.title}` : `Воспроизвести: ${track.title}`}
+      <button type="button" onClick={toggle} disabled={(!url && !track.fileRef) || !!playBusy} aria-label={playing ? `Пауза: ${track.title}` : `Воспроизвести: ${track.title}`}
         title={playing ? "Пауза" : "Воспроизвести"} className={playClass}>
-        {!url ? <Spinner size={featured ? 18 : 13} /> : playing ? <IconPause size={iconSize} /> : <IconPlay size={iconSize} />}
+        {playBusy ? <Spinner size={featured ? 18 : 13} /> : playing ? <IconPause size={iconSize} /> : <IconPlay size={iconSize} />}
       </button>
       <div className="min-w-0 flex-1">
         {featured && (
@@ -88,14 +88,18 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pending, setPending] = useState<{ file: File; title: string; artist: string } | null>(null);
+  const [pinNow, setPinNow] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [playBusyId, setPlayBusyId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     void net.apiUserMusic(userId).then((list) => { if (alive) setTracks(list); }).finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    const onChanged = () => { void net.apiUserMusic(userId).then((list) => { if (alive) setTracks(list); }); };
+    window.addEventListener("maxandra:music-changed", onChanged);
+    return () => { alive = false; window.removeEventListener("maxandra:music-changed", onChanged); };
   }, [userId]);
 
   useEffect(() => {
@@ -113,6 +117,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
     if (f.size <= 0) { pushToast("error", "Пустой аудиофайл"); return; }
     if (f.size > 20 * 1024 * 1024) { pushToast("error", "Аудиофайл до 20 МБ"); return; }
     const base = (f.name || "Трек").replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 120) || "Трек";
+    setPinNow(false);
     setPending({ file: f, title: base, artist: "" });
   };
 
@@ -124,13 +129,39 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
     try {
       const dataUrl = await fileToDataURL(pending.file);
       const fileId = await net.uploadFile(pending.file.name || "track.mp3", pending.file.type || "audio/mpeg", dataUrl);
-      const track = await net.apiAddMusic(fileId, title, artist);
-      setTracks((prev) => [track, ...prev.filter((t) => t.id !== track.id)]);
+      await net.apiAddMusic(fileId, title, artist, { pin: pinNow });
+      const list = await net.apiUserMusic(userId);
+      setTracks(list);
       setPending(null);
-      pushToast("success", "Трек добавлен в профиль", title);
+      setPinNow(false);
+      pushToast("success", pinNow ? "Трек добавлен и закреплён" : "Трек добавлен в профиль", title);
+      window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
       pushToast("error", "Не удалось добавить трек", e instanceof Error ? e.message : undefined);
     } finally { setBusy(false); }
+  };
+
+  const playTrackInQueue = async (clicked: net.MusicTrack) => {
+    if (playBusyId) return;
+    setPlayBusyId(clicked.id);
+    try {
+      const pairs = await Promise.all(tracks.map(async (item) => {
+        let src = "";
+        try { src = await net.fileUrl(item.fileRef); } catch { /* fallback */ }
+        if (!src) src = db.attachmentUrl({ file_ref: item.fileRef }) || "";
+        return { item, src };
+      }));
+      const ok = pairs.filter((p) => p.src);
+      let idx = ok.findIndex((p) => p.item.id === clicked.id);
+      if (idx < 0) { pushToast("error", "Не удалось открыть аудиофайл"); return; }
+      const queue = ok.map(({ item, src }) => ({
+        src, title: item.title, subtitle: item.artist || undefined, kind: "audio" as const,
+        userTrackId: item.id, fileRef: item.fileRef, ownerId: userId,
+      }));
+      globalPlayer.playQueue(queue, idx, { type: "user", userId });
+    } finally {
+      setPlayBusyId(null);
+    }
   };
 
   const togglePin = async (track: net.MusicTrack) => {
@@ -139,7 +170,10 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
     try {
       const pinned = await net.apiPinMusic(track.id);
       setTracks((prev) => prev.map((t) => ({ ...t, pinned: pinned && t.id === track.id })));
+      const list = await net.apiUserMusic(userId);
+      if (list.length) setTracks(list);
       pushToast("success", pinned ? "Трек закреплён" : "Закрепление снято", track.title);
+      window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
       pushToast("error", "Не удалось изменить закрепление", e instanceof Error ? e.message : undefined);
     } finally { setBusyId(null); }
@@ -152,6 +186,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
       await net.apiDeleteMusic(track.id);
       setTracks((prev) => prev.filter((t) => t.id !== track.id));
       pushToast("success", "Трек удалён из профиля", track.title);
+      window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
       pushToast("error", "Не удалось удалить трек", e instanceof Error ? e.message : undefined);
     } finally { setBusyId(null); }
@@ -162,26 +197,31 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
 
   return (
     <section className="glass rounded-[var(--radius-panel)] overflow-hidden" data-music-section={userId}>
-      <div className="px-4 py-3 flex items-center gap-3 border-b border-[var(--g-border)]">
+      <div className="px-4 py-3 flex flex-wrap items-center gap-2.5 border-b border-[var(--g-border)]">
         <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0">
           <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg>
         </span>
-        <span className="min-w-0 flex-1">
+        <span className="min-w-[140px] flex-1">
           <span className="block font-bold text-[14px] text-[var(--tx)]">Любимая музыка</span>
           <span className="block text-[11.5px] text-[var(--tx-faint)] mt-0.5">
             {tracks.length > 0 ? "Закреплённый трек и все добавленные песни" : own ? "Добавьте любимые треки — их увидят в вашем профиле" : "Пользователь пока не добавил треки"}
           </span>
         </span>
-        {own && (
-          <>
-            <GlassButton variant="soft" size="sm" onClick={() => fileRef.current?.click()} aria-label="Добавить трек в профиль">
-              <IconPlus size={15} /> Добавить
-            </GlassButton>
-            <input ref={fileRef} type="file" accept="audio/*,.mp3,.wav,.ogg,.opus,.m4a,.aac,.flac,.weba,.webm" hidden
-              aria-label="Аудиофайл для профиля"
-              onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ""; }} />
-          </>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <GlassButton variant="ghost" size="sm" onClick={() => globalPlayer.openPlaylist({ type: "user", userId })} aria-label="Открыть плейлист" title="Открыть плейлист">
+            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+          </GlassButton>
+          {own && (
+            <>
+              <GlassButton variant="soft" size="sm" onClick={() => fileRef.current?.click()} aria-label="Добавить трек в профиль">
+                <IconPlus size={15} /> Добавить
+              </GlassButton>
+              <input ref={fileRef} type="file" accept="audio/*,.mp3,.wav,.ogg,.opus,.m4a,.aac,.flac,.weba,.webm" hidden
+                aria-label="Аудиофайл для профиля"
+                onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ""; }} />
+            </>
+          )}
+        </div>
       </div>
       <div className="p-3">
         {loading ? (
@@ -193,13 +233,13 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
         ) : (
           <div className="space-y-2">
             {pinned && (
-              <TrackItem track={pinned} own={own} featured busy={busyId === pinned.id} onPin={togglePin} onDelete={deleteTrack} />
+              <TrackItem track={pinned} own={own} featured busy={busyId === pinned.id} playBusy={playBusyId === pinned.id} onPlayTrack={(t) => void playTrackInQueue(t)} onPin={togglePin} onDelete={deleteTrack} />
             )}
             {rest.length > 0 && (
               <div className="space-y-1">
                 {pinned && <div className="text-[11px] font-bold text-[var(--tx-faint)] px-1.5 pt-1">Ранее добавленные</div>}
                 {rest.map((t) => (
-                  <TrackItem key={t.id} track={t} own={own} busy={busyId === t.id} onPin={togglePin} onDelete={deleteTrack} />
+                  <TrackItem key={t.id} track={t} own={own} busy={busyId === t.id} playBusy={playBusyId === t.id} onPlayTrack={(t) => void playTrackInQueue(t)} onPin={togglePin} onDelete={deleteTrack} />
                 ))}
               </div>
             )}
@@ -218,8 +258,14 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
             <input className="field mb-3" value={pending.title} maxLength={120} autoFocus aria-label="Название трека"
               onChange={(e) => setPending((p) => p ? { ...p, title: e.target.value } : p)} />
             <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">Исполнитель (необязательно)</label>
-            <input className="field mb-4" value={pending.artist} maxLength={120} aria-label="Исполнитель"
+            <input className="field mb-3" value={pending.artist} maxLength={120} aria-label="Исполнитель"
               onChange={(e) => setPending((p) => p ? { ...p, artist: e.target.value } : p)} />
+            <div className="glass-soft rounded-xl p-1 flex gap-1 mb-4">
+              <button type="button" disabled={busy} aria-pressed={!pinNow} onClick={() => setPinNow(false)}
+                className={`liquid-segment flex-1 ${!pinNow ? "is-active" : ""}`}>Просто в список</button>
+              <button type="button" disabled={busy} aria-pressed={pinNow} onClick={() => setPinNow(true)}
+                className={`liquid-segment flex-1 ${pinNow ? "is-active" : ""}`}>Закрепить сразу</button>
+            </div>
             <div className="flex gap-2">
               <GlassButton variant="soft" className="flex-1" onClick={() => setPending(null)} disabled={busy}>Отмена</GlassButton>
               <GlassButton variant="primary" className="flex-1" onClick={() => void submitTrack()} disabled={busy}>
@@ -231,5 +277,33 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
         </ModalPortal>
       )}
     </section>
+  );
+}
+
+/** Компактная плашка закреплённого трека под плитками профиля — открывает шторку плейлиста. */
+export function PinnedMusicPill({ userId }: { userId: string }) {
+  const [tracks, setTracks] = useState<net.MusicTrack[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      void net.apiUserMusic(userId).then((list) => { if (alive) setTracks(list); }).catch(() => {});
+    };
+    load();
+    window.addEventListener("maxandra:music-changed", load);
+    return () => { alive = false; window.removeEventListener("maxandra:music-changed", load); };
+  }, [userId]);
+
+  const track = tracks.find((t) => t.pinned) || null;
+  if (!track) return null;
+
+  return (
+    <button type="button" onClick={() => globalPlayer.openPlaylist({ type: "user", userId })} data-music-pill
+      aria-label={`Открыть плейлист: ${track.title}`} title="Открыть плейлист"
+      className="mt-2.5 max-w-full inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 glass-soft text-[12px] font-semibold text-[var(--tx)] cursor-pointer control-motion">
+      <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[var(--acc)] shrink-0"><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg>
+      <span className="truncate min-w-0">{track.artist ? `${track.artist} - ` : ""}{track.title}</span>
+      <span className="shrink-0 text-[var(--tx-faint)] text-[14px] leading-none">›</span>
+    </button>
   );
 }

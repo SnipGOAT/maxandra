@@ -6,6 +6,7 @@ import * as net from "../lib/net";
 import * as router from "../lib/router";
 import { useApp } from "../state/store";
 import { globalPlayer } from "../lib/globalPlayer";
+import type { PlayerTrack } from "../lib/globalPlayer";
 import { stickerImageSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
 import {
@@ -567,15 +568,39 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
   const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
   useEffect(() => () => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
   const pstate = useSyncExternalStore(globalPlayer.subscribe, globalPlayer.getState);
-  const isCurrent = pstate.track?.src === url;
+  const isCurrent = pstate.track?.src === url || (!!m.file_data && pstate.track?.src === m.file_data) || (!!m.file_ref && !!pstate.track?.fileRef && pstate.track.fileRef === m.file_ref);
   const playing = isCurrent && pstate.playing;
   const prog = isCurrent && pstate.duration ? pstate.currentTime / pstate.duration : 0;
   const buffered = isCurrent ? pstate.buffered : 0;
   const error = isCurrent && pstate.error;
-  const title = m.file_name ?? "Аудио";
+  const title = (m.file_name || m.text || "Аудио").replace(/\.[^.]+$/, "") || "Аудио";
+  const buildChatQueue = (): { queue: PlayerTrack[]; idx: number } | null => {
+    const rows = db.chatAudioMessages(m.chat_id);
+    const pairs = rows.map((item) => {
+      const mine = item.id === m.id;
+      const itemSrc = mine ? url : (db.attachmentUrl(item) || "");
+      if (!itemSrc) return null;
+      const track: PlayerTrack = {
+        src: itemSrc,
+        title: (item.file_name || item.text || "Аудио").replace(/\.[^.]+$/,"") || "Аудио",
+        subtitle: mine ? subtitle : (db.getUser(item.sender_id)?.name || undefined),
+        kind: "audio",
+        fileRef: item.file_ref || undefined,
+      };
+      return { id: item.id, track };
+    }).filter((x): x is { id: string; track: PlayerTrack } => !!x);
+    const idx = pairs.findIndex((p) => p.id === m.id);
+    if (idx < 0) return null;
+    return { queue: pairs.map((p) => p.track), idx };
+  };
+  const playFromChat = (startFrac?: number) => {
+    const built = buildChatQueue();
+    if (built) globalPlayer.playQueue(built.queue, built.idx, { type: "chat", chatId: m.chat_id }, startFrac);
+    else globalPlayer.playTrack({ src: url, title, subtitle, kind: "audio", fileRef: m.file_ref || undefined }, startFrac);
+  };
   const toggle = () => {
     if (isCurrent) globalPlayer.toggle();
-    else globalPlayer.playTrack({ src: url, title, subtitle, kind: "audio" });
+    else playFromChat();
   };
   const seekTo = (clientX: number) => {
     const el = waveRef.current;
@@ -583,7 +608,7 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
     const rect = el.getBoundingClientRect();
     const frac = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     if (isCurrent) globalPlayer.seek(frac);
-    else globalPlayer.playTrack({ src: url, title, subtitle, kind: "audio" }, frac);
+    else playFromChat(frac);
   };
   const bars = 22;
   let seed = 0;
