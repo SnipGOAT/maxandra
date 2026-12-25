@@ -8,11 +8,11 @@ import { attachmentUrl, subscribeFileUrlReady } from "../lib/db";
 import { useEnergyEnabled } from "../lib/energySaving";
 
 import {
-  Activity, Archive, AtSign, Ban, BarChart3, Bell, BellOff, Bookmark, Cake, Calendar, Camera, ChartColumn,
+  Activity, Archive, ArrowUpDown, AtSign, Ban, BarChart3, Bell, BellOff, Bookmark, Cake, Calendar, Camera, ChartColumn,
   Check, CheckCheck, ChevronDown, ChevronLeft, ChevronUp, CircleAlert, CirclePlay, CircleUserRound, Clock, Cookie, Copy, CornerDownLeft, Database, Download,
   Droplets, Ellipsis, ExternalLink, EllipsisVertical, Eye, FileText, Filter, Folder, Forward, Gauge, GripVertical, Heart, History, Image as ImageIcon,
   Info, Keyboard, Laptop, Link2, ListMusic, Lock, LockOpen, LogOut, Mail, Megaphone, MessageCircle, MessagesSquare, Mic, MicOff,
-  Moon, Monitor, MonitorUp, Music, Palette, Paperclip, Pause, Pencil, Phone, PictureInPicture2, Pin, Play, Plus, RefreshCw, Repeat, Reply, Search,
+  Moon, Monitor, MonitorUp, Music, Palette, Paperclip, Pause, Pencil, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, PictureInPicture2, Pin, Play, Plus, RefreshCw, Repeat, Reply, Search,
   SendHorizontal, Settings, Share2, Shield, ShieldCheck, Shuffle, SkipBack, SkipForward, Smile, Smartphone, Square, Sticker, Sun, Trash2, TrendingUp,
   TriangleAlert, Type, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, X,
 } from "lucide-react";
@@ -53,6 +53,10 @@ export const IconImage = makeIcon(ImageIcon);
 export const IconVideo = makeIcon(Video);
 export const IconVideoOff = makeIcon(VideoOff);
 export const IconPhone = makeIcon(Phone);
+export const IconPhoneIncoming = makeIcon(PhoneIncoming);
+export const IconPhoneOutgoing = makeIcon(PhoneOutgoing);
+export const IconPhoneMissed = makeIcon(PhoneMissed);
+export const IconArrowUpDown = makeIcon(ArrowUpDown);
 export const IconBack = makeIcon(ChevronLeft);
 export const IconSearch = makeIcon(Search);
 export const IconPlus = makeIcon(Plus);

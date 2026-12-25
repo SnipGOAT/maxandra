@@ -23,6 +23,11 @@ describe("routing: usernames, saved messages, public channel/group slugs", () =>
     expect(parseRoute("/c/abc123")).toEqual({ name: "channelLink", code: "abc123" });
   });
 
+  it("parses the global search page route", () => {
+    expect(parseRoute("/search")).toEqual({ name: "search" });
+    expect(parseRoute("/search/")).toEqual({ name: "search" });
+  });
+
   it("builds canonical URLs", () => {
     expect(directChatPath({ username: "Alice", id: "id1" })).toBe("/chat/alice");
     expect(directChatPath(null)).toBe("/chat/saved_messages");
@@ -48,8 +53,11 @@ describe("routing: usernames, saved messages, public channel/group slugs", () =>
     expect(view).toContain("unpinIfMissing: true");
     const app = readFileSync("src/App.tsx", "utf8");
     expect(app).toContain('root.dataset.wallpaper');
+    expect(app).toContain('route.name === "search"');
+    expect(app).not.toContain("shell-garland-band");
     const css = readFileSync("src/index.css", "utf8");
-    expect(css).toContain(".app-root[data-wallpaper] .shell-garland-band");
+    expect(css).not.toContain("shell-garland-band");
+    expect(css).toMatch(/\.glass-panel--side,\s*\.glass-panel--top,\s*\.glass-panel--bar\s*\{[^}]*background:\s*transparent\s*!important/);
     expect(css).toContain("--garland-zone: 78px");
     expect(css).toContain("--garland-zone: 82px");
   });

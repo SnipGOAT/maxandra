@@ -1984,7 +1984,16 @@ export function vote(messageId: string, userId: string, optionId: string): void 
 }
 
 /* ---------- закреплённые сообщения ---------- */
-export function pinnedMessagesForChat(chatId: string): PinnedMessageRow[] {
+/** Закрепы чата; скрытые только для меня сообщения (msg.hide) в мой список не попадают. */
+export function pinnedMessagesForChat(chatId: string, meId?: string): PinnedMessageRow[] {
+  if (meId) {
+    return all<PinnedMessageRow>(
+      `SELECT pm.* FROM pinned_messages pm WHERE pm.chat_id=?
+         AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=pm.message_id AND mh.user_id=?)
+       ORDER BY pm.pinned_at ASC`,
+      [chatId, meId]
+    );
+  }
   return all<PinnedMessageRow>("SELECT * FROM pinned_messages WHERE chat_id=? ORDER BY pinned_at ASC", [chatId]);
 }
 export function pinMessage(chatId: string, messageId: string, userId: string): void {
@@ -2028,30 +2037,30 @@ export function setDraft(userId: string, chatId: string, text: string): void {
 export function searchInChat(chatId: string, q: string): MessageRow[] {
   const query = q.trim();
   if (!query) return [];
-  /* FTS5 полнотекстовый поиск с fallback на LIKE (если FTS5 не поддерживается). */
-  try {
-    const rows = all<Record<string, unknown>>(
-      `SELECT m.* FROM messages m
-       JOIN messages_fts f ON f.rowid = m.rowid
-       WHERE m.chat_id = ? AND m.kind IN ('text','image') AND messages_fts MATCH ?
-       ORDER BY m.created_at DESC LIMIT 30`,
-      [chatId, query]
-    );
-    if (rows.length > 0) return rows.map(normMsg);
-  } catch { /* FTS5 не поддерживается — fallback ниже */ }
-  /* LIKE/LOWER в SQLite не сворачивают кириллицу — фильтруем в JS. */
+  /* Фильтр в JS: корректно работает с кириллицей, спецсимволами FTS и именами
+     файлов; LIKE/LOWER в SQLite кириллицу не сворачивают. Отложенные сообщения,
+     которые ещё не доставлены, в результатах не показываем. */
   const needle = query.toLowerCase();
-  const rows = all<Record<string, unknown>>("SELECT * FROM messages WHERE chat_id=? AND kind IN ('text','image') ORDER BY created_at DESC LIMIT 1000", [chatId]).map(normMsg);
-  return rows.filter((m) => (m.text || "").toLowerCase().includes(needle)).slice(0, 30);
+  const rows = all<Record<string, unknown>>(
+    "SELECT * FROM messages WHERE chat_id=? ORDER BY created_at DESC, rowid DESC LIMIT 2000",
+    [chatId]
+  ).map(normMsg);
+  return rows
+    .filter((m) => !isScheduledPending(m) && (
+      (m.text || "").toLowerCase().includes(needle) ||
+      (m.file_name || "").toLowerCase().includes(needle)
+    ))
+    .slice(0, 50);
 }
 export interface MessageSearchHit { id: string; chat_id: string; text: string; kind: string; created_at: number; chat_title: string; chat_type: string }
 export function searchMessages(meId: string, q: string): MessageSearchHit[] {
   const needle = q.trim().toLowerCase();
   if (!needle) return [];
   /* SQLite LOWER()/LIKE не сворачивают регистр кириллицы (только ASCII),
-     поэтому для корректного поиска по русскому тексту фильтруем в JS. */
-  const rows = all<MessageSearchHit>(
-    `SELECT m.id, m.chat_id, m.text, m.kind, m.created_at,
+     поэтому для корректного поиска по русскому тексту фильтруем в JS.
+     Скрытые мной сообщения уже удалены локально, отложенные — отсеиваем. */
+  const rows = all<MessageSearchHit & { extra?: string | null }>(
+    `SELECT m.id, m.chat_id, m.text, m.kind, m.created_at, m.extra,
             CASE WHEN c.type='direct' THEN COALESCE((SELECT u2.name FROM chat_members cm2 JOIN users u2 ON u2.id=cm2.user_id WHERE cm2.chat_id=c.id AND cm2.user_id<>? LIMIT 1), 'Избранное')
                  ELSE c.title END AS chat_title,
             c.type AS chat_type
@@ -2060,7 +2069,15 @@ export function searchMessages(meId: string, q: string): MessageSearchHit[] {
      ORDER BY m.created_at DESC LIMIT 1000`,
     [meId, meId]
   );
-  return rows.filter((r) => (r.text || "").toLowerCase().includes(needle)).slice(0, 25);
+  return rows
+    .filter((r) => {
+      if (!(r.text || "").toLowerCase().includes(needle)) return false;
+      try {
+        const ex = JSON.parse(r.extra || "{}") as { scheduledAt?: number; delivered?: number };
+        return !(ex.scheduledAt && !ex.delivered);
+      } catch { return true; }
+    })
+    .slice(0, 50);
 }
 
 /* ---------- друзья ---------- */
@@ -2437,7 +2454,12 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       break;
     case "pinmsg.add": {
       const r = (o.row ?? o) as Record<string, unknown>;
-      d.run("INSERT OR IGNORE INTO pinned_messages(id,chat_id,message_id,pinned_by,pinned_at) VALUES(?,?,?,?,?)", [str(r.id), str(r.chat_id), str(r.message_id), str(r.pinned_by), num(r.pinned_at)]);
+      /* Если сообщение скрыто у меня (удалено только для меня) — не возвращаем его в закрепы. */
+      d.run(
+        `INSERT OR IGNORE INTO pinned_messages(id,chat_id,message_id,pinned_by,pinned_at)
+         SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM message_hides WHERE message_id=? AND user_id=?)`,
+        [str(r.id), str(r.chat_id), str(r.message_id), str(r.pinned_by), num(r.pinned_at), str(r.message_id), currentUser || ""]
+      );
       break;
     }
     case "pinmsg.del":

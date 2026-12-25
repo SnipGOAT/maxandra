@@ -10,6 +10,8 @@ import { globalPlayer } from "../lib/globalPlayer";
 import { WALLPAPER_PRESETS } from "../lib/wallpapers";
 import { useApp } from "../state/store";
 import { compressImage, fileToDataURL, formatDayLabel, formatDuration, formatTime, plural } from "../lib/utils";
+import { snippetAroundMatch } from "../lib/search";
+import HighlightText from "./HighlightText";
 import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
 import {
   Avatar, GlassButton, IconAttach, IconBack, IconBell, IconBellOff, IconCamera, IconChats, IconCheck, IconChevronDown, IconChevronUp, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
@@ -287,7 +289,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const reactions = useMemo(() => db.reactionsForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const readSet = useMemo(() => (user ? db.readsByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const deliveredSet = useMemo(() => (user ? db.deliveriesByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pinnedMsgs = useMemo(() => db.pinnedMessagesForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pinnedMsgs = useMemo(() => db.pinnedMessagesForChat(chatId, user?.id), [chatId, user?.id, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinnedCurId = pinnedMsgs.length ? pinnedMsgs[Math.min(pinnedIndex, pinnedMsgs.length - 1)]?.message_id ?? null : null;
   const votes = useMemo(() => db.pollVotesForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   /* Группировка реакций/голосов по message_id один раз (O(n)) — раньше каждый
@@ -317,7 +319,24 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     }, 300);
     return () => { alive = false; window.clearTimeout(t); };
   }, [chatId, searchQ]);
-  const searchResults = net.isServer() && serverSearchState?.q === searchQ.trim() ? serverSearchState.rows : localSearchResults;
+  /* Сервер может вернуть и собственное отложенное сообщение — в ленте его ещё нет,
+     поэтому в результатах поиска показываем только реально видимые сообщения. */
+  const serverSearchRows = useMemo(() => {
+    if (!(net.isServer() && serverSearchState?.q === searchQ.trim())) return [];
+    return serverSearchState.rows.filter((r) => {
+      try {
+        const ex = JSON.parse(String((r as unknown as { extra?: string }).extra || "{}")) as { scheduledAt?: number; delivered?: number };
+        return !(ex.scheduledAt && !ex.delivered);
+      } catch { return true; }
+    });
+  }, [serverSearchState, searchQ]);
+  /* Объединяем серверную историю (FTS) с локальными совпадениями: локальный поиск
+     умеет имена файлов и вложения, сервер — старые сообщения вне локального окна. */
+  const searchResults = useMemo(() => {
+    const map = new Map<string, db.MessageRow>();
+    for (const r of [...serverSearchRows, ...localSearchResults]) if (!map.has(String(r.id))) map.set(String(r.id), r);
+    return [...map.values()].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)).slice(0, 50);
+  }, [serverSearchRows, localSearchResults]);
 
   const msgById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const reactionArr = useCallback((msgId: string) => reactionsByMsg.get(msgId) ?? [], [reactionsByMsg]);
@@ -1416,25 +1435,43 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       {/* поиск по чату */}
       <AnimatePresence>
         {searchOpen && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="shrink-0 relative">
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="shrink-0 relative z-30">
             <div className="overflow-hidden">
             <div className="mx-3 sm:mx-6 mb-1.5 relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={15} /></span>
-              <input autoFocus className="field pl-9 !py-2" placeholder="Поиск по сообщениям" value={searchQ} onChange={(e) => setSearchQ(e.target.value)} />
+              <input autoFocus className="field pl-9 pr-9 !py-2" placeholder="Поиск по сообщениям" aria-label="Поиск по сообщениям" value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") { e.preventDefault(); setSearchOpen(false); }
+                  if (e.key === "Enter" && searchResults.length > 0) { e.preventDefault(); scrollToMessage(searchResults[0].id); }
+                }} />
+              {searchQ && (
+                <button type="button" onClick={() => setSearchQ("")} aria-label="Очистить поиск" title="Очистить"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer">
+                  <IconClose size={15} />
+                </button>
+              )}
             </div>
             </div>
               {searchQ.trim() && (
                 <div className="absolute left-3 right-3 sm:left-6 sm:right-6 top-full mt-1 z-30 glass-deep rounded-2xl p-1.5 max-h-[240px] overflow-y-auto scroll-slim">
                   {searchResults.length === 0 ? (
-                    <div className="px-3 py-2 text-[12.5px] text-[var(--tx-faint)]">Ничего не найдено</div>
+                    <div className="px-3 py-2 text-[12.5px] text-[var(--tx-faint)]">
+                      {net.isServer() && !serverSearchState ? "Поиск…" : "Ничего не найдено"}
+                    </div>
                   ) : (
-                    searchResults.map((r) => (
-                      <button key={r.id} onClick={() => scrollToMessage(r.id)}
-                        className="w-full text-left rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] cursor-pointer">
-                        <span className="block text-[12.5px] text-[var(--tx)] truncate">{r.kind === "sticker" ? stickers.stickerPreviewText(r.text) : (r.text || "[вложение]")}</span>
-                        <span className="block text-[10.5px] text-[var(--tx-faint)]">{formatDayLabel(r.created_at)}, {formatTime(r.created_at)}</span>
-                      </button>
-                    ))
+                    searchResults.map((r) => {
+                      const preview = r.kind === "sticker" ? stickers.stickerPreviewText(r.text) : (r.text || r.file_name || "[вложение]");
+                      return (
+                        <button key={r.id} onClick={() => scrollToMessage(r.id)}
+                          className="w-full text-left rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] cursor-pointer">
+                          <span className="block text-[12.5px] text-[var(--tx)] truncate">
+                            <HighlightText text={snippetAroundMatch(preview, searchQ.trim(), 120, 40)} query={searchQ.trim()} />
+                          </span>
+                          <span className="block text-[10.5px] text-[var(--tx-faint)]">{formatDayLabel(r.created_at)}, {formatTime(r.created_at)}</span>
+                        </button>
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -1892,29 +1929,34 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       </AnimatePresence>
 
       {/* ======= Модалки ======= */}
-      <AnimatePresence>{confirmDel && (
+      <AnimatePresence>{confirmDel && (() => {
+        const canDeleteForAll = confirmDel.sender_id === user.id || (isManager && (meta.type === "group" || meta.type === "channel"));
+        return (
         <ModalShell onClose={() => setConfirmDel(null)} width={380}>
           <div className="font-display font-bold text-[18px] text-[var(--tx)]">Удалить сообщение?</div>
           <p className="text-[13.5px] text-[var(--tx-dim)] mt-2 leading-relaxed">
-            «Удалить у всех» — сообщение исчезнет у всех участников чата. «Только у меня» — скроется только в вашем аккаунте.
+            {canDeleteForAll
+              ? "«Удалить у всех» — сообщение исчезнет у всех участников чата. «Удалить у меня» — скроется только в вашем аккаунте."
+              : "Сообщение скроется только у вас — у остальных участников оно останется."}
           </p>
           <div className="flex flex-col gap-2 mt-5">
-            {(confirmDel.sender_id === user.id || (isManager && (meta.type === "group" || meta.type === "channel"))) && (
+            {canDeleteForAll && (
               <GlassButton variant="danger" onClick={() => {
                 const id = confirmDel.id;
                 db.deleteMessage(id); clearDeletedRefs(id); setConfirmDel(null);
                 pushToast("info", "Сообщение удалено у всех");
               }}>Удалить у всех</GlassButton>
             )}
-            <GlassButton variant={(confirmDel.sender_id === user.id || (isManager && (meta.type === "group" || meta.type === "channel"))) ? "soft" : "danger"} onClick={() => {
+            <GlassButton variant={canDeleteForAll ? "soft" : "danger"} onClick={() => {
               const id = confirmDel.id;
               db.hideMessageForMe(id, user.id); clearDeletedRefs(id); setConfirmDel(null);
-              pushToast("info", "Сообщение удалено только у вас");
-            }}>Удалить только у меня</GlassButton>
+              pushToast("info", "Сообщение удалено у вас");
+            }}>Удалить у меня</GlassButton>
             <GlassButton variant="ghost" onClick={() => setConfirmDel(null)}>Отмена</GlassButton>
           </div>
         </ModalShell>
-      )}</AnimatePresence>
+        );
+      })()}</AnimatePresence>
       <AnimatePresence>{forwardMsg && <ForwardModal meId={user.id} onClose={() => setForwardMsg(null)} onPick={doForward} />}</AnimatePresence>
       <AnimatePresence>{groupOpen && (meta.type === "group" || meta.type === "channel") && (
         <GroupModal chatId={chatId} meId={user.id} type={meta.type} onClose={() => setGroupOpen(false)}
@@ -2145,7 +2187,28 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
   const [link, setLink] = useState(meta?.inviteLink ?? "");
   const [linkState, setLinkState] = useState<"idle" | "checking" | "free" | "busy" | "invalid">("idle");
   const [lightboxSrc, setLightboxSrc] = useState<{ src: string; kind: string; name: string | null } | null>(null);
+  const [serverCandidates, setServerCandidates] = useState<Array<{ id: string; name: string; username: string; avatar: string | null; video_avatar?: string | null; status?: string }>>([]);
+  const candidatesSeqRef = useRef(0);
   useEscapeClose(!!lightboxSrc, () => setLightboxSrc(null));
+  useEffect(() => {
+    const q = query.trim();
+    if (!net.isServer() || q.length < 2) { setServerCandidates([]); return; }
+    const seq = ++candidatesSeqRef.current;
+    let alive = true;
+    const t = window.setTimeout(() => {
+      void net.apiSearchUsers(q).then((rows) => {
+        if (!alive || seq !== candidatesSeqRef.current) return;
+        try { db.cachePublicUsers(rows); } catch { /* noop */ }
+        setServerCandidates(rows.map((r) => ({
+          id: String(r.id || ""), name: String(r.name || ""), username: String(r.username || ""),
+          avatar: (r.avatar as string | null) ?? null,
+          video_avatar: (r.video_avatar as string | null) ?? null,
+          status: String(r.status || ""),
+        })).filter((p) => p.id));
+      }).catch(() => { /* noop */ });
+    }, 250);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [query]);
   const isOwner = meta?.myRole === "owner";
   const isManager = meta?.myRole === "owner" || meta?.myRole === "admin";
   const media = useMemo(() => db.chatMedia(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2207,7 +2270,14 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
   };
   if (!meta) return null;
   const memberIds = new Set(meta.members.map((m) => m.id));
-  const candidates = db.searchUsers(query, meId).filter((u) => !memberIds.has(u.id));
+  const candidatesMap = new Map<string, db.UserRow>();
+  for (const u of db.searchUsers(query, meId)) if (!memberIds.has(u.id)) candidatesMap.set(u.id, u);
+  for (const sp of serverCandidates) {
+    if (!memberIds.has(sp.id) && !candidatesMap.has(sp.id)) {
+      candidatesMap.set(sp.id, { ...sp, created_at: 0, last_seen: 0 } as unknown as db.UserRow);
+    }
+  }
+  const candidates = [...candidatesMap.values()];
   const saveInfo = () => {
     db.updateChatMeta(chatId, { title: name, description: desc });
     pushToast("success", "Сохранено", "Название и описание обновлены");

@@ -254,6 +254,12 @@ const realtimeAudience = require("./realtime-audience.cjs");
 const searchIndex = require("./search-index.cjs");
 const snapshotQuery = require("./snapshot-query.cjs");
 let searchIndexAvailable = false;
+/* Убираем закрепы сообщений, которых уже нет (старые удаления/восстановления). */
+function cleanupOrphanPinnedMessages() {
+  try {
+    db.prepare("DELETE FROM pinned_messages WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.id=pinned_messages.message_id)").run();
+  } catch (e) { console.warn("⚠️ Очистка осиротевших закрепов пропущена:", e.message); }
+}
 
 // Инициализация Firebase Admin SDK
 // Ключи берутся из переменных окружения (настраиваются в панели Amvera)
@@ -716,6 +722,7 @@ try {
   db.exec("UPDATE messages SET scheduled_ts=CAST(json_extract(CASE WHEN json_valid(extra) THEN extra ELSE '{}' END,'$.scheduledAt') AS INTEGER) WHERE scheduled_ts IS NULL AND extra LIKE '%scheduledAt%'");
 } catch (e) { console.warn("⚠️ Бэкфилл scheduled_ts не выполнен:", e.message); }
 searchIndexAvailable = searchIndex.ensureSearchIndex(db);
+cleanupOrphanPinnedMessages();
 
 /* Триггеры для отслеживания времени последнего изменения (нужны для инкрементальной синхронизации). */
 /* Триггеры updated_at: в AFTER UPDATE SQLite отдаёт в NEW.updated_at старое
@@ -2301,6 +2308,7 @@ function initializeDatabase() {
     try { db.exec(sql); } catch { /* колонка уже есть */ }
   }
   searchIndexAvailable = searchIndex.ensureSearchIndex(db);
+  cleanupOrphanPinnedMessages();
 }
 
 function forceRecoverDatabase() {
@@ -6595,7 +6603,9 @@ app.get("/api/snapshot", (req, res) => {
     drafts: db.prepare("SELECT * FROM drafts WHERE user_id=?").all(me).filter(d => !isIncremental || d.updated_at > sinceTs),
     votes,
     pinnedMessages: db.prepare(
-      `SELECT pm.* FROM pinned_messages pm WHERE pm.chat_id IN (${myChats}) AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=pm.message_id AND mh.user_id=?)${incPinnedMsgs}`
+      `SELECT pm.* FROM pinned_messages pm WHERE pm.chat_id IN (${myChats})
+         AND EXISTS (SELECT 1 FROM messages mx WHERE mx.id=pm.message_id)
+         AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=pm.message_id AND mh.user_id=?)${incPinnedMsgs}`
     ).all(...pinnedMsgArgs),
     archived: db.prepare("SELECT * FROM archived_chats WHERE user_id=?").all(me).filter(a => !isIncremental || a.archived_at > sinceTs),
     muted: db.prepare("SELECT * FROM muted_chats WHERE user_id=?").all(me).filter(m => !isIncremental || m.updated_at > sinceTs),
@@ -6681,18 +6691,18 @@ app.get("/api/chats/:id/messages/search", (req, res) => {
           `SELECT m.* FROM messages m
            JOIN messages_fts ON messages_fts.rowid = m.rowid
            WHERE m.chat_id=? AND m.kind IN ('text','image')
-             AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+             AND (m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
              AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
              AND messages_fts MATCH ?
            ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`
-        ).all(chatId, me, now(), me, phrase, limit)
+        ).all(chatId, now(), me, phrase, limit)
       : db.prepare(
           `SELECT * FROM messages WHERE chat_id=? AND kind IN ('text','image')
-             AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
+             AND (scheduled_ts IS NULL OR scheduled_ts<=?)
              AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)
              AND instr(ulower(COALESCE(text,'')), ?) > 0
            ORDER BY created_at DESC, rowid DESC LIMIT ?`
-        ).all(chatId, me, now(), me, q, limit);
+        ).all(chatId, now(), me, q, limit);
     res.json({ messages });
   } catch (e) {
     console.error("Chat search error:", e);
@@ -6723,11 +6733,11 @@ app.get("/api/messages/search", (req, res) => {
       JOIN chat_members cm ON cm.chat_id=m.chat_id
       JOIN chats c ON c.id=m.chat_id
       WHERE cm.user_id=? AND m.kind IN ('text','image')
-        AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+        AND (m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
         AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
         AND ${matchClause}
       ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?
-    `).all(me, me, me, now(), me, matchArg, limit);
+    `).all(me, me, now(), me, matchArg, limit);
     res.json({ messages });
   } catch (e) {
     console.error("Global message search error:", e);

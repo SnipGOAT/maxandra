@@ -14,6 +14,8 @@ export interface PlayerTrack {
 }
 
 export type PlaylistSource = { type: "user"; userId: string } | { type: "chat"; chatId: string } | { type: "queue" };
+/** off — без повтора, all — повтор всего списка, one — повтор текущего трека. */
+export type RepeatMode = "off" | "all" | "one";
 
 export interface PlayerState {
   track: PlayerTrack | null;
@@ -24,7 +26,7 @@ export interface PlayerState {
   error: boolean;
   queue: PlayerTrack[];
   queueIndex: number;
-  repeat: boolean;
+  repeatMode: RepeatMode;
   shuffle: boolean;
   playlistOpen: boolean;
   playlistSource: PlaylistSource | null;
@@ -34,7 +36,7 @@ type Listener = () => void;
 
 const INITIAL: PlayerState = {
   track: null, playing: false, currentTime: 0, duration: 0, buffered: 0, error: false,
-  queue: [], queueIndex: 0, repeat: false, shuffle: false,
+  queue: [], queueIndex: 0, repeatMode: "off", shuffle: false,
   playlistOpen: false, playlistSource: null,
 };
 
@@ -81,7 +83,13 @@ class GlobalPlayer {
     a.addEventListener("pause", () => this.emit({ playing: false }));
     a.addEventListener("ended", () => {
       this.clearFallback();
-      if (this.state.queue.length > 0 && (this.state.repeat || this.state.queueIndex + 1 < this.state.queue.length)) {
+      if (this.state.repeatMode === "one") {
+        try { a.currentTime = 0; } catch { /* noop */ }
+        this.emit({ currentTime: 0 });
+        a.play().catch(() => this.emit({ playing: false, error: true }));
+        return;
+      }
+      if (this.state.queue.length > 0 && (this.state.repeatMode === "all" || this.state.queueIndex + 1 < this.state.queue.length)) {
         this.next();
       } else {
         this.emit({ playing: false, currentTime: 0 });
@@ -162,7 +170,7 @@ class GlobalPlayer {
   }
 
   next(): void {
-    const { queue, queueIndex, repeat, shuffle } = this.state;
+    const { queue, queueIndex, repeatMode, shuffle } = this.state;
     if (!queue.length) return;
     if (shuffle && queue.length > 1) {
       let nextIdx = queueIndex;
@@ -171,15 +179,15 @@ class GlobalPlayer {
       return;
     }
     if (queueIndex + 1 < queue.length) { this.startAt(queueIndex + 1); return; }
-    if (repeat) { this.startAt(0); return; }
+    if (repeatMode === "all") { this.startAt(0); return; }
     this.pause();
   }
 
   prev(): void {
-    const { queue, queueIndex, repeat, currentTime } = this.state;
+    const { queue, queueIndex, repeatMode, currentTime } = this.state;
     if (!queue.length) return;
     if (currentTime > 3 && this.audio) { this.seek(0); return; }
-    const nextIdx = queueIndex > 0 ? queueIndex - 1 : (repeat ? queue.length - 1 : 0);
+    const nextIdx = queueIndex > 0 ? queueIndex - 1 : (repeatMode === "all" ? queue.length - 1 : 0);
     this.startAt(nextIdx);
   }
 
@@ -198,8 +206,10 @@ class GlobalPlayer {
     this.loadAndPlay();
   }
 
+  /** Цикл: off → all (повтор списка) → one (повтор трека) → off. */
   toggleRepeat(): void {
-    this.emit({ repeat: !this.state.repeat });
+    const next: RepeatMode = this.state.repeatMode === "off" ? "all" : this.state.repeatMode === "all" ? "one" : "off";
+    this.emit({ repeatMode: next });
   }
 
   toggleShuffle(): void {

@@ -7,6 +7,9 @@ import type { TypingInfo } from "../state/store";
 import { formatListTime, plural, isVibrationEnabled } from "../lib/utils";
 import { typingPreviewMany } from "../lib/realtime";
 import { stickerPreviewText } from "../lib/stickers";
+import { navigate } from "../lib/router";
+import { textMatches } from "../lib/search";
+import HighlightText from "./HighlightText";
 import {
   Avatar, ConfirmModal, EmptyState, GlassButton, IconArchive, IconBellOff, IconBookmark, IconChats, IconCheck, IconChecks,
   IconClose, IconMegaphone, IconPin, IconPlus, IconSearch, IconTrash, IconUsers, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
@@ -22,13 +25,26 @@ export default function ChatsList() {
   const { user, tick, chatId, presence, typing, unreadNotificationsCount, notifications } = useAppState();
   const { openChat, pushToast, setTab, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications } = useAppActions();
   const [query, setQuery] = useState("");
+  const [serverPeople, setServerPeople] = useState<Array<{ id: string; name: string; username: string; avatar: string | null; video_avatar?: string | null; status?: string }>>([]);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderTitle, setNewFolderTitle] = useState("");
+  const [newFolderEmoji, setNewFolderEmoji] = useState("📁");
+  const [folderCreating, setFolderCreating] = useState(false);
+  const peopleSeqRef = useRef(0);
   const [folder, setFolder] = useState<Folder>("all");
-  /* Пользовательские папки (сервер): вкладки в списке чатов + фильтр по chat_ids. */
+  /* Пользовательские папки: вкладки в списке чатов + фильтр по chat_ids. */
   const [customFolders, setCustomFolders] = useState<CustomFolder[]>([]);
   useEffect(() => {
-    if (!user || !net.isServer()) return;
+    if (!user) return;
     let alive = true;
     const load = () => {
+      if (!net.isServer()) {
+        setCustomFolders(db.listChatFolders(user.id).map((f) => ({
+          id: f.id, title: f.title || "Папка", emoji: f.emoji || "📁",
+          chat_ids: db.listChatsInFolder(f.id),
+        })));
+        return;
+      }
       void net.apiChatFolders().then((res) => {
         if (!alive) return;
         const rows = (Array.isArray(res?.folders) ? res.folders : []) as Array<Record<string, unknown>>;
@@ -43,6 +59,7 @@ export default function ChatsList() {
     window.addEventListener("maxandra:folders-changed", onChange);
     return () => { alive = false; window.removeEventListener("maxandra:folders-changed", onChange); };
   }, [user]);
+  useEscapeClose(newFolderOpen, () => { if (!folderCreating) setNewFolderOpen(false); });
   const [showNew, setShowNew] = useState(false);
   useEffect(() => {
     const onNew = () => setShowNew(true);
@@ -58,6 +75,39 @@ export default function ChatsList() {
 
   const chats = useMemo(() => (user ? db.listChats(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setChatMenu(null); }, [chats.length]);
+  /* Поиск людей в списке чатов: локальный кэш + сервер (логин/имя/телефон). */
+  useEffect(() => {
+    const q = query.trim();
+    if (!user || q.length < 2) { setServerPeople([]); return; }
+    const seq = ++peopleSeqRef.current;
+    let alive = true;
+    const t = window.setTimeout(() => {
+      void net.apiSearchUsers(q).then((rows) => {
+        if (!alive || seq !== peopleSeqRef.current) return;
+        try { db.cachePublicUsers(rows); } catch { /* noop */ }
+        setServerPeople(rows
+          .map((r) => ({
+            id: String(r.id || ""), name: String(r.name || ""), username: String(r.username || ""),
+            avatar: (r.avatar as string | null) ?? null,
+            video_avatar: (r.video_avatar as string | null) ?? null,
+            status: String(r.status || ""),
+          }))
+          .filter((p) => p.id && p.id !== user.id));
+      }).catch(() => { /* сеть недоступна — остаются локальные */ });
+    }, 250);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [query, user]);
+  const searchPeople = useMemo(() => {
+    const q = query.trim();
+    if (!user || !q) return [];
+    const map = new Map<string, { id: string; name: string; username: string; avatar: string | null; video_avatar?: string | null; status?: string }>();
+    for (const u of db.searchUsers(q, user.id)) {
+      map.set(u.id, { id: u.id, name: u.name, username: u.username, avatar: u.avatar, video_avatar: u.video_avatar, status: u.status });
+    }
+    for (const p of serverPeople) if (!map.has(p.id)) map.set(p.id, p);
+    return [...map.values()].slice(0, 10);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, query, tick, serverPeople]);
   /* Скрывшие время входа: «в сети» им не показываем, даже если запись presence
      ещё не успела устареть (сервер убирает их из списка онлайн, но не мгновенно). */
   const hiddenSeen = useMemo(() => {
@@ -73,6 +123,7 @@ export default function ChatsList() {
   const visible = chats.filter((c) => !c.archived);
   const archived = chats.filter((c) => c.archived);
   const q = query.trim().toLowerCase();
+  const qName = q.replace(/^@+/, "");
   const inFolder = (c: db.ChatListItem) => {
     if (folder === "all") return true;
     if (folder.startsWith("custom:")) {
@@ -81,13 +132,17 @@ export default function ChatsList() {
     }
     return c.type === folder;
   };
-  const filtered = visible.filter((c) => {
-    if (!inFolder(c)) return false;
+  const matchesQuery = (c: db.ChatListItem) => {
     if (!q) return true;
-    const name = c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other?.name ?? "") : c.title;
+    const name = c.type === "direct"
+      ? (c.other ? (db.getContactName(c.other.id) ?? c.other.name) : "Избранное")
+      : (c.title ?? "");
     const uname = c.type === "direct" ? (c.other?.username ?? "") : "";
-    return name.toLowerCase().includes(q) || uname.toLowerCase().includes(q);
-  });
+    const last = c.last?.text ?? c.draft ?? "";
+    return textMatches(name, q) || textMatches(uname, qName) || textMatches(last, q);
+  };
+  /* Во время поиска ищем по всем чатам, независимо от выбранной папки. */
+  const filtered = visible.filter((c) => (q ? matchesQuery(c) : inFolder(c)));
 
   const folders: Array<{ id: Folder; label: string; count: number }> = [
     { id: "all", label: "Все", count: visible.length },
@@ -108,6 +163,35 @@ export default function ChatsList() {
       title: c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other?.name ?? "Диалог") : c.title,
       x, y,
     });
+
+  const createFolderFromBar = async () => {
+    const title = newFolderTitle.trim();
+    if (!title || folderCreating) return;
+    setFolderCreating(true);
+    const id = "folder_" + Date.now() + Math.random().toString(36).slice(2, 6);
+    const emoji = newFolderEmoji || "📁";
+    try {
+      if (net.isServer()) await net.apiCreateChatFolder({ id, title, emoji });
+      else db.createChatFolder(id, user.id, title, emoji);
+      setCustomFolders((prev) => [...prev, { id, title, emoji, chat_ids: [] }]);
+      setFolder(`custom:${id}`);
+      setNewFolderTitle("");
+      setNewFolderEmoji("📁");
+      setNewFolderOpen(false);
+      window.dispatchEvent(new CustomEvent("maxandra:folders-changed"));
+      pushToast("success", "Папка создана", title);
+    } catch (e) {
+      pushToast("error", "Не удалось создать папку", e instanceof Error ? e.message : undefined);
+    } finally {
+      setFolderCreating(false);
+    }
+  };
+
+  const openPersonResult = (otherId: string) => {
+    const cid = db.openDirectChat(user.id, otherId);
+    setQuery("");
+    openChat(cid);
+  };
 
   return (
     <div className="flex flex-col h-full min-h-0" onClick={() => { setChatMenu(null); }}>
@@ -132,7 +216,7 @@ export default function ChatsList() {
             onOpenChat={(cid) => openChat(cid)}
           />
           <button type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent("maxandra:open-search"))} aria-label="Глобальный поиск" title="Глобальный поиск (Ctrl+K)"
+            onClick={() => navigate("/search")} aria-label="Глобальный поиск" title="Глобальный поиск (Ctrl+K)"
             className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <IconSearch size={20} sw={2} />
           </button>
@@ -148,12 +232,20 @@ export default function ChatsList() {
       <div className="px-4 pb-2">
         <div className="relative">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={17} /></span>
-          <input className="field pl-10" placeholder="Поиск чатов и людей" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="field pl-10 pr-10" placeholder="Поиск чатов и людей" aria-label="Поиск чатов и людей"
+            value={query} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }} />
+          {query && (
+            <button type="button" onClick={() => setQuery("")} aria-label="Очистить поиск" title="Очистить"
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer">
+              <IconClose size={16} />
+            </button>
+          )}
         </div>
       </div>
 
       {/* Папки */}
-      <div className="px-4 pb-2 flex gap-1.5 overflow-x-auto scroll-slim">
+      <div className="px-4 pb-2 flex gap-1.5 overflow-x-auto scroll-slim items-center">
         {folders.map((f) => (
           <button key={f.id} onClick={() => setFolder(f.id)}
             className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-bold control-motion cursor-pointer border ${
@@ -164,6 +256,10 @@ export default function ChatsList() {
             {f.label}{f.count > 0 && <span className="ml-1.5 opacity-70">{f.count}</span>}
           </button>
         ))}
+        <button type="button" onClick={() => setNewFolderOpen(true)} aria-label="Добавить папку" title="Добавить папку"
+          className="shrink-0 w-[30px] h-[30px] rounded-full glass-flat flex items-center justify-center text-[var(--tx-dim)] hover:text-[var(--acc)] control-motion cursor-pointer">
+          <IconPlus size={15} sw={2.4} />
+        </button>
       </div>
 
       {/* Истории */}
@@ -172,8 +268,47 @@ export default function ChatsList() {
 
       {/* Список */}
       <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-2.5 pb-4">
+        {q && searchPeople.length > 0 && (
+          <div className="mb-2">
+            <div className="px-3 pt-1 pb-1 text-[11.5px] font-bold text-[var(--tx-faint)]">Люди</div>
+            <div className="space-y-1">
+              {searchPeople.map((p) => {
+                const cname = db.getContactName(p.id);
+                const display = cname ?? p.name;
+                return (
+                  <button key={p.id} type="button" onClick={() => openPersonResult(p.id)}
+                    className="w-full text-left rounded-2xl px-3 py-2.5 flex items-center gap-3 hover:bg-[var(--g-hover)] control-motion cursor-pointer">
+                    <Avatar name={display} avatar={p.avatar} video={p.video_avatar} size={42} />
+                    <span className="flex-1 min-w-0">
+                      <span className="block font-bold text-[14px] text-[var(--tx)] truncate"><HighlightText text={display} query={query.trim()} /></span>
+                      <span className="block text-[12px] text-[var(--tx-dim)] truncate">
+                        <HighlightText text={`@${p.username}`} query={query.trim()} />
+                        {p.status ? ` · ${p.status}` : ""}
+                      </span>
+                    </span>
+                    <IconChats size={17} className="text-[var(--tx-faint)] shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {q && filtered.length > 0 && (
+          <div className="px-3 pt-1 pb-1 text-[11.5px] font-bold text-[var(--tx-faint)]">Чаты</div>
+        )}
         {filtered.length === 0 ? (
-          visible.length === 0 ? (
+          q ? (
+            searchPeople.length > 0 ? (
+              <div className="px-3 py-3 text-[12.5px] text-[var(--tx-faint)]">Среди ваших чатов совпадений нет.</div>
+            ) : (
+            <EmptyState icon={<IconSearch size={32} />} title="Ничего не найдено"
+              text={`По запросу «${query.trim()}» чатов и людей нет.`}>
+              <GlassButton variant="soft" size="sm" onClick={() => navigate("/search?q=" + encodeURIComponent(query.trim()))}>
+                <IconSearch size={15} /> Искать во всём MAXandra
+              </GlassButton>
+            </EmptyState>
+            )
+          ) : visible.length === 0 ? (
             <EmptyState icon={<IconChats size={34} />} title="Пока нет чатов"
               text="Найдите пользователя по имени или логину — или создайте группу либо канал.">
               <GlassButton variant="primary" size="md" onClick={() => setShowNew(true)}>
@@ -181,7 +316,7 @@ export default function ChatsList() {
               </GlassButton>
             </EmptyState>
           ) : (
-            <EmptyState icon={<IconSearch size={32} />} title="Ничего не найдено" text={`По запросу «${query}» чатов нет.`} />
+            <EmptyState icon={<IconChats size={32} />} title="В этой папке пусто" text="Добавьте чаты в папку или выберите другую." />
           )
         ) : (
           <div className="space-y-1">
@@ -265,6 +400,46 @@ export default function ChatsList() {
       </AnimatePresence>
 
       <AnimatePresence>{showNew && <NewChatModal onClose={() => setShowNew(false)} />}</AnimatePresence>
+
+      {/* Быстрое создание папки прямо из ленты папок */}
+      <AnimatePresence>
+        {newFolderOpen && (
+          <ModalPortal>
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
+              className="fixed inset-0 z-[75] flex items-center justify-center p-4"
+              style={MODAL_BACKDROP} onClick={() => { if (!folderCreating) setNewFolderOpen(false); }}>
+              <motion.div initial={{ opacity: 0, y: 12, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.985 }} transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                className="glass-panel rounded-[var(--radius-panel)] p-5 w-full max-w-[360px]"
+                onClick={(e) => e.stopPropagation()}>
+                <h3 className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Новая папка</h3>
+                <p className="text-[12.5px] text-[var(--tx-dim)] mb-3">Название и значок для вкладки в списке чатов.</p>
+                <div className="flex gap-1.5 mb-3 flex-wrap">
+                  {["📁", "⭐", "💼", "👥", "🏠", "❤️"].map((em) => (
+                    <button key={em} type="button" onClick={() => setNewFolderEmoji(em)}
+                      aria-label={`Значок ${em}`} aria-pressed={newFolderEmoji === em}
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center text-[18px] control-motion cursor-pointer border ${newFolderEmoji === em ? "border-[var(--acc)] bg-[var(--g-hover)]" : "glass-flat border-transparent"}`}>
+                      {em}
+                    </button>
+                  ))}
+                </div>
+                <input className="field mb-4" placeholder="Название папки" aria-label="Название папки"
+                  value={newFolderTitle} maxLength={60} autoFocus
+                  onChange={(e) => setNewFolderTitle(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") void createFolderFromBar(); }} />
+                <div className="flex gap-2">
+                  <GlassButton variant="soft" className="flex-1" onClick={() => setNewFolderOpen(false)} disabled={folderCreating}>Отмена</GlassButton>
+                  <GlassButton variant="primary" className="flex-1" disabled={!newFolderTitle.trim() || folderCreating}
+                    onClick={() => void createFolderFromBar()}>
+                    {folderCreating ? "Создание…" : "Создать"}
+                  </GlassButton>
+                </div>
+              </motion.div>
+            </motion.div>
+          </ModalPortal>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -392,12 +567,34 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
   const [inviteLink, setInviteLink] = useState("");
   const [joining, setJoining] = useState(false);
   const [publicChannels, setPublicChannels] = useState<net.PublicChannel[]>([]);
+  const [serverPeople, setServerPeople] = useState<Array<{ id: string; name: string; username: string; avatar: string | null; video_avatar?: string | null; status?: string }>>([]);
+  const peopleSeqRef = useRef(0);
   useEffect(() => {
     if (!user || !net.isServer()) { setPublicChannels([]); return; }
     let alive = true;
     void net.apiPublicChannels("").then((r) => { if (alive) setPublicChannels(r); }).catch(() => { /* noop */ });
     return () => { alive = false; };
   }, [user?.id]);
+  /* Поиск людей (в т.ч. по телефону) на сервере — локальный кэш не знает чужих номеров. */
+  useEffect(() => {
+    const q = query.trim();
+    if (!user || !net.isServer() || q.length < 2) { setServerPeople([]); return; }
+    const seq = ++peopleSeqRef.current;
+    let alive = true;
+    const t = window.setTimeout(() => {
+      void net.apiSearchUsers(q).then((rows) => {
+        if (!alive || seq !== peopleSeqRef.current) return;
+        try { db.cachePublicUsers(rows); } catch { /* noop */ }
+        setServerPeople(rows.map((r) => ({
+          id: String(r.id || ""), name: String(r.name || ""), username: String(r.username || ""),
+          avatar: (r.avatar as string | null) ?? null,
+          video_avatar: (r.video_avatar as string | null) ?? null,
+          status: String(r.status || ""),
+        })).filter((p) => p.id && p.id !== user.id));
+      }).catch(() => { /* noop */ });
+    }, 250);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [query, user]);
   const channels = useMemo(() => {
     const local = user ? db.listChannels(user.id).map((c) => ({ id: c.id, title: c.title, subscribed: c.subscribed, invite_link: null as string | null })) : [];
     const seen = new Set(local.map((c) => c.id));
@@ -405,7 +602,16 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
   }, [user, tick, publicChannels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Хук — до раннего return (иначе смена user ломает порядок хуков) */
-  const people = useMemo(() => (user ? db.searchUsers(query, user.id) : []), [query, user?.id, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const people = useMemo(() => {
+    if (!user) return [];
+    const map = new Map<string, db.UserRow>();
+    for (const u of db.searchUsers(query, user.id)) map.set(u.id, u);
+    for (const sp of serverPeople) {
+      if (!map.has(sp.id)) map.set(sp.id, { ...sp, created_at: 0, last_seen: 0 } as unknown as db.UserRow);
+    }
+    return [...map.values()];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, user?.id, tick, serverPeople]);
   useEscapeClose(true, onClose);
   if (!user) return null;
 

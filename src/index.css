@@ -294,7 +294,7 @@ body {
   .glass-panel--top {
     border-width: 0 0 1px 0;
     border-radius: 0;
-    /* Без верхней светлой кромки: верхняя зона гирлянды одного тона с панелью (.shell-garland-band). */
+    /* Края и фон панели прозрачны (см. единый фон ниже): гирлянда и снежинки идут сплошным слоем. */
     box-shadow: 0 4px 16px var(--glass-shadow);
   }
   .glass-panel--side {
@@ -1063,20 +1063,34 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
    Ауры фона статичны, лишние слои скрыты в блоке .liquid-bg выше. */
 
 /* ============ ЕДИНЫЙ ФОН-ДЕКОР И ОБОИ ЧАТОВ ============ */
-/* Панели Shell без размытия: новогодний декор за ними виден так же чётко, как на входе. */
-.glass-panel--side, .glass-panel--top, .glass-panel--bar { -webkit-backdrop-filter: none; backdrop-filter: none; }
-.glass-panel--side, .glass-panel--top { background: var(--bg-1); background-color: var(--bg-1); }
-/* Однотонная лента верхней зоны гирлянды в цвет панелей Shell: лежит под декором (z-2)
-   и под интерфейсом (z-10), накрывая обои чата (z-0). */
-.shell-garland-band {
-  position: fixed;
-  left: 0; right: 0; top: 0;
-  height: calc(var(--garland-zone, 0px) + env(safe-area-inset-top));
-  z-index: 1;
-  pointer-events: none;
-  background-color: var(--bg-1);
+/* Единый прозрачный фон: панели Shell не имеют собственной заливки, границ и размытия,
+   поэтому фон, гирлянда и снежинки идут одним непрерывным слоем по всему экрану. */
+.glass-panel--side,
+.glass-panel--top,
+.glass-panel--bar {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
 }
-html[data-motion="off"] .shell-garland-band { display: none; }
+.chat-composer {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: color-mix(in srgb, var(--bg-1) 40%, transparent) !important;
+  background-color: color-mix(in srgb, var(--bg-1) 40%, transparent) !important;
+}
+.pinned-bar {
+  background: color-mix(in srgb, var(--bg-2) 40%, transparent) !important;
+  background-color: color-mix(in srgb, var(--bg-2) 40%, transparent) !important;
+}
+/* В чате с обоями — лёгкая подложка только у элементов ввода, чтобы текст читался на фото. */
+.app-root[data-wallpaper] .chat-composer,
+.app-root[data-wallpaper] .pinned-bar {
+  background: color-mix(in srgb, var(--bg-1) 34%, transparent) !important;
+  background-color: color-mix(in srgb, var(--bg-1) 34%, transparent) !important;
+}
 /* Без системной/жёлтой обводки фокуса у кружков историй; фон кольца (inline) не трогаем. */
 .story-feed-btn, .story-feed-btn:focus, .story-feed-btn:focus-visible, .story-feed-btn:active, .story-feed-btn:focus-within { outline: none !important; box-shadow: none !important; }
 /* Тактильная плавность (Telegram-подобная): только transform/opacity, без layout-переходов. */
@@ -1111,36 +1125,16 @@ html[data-motion="off"] .shell-garland-band { display: none; }
 @media (max-width: 767px) { .app-root { --garland-zone: 82px; } }
 html[data-motion="off"] .app-root { --garland-zone: 0px; }
 
-/* ============ СНЕЖИНКИ И ОБОИ НА МОБИЛЬНЫХ ============ */
-/* На телефонах панели занимают весь экран, поэтому делаем их полупрозрачными:
-   глобальный слой снежинок (z-2) и обои чата (z-0) видны по всему фону. */
-@media (max-width: 767px) {
-  .glass-panel--side,
-  .glass-panel--top,
-  .glass-panel--bar {
-    background: color-mix(in srgb, var(--bg-1) 54%, transparent) !important;
-    background-color: color-mix(in srgb, var(--bg-1) 54%, transparent) !important;
-  }
-  .shell-garland-band { background-color: color-mix(in srgb, var(--bg-1) 40%, transparent); }
-  .chat-composer {
-    background: color-mix(in srgb, var(--bg-1) 58%, transparent) !important;
-    background-color: color-mix(in srgb, var(--bg-1) 58%, transparent) !important;
-  }
-  .pinned-bar {
-    background: color-mix(in srgb, var(--bg-2) 58%, transparent) !important;
-    background-color: color-mix(in srgb, var(--bg-2) 58%, transparent) !important;
-  }
+/* ============ СНЕЖИНКИ И ОБОИ НА ВСЕХ ЭКРАНАХ ============ */
+/* Панели Shell прозрачны на всех ширинах и в обеих темах: глобальный слой снежинок (z-2)
+   и обои чата (z-0) видны по всему фону без разделения на «гирляндную» и основную зоны. */
+.app-root.theme-light .chat-composer {
+  background: color-mix(in srgb, var(--bg-1) 46%, transparent) !important;
+  background-color: color-mix(in srgb, var(--bg-1) 46%, transparent) !important;
 }
-/* Кастомные/пресетные обои чата: лента и шапка не прячут обои, снежинки рисуются поверх. */
-.app-root[data-wallpaper] .shell-garland-band { display: none; }
-.app-root[data-wallpaper] .glass-panel--top,
-.app-root[data-wallpaper] .chat-composer {
-  background: color-mix(in srgb, var(--bg-1) 52%, transparent) !important;
-  background-color: color-mix(in srgb, var(--bg-1) 52%, transparent) !important;
-}
-.app-root[data-wallpaper] .pinned-bar {
-  background: color-mix(in srgb, var(--bg-2) 52%, transparent) !important;
-  background-color: color-mix(in srgb, var(--bg-2) 52%, transparent) !important;
+.app-root.theme-light .pinned-bar {
+  background: color-mix(in srgb, var(--bg-2) 46%, transparent) !important;
+  background-color: color-mix(in srgb, var(--bg-2) 46%, transparent) !important;
 }
 
 /* ============ АНИМИРОВАННЫЕ СТИКЕРЫ ============ */

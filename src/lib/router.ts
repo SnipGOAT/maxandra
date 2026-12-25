@@ -8,7 +8,8 @@
  *   /channel/:slug       — публичный канал (слаг можно менять)
  *   /group/:slug         — публичная группа (слаг можно менять)
  *   /c/:code, /+:code    — ссылки-приглашения (в т.ч. приватные группы/каналы)
- *   /friends             — друзья
+ *   /friends             — контакты (друзья)
+ *   /search              — глобальный поиск (полноценная страница)
  *   /profile             — мой профиль и настройки
  *   /user/:username      — профиль пользователя по логину (или UUID)
  *   /admin               — дашборд администратора
@@ -27,6 +28,7 @@ export type Route =
   | { name: "savedMessages"; username: string }
   | { name: "channelLink"; code: string; kind?: "channel" | "group" }
   | { name: "friends" }
+  | { name: "search" }
   | { name: "settings" }
   | { name: "profile" }
   | { name: "user"; userId: string }
@@ -127,6 +129,7 @@ export function parseRoute(path: string): Route {
   if (head === "channel" && seg[1]) return { name: "channelLink", code: decodeURIComponent(seg[1]), kind: "channel" };
   if (head === "group" && seg[1]) return { name: "channelLink", code: decodeURIComponent(seg[1]), kind: "group" };
   if (head === "friends") return { name: "friends" };
+  if (head === "search") return { name: "search" };
   if (head === "settings") return { name: "settings" };
   if (head === "profile") return { name: "profile" };
   if (head === "user" && seg[1]) return { name: "user", userId: decodeURIComponent(seg[1]) };

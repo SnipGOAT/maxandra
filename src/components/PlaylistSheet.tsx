@@ -510,9 +510,15 @@ export default function PlaylistSheet() {
                 </div>
 
                 <div className="flex items-center justify-between mt-1.5">
-                  <button type="button" onClick={() => globalPlayer.toggleRepeat()} aria-label="Повтор треков" aria-pressed={st.repeat} title="Повтор треков"
-                    className={`p-2.5 rounded-xl cursor-pointer control-motion ${st.repeat ? "text-[var(--acc)]" : "text-[var(--tx-dim)]"}`}>
+                  <button type="button" onClick={() => globalPlayer.toggleRepeat()}
+                    aria-label={st.repeatMode === "off" ? "Повтор выключен" : st.repeatMode === "all" ? "Повтор списка" : "Повтор одного трека"}
+                    aria-pressed={st.repeatMode !== "off"}
+                    title={st.repeatMode === "off" ? "Повтор выключен" : st.repeatMode === "all" ? "Повтор списка" : "Повтор одного трека"}
+                    className={`relative p-2.5 rounded-xl cursor-pointer control-motion ${st.repeatMode !== "off" ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)]"}`}>
                     <IconRepeat size={22} />
+                    {st.repeatMode === "one" && (
+                      <span className="absolute inset-0 flex items-center justify-center text-[10px] font-extrabold leading-none pointer-events-none" aria-hidden>1</span>
+                    )}
                   </button>
                   <button type="button" onClick={() => globalPlayer.prev()} aria-label="Предыдущий трек" title="Предыдущий трек"
                     className="p-2 text-[var(--tx)] cursor-pointer control-motion">

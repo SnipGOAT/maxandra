@@ -1090,6 +1090,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         case "friends":
           setTab("friends"); setChatId(null); setProfileUserId(null); break;
+        case "search":
+          /* Страница глобального поиска рендерится из маршрута в Shell; базовый таб — чаты. */
+          setTab("chats"); setChatId(null); setProfileUserId(null); break;
         case "profile":
           setTab("profile"); setChatId(null); setProfileUserId(null); break;
         case "settings":

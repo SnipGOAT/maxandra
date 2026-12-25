@@ -343,3 +343,36 @@ test("removed stub endpoints return 404 and private push endpoints are rejected"
     assert.equal(r.status, 400, endpoint + " must be rejected");
   }
 });
+
+test("pinned message is hidden only for its hider and removed for everyone on delete", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const chatId = await createDirect(a, b);
+  const msgId = `msg-${crypto.randomUUID()}`;
+  const send = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "msg.upsert", row: { id: msgId, chat_id: chatId, sender_id: a.id, kind: "text", text: "закреп", created_at: Date.now() } } },
+  });
+  assert.equal(send.status, 200, send.text);
+  const pin = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "pinmsg.add", row: { id: `pin-${msgId}`, chat_id: chatId, message_id: msgId, pinned_at: Date.now() } } },
+  });
+  assert.equal(pin.status, 200, pin.text);
+
+  const hide = await api("/api/sync", { token: b.token, body: { op: { kind: "msg.hide", id: msgId } } });
+  assert.equal(hide.status, 200, hide.text);
+  const snapB = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.equal(snapB.status, 200, snapB.text);
+  assert.ok(!snapB.json.messages.some((m) => m.id === msgId), "hidden message must disappear from hider snapshot");
+  assert.ok(!snapB.json.pinnedMessages.some((p) => p.message_id === msgId), "hidden message must disappear from hider pins");
+  const snapA = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(snapA.status, 200, snapA.text);
+  assert.ok(snapA.json.messages.some((m) => m.id === msgId), "other participant still sees the message");
+  assert.ok(snapA.json.pinnedMessages.some((p) => p.message_id === msgId), "other participant still sees the pin");
+
+  const del = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.delete", id: msgId } } });
+  assert.equal(del.status, 200, del.text);
+  const snapAfter = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(snapAfter.status, 200, snapAfter.text);
+  assert.ok(!snapAfter.json.pinnedMessages.some((p) => p.message_id === msgId), "deleted message must be unpinned for everyone");
+});

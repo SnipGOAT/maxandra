@@ -71,7 +71,6 @@ function Root() {
   const route = useRoute();
   const isVerifyEmail = route.name === "verifyEmail";
   const isResetPassword = route.name === "resetPassword";
-  const [searchOpen, setSearchOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [hotkeysHelpOpen, setHotkeysHelpOpen] = useState(false);
   /* Интро-заставка показывается при каждом запуске/перезагрузке страницы:
@@ -181,12 +180,14 @@ function Root() {
       }
       if (enabled && comboMatches(e, hk.search)) {
         e.preventDefault();
-        if (user) setSearchOpen(true);
+        if (user) {
+          if (window.location.pathname === "/search") window.dispatchEvent(new Event("maxandra:focus-search-input"));
+          else navigate("/search");
+        }
         return;
       }
       if (e.key === "Escape") {
         if (hotkeysHelpOpen) { setHotkeysHelpOpen(false); return; }
-        if (searchOpen) { setSearchOpen(false); return; }
         if (profileUserId) closeUserProfile();
         if (invitePreview) closeInvitePreview();
         return;
@@ -227,14 +228,14 @@ function Root() {
         window.dispatchEvent(new Event("maxandra:chat-search"));
       }
     };
-    const onOpenSearch = () => { if (user) setSearchOpen(true); };
+    const onOpenSearch = () => { if (user) navigate("/search"); };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("maxandra:open-search", onOpenSearch as EventListener);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("maxandra:open-search", onOpenSearch as EventListener);
     };
-  }, [user, settings.prefs.hotkeys, settings.prefs.hotkeysEnabled, searchOpen, profileUserId, closeUserProfile, invitePreview, closeInvitePreview, hotkeysHelpOpen, chatId, setTab, openChat]);
+  }, [user, settings.prefs.hotkeys, settings.prefs.hotkeysEnabled, profileUserId, closeUserProfile, invitePreview, closeInvitePreview, hotkeysHelpOpen, chatId, setTab, openChat]);
 
   /* Клик по системному уведомлению при уже открытом приложении: SW шлёт
      postMessage NAVIGATE_TO_CHAT — раньше слушателя не было, и клик только
@@ -305,8 +306,7 @@ function Root() {
         style={{ fontFamily: "var(--font-body)" }}>
         <LiquidBackground />
         <ChatWallpaperLayer />
-        {/* Однотонная полоса под гирлянду (z-1) накрывает обои, декор (z-2) рисуется поверх неё, UI (z-10) — над декором. */}
-        {!showSplash && user && !isVerifyEmail && !isResetPassword && <div className="shell-garland-band" aria-hidden="true" />}
+        {/* Единый фон: обои (z-0) → снежинки/гирлянда (z-2) → прозрачный UI (z-10). */}
         {!booted && <NewYearDecorations splashOnly style={{ zIndex: 1 }} />}
         {booted && <NewYearDecorations style={{ zIndex: 2 }} />}
         {/* Уважаем системную настройку prefers-reduced-motion для доступности (WCAG).
@@ -355,9 +355,6 @@ function Root() {
             <FloatingVideoPlayer />
             {supportOpen && user && <SupportChat onClose={() => setSupportOpen(false)} />}
             <HotkeysHelpModal open={hotkeysHelpOpen && !!user} onClose={() => setHotkeysHelpOpen(false)} />
-            <Suspense fallback={null}>
-              <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
-            </Suspense>
             {/* Cookie Consent Banner — показывается только если пользователь не дал согласия и интро уже завершилось */}
             {!showSplash && <CookieConsentBanner />}
             {/* Автообновление нативного приложения (на вебе компонент сам ничего не делает) */}
@@ -420,6 +417,8 @@ function TitleManager() {
 
 function Shell() {
   const { user, tab, chatId } = useApp();
+  const route = useRoute();
+  const searchPage = route.name === "search";
   const TAB_ORDER: Tab[] = ["chats", "friends", "settings", "admin", "profile"];
   const prevTabRef = useRef<Tab>(tab);
   const navDirRef = useRef<"forward" | "back">("forward");
@@ -450,6 +449,12 @@ function Shell() {
         <NavBtn t="profile" label="Профиль"><IconProfile size={20} /></NavBtn>
       </nav>
 
+      {searchPage ? (
+        <Suspense fallback={<div className="flex-1 flex items-center justify-center"><Spinner size={28} /></div>}>
+          <GlobalSearch onBack={() => navigate("/")} />
+        </Suspense>
+      ) : (
+      <>
       {/* список чатов */}
       <aside className={`${adminOpen ? "hidden" : chatOpen ? "hidden md:flex" : "flex"} glass-panel glass-panel--side w-full md:w-[360px] lg:w-[400px] shrink-0 flex-col`}>
         <div className="relative h-full min-h-0 overflow-hidden">
@@ -515,6 +520,8 @@ function Shell() {
           </div>
         )}
       </main>
+      </>
+      )}
       </div>
 
       {/* нижняя навигация (mobile) */}
@@ -523,7 +530,7 @@ function Shell() {
           из-за чего навигация становилась ~120px и перекрывала поле ввода чата */}
       {/* В открытом чате таб-бар скрыт: композер у нижнего края экрана,
           а не поверх чужой навигации с мёртвой полосой 76px */}
-      {!chatOpen && (
+      {!chatOpen && !searchPage && (
       <div className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-panel glass-panel--bar flex"
         style={{
           paddingBottom: "env(safe-area-inset-bottom)",

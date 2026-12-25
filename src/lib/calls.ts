@@ -26,6 +26,7 @@ import * as net from "./net";
 import * as callNotifs from "./callNotifications";
 import * as db from "./db";
 import { startNativeScreenShare, stopNativeScreenShare, supportsNativeScreenShare } from "./screenCapture";
+import { recordCallState } from "./callLog";
 
 /** Публичные ICE-серверы — без ключей, без своего сервера, без оплаты. */
 const ICE_SERVERS: RTCIceServer[] = [
@@ -100,6 +101,8 @@ let ignoreNegotiationUntil = 0;
    Без буфера они терялись (pc?.addIceCandidate молча игнорировался) —
    в сетях, где нужен именно relay-кандидат, звонок не соединялся. */
 let pendingIce: RTCIceCandidateInit[] = [];
+/* Последний собеседник звонка: cleanup() очищает currentPeerId раньше notify("idle"). */
+let activeLogPeerId = "";
 
 function flushPendingIce(): void {
   if (!pc || !pc.remoteDescription) return;
@@ -115,6 +118,17 @@ function flushPendingIce(): void {
 function notify(state: CallState, extra?: Partial<CallEvent>) {
   console.log(`[call] notify() state: ${state}`, extra);
   currentState = state;
+  /* Журнал недавних звонков для экрана «Контакты». */
+  const logPeerId = String(extra?.from ?? currentPeerId ?? "");
+  if (logPeerId || activeLogPeerId) {
+    if (logPeerId) activeLogPeerId = logPeerId;
+    recordCallState(state, {
+      callId: String(extra?.callId ?? currentCallId ?? ""),
+      peerId: activeLogPeerId || logPeerId,
+      peerName: currentPeerName,
+      callType: extra?.callType ?? currentCallType,
+    }, db.getCurrentUser());
+  }
   const ev: CallEvent = { state, ...extra };
   listeners.forEach((fn) => {
     try {
@@ -589,6 +603,7 @@ function cleanup(): void {
     if (idleTimer) window.clearTimeout(idleTimer);
     idleTimer = window.setTimeout(() => { idleTimer = null; notify("idle"); }, 2500);
   }
+  activeLogPeerId = "";
 }
 
 /** Закрыть экран «Звонок завершён» и сразу разрешить новый звонок. */
