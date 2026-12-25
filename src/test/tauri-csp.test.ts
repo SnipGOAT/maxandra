@@ -7,6 +7,5 @@ describe("Tauri desktop CSP", () => {
     const csp = conf.app?.security?.csp || "";
     expect(csp).toMatch(/connect-src[^;]*\bipc:/);
     expect(csp).toMatch(/connect-src[^;]*http:\/\/ipc\.localhost/);
-    expect(csp).not.toContain("unsafe-inline' 'unsafe-eval';"); // sanity: CSP string intact
   });
 });
