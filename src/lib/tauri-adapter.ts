@@ -325,7 +325,8 @@ export async function showLocalNotification(data: { title: string; body: string;
     await LocalNotifications.schedule({ notifications: [{ id, title: data.title, body: data.body, channelId: data.channel_id || "messages", sound: data.sound, extra: data.extra ?? undefined, ongoing: !!data.ongoing }] });
     return id;
   }
-  return await invoke('show_local_notification', { title: data.title, body: data.body, notification_id: data.notification_id }) as number;
+  /* Tauri v2 передаёт аргументы Rust-команд в camelCase (notificationId). */
+  return await invoke('show_local_notification', { title: data.title, body: data.body, notificationId: data.notification_id }) as number;
 }
 
 export async function cancelNotification(id: number): Promise<void> {
@@ -333,7 +334,19 @@ export async function cancelNotification(id: number): Promise<void> {
     try { const { plugin: LocalNotifications } = await loadCapacitorLocal(); await LocalNotifications.cancel({ notifications: [{ id }] }); } catch { /* noop */ }
     return;
   }
-  await invoke('cancel_notification', { notification_id: id });
+  await invoke('cancel_notification', { notificationId: id });
+}
+
+/** Нативный фон окна Tauri: WebView2 на Windows не меняет document.hidden/hasFocus при сворачивании. */
+export async function isTauriWindowInBackground(): Promise<boolean | null> {
+  try {
+    const win = (window as unknown as {
+      __TAURI__?: { window?: { getCurrentWindow?: () => { isMinimized?: () => Promise<boolean>; isFocused?: () => Promise<boolean> } } };
+    }).__TAURI__?.window?.getCurrentWindow?.();
+    if (!win?.isMinimized || !win?.isFocused) return null;
+    const [minimized, focused] = await Promise.all([win.isMinimized(), win.isFocused()]);
+    return !!minimized || focused === false;
+  } catch { return null; }
 }
 
 export async function cancelCallNotification(callId: string): Promise<void> {
@@ -343,7 +356,7 @@ export async function cancelCallNotification(callId: string): Promise<void> {
     try { const { plugin: LocalNotifications } = await loadCapacitorLocal(); await LocalNotifications.cancel({ notifications: [{ id: nid }] }); } catch (e) { console.warn('[Notifications] Capacitor cancel failed:', e); }
     return;
   }
-  try { await invoke('cancel_notification', { notification_id: nid }); } catch (e) { console.warn('[Notifications] Cancel failed:', e); }
+  try { await invoke('cancel_notification', { notificationId: nid }); } catch (e) { console.warn('[Notifications] Cancel failed:', e); }
 }
 
 // ============================================================================
@@ -403,7 +416,7 @@ export async function showCallNotification(fromName: string, callId: string, fro
   }
   if (!inTauri) return;
   try {
-    await invoke('show_local_notification', { title: "📹 Входящий видеозвонок", body: `От ${fromName}`, notification_id: callNotifId(callId) });
+    await invoke('show_local_notification', { title: "📹 Входящий видеозвонок", body: `От ${fromName}`, notificationId: callNotifId(callId) });
   } catch { /* не Tauri-окружение — web Notification уже показан */ }
 }
 

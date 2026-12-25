@@ -8,4 +8,15 @@ describe("Tauri desktop CSP", () => {
     expect(csp).toMatch(/connect-src[^;]*\bipc:/);
     expect(csp).toMatch(/connect-src[^;]*http:\/\/ipc\.localhost/);
   });
+
+  it("uses native Tauri window state for background notifications and camelCase IPC ids", () => {
+    const adapter = readFileSync("src/lib/tauri-adapter.ts", "utf8");
+    const store = readFileSync("src/state/store.tsx", "utf8");
+    expect(adapter).toContain("isTauriWindowInBackground");
+    expect(adapter).toContain("isMinimized");
+    expect(adapter).toContain("isFocused");
+    expect(adapter).toContain("notificationId");
+    expect(store).toContain("isTauriWindowInBackground");
+    expect(store).toContain('import("../lib/tauri-adapter")');
+  });
 });

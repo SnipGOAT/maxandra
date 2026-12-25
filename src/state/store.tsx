@@ -300,16 +300,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!chatVisible)
       pushToast("info", info.senderName, s.prefs.notifPreview ? info.preview : "Новое сообщение");
     /* На Tauri desktop в фоне/свёрнутом окне показываем системное уведомление:
-       встроенный Web Push в WebView недоступен, а локальные уведомления работают. */
+       встроенный Web Push в WebView недоступен, а локальные уведомления работают.
+       WebView2 на Windows не меняет document.hidden/hasFocus при сворачивании,
+       поэтому фон определяем нативными isMinimized()/isFocused() Tauri. */
     const inTauri = typeof window !== "undefined" && (("__TAURI__" in window) || ("__TAURI_INTERNALS__" in window));
-    if (inTauri && (document.hidden || !document.hasFocus())) {
-      void import("../lib/push").then((m) => m.showLocalNotification({
-        title: info.senderName,
-        body: s.prefs.notifPreview ? info.preview : "Новое сообщение",
-        notification_id: 70000 + Math.floor(Math.random() * 9999),
-        channel_id: s.sound ? "messages" : "silent",
-        sound: s.sound ? "notification_sound" : undefined,
-      })).catch(() => undefined);
+    if (inTauri) {
+      void Promise.all([import("../lib/tauri-adapter"), import("../lib/push")]).then(async ([ta, m]) => {
+        let background = document.hidden || !document.hasFocus();
+        const nativeBg = await ta.isTauriWindowInBackground();
+        if (nativeBg !== null) background = nativeBg;
+        if (!background) return;
+        await m.showLocalNotification({
+          title: info.senderName,
+          body: s.prefs.notifPreview ? info.preview : "Новое сообщение",
+          notification_id: 70000 + Math.floor(Math.random() * 9999),
+          channel_id: s.sound ? "messages" : "silent",
+          sound: s.sound ? "notification_sound" : undefined,
+        });
+      }).catch(() => undefined);
     }
   }, [pushToast]);
 
