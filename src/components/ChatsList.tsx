@@ -287,12 +287,17 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
      собеседник уже активно набирает ответ. */
   const typingLabel = typingPreviewMany(typists, c.type);
   const typingActive = typingLabel !== null;
+  /* В группах, как в Telegram, перед превью показываем имя автора сообщения. */
+  const groupSender = c.type === "group" && c.last && c.last.sender_id !== meId ? db.getUser(c.last.sender_id) : null;
+  const previewPrefix = c.last && c.last.sender_id === meId ? "Вы: " : groupSender ? `${db.displayName(groupSender)}: ` : "";
   const preview = typingLabel ?? (hasDraft
       ? `Черновик: ${c.draft}`
       : c.last
-        ? (c.last.sender_id === meId ? "Вы: " : "") +
+        ? previewPrefix +
           (c.last.kind === "image" ? "Фотография" : c.last.kind === "voice" ? "Голосовое" : c.last.kind === "video" ? "Видеосообщение" : c.last.kind === "poll" ? "Опрос" : c.last.kind === "file" ? `Файл · ${c.last.file_name}` : c.last.kind === "sticker" ? stickerPreviewText(c.last.text) : c.last.text)
         : "Нет сообщений");
+  /* Как в Telegram: «Вы:» / «Черновик:» в превью подсвечиваются акцентом. */
+  const previewMatch = !typingActive ? preview.match(/^([^:]{1,24}):\s+([\s\S]*)$/) : null;
 
   return (
     <button
@@ -339,6 +344,7 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
             <span className="font-bold text-[15px] text-[var(--tx)] truncate inline-flex items-center gap-1.5">
               {c.pinned && <IconPin size={13} className="text-[var(--acc)] shrink-0" />}
               {c.type === "channel" && <IconMegaphone size={13} className="text-[var(--acc-2)] shrink-0" />}
+              {c.type === "group" && <IconUsers size={13} className="text-[var(--tx-dim)] shrink-0" />}
               {name}
             </span>
             {c.last && (
@@ -355,7 +361,9 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
             )}
           </span>
         <span className="flex items-center justify-between gap-2 mt-0.5">
-          <span className={`text-[13.5px] truncate ${typingActive ? "text-[var(--acc)] font-semibold" : hasDraft ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-dim)]"}`}>{preview}</span>
+          <span className={`text-[13.5px] truncate ${typingActive ? "text-[var(--acc)] font-semibold" : hasDraft ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-dim)]"}`}>
+            {previewMatch ? <><span className="text-[var(--acc)] font-semibold">{previewMatch[1]}:</span> <span>{previewMatch[2]}</span></> : preview}
+          </span>
           <span className="flex items-center gap-1.5 shrink-0">
             {c.muted && <IconBellOff size={14} className="text-[var(--tx-faint)]" />}
             {c.unread > 0 && (

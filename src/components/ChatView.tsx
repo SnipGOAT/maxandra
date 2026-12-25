@@ -182,11 +182,26 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const historyHasMoreRef = useRef(true);
   const jumpTopPendingRef = useRef(false);
   const stickBottomRef = useRef(true);
-  const userScrolledUpRef = useRef(false);
+  const programmaticScrollRef = useRef(false);
+  const scrollIntentRef = useRef<"up" | "down" | null>(null);
   const feedTouchYRef = useRef<number | null>(null);
   const scrollMsgTimerRef = useRef<number | null>(null);
+  const scrollNavRunRef = useRef(0);
+  const scrollNavTimersRef = useRef<number[]>([]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  /* Отменяет отложенную навигацию к сообщению (пин/ответ/гиперссылка),
+     если пользователь сам начал листать ленту. */
+  const cancelScrollNavigation = useCallback(() => {
+    scrollNavRunRef.current += 1;
+    if (scrollMsgTimerRef.current) {
+      window.clearInterval(scrollMsgTimerRef.current);
+      scrollMsgTimerRef.current = null;
+    }
+    for (const t of scrollNavTimersRef.current) window.clearTimeout(t);
+    scrollNavTimersRef.current = [];
+    programmaticScrollRef.current = false;
+  }, []);
   /* Заморозка живого фона на время скролла ленты (фаза A4): таймер перезапускается
      на каждом событии скролла, атрибут снимается через 150 мс после последнего. */
 
@@ -196,8 +211,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const jumpToTop = () => {
     const el = scrollRef.current;
     if (!el) return;
+    cancelScrollNavigation();
     stickBottomRef.current = false;
-    userScrolledUpRef.current = true;
+    scrollIntentRef.current = "up";
     if (loadedCount < totalMsgCount) {
       jumpTopPendingRef.current = true;
       startTransition(() => setLoadedCount(totalMsgCount));
@@ -209,8 +225,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const jumpToBottom = () => {
     const el = scrollRef.current;
     if (!el) return;
+    cancelScrollNavigation();
     stickBottomRef.current = true;
-    userScrolledUpRef.current = false;
+    scrollIntentRef.current = null;
     /* Мгновенно: плавный скролл на тысячи пикселей в фоне/на слабом железе
        может не доезжать (проверено: dist оставался ~5800px) */
     el.scrollTo({ top: el.scrollHeight });
@@ -227,9 +244,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     const onFocus = () => { taRef.current?.focus(); };
     const onSearch = () => { setSearchOpen(true); };
     const onScrollKey = (e: KeyboardEvent) => {
-      if (["PageUp", "ArrowUp", "Home"].includes(e.key) && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
-        userScrolledUpRef.current = true;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (["PageUp", "ArrowUp", "Home"].includes(e.key)) {
+        cancelScrollNavigation();
+        scrollIntentRef.current = "up";
         stickBottomRef.current = false;
+      } else if (["PageDown", "ArrowDown", "End"].includes(e.key)) {
+        scrollIntentRef.current = "down";
       }
     };
     window.addEventListener("maxandra:focus-composer", onFocus);
@@ -240,7 +261,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       window.removeEventListener("maxandra:chat-search", onSearch);
       window.removeEventListener("keydown", onScrollKey);
     };
-  }, []);
+  }, [cancelScrollNavigation]);
   const textRef = useRef("");
   const msgEls = useRef<Map<string, HTMLDivElement>>(new Map());
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -266,6 +287,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const readSet = useMemo(() => (user ? db.readsByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const deliveredSet = useMemo(() => (user ? db.deliveriesByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinnedMsgs = useMemo(() => db.pinnedMessagesForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pinnedCurId = pinnedMsgs.length ? pinnedMsgs[Math.min(pinnedIndex, pinnedMsgs.length - 1)]?.message_id ?? null : null;
   const votes = useMemo(() => db.pollVotesForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   /* Группировка реакций/голосов по message_id один раз (O(n)) — раньше каждый
      пузырь фильтровал весь массив на каждом рендере (O(n²) в длинных чатах). */
@@ -391,6 +413,24 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     }
     return () => { alive = false; };
   }, [messages, msgById, chatId, replyCache]);
+  /* Превью закреплённого сообщения вне локального окна (как в Telegram):
+     подгружаем текст с сервера, чтобы плашка не показывала «Сообщение». */
+  useEffect(() => {
+    if (!net.isServer() || !pinnedCurId) return;
+    if (msgById.has(pinnedCurId) || replyFetchedRef.current.has(pinnedCurId) || replyCache.has(pinnedCurId)) return;
+    replyFetchedRef.current.add(pinnedCurId);
+    let alive = true;
+    void net.fetchMessage(pinnedCurId).then((row) => {
+      if (!alive || !row || String(row.chat_id || "") !== chatId) return;
+      setReplyCache((prev) => {
+        if (prev.has(pinnedCurId)) return prev;
+        const next = new Map(prev);
+        next.set(pinnedCurId, row as unknown as db.MessageRow);
+        return next;
+      });
+    }).catch(() => { replyFetchedRef.current.delete(pinnedCurId); });
+    return () => { alive = false; };
+  }, [pinnedCurId, msgById, chatId, replyCache]);
   /* «Долечивание» вложений: если у сообщения нет ни данных, ни ссылки на серверный
      файл (остаток от старых сбоев), один раз перезапрашиваем снапшот — серверная
      копия почти всегда содержит file_ref, и вложение снова становится видимым. */
@@ -430,7 +470,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     renderedChatRef.current = chatId;
     lastRenderedIdRef.current = lastId;
     if (chatChanged) {
+      cancelScrollNavigation();
       stickBottomRef.current = true;
+      scrollIntentRef.current = null;
       el.scrollTo({ top: el.scrollHeight });
       window.setTimeout(() => {
         const e2 = scrollRef.current;
@@ -442,9 +484,11 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 220;
       const lm = messages[messages.length - 1];
       if (lm?.sender_id === user?.id) {
+        cancelScrollNavigation();
+        scrollIntentRef.current = null;
         stickBottomRef.current = true;
         el.scrollTo({ top: el.scrollHeight });
-      } else if (nearBottom) {
+      } else if (nearBottom && stickBottomRef.current && !programmaticScrollRef.current) {
         el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
       }
     }
@@ -484,18 +528,18 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (nextTop !== showJumpTopRef.current) { showJumpTopRef.current = nextTop; setShowJumpTop(nextTop); }
     const nextBottom = el.scrollHeight - el.scrollTop - el.clientHeight > 350;
     if (nextBottom !== showJumpBottomRef.current) { showJumpBottomRef.current = nextBottom; setShowJumpBottom(nextBottom); }
-    /* Прижатие к низу: пока пользователь не отлистал вверх, новые сообщения и догрузка
-       старых чанков не должны оставлять последнее сообщение за пределами экрана. */
+    /* Прижатие к низу управляется только явными действиями (открытие чата,
+       отправка своего сообщения, кнопка «в конец», прокрутка вниз пользователем).
+       События скролла во время плавного перехода к сообщению или случайный
+       «недолёт» до низа не должны возвращать ленту вниз. */
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distFromBottom < 140) {
+    if (!programmaticScrollRef.current && distFromBottom <= 2 && scrollIntentRef.current !== "up") {
       stickBottomRef.current = true;
-      userScrolledUpRef.current = false;
-    } else if (distFromBottom > 260 && userScrolledUpRef.current && !preserveScrollRef.current) {
-      stickBottomRef.current = false;
+      scrollIntentRef.current = null;
     }
     if (dividerId && distFromBottom < 150) setDividerId(null);
     /* Догрузка старых сообщений: окно наращивается от конца истории. */
-    if (el.scrollTop < 100) {
+    if (!programmaticScrollRef.current && el.scrollTop < 100) {
       if (!growGuardRef.current && loadedCount < totalMsgCount) {
         growGuardRef.current = true;
         const prev = { h: el.scrollHeight, t: el.scrollTop };
@@ -517,8 +561,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     setText(""); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); setPendingImage(null);
     setCaption(""); setPendingVoice(null); setPendingFile(null); setEditReplace(null);
     editReplaceRef.current = false; setPinnedIndex(0); setReplyTo(null); setEditing(null);
+    cancelScrollNavigation();
     stickBottomRef.current = true;
-    userScrolledUpRef.current = false;
+    scrollIntentRef.current = null;
     feedTouchYRef.current = null;
     setLoadedCount(FIRST_PAINT_LIMIT);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -531,7 +576,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     const content = el.firstElementChild as HTMLElement | null;
     if (!content || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (!stickBottomRef.current || preserveScrollRef.current || jumpTopPendingRef.current) return;
+      if (!stickBottomRef.current || preserveScrollRef.current || jumpTopPendingRef.current || programmaticScrollRef.current) return;
       const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
       if (gap > 2) el.scrollTop = el.scrollHeight;
     });
@@ -564,6 +609,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   useEffect(() => () => {
     stopRecorder(false); stopVideoRec(false);
     if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
+    for (const t of scrollNavTimersRef.current) window.clearTimeout(t);
     if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current);
     if (longPressRef.current) window.clearTimeout(longPressRef.current);
     if (growTimerRef.current) window.clearTimeout(growTimerRef.current);
@@ -571,18 +617,38 @@ function ChatViewInner({ chatId }: { chatId: string }) {
 
   /* ---------- действия ---------- */
   const scrollToMessage = (id: string) => {
+    cancelScrollNavigation();
+    const run = scrollNavRunRef.current;
     stickBottomRef.current = false;
-    userScrolledUpRef.current = true;
+    scrollIntentRef.current = "up";
+    programmaticScrollRef.current = true;
     setMenu(null); setSearchOpen(false);
-    const doScroll = () => {
+    const center = (smooth: boolean) => {
+      if (scrollNavRunRef.current !== run) return false;
       const el = msgEls.current.get(id);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-        setHighlightId(id);
-        window.setTimeout(() => setHighlightId(null), 1600);
-        return true;
+      if (!el || !el.isConnected) return false;
+      el.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "center" });
+      return true;
+    };
+    const finishNavigation = () => {
+      /* После плавного перехода высоты чанков могут ещё доехать — мягко
+         доцентрируем цель и только потом снимаем защиту от автопина. */
+      for (const delay of [280, 620]) {
+        scrollNavTimersRef.current.push(window.setTimeout(() => {
+          if (scrollNavRunRef.current !== run || scrollIntentRef.current !== "up") return;
+          center(false);
+        }, delay));
       }
-      return false;
+      scrollNavTimersRef.current.push(window.setTimeout(() => {
+        if (scrollNavRunRef.current === run) programmaticScrollRef.current = false;
+      }, 1000));
+    };
+    const doScroll = () => {
+      if (!center(true)) return false;
+      setHighlightId(id);
+      window.setTimeout(() => setHighlightId(null), 1600);
+      finishNavigation();
+      return true;
     };
     if (doScroll()) return;
     setScrollTargetId(id);
@@ -599,12 +665,17 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     let cur = Math.min(totalMsgCount, loadedCount + 250);
     setLoadedCount(cur);
     let tries = 0;
-    if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
     scrollMsgTimerRef.current = window.setInterval(() => {
+      if (scrollNavRunRef.current !== run) {
+        if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
+        scrollMsgTimerRef.current = null;
+        return;
+      }
       tries += 1;
       if (doScroll() || tries >= 24) {
         if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
         scrollMsgTimerRef.current = null;
+        if (tries >= 24) programmaticScrollRef.current = false;
         return;
       }
       if (cur < totalMsgCount) { cur = Math.min(totalMsgCount, cur + 250); setLoadedCount(cur); }
@@ -1093,7 +1164,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
 
   return (
-    <div className="relative flex flex-col h-full min-h-0 screen-enter" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
+    <div className="relative flex flex-col h-full min-h-0 chat-root" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
       <span className="screen-veil" aria-hidden="true" />
       {/* ======= Шапка ======= */}
       {/* relative+z-40: шапка (и её меню «…» z-30 внутри) рисуется ПОВЕРХ закреплённой панели — раньше glass/backdrop-filter шапки создавал свой stacking-context, и закреп позже в DOM перекрывал меню */}
@@ -1289,18 +1360,20 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       <AnimatePresence>
         {pinnedCur && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="relative z-10 overflow-hidden shrink-0">
-            <div className="mx-3 sm:mx-6 mb-1.5 glass rounded-2xl px-3.5 py-2 flex items-center gap-2.5">
-              <span className="text-[var(--acc)] shrink-0"><IconPin size={16} /></span>
-              <button className="flex-1 min-w-0 text-left cursor-pointer" onClick={() => scrollToMessage(pinnedCur.message_id)}>
-                <div className="text-[11px] font-bold text-[var(--acc)]">
-                  Закреплено{pinnedMsgs.length > 1 ? ` · ${Math.min(pinnedIndex, pinnedMsgs.length - 1) + 1} из ${pinnedMsgs.length}` : ""}
-                </div>
-                <div className="text-[13px] text-[var(--tx-dim)] truncate">
-                  {(() => {
-                    const pm = msgById.get(pinnedCur.message_id);
-                    return pm ? (pm.kind === "sticker" ? stickers.stickerPreviewText(pm.text) : (pm.text || (pm.kind === "poll" ? "Опрос" : pm.kind === "image" ? "Фотография" : pm.kind === "video" ? "Видеосообщение" : "Вложение"))) : "Сообщение";
-                  })()}
-                </div>
+            <div className="mx-3 sm:mx-6 mb-1.5 glass-flat rounded-xl pr-3 flex items-stretch gap-1 overflow-hidden border-l-[3px] border-l-[var(--acc)]">
+              <button className="flex-1 min-w-0 text-left cursor-pointer flex items-center gap-2.5 py-1.5 pl-3" onClick={() => scrollToMessage(pinnedCur.message_id)}>
+                <span className="text-[var(--acc)] shrink-0"><IconPin size={15} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[11px] font-bold text-[var(--acc)]">
+                    Закреплённое сообщение{pinnedMsgs.length > 1 ? ` · ${Math.min(pinnedIndex, pinnedMsgs.length - 1) + 1} из ${pinnedMsgs.length}` : ""}
+                  </span>
+                  <span className="block text-[13px] text-[var(--tx-dim)] truncate">
+                    {(() => {
+                      const pm = msgById.get(pinnedCur.message_id) ?? replyCache.get(pinnedCur.message_id);
+                      return pm ? (pm.kind === "sticker" ? stickers.stickerPreviewText(pm.text) : (pm.text || (pm.kind === "poll" ? "Опрос" : pm.kind === "image" ? "Фотография" : pm.kind === "video" ? "Видеосообщение" : "Вложение"))) : "Сообщение";
+                    })()}
+                  </span>
+                </span>
               </button>
               {pinnedMsgs.length > 1 && (
                 <div className="flex items-center gap-0.5 shrink-0">
@@ -1317,15 +1390,31 @@ function ChatViewInner({ chatId }: { chatId: string }) {
 
       {/* ======= Лента ======= */}
       <div ref={scrollRef} onScroll={handleFeedScroll}
-        onWheel={(e) => { if (e.deltaY < 0) { userScrolledUpRef.current = true; stickBottomRef.current = false; } }}
+        onWheel={(e) => {
+          if (e.deltaY < 0) {
+            cancelScrollNavigation();
+            scrollIntentRef.current = "up";
+            stickBottomRef.current = false;
+          } else if (e.deltaY > 0) {
+            scrollIntentRef.current = "down";
+          }
+        }}
         onTouchStart={(e) => { feedTouchYRef.current = e.touches[0]?.clientY ?? null; }}
         onTouchMove={(e) => {
           const y = e.touches[0]?.clientY;
           const prev = feedTouchYRef.current;
-          if (y != null && prev != null && y > prev + 4) { userScrolledUpRef.current = true; stickBottomRef.current = false; }
+          if (y != null && prev != null) {
+            if (y > prev + 4) {
+              cancelScrollNavigation();
+              scrollIntentRef.current = "up";
+              stickBottomRef.current = false;
+            } else if (y < prev - 4) {
+              scrollIntentRef.current = "down";
+            }
+          }
           feedTouchYRef.current = y ?? null;
         }}
-        className="flex-1 min-h-0 overflow-y-auto scroll-slim px-3 sm:px-6 py-4">
+        className="chat-feed flex-1 min-h-0 overflow-y-auto scroll-slim px-3 sm:px-6 py-4">
         {feed.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-3">
             <div className="glass rounded-3xl px-6 py-5 max-w-[320px]">
@@ -1522,7 +1611,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                 <GlassButton variant="primary" size="sm" onClick={() => stopRecorder(true)}><IconCheck size={15} /> Готово</GlassButton>
               </div>
             ) : (
-              <div className="glass-panel rounded-[var(--radius-panel)] p-2 flex items-end gap-1.5">
+              <div className="glass-panel rounded-[26px] p-1.5 pl-2 flex items-end gap-1">
                 <div className="relative">
                   <button onClick={() => { setEmojiOpen(false); setAttachOpen((v) => !v); }} aria-label="Вложения" title="Вложения"
                     className={`p-2.5 rounded-xl control-motion cursor-pointer ${attachOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
@@ -1611,7 +1700,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     onPointerUp={() => { if (longPressRef.current) window.clearTimeout(longPressRef.current); }}
                     onPointerLeave={() => { if (longPressRef.current) window.clearTimeout(longPressRef.current); }}
                     onClick={() => { if (longPressedRef.current) { longPressedRef.current = false; return; } send(); }}
-                    className="p-2.5 rounded-[var(--radius-control)] text-[var(--acc-ink)] bg-[var(--acc)] hover:opacity-90 control-motion cursor-pointer select-none touch-none">
+                    className="p-2.5 rounded-full text-[var(--acc-ink)] bg-[var(--acc)] hover:opacity-90 control-motion cursor-pointer select-none touch-none">
                     {editing ? <IconCheck size={21} /> : <IconSend size={21} />}
                   </button>
                 ) : (
@@ -2673,14 +2762,37 @@ export default function ChatView({ chatId }: { chatId: string }) {
   void tick;
   const meta = user ? db.getChatMeta(chatId, user.id) : null;
   const hadMetaRef = useRef(false);
+  const [slowMissing, setSlowMissing] = useState(false);
   useEffect(() => {
     if (meta) { hadMetaRef.current = true; return; }
     /* Чат исчез (отклонённый chat.upsert / удалён админом) — уходим из пустого экрана. */
     if (user && hadMetaRef.current) closeChat();
   }, [user, meta, closeChat]);
+  /* Прямое открытие чужого/удалённого чата: показываем внятную заглушку,
+     а не пустой экран (снапшот может грузиться, поэтому даём ему время). */
+  useEffect(() => {
+    if (meta || !user) { setSlowMissing(false); return; }
+    const t = window.setTimeout(() => { if (!db.getChatMeta(chatId, user.id)) setSlowMissing(true); }, 2500);
+    return () => window.clearTimeout(t);
+  }, [meta, user, chatId, tick]);
   /* Внешний гейт: не монтируем Inner, пока чата нет в снапшоте (иначе смена
      null→meta меняла число хуков и роняла ErrorBoundary). */
-  if (!user || !meta) return null;
+  if (!user) return null;
+  if (!meta) {
+    return (
+      <div className="flex-1 flex items-center justify-center p-6">
+        {slowMissing ? (
+          <div className="glass rounded-3xl px-7 py-6 text-center max-w-[340px]">
+            <div className="font-display font-bold text-[17px] text-[var(--tx)]">Чат недоступен</div>
+            <p className="text-[13.5px] text-[var(--tx-dim)] mt-2 leading-relaxed">
+              Чат не найден или у вас нет к нему доступа.
+            </p>
+            <GlassButton variant="primary" className="mt-4" onClick={closeChat}>К чатам</GlassButton>
+          </div>
+        ) : <Spinner size={28} />}
+      </div>
+    );
+  }
   return (
     <ErrorBoundary name="ChatView" fallback={
       <div className="flex-1 flex items-center justify-center p-6">

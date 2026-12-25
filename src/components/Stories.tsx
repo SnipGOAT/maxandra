@@ -24,6 +24,23 @@ export const STORY_RING_VIEWED = "color-mix(in srgb, var(--tx-faint) 70%, transp
 export function sortStoriesAsc<T extends { created_at: number }>(list: T[]): T[] {
   return [...list].sort((a, b) => a.created_at - b.created_at);
 }
+export interface StoryAuthorGroup { authorId: string; stories: db.StoryRow[] }
+/** Строго один автор = одна группа-кружок; дубли по id отбрасываются,
+ *  все истории автора остаются сегментами одного кольца. */
+export function groupStoriesByAuthor(list: db.StoryRow[]): StoryAuthorGroup[] {
+  const byAuthor = new Map<string, db.StoryRow[]>();
+  const seen = new Set<string>();
+  for (const s of list) {
+    const id = String(s?.user_id || "");
+    const sid = String(s?.id || "");
+    if (!id || !sid || seen.has(sid)) continue;
+    seen.add(sid);
+    const arr = byAuthor.get(id) ?? [];
+    arr.push(s);
+    byAuthor.set(id, arr);
+  }
+  return [...byAuthor.entries()].map(([authorId, stories]) => ({ authorId, stories: sortStoriesAsc(stories) }));
+}
 export function firstUnviewedStoryIndex(list: db.StoryRow[], viewerId: string): number {
   const i = list.findIndex((s) => !db.storyViews(s.id).some((v) => v.user_id === viewerId));
   return i >= 0 ? i : 0;
@@ -54,21 +71,15 @@ export function StoriesBar() {
   const [publishOpen, setPublishOpen] = useState(false);
   const [viewerFor, setViewerFor] = useState<{ userId: string; authorIds: string[] } | null>(null);
 
-  const stories = useMemo(() => (user ? db.visibleStories(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const stories = useMemo(() => (user ? db.visibleFeedStories(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!user) return null;
 
-  const byAuthor = new Map<string, db.StoryRow[]>();
-  for (const s of stories) {
-    const arr = byAuthor.get(s.user_id) ?? [];
-    arr.push(s);
-    byAuthor.set(s.user_id, arr);
-  }
-  /* Один пользователь — один кружок; его истории идут в хронологическом порядке
-     (тот же порядок, что и сегменты кольца/прогресс-бары просмотрщика). */
-  for (const [id, arr] of byAuthor) byAuthor.set(id, sortStoriesAsc(arr));
-  const groups = [...byAuthor.entries()];
-  const myHas = byAuthor.has(user.id);
-  const myList = byAuthor.get(user.id) ?? [];
+  /* Один пользователь — один кружок; все его истории идут сегментами кольца
+     в хронологическом порядке (тот же порядок, что и в просмотрщике). */
+  const groups = groupStoriesByAuthor(stories).map((g) => [g.authorId, g.stories] as const);
+  const myGroup = groups.find(([id]) => id === user.id);
+  const myHas = !!myGroup;
+  const myList = myGroup ? myGroup[1] : [];
   const orderedAuthors = [...(myHas ? [user.id] : []), ...groups.filter(([id]) => id !== user.id).map(([id]) => id)];
   const viewedColor = STORY_RING_VIEWED;
   const myRing = myHas ? storyRingBackground(myList, user.id, STORY_RING_NEW, viewedColor) : "transparent";
@@ -76,9 +87,9 @@ export function StoriesBar() {
   return (
     <div className="px-3 pb-2">
       <div className="flex gap-2.5 overflow-x-auto scroll-slim py-1">
-        <button onClick={() => (myHas ? setViewerFor({ userId: user.id, authorIds: orderedAuthors }) : setPublishOpen(true))} className="story-feed-btn shrink-0 flex flex-col items-center gap-1 cursor-pointer group">
+        <button onClick={() => (myHas ? setViewerFor({ userId: user.id, authorIds: orderedAuthors }) : setPublishOpen(true))} data-story-author={user.id} data-story-count={myList.length} title={myHas ? `Мои истории: ${myList.length}` : "Добавить историю"} className="story-feed-btn shrink-0 flex flex-col items-center gap-1 cursor-pointer group">
           <span className="relative">
-            <span className="block rounded-full p-[3px]" style={{ background: myRing }}>
+            <span className="block rounded-full p-[3.5px]" style={{ background: myRing }}>
               <span className="block rounded-full p-[2px]" style={{ background: "var(--bg-1)" }}>
                 <Avatar name={user.name} avatar={user.avatar} video={user.video_avatar} size={52} />
               </span>
@@ -97,8 +108,8 @@ export function StoriesBar() {
           const author = db.getUser(authorId);
           const viewed = list.every((s) => db.storyViews(s.id).some((v) => v.user_id === user.id));
           return (
-            <button key={authorId} onClick={() => setViewerFor({ userId: authorId, authorIds: orderedAuthors })} className="story-feed-btn shrink-0 flex flex-col items-center gap-1 cursor-pointer">
-              <span className="rounded-full p-[3px]" style={{ background: storyRingBackground(list, user.id, STORY_RING_NEW, viewedColor) }}>
+            <button key={authorId} data-story-author={authorId} data-story-count={list.length} title={`${author ? db.displayName(author) : "Истории"}: ${list.length}`} onClick={() => setViewerFor({ userId: authorId, authorIds: orderedAuthors })} className="story-feed-btn shrink-0 flex flex-col items-center gap-1 cursor-pointer">
+              <span className="rounded-full p-[3.5px]" style={{ background: storyRingBackground(list, user.id, STORY_RING_NEW, viewedColor) }}>
                 <span className="block rounded-full p-[2px]" style={{ background: "var(--bg-1)" }}>
                   <Avatar name={author ? db.displayName(author) : "?"} avatar={author?.avatar} video={author?.video_avatar} size={48} />
                 </span>

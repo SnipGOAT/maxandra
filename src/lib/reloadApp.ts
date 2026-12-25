@@ -13,6 +13,26 @@ function scrollableAncestor(target: EventTarget | null): HTMLElement | null {
   return null;
 }
 
+/* Жест может начаться вне списка/ленты (например, на шапке чата): тогда
+   ориентируемся на самый большой видимый скролл-контейнер экрана, чтобы
+   свайп вниз не перезагружал приложение, когда лента пролистана вниз. */
+function largestVisibleScroller(): HTMLElement | null {
+  let best: HTMLElement | null = null;
+  let bestArea = 0;
+  const nodes = document.querySelectorAll<HTMLElement>(".chat-feed, .scroll-slim, .overflow-y-auto, .overflow-y-scroll");
+  for (const el of nodes) {
+    const cs = getComputedStyle(el);
+    if (!/(auto|scroll)/.test(cs.overflowY) || el.scrollHeight <= el.clientHeight + 2) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 120 || r.height < 150 || r.bottom <= 0 || r.top >= window.innerHeight) continue;
+    const visW = Math.min(r.right, window.innerWidth) - Math.max(r.left, 0);
+    const visH = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+    const area = visW * visH;
+    if (area > bestArea) { bestArea = area; best = el; }
+  }
+  return best;
+}
+
 /** Возвращает функцию очистки. Жест активен только на сенсорных устройствах. */
 export function installPullToRefresh(): () => void {
   if (typeof window === "undefined") return () => undefined;
@@ -50,7 +70,7 @@ export function installPullToRefresh(): () => void {
     if (reloading || e.touches.length !== 1) return;
     const t = e.touches[0];
     startX = t.clientX; startY = t.clientY; maxPull = 0;
-    scroller = scrollableAncestor(e.target);
+    scroller = scrollableAncestor(e.target) || largestVisibleScroller();
     active = !scroller || scroller.scrollTop <= 0;
   };
   const onMove = (e: TouchEvent) => {

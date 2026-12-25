@@ -49,7 +49,6 @@ import PlaylistSheet from "./components/PlaylistSheet";
 import FloatingVideoPlayer from "./components/FloatingVideoPlayer";
 import { HotkeysHelpModal } from "./components/HotkeysModal";
 import { comboMatches, isEditableTarget, normalizeHotkeys } from "./lib/hotkeys";
-import { useAppVersion } from "./lib/appVersion";
 import { initNativeAppMenu } from "./lib/nativeMenu";
 import { installPullToRefresh, reloadMessenger } from "./lib/reloadApp";
 import { NewYearDecorations } from "./components/NewYearDecorations";
@@ -433,7 +432,6 @@ function TitleManager() {
 
 function Shell() {
   const { user, tab, chatId } = useApp();
-  const appVersion = useAppVersion();
   const TAB_ORDER: Tab[] = ["chats", "friends", "settings", "admin", "profile"];
   const prevTabRef = useRef<Tab>(tab);
   const navDirRef = useRef<"forward" | "back">("forward");
@@ -506,9 +504,6 @@ function Shell() {
               </div>
             </motion.div>
           </AnimatePresence>
-        </div>
-        <div className="shrink-0 px-3 py-1.5 text-center text-[10.5px] font-semibold text-[var(--tx-faint)] border-t border-[var(--g-border)] select-none" title="Версия приложения">
-          MAXandra {appVersion}
         </div>
       </aside>
 

@@ -2084,6 +2084,28 @@ export function publishStory(userId: string, dataUrl: string, caption: string, d
   net.push({ kind: "story.add", row: { ...row, saved: row.saved ? 1 : 0 } });
   return row;
 }
+/** Контакты, чьи истории показываются в ленте (как в Telegram): сам пользователь,
+ *  друзья (в обе стороны) и собеседники личных чатов. */
+export function storyFeedContacts(meId: string): Set<string> {
+  const ids = new Set<string>([meId]);
+  try {
+    for (const r of all<{ user_id: string }>(
+      `SELECT DISTINCT cm2.user_id FROM chat_members cm1
+       JOIN chats c ON c.id=cm1.chat_id AND c.type='direct'
+       JOIN chat_members cm2 ON cm2.chat_id=c.id AND cm2.user_id<>cm1.user_id
+       WHERE cm1.user_id=?`, [meId])) ids.add(r.user_id);
+    for (const r of all<{ other: string }>(
+      `SELECT CASE WHEN user_id=? THEN friend_id ELSE user_id END AS other FROM friends WHERE user_id=? OR friend_id=?`,
+      [meId, meId, meId])) ids.add(r.other);
+  } catch { /* локальная БД может быть ещё не готова */ }
+  return ids;
+}
+/** Истории для ленты: активные видимые истории только от контактов/друзей/себя. */
+export function visibleFeedStories(meId: string): StoryRow[] {
+  const contacts = storyFeedContacts(meId);
+  return visibleStories(meId).filter((s) => contacts.has(String(s.user_id)));
+}
+/** Удаляет историю и её следы (просмотры/лайки). */
 export function deleteStory(id: string): void {
   mutate((d) => {
     d.run("DELETE FROM stories WHERE id=?", [id]);

@@ -20,6 +20,11 @@ describe("native desktop and mobile reload/version/menu features", () => {
     expect(src).toContain("touchend");
     expect(src).toContain("maxPull >= 96");
     expect(src).toContain("reloadMessenger()");
+    /* Свайп с шапки при пролистанной ленте не должен перезагружать приложение. */
+    expect(src).toContain("largestVisibleScroller()");
+    expect(src).toContain("scroller.scrollTop > 0");
+    /* Нативный pull-to-refresh мобильного браузера отключён — свой жест остаётся. */
+    expect(readFileSync("src/index.css", "utf8")).toContain("overscroll-behavior-y: contain");
     const app = readFileSync("src/App.tsx", "utf8");
     expect(app).toContain("installPullToRefresh()");
     expect(app).toContain("comboMatches(e, hk.reload)");
@@ -45,33 +50,45 @@ describe("native desktop and mobile reload/version/menu features", () => {
     expect(app).toContain("maxandra:menu-hotkeys");
   });
 
-  it("shows the installed application version in the shell, settings and profile", () => {
+  it("shows the installed application version neatly in the profile only", () => {
     const ver = readFileSync("src/lib/appVersion.ts", "utf8");
     expect(ver).toContain("@tauri-apps/api/app");
     expect(ver).toContain("getVersion");
     expect(ver).toContain("@capacitor/app");
     expect(ver).toContain("useAppVersion");
     const app = readFileSync("src/App.tsx", "utf8");
-    expect(app).toContain("MAXandra {appVersion}");
+    expect(app).not.toContain("MAXandra {appVersion}");
     const settings = readFileSync("src/components/SettingsScreen.tsx", "utf8");
-    expect(settings).toContain("MAXandra {appVersion}");
+    expect(settings).not.toContain("MAXandra {appVersion}");
     const profile = readFileSync("src/components/ProfileScreen.tsx", "utf8");
-    expect(profile).toContain("MAXandra {appVersion}");
+    expect(profile).toContain("data-app-version={appVersion}");
+    expect(profile).toContain("v{appVersion}");
     expect(profile).not.toContain("MAXandra 1.0.0");
     expect(readFileSync("vite.config.js", "utf8")).toContain("__APP_VERSION__");
+  });
+
+  it("shows an unavailable placeholder instead of a blank screen for missing chats", () => {
+    const view = readFileSync("src/components/ChatView.tsx", "utf8");
+    expect(view).toContain("Чат недоступен");
+    expect(view).toContain("Чат не найден или у вас нет к нему доступа.");
+    expect(view).toContain("slowMissing");
   });
 
   it("keeps the chat feed pinned to the latest message while chunks settle", () => {
     const view = readFileSync("src/components/ChatView.tsx", "utf8");
     expect(view).toContain("stickBottomRef");
+    expect(view).toContain("programmaticScrollRef");
     expect(view).toContain("new ResizeObserver");
     expect(view).toContain("el.scrollTop = el.scrollHeight");
+    expect(view).toContain("cancelScrollNavigation");
   });
 
   it("keeps more than three story segments in one per-author ring and uses Lucide icons", () => {
     const stories = readFileSync("src/components/Stories.tsx", "utf8");
     expect(stories).toContain("const seg = 360 / n");
     expect(stories).toContain("export function storyRingBackground");
+    expect(stories).toContain("export function groupStoriesByAuthor");
+    expect(stories).toContain("db.visibleFeedStories");
     const stickers = readFileSync("src/lib/stickers.ts", "utf8");
     expect(stickers).toContain("/stickers/lottie/");
     const ui = readFileSync("src/components/ui.tsx", "utf8");

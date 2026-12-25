@@ -110,6 +110,9 @@
 html,
 body {
   background-color: #08111B;
+  /* Не даём мобильному браузеру сам перезагружать страницу свайпом вниз
+     (собственный pull-to-refresh работает через JS и остаётся). */
+  overscroll-behavior-y: contain;
 }
 
 /* ============ ТЕМЫ ============ */
@@ -1076,6 +1079,23 @@ body { font-family: var(--font-body); color: var(--tx); -webkit-font-smoothing: 
 html[data-motion="off"] .shell-garland-band { display: none; }
 /* Без системной/жёлтой обводки фокуса у кружков историй; фон кольца (inline) не трогаем. */
 .story-feed-btn, .story-feed-btn:focus, .story-feed-btn:focus-visible, .story-feed-btn:active, .story-feed-btn:focus-within { outline: none !important; box-shadow: none !important; }
+/* Тактильная плавность (Telegram-подобная): только transform/opacity, без layout-переходов. */
+.story-feed-btn > span:first-child { transition: transform 180ms var(--motion-ease); }
+@media (hover: hover) {
+  .story-feed-btn:hover > span:first-child { transform: translateY(-2px); }
+}
+.story-feed-btn:active > span:first-child { transform: scale(0.94); }
+.cv-row:active { transform: scale(0.992); }
+/* Лента чата: нативный инерционный скролл и без «резинового» выдёргивания страницы. */
+.chat-feed, .scroll-slim { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+/* Плавное появление ленты без анимации transform всего тяжёлого контейнера. */
+.chat-root .chat-feed { animation: chatFeedIn 220ms var(--motion-ease); }
+@keyframes chatFeedIn { from { opacity: 0.35; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .story-feed-btn > span:first-child, .cv-row { transition: none !important; }
+  .story-feed-btn:active > span:first-child, .cv-row:active { transform: none !important; }
+  .chat-root .chat-feed { animation: none !important; }
+}
 /* Кастомные обои активного чата лежат под новогодним декором и под интерфейсом. */
 .chat-wallpaper-layer {
   position: fixed; inset: 0; z-index: 0; pointer-events: none;
@@ -1207,6 +1227,11 @@ html[data-energy-interface="0"] .liquid-segment:not(:disabled):active { transfor
 html[data-energy-interface="0"] button svg,
 html[data-energy-interface="0"] [role="button"] svg,
 html[data-energy-interface="0"] a svg { transition: none !important; transform: none !important; }
+html[data-energy-interface="0"] .story-feed-btn > span:first-child,
+html[data-energy-interface="0"] .cv-row { transition: none !important; }
+html[data-energy-interface="0"] .story-feed-btn:active > span:first-child,
+html[data-energy-interface="0"] .cv-row:active { transform: none !important; }
+html[data-energy-interface="0"] .chat-root .chat-feed { animation: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
   .emoji-anim,

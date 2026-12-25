@@ -6,7 +6,6 @@ import { useApp } from "../state/store";
 import { formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
 import { BIRTH_DATE_DISPLAY_OPTIONS, formatBirthDate, isValidBirthDate } from "../lib/birthDate";
 import { isNativeCacheManagementAvailable } from "../lib/nativeCache";
-import { useAppVersion } from "../lib/appVersion";
 import { ENERGY_KEYS, normalizeEnergySaving } from "../lib/energySaving";
 import MemoryStorageModal from "./MemoryStorageModal";
 import EnergySavingModal from "./EnergySavingModal";
@@ -390,7 +389,6 @@ type SettingsSubView = "stickers" | "secret" | "folders" | "blocked" | "schedule
 
 function SettingsScreenInner() {
   const { settings, updateSettings, cloud, user, isAdmin, pushToast, setPhoneNumber, saveProfile, chatId, tick } = useApp();
-  const appVersion = useAppVersion();
   /* Вторичные разделы (бывшие отдельные вкладки навигации) живут внутри
      настроек под-экранами, а не отдельными кнопками в панели навигации. */
   const [subView, setSubView] = useState<SettingsSubView>(null);
@@ -1180,9 +1178,6 @@ function SettingsScreenInner() {
             </div>
           )
         )}
-        <div className="text-center text-[11px] font-semibold text-[var(--tx-faint)] py-2 select-none" title="Версия приложения">
-          MAXandra {appVersion}
-        </div>
       </div>
     )}
     <MemoryStorageModal open={memoryModalOpen} onClose={() => setMemoryModalOpen(false)} />
