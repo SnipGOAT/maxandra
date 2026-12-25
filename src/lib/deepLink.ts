@@ -40,19 +40,28 @@ export async function initDeepLinkListener(): Promise<void> {
   listenerStarted = true;
   try {
     const { App } = await import("@capacitor/app");
+    const SEEN_KEY = "maxandra.deeplink.last";
     let lastUrl = "";
     let lastAt = 0;
+    const markedSeen = (value: string): boolean => {
+      try { return localStorage.getItem(SEEN_KEY) === value; } catch { return false; }
+    };
+    const markSeen = (value: string) => {
+      try { localStorage.setItem(SEEN_KEY, value); } catch { /* noop */ }
+    };
     const deliver = (url: string | undefined | null) => {
       const value = String(url || "");
       if (!value) return;
       /* На холодном старте Capacitor может отдать один и тот же URL и через
-         appUrlOpen, и через getLaunchUrl — обрабатываем его один раз, иначе
-         одноразовый код сгорает и второй запрос 401 откатывает вход. */
+         appUrlOpen, и через getLaunchUrl, а после перезагрузки WebView —
+         снова вернуть исходный launch URL. Одноразовый код уже использован,
+         поэтому повторно тот же deep link не обрабатываем (иначе 401). */
       const now = Date.now();
       if (value === lastUrl && now - lastAt < 4000) return;
+      if (markedSeen(value)) return;
       lastUrl = value;
       lastAt = now;
-      if (handler) void handler(value);
+      if (handler) { markSeen(value); void handler(value); }
       else pendingUrl = value;
     };
     await App.addListener("appUrlOpen", (ev) => deliver(ev?.url));
@@ -68,6 +77,7 @@ export function setDeepLinkHandler(fn: DeepLinkHandler | null): void {
   if (fn && pendingUrl) {
     const u = pendingUrl;
     pendingUrl = null;
+    try { localStorage.setItem("maxandra.deeplink.last", u); } catch { /* noop */ }
     void fn(u);
   }
 }

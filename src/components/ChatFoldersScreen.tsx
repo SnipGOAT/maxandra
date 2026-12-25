@@ -32,7 +32,7 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
   const chatTitle = (id: string) => {
     const c = myChats.find((x) => x.id === id);
     if (!c) return id;
-    return c.type === "direct" ? (c.other ? c.other.name : "Избранное") : (c.title || "Чат");
+    return c.type === "direct" ? (c.other ? db.displayName(c.other) : "Избранное") : (c.title || "Чат");
   };
 
   const createFolder = async () => {
@@ -149,7 +149,7 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
                       <option value="">Добавить чат…</option>
                       {available.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.type === "direct" ? (c.other ? c.other.name : "Избранное") : (c.title || "Чат")}
+                          {c.type === "direct" ? (c.other ? db.displayName(c.other) : "Избранное") : (c.title || "Чат")}
                         </option>
                       ))}
                     </select>

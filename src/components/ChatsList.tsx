@@ -454,7 +454,7 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
   const pressStart = useRef({ x: 0, y: 0 });
   const isDirect = c.type === "direct";
   const saved = isDirect && !c.other;
-  const name = saved ? "Избранное" : isDirect ? (c.other?.name ?? "Диалог") : c.title;
+  const name = saved ? "Избранное" : isDirect ? (c.other ? db.displayName(c.other) : "Диалог") : c.title;
   const avatar = isDirect ? c.other?.avatar : c.avatar;
   const avatarVideo = isDirect ? c.other?.video_avatar : c.videoAvatar;
   const hasDraft = c.draft.length > 0;

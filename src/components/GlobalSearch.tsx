@@ -132,7 +132,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
     const all = db.listChats(user.id);
     if (!debounced) return all.slice(0, 8);
     return all.filter((c) => {
-      const name = c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other?.name ?? "") : c.title;
+      const name = c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "") : c.title;
       const uname = c.type === "direct" ? (c.other?.username ?? "") : "";
       const title = c.title ?? "";
       const lastText = c.last?.text ?? "";
@@ -424,7 +424,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 function SearchChatRow({ c, query, onOpen }: { c: db.ChatListItem; query: string; onOpen: () => void }) {
-  const title = c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other?.name ?? "Диалог") : c.title;
+  const title = c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "Диалог") : c.title;
   const icon = c.type === "channel" ? <IconMegaphone size={20} /> : c.type === "group" ? <IconUsers size={20} /> : <IconChats size={20} />;
   return (
     <button onClick={onOpen}
