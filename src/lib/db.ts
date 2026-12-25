@@ -80,6 +80,9 @@ function mergePrefs(base: Prefs, patch?: Partial<Prefs> | null): Prefs {
   return {
     ...base,
     ...p,
+    /* Настройка «Скорость анимации» удалена: старые сохранённые off/calm не должны застревать. */
+    bgMotion: "lively",
+    reducedMotion: false,
     hotkeys: { ...base.hotkeys, ...(p.hotkeys ?? {}) },
     energySaving: normalizeEnergySaving(p.energySaving ?? base.energySaving),
   };

@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { comboMatches, DEFAULT_HOTKEYS, HOTKEY_ACTIONS } from "../lib/hotkeys";
+
+const ev = (key: string, code: string, mods: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key, code, ...mods });
+
+describe("native desktop and mobile reload/version/menu features", () => {
+  it("registers Ctrl+R reload hotkey and exposes it in the hotkey list", () => {
+    expect(HOTKEY_ACTIONS.some((a) => a.action === "reload")).toBe(true);
+    expect(DEFAULT_HOTKEYS.reload).toBe("Ctrl+R");
+    expect(comboMatches(ev("r", "KeyR", { ctrlKey: true }), DEFAULT_HOTKEYS.reload)).toBe(true);
+  });
+
+  it("installs pull-to-refresh only for touch devices and reloads on a downward pull", () => {
+    const src = readFileSync("src/lib/reloadApp.ts", "utf8");
+    expect(src).toContain("matchMedia(\"(pointer: coarse)\")");
+    expect(src).toContain("touchSmall");
+    expect(src).toContain("touchstart");
+    expect(src).toContain("touchmove");
+    expect(src).toContain("touchend");
+    expect(src).toContain("maxPull >= 96");
+    expect(src).toContain("reloadMessenger()");
+    const app = readFileSync("src/App.tsx", "utf8");
+    expect(app).toContain("installPullToRefresh()");
+    expect(app).toContain("comboMatches(e, hk.reload)");
+    expect(app).toContain("maxandra:menu-reload");
+  });
+
+  it("builds the Tauri native menu with settings, reload, search, edit and help entries", () => {
+    const menu = readFileSync("src/lib/nativeMenu.ts", "utf8");
+    expect(menu).toContain("@tauri-apps/api/menu");
+    expect(menu).toContain("setAsAppMenu");
+    expect(menu).toContain("setAsWindowMenu");
+    expect(menu).toContain("maxandra:menu-settings");
+    expect(menu).toContain("maxandra:menu-reload");
+    expect(menu).toContain("maxandra:menu-hotkeys");
+    expect(menu).toContain("maxandra:menu-new-chat");
+    expect(menu).toContain("CmdOrCtrl+R");
+    const cap = JSON.parse(readFileSync("src-tauri/capabilities/default.json", "utf8")) as { permissions: string[] };
+    expect(cap.permissions).toContain("core:menu:default");
+    const app = readFileSync("src/App.tsx", "utf8");
+    expect(app).toContain("initNativeAppMenu()");
+    expect(app).toContain("maxandra:menu-settings");
+    expect(app).toContain("maxandra:menu-new-chat");
+    expect(app).toContain("maxandra:menu-hotkeys");
+  });
+
+  it("shows the installed application version in the shell, settings and profile", () => {
+    const ver = readFileSync("src/lib/appVersion.ts", "utf8");
+    expect(ver).toContain("@tauri-apps/api/app");
+    expect(ver).toContain("getVersion");
+    expect(ver).toContain("@capacitor/app");
+    expect(ver).toContain("useAppVersion");
+    const app = readFileSync("src/App.tsx", "utf8");
+    expect(app).toContain("MAXandra {appVersion}");
+    const settings = readFileSync("src/components/SettingsScreen.tsx", "utf8");
+    expect(settings).toContain("MAXandra {appVersion}");
+    const profile = readFileSync("src/components/ProfileScreen.tsx", "utf8");
+    expect(profile).toContain("MAXandra {appVersion}");
+    expect(profile).not.toContain("MAXandra 1.0.0");
+    expect(readFileSync("vite.config.js", "utf8")).toContain("__APP_VERSION__");
+  });
+
+  it("keeps the chat feed pinned to the latest message while chunks settle", () => {
+    const view = readFileSync("src/components/ChatView.tsx", "utf8");
+    expect(view).toContain("stickBottomRef");
+    expect(view).toContain("new ResizeObserver");
+    expect(view).toContain("el.scrollTop = el.scrollHeight");
+  });
+
+  it("keeps more than three story segments in one per-author ring and uses Lucide icons", () => {
+    const stories = readFileSync("src/components/Stories.tsx", "utf8");
+    expect(stories).toContain("const seg = 360 / n");
+    expect(stories).toContain("export function storyRingBackground");
+    const stickers = readFileSync("src/lib/stickers.ts", "utf8");
+    expect(stickers).toContain("/stickers/lottie/");
+    const ui = readFileSync("src/components/ui.tsx", "utf8");
+    expect(ui).toContain('from "lucide-react"');
+    expect(ui).not.toContain("function base(");
+  });
+});

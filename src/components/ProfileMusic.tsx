@@ -3,7 +3,7 @@ import * as net from "../lib/net";
 import * as db from "../lib/db";
 import { globalPlayer } from "../lib/globalPlayer";
 import { fileToDataURL, formatBytes } from "../lib/utils";
-import { GlassButton, IconPause, IconPin, IconPlay, IconPlus, IconTrash, MODAL_BACKDROP, ModalPortal, Spinner } from "./ui";
+import { GlassButton, IconListMusic, IconMusic, IconPause, IconPin, IconPlay, IconPlus, IconTrash, MODAL_BACKDROP, ModalPortal, Spinner } from "./ui";
 import { useApp } from "../state/store";
 
 /* Любимая музыка в профиле: закреплённый трек + все добавленные песни.
@@ -199,7 +199,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
     <section className="glass rounded-[var(--radius-panel)] overflow-hidden" data-music-section={userId}>
       <div className="px-4 py-3 flex flex-wrap items-center gap-2.5 border-b border-[var(--g-border)]">
         <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0">
-          <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg>
+          <IconMusic size={18} />
         </span>
         <span className="min-w-[140px] flex-1">
           <span className="block font-bold text-[14px] text-[var(--tx)]">Любимая музыка</span>
@@ -209,7 +209,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
           <GlassButton variant="ghost" size="sm" onClick={() => globalPlayer.openPlaylist({ type: "user", userId })} aria-label="Открыть плейлист" title="Открыть плейлист">
-            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+            <IconListMusic size={15} />
           </GlassButton>
           {own && (
             <>
@@ -301,7 +301,7 @@ export function PinnedMusicPill({ userId }: { userId: string }) {
     <button type="button" onClick={() => globalPlayer.openPlaylist({ type: "user", userId })} data-music-pill
       aria-label={`Открыть плейлист: ${track.title}`} title="Открыть плейлист"
       className="mt-2.5 max-w-full inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 glass-soft text-[12px] font-semibold text-[var(--tx)] cursor-pointer control-motion">
-      <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[var(--acc)] shrink-0"><path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg>
+      <span className="text-[var(--acc)] shrink-0"><IconMusic size={14} /></span>
       <span className="truncate min-w-0">{track.artist ? `${track.artist} - ` : ""}{track.title}</span>
       <span className="shrink-0 text-[var(--tx-faint)] text-[14px] leading-none">›</span>
     </button>

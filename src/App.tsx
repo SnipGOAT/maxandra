@@ -49,6 +49,9 @@ import PlaylistSheet from "./components/PlaylistSheet";
 import FloatingVideoPlayer from "./components/FloatingVideoPlayer";
 import { HotkeysHelpModal } from "./components/HotkeysModal";
 import { comboMatches, isEditableTarget, normalizeHotkeys } from "./lib/hotkeys";
+import { useAppVersion } from "./lib/appVersion";
+import { initNativeAppMenu } from "./lib/nativeMenu";
+import { installPullToRefresh, reloadMessenger } from "./lib/reloadApp";
 import { NewYearDecorations } from "./components/NewYearDecorations";
 import { GlassButton, IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
@@ -80,6 +83,34 @@ function Root() {
     return () => window.clearTimeout(t);
   }, []);
   const showSplash = !booted || !splashElapsed;
+
+  /* Свайп вниз на телефоне и нативное меню desktop-приложения (Tauri). */
+  useEffect(() => {
+    const cleanupPull = installPullToRefresh();
+    void initNativeAppMenu();
+    return cleanupPull;
+  }, []);
+
+  useEffect(() => {
+    const onSettings = () => { if (user) setTab("settings"); };
+    const onNewChat = () => {
+      if (!user) return;
+      setTab("chats");
+      window.setTimeout(() => window.dispatchEvent(new Event("maxandra:new-chat")), 0);
+    };
+    const onHotkeys = () => { if (user) setHotkeysHelpOpen(true); };
+    const onReload = () => reloadMessenger();
+    window.addEventListener("maxandra:menu-settings", onSettings);
+    window.addEventListener("maxandra:menu-new-chat", onNewChat);
+    window.addEventListener("maxandra:menu-hotkeys", onHotkeys);
+    window.addEventListener("maxandra:menu-reload", onReload);
+    return () => {
+      window.removeEventListener("maxandra:menu-settings", onSettings);
+      window.removeEventListener("maxandra:menu-new-chat", onNewChat);
+      window.removeEventListener("maxandra:menu-hotkeys", onHotkeys);
+      window.removeEventListener("maxandra:menu-reload", onReload);
+    };
+  }, [user, setTab]);
 
   /* Прогреваем код частых экранов после входа: первое переключение не тормозит на догрузке чанка. */
   const loggedIn = !!user;
@@ -142,6 +173,11 @@ function Root() {
       if (enabled && comboMatches(e, hk.help)) {
         e.preventDefault();
         setHotkeysHelpOpen((v) => !v);
+        return;
+      }
+      if (enabled && comboMatches(e, hk.reload)) {
+        e.preventDefault();
+        reloadMessenger();
         return;
       }
       if (enabled && comboMatches(e, hk.search)) {
@@ -397,6 +433,7 @@ function TitleManager() {
 
 function Shell() {
   const { user, tab, chatId } = useApp();
+  const appVersion = useAppVersion();
   const TAB_ORDER: Tab[] = ["chats", "friends", "settings", "admin", "profile"];
   const prevTabRef = useRef<Tab>(tab);
   const navDirRef = useRef<"forward" | "back">("forward");
@@ -469,6 +506,9 @@ function Shell() {
               </div>
             </motion.div>
           </AnimatePresence>
+        </div>
+        <div className="shrink-0 px-3 py-1.5 text-center text-[10.5px] font-semibold text-[var(--tx-faint)] border-t border-[var(--g-border)] select-none" title="Версия приложения">
+          MAXandra {appVersion}
         </div>
       </aside>
 

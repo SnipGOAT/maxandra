@@ -4,13 +4,14 @@ import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
 import { formatBirthDate, isBirthdayToday } from "../lib/birthDate";
+import { useAppVersion } from "../lib/appVersion";
 import BirthdayCelebration from "./BirthdayEffects";
 import * as net from "../lib/net";
 import { StoryPublisher, StoryViewer } from "./Stories";
 import ProfileMusic, { PinnedMusicPill } from "./ProfileMusic";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import {
-  Avatar, GlassButton, IconBookmark, IconCamera, IconEdit, IconFileText, IconGear, IconImage, IconLogout, IconPhone, IconVideo, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
+  Avatar, GlassButton, IconBookmark, IconCalendar, IconCamera, IconEdit, IconFileText, IconGear, IconImage, IconLogout, IconPhone, IconVideo, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
 } from "./ui";
 
 /* Цвет и подпись бейджа файла — как в списках «Файлы» у Telegram/мессенджеров. */
@@ -30,6 +31,7 @@ function fileBadge(name?: string | null): { label: string; color: string } {
 /** Страница профиля: карточка аккаунта, «Мой контент» и выход. Настройки мессенджера — на отдельной странице. */
 export default function ProfileScreen() {
   const { user, saveProfile, logout, pushToast, tick, setTab } = useApp();
+  const appVersion = useAppVersion();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(user?.name ?? "");
   const [username, setUsername] = useState(user?.username ?? "");
@@ -112,7 +114,7 @@ export default function ProfileScreen() {
             <div className="text-[13.5px] text-[var(--tx-dim)] mt-1 min-h-[20px] [overflow-wrap:anywhere]">{user.status || "Статус не указан"}</div>
             {birthText && (
               <div className="inline-flex items-center gap-1.5 glass-soft rounded-full px-3.5 py-1.5 mt-2 text-[12px] font-semibold text-[var(--tx-dim)]">
-                <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="text-[var(--acc)] shrink-0"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /><path d="M12 14v4M10 16h4" /></svg>
+                <span className="text-[var(--acc)] shrink-0"><IconCalendar size={14} /></span>
                 <span>Дата рождения: {birthText}</span>
               </div>
             )}
@@ -329,7 +331,7 @@ export default function ProfileScreen() {
             <IconLogout size={18} /> Выйти из аккаунта
           </GlassButton>
           <div className="text-center text-[12px] text-[var(--tx-faint)] mt-4 pb-2 flex flex-col items-center gap-1">
-            <span>MAXandra 1.0.0</span>
+            <span>MAXandra {appVersion}</span>
             <div className="flex items-center gap-2 text-[11px]">
               <button onClick={() => setShowTerms(true)} className="text-[var(--acc)] hover:underline">Пользовательское соглашение</button>
               <span>·</span>

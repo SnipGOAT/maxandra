@@ -3,7 +3,7 @@ import { useApp } from "../state/store";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { navigate } from "../lib/router";
-import { GlassButton, IconBack, IconChats, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, MODAL_BACKDROP, Spinner, Toggle } from "./ui";
+import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, MODAL_BACKDROP, Spinner, Toggle } from "./ui";
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import SupportChat from "./SupportChat";
@@ -304,7 +304,7 @@ export default function AuthScreen() {
                         <button type="button" role="checkbox" aria-checked={termsAccepted} aria-label="Согласен с Пользовательским соглашением" onClick={() => setTermsAccepted((v) => !v)}
                           className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer shrink-0 mt-0.5 ${termsAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
                           style={termsAccepted ? { background: "var(--acc)" } : undefined}>
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                          <IconCheck size={13} sw={3.4} />
                         </button>
                         <span className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
                           Согласен с <button type="button" onClick={(e) => { e.stopPropagation(); setShowTerms(true); }} className="text-[var(--acc)] hover:underline font-medium">Пользовательским соглашением</button>
@@ -314,7 +314,7 @@ export default function AuthScreen() {
                         <button type="button" role="checkbox" aria-checked={privacyAccepted} aria-label="Согласен с Политикой конфиденциальности" onClick={() => setPrivacyAccepted((v) => !v)}
                           className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer shrink-0 mt-0.5 ${privacyAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
                           style={privacyAccepted ? { background: "var(--acc)" } : undefined}>
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                          <IconCheck size={13} sw={3.4} />
                         </button>
                         <span className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
                           Согласен с <button type="button" onClick={(e) => { e.stopPropagation(); setShowPrivacy(true); }} className="text-[var(--acc)] hover:underline font-medium">Политикой конфиденциальности</button>
@@ -327,7 +327,7 @@ export default function AuthScreen() {
                     <button type="button" role="checkbox" aria-checked={remember} aria-label="Запомнить меня на этом устройстве" onClick={() => setRemember((v) => !v)}
                       className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer ${remember ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
                       style={remember ? { background: "var(--acc)" } : undefined}>
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+                      <IconCheck size={13} sw={3.4} />
                     </button>
                     <span className="text-[13.5px] text-[var(--tx-dim)] font-medium">Запомнить меня на этом устройстве</span>
                   </label>

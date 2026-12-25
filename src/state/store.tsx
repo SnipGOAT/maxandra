@@ -105,7 +105,7 @@ function settingsWithAppearance(base: Settings, app: Appearance): Settings {
     ...base,
     theme: app.theme ?? base.theme,
     glass: app.glass ?? base.glass,
-    prefs: { ...base.prefs, bgMotion: app.bgMotion ?? base.prefs.bgMotion },
+    prefs: { ...base.prefs, bgMotion: "lively", reducedMotion: false },
   };
 }
 

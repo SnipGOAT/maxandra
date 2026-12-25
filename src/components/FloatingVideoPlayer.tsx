@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { globalVideoPlayer } from "../lib/globalVideoPlayer";
-import { IconClose, ModalPortal } from "./ui";
+import { IconClose, IconGripVertical, ModalPortal } from "./ui";
 
 function getWinW(): number {
   if (typeof window === "undefined") return 280;
@@ -84,11 +84,7 @@ export default function FloatingVideoPlayer() {
           onPointerUp={onHeaderPointerEnd}
           onPointerCancel={onHeaderPointerEnd}
         >
-          <svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor" aria-hidden="true" className="text-[var(--tx-faint)] shrink-0">
-            <circle cx="2.5" cy="2.5" r="1.3" /><circle cx="7.5" cy="2.5" r="1.3" />
-            <circle cx="2.5" cy="7" r="1.3" /><circle cx="7.5" cy="7" r="1.3" />
-            <circle cx="2.5" cy="11.5" r="1.3" /><circle cx="7.5" cy="11.5" r="1.3" />
-          </svg>
+          <IconGripVertical size={14} className="text-[var(--tx-faint)] shrink-0" aria-hidden="true" />
           <span className="truncate flex-1 min-w-0 text-[12px] font-semibold text-[var(--tx)]" title={st.title}>
             {st.title || "Видео"}
           </span>

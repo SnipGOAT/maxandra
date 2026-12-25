@@ -4,28 +4,16 @@ import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { compressImage, formatDayLabel, formatTime } from "../lib/utils";
 import { useEnergyEnabled } from "../lib/energySaving";
-import { Avatar, GlassButton, IconBookmark, IconCamera, IconClose, IconPlus, IconTrash, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose } from "./ui";
+import { Avatar, GlassButton, IconBookmark, IconCamera, IconClose, IconEye, IconHeart, IconPlus, IconPoll, IconSend, IconTrash, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose } from "./ui";
 
 function HeartIcon({ size = 22, filled = false }: { size?: number; filled?: boolean }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8Z" />
-    </svg>
-  );
+  return <IconHeart size={size} fill={filled ? "currentColor" : "none"} />;
 }
 function EyeIcon({ size = 18 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.8" />
-    </svg>
-  );
+  return <IconEye size={size} />;
 }
 function SendIcon({ size = 19 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 3 10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5 21 3Z" />
-    </svg>
-  );
+  return <IconSend size={size} />;
 }
 
 /* Кольцо историй автора: один кружок на пользователя, но с сегментами по числу
@@ -40,7 +28,7 @@ export function firstUnviewedStoryIndex(list: db.StoryRow[], viewerId: string): 
   const i = list.findIndex((s) => !db.storyViews(s.id).some((v) => v.user_id === viewerId));
   return i >= 0 ? i : 0;
 }
-function storyRingBackground(list: db.StoryRow[], viewerId: string, activeColor: string, viewedColor: string): string {
+export function storyRingBackground(list: db.StoryRow[], viewerId: string, activeColor: string, viewedColor: string): string {
   const n = list.length;
   if (n <= 0) return "transparent";
   if (n === 1) {
@@ -469,7 +457,7 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId, storie
               <>
                 <button onClick={() => { setShowStats((v) => !v); setReplyOpen(false); }} title="Статистика истории" aria-label="Статистика истории"
                   className={`story-feed-btn rounded-full p-2 cursor-pointer control-motion ${showStats ? "text-[var(--acc)] bg-[rgba(255,255,255,0.16)]" : "text-white/85 hover:text-white"}`}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><path d="M5 19V13M12 19V5M19 19v-8" /></svg>
+                  <IconPoll size={18} />
                 </button>
                 <button onClick={() => { db.toggleStorySaved(cur.id); pushToast("info", cur.saved ? "Убрано из профиля" : "Сохранено в профиле"); }}
                   title={cur.saved ? "Убрать из профиля" : "Сохранить в профиле"} aria-label={cur.saved ? "Убрать из профиля" : "Сохранить в профиле"}

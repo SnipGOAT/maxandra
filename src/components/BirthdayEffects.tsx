@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
-import { IconClose, ModalPortal } from "./ui";
+import { IconCake, IconClose, ModalPortal } from "./ui";
 
 function todayLocalKey(): string {
   const d = new Date();
@@ -49,11 +49,7 @@ export function BirthdayFriendsBanner() {
   return (
     <div className="mx-4 mb-2 rounded-2xl glass-flat px-3.5 py-2.5 flex items-center gap-3 border border-[var(--g-border)]">
       <span className="w-9 h-9 rounded-full flex items-center justify-center shrink-0" style={{ background: "var(--acc)", color: "var(--acc-ink)" }}>
-        <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M4 11h16v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9Z" />
-          <path d="M4 15c1.5 1.5 3 1.5 4.5 0s3-1.5 4.5 0 3 1.5 4.5 0 2-1 2-1" />
-          <path d="M12 7v4M12 3.5c-.8 1-.8 2 0 2.5.8-.5.8-1.5 0-2.5Z" />
-        </svg>
+        <IconCake size={18} aria-hidden="true" />
       </span>
       <div className="flex-1 min-w-0">
         <div className="font-bold text-[13px] text-[var(--tx)]">День рождения сегодня</div>

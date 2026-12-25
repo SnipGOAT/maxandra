@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+const appPkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 
 /* Масштабирует все px-размеры шрифтов (Tailwind-утилиты и собственные классы)
    через var(--font-scale), чтобы ползунок «Размер шрифта» менял весь интерфейс сразу. */
@@ -34,6 +36,7 @@ function fontScaleCssPlugin() {
 }
 
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(appPkg.version || "1.0.0") },
   plugins: [react(), tailwindcss(), fontScaleCssPlugin()],
   server: {
     host: "0.0.0.0",

@@ -910,7 +910,7 @@ function deviceName(ua, platform) {
   if (p === "capacitor-ios") return "iOS · приложение";
 
   const s = String(ua || "");
-  let os = "Устройство";
+  let os = "Неизвестное устройство";
   if (/Windows/i.test(s)) os = "Windows";
   else if (/iPhone|iPad|iPod/i.test(s)) os = "iOS";
   else if (/Android/i.test(s)) os = "Android";
@@ -4413,6 +4413,9 @@ function issueToken(userId, req) {
     let existing = null;
     if (deviceId) {
       existing = db.prepare("SELECT token FROM sessions WHERE user_id=? AND device_id=? LIMIT 1").get(userId, deviceId);
+      /* Старые сессии того же браузера без device_id (до появления идентификатора,
+         например после 2FA-входа) больше не нужны и выглядели как отдельные устройства. */
+      db.prepare("DELETE FROM sessions WHERE user_id=? AND device_id IS NULL AND ua=?").run(userId, ua);
     } else {
       existing = db.prepare("SELECT token FROM sessions WHERE user_id=? AND device_id IS NULL AND ua=? LIMIT 1").get(userId, ua);
     }

@@ -8,11 +8,12 @@ import { useApp } from "../state/store";
 import { globalPlayer } from "../lib/globalPlayer";
 import type { PlayerTrack } from "../lib/globalPlayer";
 import { globalVideoPlayer } from "../lib/globalVideoPlayer";
-import { stickerImageSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
+import { stickerImageSrc, stickerLottieSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
+import { LottieSticker } from "./LottieSticker";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
 import {
   Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
-  IconMicOff, IconPin, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner,
+  IconMicOff, IconPin, IconPictureInPicture, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, IconVolumeOff, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner,
 } from "./ui";
 
 const REACTION_EMOJIS = ["❤️", "👍", "🔥", "😂", "😮", "😢"];
@@ -417,10 +418,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
         aria-label="В плавающем плеере"
         title="Открыть в плавающем плеере"
       >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="2.5" y="4" width="19" height="16" rx="3" />
-          <rect x="12" y="12" width="7.5" height="5.5" rx="1.3" fill="currentColor" stroke="none" />
-        </svg>
+        <IconPictureInPicture size={15} />
       </button>
       <span className="absolute bottom-1.5 left-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white z-10" style={{ background: "rgba(2,6,12,0.74)" }}>
         {formatDuration(Math.round(dur))}
@@ -430,16 +428,9 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
         <button onClick={toggleMute} className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer control-motion z-10"
           style={{ background: "rgba(2,6,12,0.74)", border: "1px solid rgba(255,255,255,0.2)" }} aria-label={muted ? "Включить звук" : "Выключить звук"}>
           {muted ? (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              <line x1="23" y1="9" x2="17" y2="15" />
-              <line x1="17" y1="9" x2="23" y2="15" />
-            </svg>
+            <IconVolumeOff size={18} />
           ) : (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              <line x1="15.5" y1="5" x2="15.5" y2="19" />
-            </svg>
+            <IconVolume size={18} />
           )}
         </button>
       )}
@@ -580,10 +571,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
           onClick={(e) => { e.stopPropagation(); e.preventDefault(); globalVideoPlayer.open({ src, title: m.file_name || "Видео", poster: poster || undefined }); }}
           aria-label="В плавающем плеере" title="Открыть в плавающем плеере"
           className="p-1.5 rounded-lg glass-soft text-[var(--acc)] cursor-pointer shrink-0">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="2.5" y="4" width="19" height="16" rx="3" />
-            <rect x="12" y="12" width="7.5" height="5.5" rx="1.3" fill="currentColor" stroke="none" />
-          </svg>
+          <IconPictureInPicture size={15} />
         </button>
         <a href={src} download={m.file_name ?? "video.mp4"} onClick={(e) => e.stopPropagation()} className="p-1.5 rounded-lg text-[var(--acc-ink)] cursor-pointer shrink-0"
           style={{ background: "var(--acc)" }} aria-label="Скачать" title="Скачать">
@@ -949,7 +937,9 @@ function BubbleInner(p: BubbleProps) {
           {m.kind === "poll" && <PollBubble m={m} meId={meId} votes={votes} onVote={onVote} />}
           {m.kind === "sticker" && (() => {
             const src = stickerImageSrc(m.text);
+            const lottie = stickerLottieSrc(m.text);
             const anim = stickerAnimationClass(m.text);
+            if (lottie) return <LottieSticker src={lottie} size={112} energyKey="stickersChat" className="select-none pointer-events-none" />;
             return src
               ? <img src={src} alt="Стикер" draggable={false} className={`sticker-anim energy-sticker-chat ${anim} w-[112px] h-[112px] object-contain select-none pointer-events-none`} />
               : <div className={`sticker-anim energy-emoji-message ${anim} text-[64px] leading-none py-1 select-none origin-bottom`} aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>;

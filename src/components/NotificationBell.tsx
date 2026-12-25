@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { GlassButton, IconBell, IconClose, IconCheck, IconFileText, IconMessageCircle, IconPhone, IconUsers, IconSmile, IconShield, IconTrash } from "./ui";
+import { GlassButton, IconAtSign, IconBell, IconCheck, IconClose, IconFileText, IconMessageCircle, IconPhone, IconUsers, IconSmile, IconShield, IconTrash } from "./ui";
 
 interface Notification {
   id: string;
@@ -49,17 +49,6 @@ function parsePayload(payload: string | Record<string, unknown> | null) {
   } catch {
     return {};
   }
-}
-
-// Need to add IconAtSign for mentions
-function IconAtSign({ size = 22, sw = 1.8 }: { size?: number; sw?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="8.2" />
-      <path d="M9.5 9.5c0-1.6 1.3-2.9 2.9-2.9s2.9 1.3 2.9 2.9-1.3 2.9-2.9 2.9-2.9-1.3-2.9-2.9Z" />
-      <path d="M12 16.5c-2.5 0-4.5-2-4.5-4.5S9.5 7.5 12 7.5s4.5 2 4.5 4.5" />
-    </svg>
-  );
 }
 
 export function NotificationBell({

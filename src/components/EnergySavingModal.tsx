@@ -6,7 +6,7 @@ import {
   type EnergySavingKey,
   type EnergySavingPrefs,
 } from "../lib/energySaving";
-import { IconCheck, IconClose, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
+import { IconCheck, IconChevronDown, IconCirclePlay, IconClose, IconMessageCircle, IconPhone, IconSmile, IconSticker, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 
 function EnergySwitch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
@@ -31,21 +31,9 @@ interface EnergyGroup {
 }
 
 const GROUP_ICONS: Record<EnergyGroup["id"], ReactNode> = {
-  stickers: (
-    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4" /><circle cx="9" cy="10" r="1.1" fill="currentColor" stroke="none" /><circle cx="15" cy="10" r="1.1" fill="currentColor" stroke="none" /><path d="M8.5 14.2c1.8 2 5.2 2 7 0" />
-    </svg>
-  ),
-  emoji: (
-    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="9" /><circle cx="9" cy="10" r="1.1" fill="currentColor" stroke="none" /><circle cx="15" cy="10" r="1.1" fill="currentColor" stroke="none" /><path d="M8.3 14.3c1.9 2.3 5.5 2.3 7.4 0" />
-    </svg>
-  ),
-  chat: (
-    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M20 11.5a7.5 7.5 0 0 1-10.8 6.7L4 19.5l1.3-4.8A7.5 7.5 0 1 1 20 11.5Z" />
-    </svg>
-  ),
+  stickers: <IconSticker size={21} sw={1.7} />,
+  emoji: <IconSmile size={21} sw={1.7} />,
+  chat: <IconMessageCircle size={21} sw={1.7} />,
 };
 
 const GROUPS: EnergyGroup[] = [
@@ -86,20 +74,12 @@ const SINGLES: Array<{ key: EnergySavingKey; label: string; icon: ReactNode }> =
   {
     key: "calls",
     label: "Анимации звонков",
-    icon: (
-      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M21.5 16.6v2.7a2 2 0 0 1-2.2 2 19.6 19.6 0 0 1-8.5-3 19.3 19.3 0 0 1-6-6 19.6 19.6 0 0 1-3-8.6 2 2 0 0 1 2-2.2h2.7a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L7.6 10a16 16 0 0 0 6 6l1.1-1.1a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 2 1.7Z" />
-      </svg>
-    ),
+    icon: <IconPhone size={21} sw={1.7} />,
   },
   {
     key: "interfaceAnimations",
     label: "Анимации интерфейса",
-    icon: (
-      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="9" /><path d="m10 8.5 5 3.5-5 3.5Z" />
-      </svg>
-    ),
+    icon: <IconCirclePlay size={21} sw={1.7} />,
   },
 ];
 
@@ -185,11 +165,7 @@ export default function EnergySavingModal({ initial, onSave, onClose }: {
                         <span className="text-[var(--tx-dim)] shrink-0">{group.icon}</span>
                         <span className="text-[14px] font-semibold text-[var(--tx)] truncate">{group.title}</span>
                         <span className="text-[12px] font-bold text-[var(--tx-dim)] tabular-nums shrink-0">{onCount}/{group.items.length}</span>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-                          strokeLinecap="round" strokeLinejoin="round"
-                          className={`shrink-0 text-[var(--tx-dim)] control-motion ${isOpen ? "rotate-180" : ""}`}>
-                          <path d="m6 15 6-6 6 6" />
-                        </svg>
+                        <IconChevronDown size={16} className={`shrink-0 text-[var(--tx-dim)] control-motion ${isOpen ? "rotate-180" : ""}`} />
                       </button>
                       <EnergySwitch
                         checked={allOn}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as db from "../lib/db";
-import { STICKER_PACKS, isPackInstalled, setPackInstalled, favoriteStickers, toggleFavoriteSticker, packStickers, addRecentSticker, stickerImageSrc, stickerAnimationClass } from "../lib/stickers";
+import { STICKER_PACKS, isPackInstalled, setPackInstalled, favoriteStickers, toggleFavoriteSticker, packStickers, addRecentSticker, stickerImageSrc, stickerLottieSrc, stickerAnimationClass } from "../lib/stickers";
+import { LottieSticker } from "./LottieSticker";
 import { useApp } from "../state/store";
 import { IconBack, IconSticker } from "./ui";
 
@@ -114,9 +115,11 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                   className="relative glass-flat p-2 rounded-lg cursor-pointer hover:bg-[var(--g-hover)] border border-transparent hover:border-[var(--acc)]"
                 >
                   <div className="w-10 h-10 mx-auto rounded-lg bg-[var(--g-panel)] flex items-center justify-center">
-                    {stickerImageSrc(emoji)
-                      ? <img src={stickerImageSrc(emoji)!} alt="Стикер" className={`sticker-anim energy-sticker-panel ${stickerAnimationClass(emoji)} w-9 h-9 object-contain select-none pointer-events-none`} draggable={false} />
-                      : <span className={`sticker-anim energy-emoji-panel ${stickerAnimationClass(emoji)} inline-block text-[26px]`}>{emoji}</span>}
+                    {stickerLottieSrc(emoji)
+                      ? <LottieSticker src={stickerLottieSrc(emoji)!} size={36} energyKey="stickersPanel" className="select-none pointer-events-none" />
+                      : stickerImageSrc(emoji)
+                        ? <img src={stickerImageSrc(emoji)!} alt="Стикер" className={`sticker-anim energy-sticker-panel ${stickerAnimationClass(emoji)} w-9 h-9 object-contain select-none pointer-events-none`} draggable={false} />
+                        : <span className={`sticker-anim energy-emoji-panel ${stickerAnimationClass(emoji)} inline-block text-[26px]`}>{emoji}</span>}
                   </div>
                   <button
                     onClick={(e) => { e.stopPropagation(); toggleFavoriteSticker(emoji); force((v) => v + 1); }}

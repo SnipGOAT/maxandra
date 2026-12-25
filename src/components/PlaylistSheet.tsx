@@ -5,7 +5,8 @@ import { globalPlayer } from "../lib/globalPlayer";
 import type { PlayerTrack, PlaylistSource } from "../lib/globalPlayer";
 import { fileToDataURL, formatDuration } from "../lib/utils";
 import {
-  GlassButton, IconClose, IconPause, IconPin, IconPlay, IconPlus, IconSearch, IconTrash,
+  GlassButton, IconChevronDown, IconChevronUp, IconClose, IconGripVertical, IconMusic, IconPause, IconPin, IconPlay, IconPlus, IconRepeat,
+  IconSearch, IconShuffle, IconSkipBack, IconSkipForward, IconTrash,
   MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
 } from "./ui";
 import { useApp } from "../state/store";
@@ -21,11 +22,7 @@ interface ChatAudioItem {
 }
 
 function NoteIcon({ size = 16, className = "" }: { size?: number; className?: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" />
-    </svg>
-  );
+  return <IconMusic size={size} className={className} />;
 }
 
 async function resolveFileRefSrc(fileRef: string): Promise<string> {
@@ -385,17 +382,17 @@ export default function PlaylistSheet() {
                               <IconTrash size={15} />
                             </button>
                             <span title="Перетащить или кнопки порядка" className="px-0.5 text-[var(--tx-dim)] cursor-grab select-none inline-flex items-center shrink-0">
-                              <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 8h14M5 12h14M5 16h14" /></svg>
+                              <IconGripVertical size={14} />
                             </span>
                             <button type="button" onClick={() => void moveTrack(realIdx, realIdx - 1)} disabled={reorderBusy || realIdx <= 0 || !!q}
                               aria-label={`Переместить выше: ${t.title}`} title="Переместить выше"
                               className="p-1.5 rounded-lg text-[var(--tx-dim)] hover:text-[var(--acc)] cursor-pointer control-motion disabled:opacity-30">
-                              <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 14 6-6 6 6" /></svg>
+                              <IconChevronUp size={16} sw={2.2} />
                             </button>
                             <button type="button" onClick={() => void moveTrack(realIdx, realIdx + 1)} disabled={reorderBusy || realIdx >= tracks.length - 1 || !!q}
                               aria-label={`Переместить ниже: ${t.title}`} title="Переместить ниже"
                               className="p-1.5 rounded-lg text-[var(--tx-dim)] hover:text-[var(--acc)] cursor-pointer control-motion disabled:opacity-30">
-                              <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 10 6 6 6-6" /></svg>
+                              <IconChevronDown size={16} sw={2.2} />
                             </button>
                           </div>
                         ) : (
@@ -515,11 +512,11 @@ export default function PlaylistSheet() {
                 <div className="flex items-center justify-between mt-1.5">
                   <button type="button" onClick={() => globalPlayer.toggleRepeat()} aria-label="Повтор треков" aria-pressed={st.repeat} title="Повтор треков"
                     className={`p-2.5 rounded-xl cursor-pointer control-motion ${st.repeat ? "text-[var(--acc)]" : "text-[var(--tx-dim)]"}`}>
-                    <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" /></svg>
+                    <IconRepeat size={22} />
                   </button>
                   <button type="button" onClick={() => globalPlayer.prev()} aria-label="Предыдущий трек" title="Предыдущий трек"
                     className="p-2 text-[var(--tx)] cursor-pointer control-motion">
-                    <svg width={28} height={28} viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2.5v14H6zM20 5.5v13L9.5 12z" /></svg>
+                    <IconSkipBack size={27} />
                   </button>
                   <button type="button" onClick={() => globalPlayer.toggle()} aria-label={st.playing ? "Пауза" : "Играть"} title={st.playing ? "Пауза" : "Играть"}
                     className="w-12 h-12 rounded-full flex items-center justify-center bg-[var(--acc)] text-[var(--acc-ink)] cursor-pointer control-motion shrink-0">
@@ -527,11 +524,11 @@ export default function PlaylistSheet() {
                   </button>
                   <button type="button" onClick={() => globalPlayer.next()} aria-label="Следующий трек" title="Следующий трек"
                     className="p-2 text-[var(--tx)] cursor-pointer control-motion">
-                    <svg width={28} height={28} viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 5H18v14h-2.5zM4 5.5v13l10.5-6.5z" /></svg>
+                    <IconSkipForward size={27} />
                   </button>
                   <button type="button" onClick={() => globalPlayer.toggleShuffle()} aria-label="Перемешать треки" aria-pressed={st.shuffle} title="Перемешать треки"
                     className={`p-2.5 rounded-xl cursor-pointer control-motion ${st.shuffle ? "text-[var(--acc)]" : "text-[var(--tx-dim)]"}`}>
-                    <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M16 3h5v5" /><path d="M4 20 21 3" /><path d="M21 16v5h-5" /><path d="m15 15 6 6" /><path d="M4 4l5 5" /></svg>
+                    <IconShuffle size={22} />
                   </button>
                 </div>
 

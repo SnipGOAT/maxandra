@@ -1,4 +1,4 @@
-export type HotkeyAction = "search" | "newChat" | "settings" | "nextChat" | "prevChat" | "focusComposer" | "chatSearch" | "help";
+export type HotkeyAction = "search" | "newChat" | "settings" | "nextChat" | "prevChat" | "focusComposer" | "chatSearch" | "help" | "reload";
 
 export const HOTKEY_ACTIONS: Array<{ action: HotkeyAction; label: string; description: string }> = [
   { action: "search", label: "Глобальный поиск", description: "Люди, чаты, группы, каналы и сообщения" },
@@ -9,6 +9,7 @@ export const HOTKEY_ACTIONS: Array<{ action: HotkeyAction; label: string; descri
   { action: "chatSearch", label: "Поиск в чате", description: "Поиск по сообщениям открытого диалога" },
   { action: "settings", label: "Настройки", description: "Открыть раздел настроек" },
   { action: "help", label: "Справка по клавишам", description: "Показать эту таблицу горячих клавиш" },
+  { action: "reload", label: "Перезагрузить мессенджер", description: "Перезагрузить приложение (на телефоне — свайп вниз у верхнего края)" },
 ];
 
 export const DEFAULT_HOTKEYS: Record<HotkeyAction, string> = {
@@ -20,6 +21,7 @@ export const DEFAULT_HOTKEYS: Record<HotkeyAction, string> = {
   chatSearch: "Ctrl+F",
   settings: "Alt+S",
   help: "Ctrl+/",
+  reload: "Ctrl+R",
 };
 
 export function normalizeHotkeys(input: unknown): Record<HotkeyAction, string> {

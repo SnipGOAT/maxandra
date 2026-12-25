@@ -6,13 +6,14 @@ import { useApp } from "../state/store";
 import { formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
 import { BIRTH_DATE_DISPLAY_OPTIONS, formatBirthDate, isValidBirthDate } from "../lib/birthDate";
 import { isNativeCacheManagementAvailable } from "../lib/nativeCache";
+import { useAppVersion } from "../lib/appVersion";
 import { ENERGY_KEYS, normalizeEnergySaving } from "../lib/energySaving";
 import MemoryStorageModal from "./MemoryStorageModal";
 import EnergySavingModal from "./EnergySavingModal";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
-import { GlassButton, IconBell, IconCheck, IconClose, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, MODAL_BACKDROP, ModalPortal } from "./ui";
+import { GlassButton, IconBell, IconCheck, IconClose, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, IconPalette, IconType, IconChecks, IconRefreshCw, IconSearch, IconEnter, IconSmartphone, IconGauge, IconKeyboard, IconLock, IconCalendar, IconEye, IconProfile, IconBookmark, IconMusic, IconShieldCheck, IconCookie, IconActivity, IconDownload, IconDatabase, IconMessageCircle, IconMonitor, IconLaptop, MODAL_BACKDROP, ModalPortal } from "./ui";
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import { HotkeysSettingsModal } from "./HotkeysModal";
 import StickersScreen from "./StickersScreen";
@@ -91,17 +92,23 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
       const ok = await net.apiRevokeOthers();
       if (!ok) { pushToast("error", "Не удалось отозвать все сессии"); return; }
       pushToast("success", "Все сессии отозваны");
-      setSessions([]);
+      setSessions((s) => s.filter((x) => x.current));
     } catch { pushToast("error", "Не удалось отозвать все"); }
   };
   return (
     <ModalShell onClose={onClose} width={480}>
       {loading ? <div className="flex h-40 items-center justify-center"><Spinner /></div> : (
         <div className="space-y-2 p-2">
-          {sessions.map((s) => (
+          {sessions.map((s) => {
+            const pl = String(s.platform || "");
+            const mobile = /Android|iOS|iPhone|iPad/i.test(s.device || "") || pl.startsWith("capacitor");
+            const desktopApp = pl.startsWith("tauri");
+            return (
             <div key={s.id} className="flex items-center justify-between glass-flat rounded-xl p-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="glass-flat rounded-xl p-2 text-[var(--acc)] shrink-0"><IconFileText size={18} /></div>
+                <div className="glass-flat rounded-xl p-2 text-[var(--acc)] shrink-0">
+                  {mobile ? <IconSmartphone size={18} /> : desktopApp ? <IconMonitor size={18} /> : <IconLaptop size={18} />}
+                </div>
                 <div className="min-w-0">
                   <div className="font-bold text-[14px] text-[var(--tx)] truncate">
                     {s.device || "Неизвестное устройство"}
@@ -116,7 +123,8 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
                 <GlassButton variant="danger" size="sm" onClick={() => revoke(s.id)}>Отозвать</GlassButton>
               )}
             </div>
-          ))}
+            );
+          })}
           {sessions.length > 1 && (
             <GlassButton variant="danger" size="sm" className="w-full mt-2" onClick={revokeAll}>Отозвать все остальные</GlassButton>
           )}
@@ -382,6 +390,7 @@ type SettingsSubView = "stickers" | "secret" | "folders" | "blocked" | "schedule
 
 function SettingsScreenInner() {
   const { settings, updateSettings, cloud, user, isAdmin, pushToast, setPhoneNumber, saveProfile, chatId, tick } = useApp();
+  const appVersion = useAppVersion();
   /* Вторичные разделы (бывшие отдельные вкладки навигации) живут внутри
      настроек под-экранами, а не отдельными кнопками в панели навигации. */
   const [subView, setSubView] = useState<SettingsSubView>(null);
@@ -610,7 +619,7 @@ function SettingsScreenInner() {
           <div className="px-4 py-4 border-b border-[var(--g-border)]">
             <div className="flex items-start gap-3.5">
               <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0">
-                <svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+                <IconPalette size={19} />
               </span>
               <span className="min-w-0">
                 <span className="block font-bold text-[14px] text-[var(--tx)]">Тема</span>
@@ -630,7 +639,7 @@ function SettingsScreenInner() {
             </div>
           </div>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2.25a10 10 0 1 0 10 10 10 10 0 0 0-10-10z" /></svg>}
+            icon={<IconGlass size={19} />}
             title="Эффект стекла"
             sub="Живое размытие панелей; на слабом устройстве заменяется плотным стеклом"
             last={true}
@@ -644,7 +653,7 @@ function SettingsScreenInner() {
               в горизонтальной компоновке SettingRow на узкой панели текст налезал на слайдер */}
           <div className="px-4 py-3.5 border-b border-[var(--g-border)]">
             <div className="flex items-center gap-3.5">
-              <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0"><svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 18 9 6h1l5 12M6 14h7M15 18l3.5-8h1L23 18M16.5 15.5h5" /></svg></span>
+              <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconType size={19} /></span>
               <span className="font-bold text-[14px] text-[var(--tx)]">Размер шрифта</span>
             </div>
             <div className="flex flex-wrap items-center gap-3 min-w-0 mt-2.5">
@@ -663,7 +672,7 @@ function SettingsScreenInner() {
             </p>
           </div>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>}
+            icon={<IconBell size={19} />}
             title="Уведомления"
             sub="Всплывающие push-уведомления о новых сообщениях"
             last={false}
@@ -671,7 +680,7 @@ function SettingsScreenInner() {
             <Toggle checked={settings.notifications} onChange={(v) => updateSettings({ ...settings, notifications: v })} label="Уведомления" />
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M11 5 6 9H3v6h3l5 4V5z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /></svg>}
+            icon={<IconVolume size={19} />}
             title="Звук уведомлений"
             sub="Звуковой сигнал при входящем сообщении"
             last={false}
@@ -679,7 +688,7 @@ function SettingsScreenInner() {
             <Toggle checked={settings.sound} onChange={(v) => updateSettings({ ...settings, sound: v })} label="Звук уведомлений" />
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" /></svg>}
+            icon={<IconMessageCircle size={19} />}
             title="Текст в уведомлениях"
             sub="Показывать превью текста сообщения в push (иначе — «Новое сообщение»)"
             last={false}
@@ -687,7 +696,7 @@ function SettingsScreenInner() {
             <Toggle checked={prefs.notifPreview} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifPreview: v } })} label="Текст в уведомлениях" />
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>}
+            icon={<IconChecks size={19} />}
             title="Отчёты о прочтении"
             sub="Сообщать собеседникам, когда вы прочитали их сообщения"
             last={false}
@@ -695,7 +704,7 @@ function SettingsScreenInner() {
             <Toggle checked={prefs.readReceipts} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, readReceipts: v } })} label="Отчёты о прочтении" />
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>}
+            icon={<IconRefreshCw size={19} />}
             title="Автообновление приложения"
             sub="Проверять новые версии при входе и предлагать установку (только в приложении для компьютера/Android/iOS; веб-версия обновляется сама)"
             last={false}
@@ -703,7 +712,7 @@ function SettingsScreenInner() {
             <Toggle checked={prefs.autoUpdate !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, autoUpdate: v } })} label="Автообновление приложения" />
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>}
+            icon={<IconSearch size={19} />}
             title="Проверить обновления"
             sub="Найти новую версию приложения прямо сейчас"
             last={false}
@@ -711,7 +720,7 @@ function SettingsScreenInner() {
             <GlassButton variant="soft" size="sm" onClick={() => window.dispatchEvent(new Event("maxandra:check-update"))}>Проверить</GlassButton>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5L20 7" /></svg>}
+            icon={<IconEnter size={19} />}
             title="Enter — отправить сообщение"
             sub="Если выключено, Enter будет начинать новую строку"
             last={false}
@@ -719,41 +728,18 @@ function SettingsScreenInner() {
             <Toggle checked={prefs.enterSend} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, enterSend: v } })} label="Enter — отправить сообщение" />
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="7" y="2" width="10" height="20" rx="2" /><path d="M12 18h.01" /></svg>}
+            icon={<IconSmartphone size={19} />}
             title="Вибрация"
             sub="Вибрация телефона при входящих сообщениях и звонках"
-            last={false}
-          >
-            <Toggle checked={prefs.vibration} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, vibration: v } })} label="Вибрация" />
-          </SettingRow>
-          <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></svg>}
-            title="Скорость анимации"
-            sub="Переходы, гирлянда, снежинки и движение интерфейса"
             last={true}
           >
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(["off", "calm", "lively"] as const).map((v) => {
-                const mode = prefs.bgMotion === "off" || prefs.reducedMotion ? "off" : prefs.bgMotion;
-                return (
-                  <button
-                    key={v}
-                    type="button"
-                    onClick={() => updateSettings({ ...settings, prefs: { ...prefs, bgMotion: v, reducedMotion: v === "off" } })}
-                    aria-pressed={mode === v}
-                    className={`liquid-segment control-motion ${mode === v ? "is-active" : "glass-soft"}`}
-                  >
-                    {v === "off" ? "Выкл" : v === "calm" ? "Спокойная" : "Живая"}
-                  </button>
-                );
-              })}
-            </div>
+            <Toggle checked={prefs.vibration} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, vibration: v } })} label="Вибрация" />
           </SettingRow>
         </Section>
 
         <LazySection title="Энергосбережение" delay={110} estimate={160}>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="8" width="17" height="9" rx="2.5" /><path d="M22 11v3" /><path d="M5.5 11.2h4" /></svg>}
+            icon={<IconGauge size={19} />}
             title="Энергосбережение"
             sub={(() => {
               const e = normalizeEnergySaving(prefs.energySaving);
@@ -768,7 +754,7 @@ function SettingsScreenInner() {
 
         <Section title="Горячие клавиши">
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h.01M11 13h.01M15 13h.01M18 13h.01M7 16h10" /></svg>}
+            icon={<IconKeyboard size={19} />}
             title="Горячие клавиши"
             sub={`Ctrl+K — поиск, Ctrl+/ — справка. ${prefs.hotkeysEnabled !== false ? "Включены" : "Выключены"}; комбинации можно изменить.`}
             last={true}
@@ -796,7 +782,7 @@ function SettingsScreenInner() {
 
         <LazySection title="Приватность и безопасность" delay={170} estimate={900}>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" /><path d="M12 6v6l4 2" /></svg>}
+            icon={<IconClock size={19} />}
             title="Скрывать «был(а) в сети»"
             sub={prefs.hideLastSeen ? "Собеседники видят «был(а) недавно» вместо точного времени" : "Кто видит время вашего выхода из сети"}
             last={false}
@@ -804,7 +790,7 @@ function SettingsScreenInner() {
             <Toggle checked={prefs.hideLastSeen} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, hideLastSeen: v } })} label="Скрывать «был(а) в сети»" />
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polyline d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>}
+            icon={<IconTrash size={19} />}
             title="Удалить аккаунт"
             sub="Необратимо удалить все данные"
             last={false}
@@ -812,7 +798,7 @@ function SettingsScreenInner() {
             <GlassButton variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>Удалить</GlassButton>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 12h12" /></svg>}
+            icon={<IconLock size={19} />}
             title="Двухфакторная аутентификация (2FA)"
             sub="Дополнительная защита входа одноразовым кодом"
             last={false}
@@ -834,7 +820,7 @@ function SettingsScreenInner() {
             </GlassButton>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /><path d="M12 14v4M10 16h4" /></svg>}
+            icon={<IconCalendar size={19} />}
             title="Дата рождения"
             sub={myBirth ? `Указана: ${formatBirthDate(myBirth, "full") || myBirth}` : "Не указана — добавьте, чтобы показать в профиле"}
             last={false}
@@ -844,7 +830,7 @@ function SettingsScreenInner() {
             </GlassButton>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z" /><circle cx="12" cy="12" r="2.6" /></svg>}
+            icon={<IconEye size={19} />}
             title="Отображение даты рождения"
             sub="Как дата рождения показывается в вашем профиле"
             last={false}
@@ -864,7 +850,7 @@ function SettingsScreenInner() {
             </div>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3.5" /></svg>}
+            icon={<IconProfile size={19} />}
             title="Истории в профиле"
             sub="Кому видны истории в вашем профиле и сохранённые истории"
             last={false}
@@ -884,7 +870,7 @@ function SettingsScreenInner() {
             </div>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 3h12v18l-6-4-6 4V3Z" /></svg>}
+            icon={<IconBookmark size={19} />}
             title="Сохранённые истории в профиле"
             sub="Показывать другим людям сохранённые вами истории в разделе профиля"
             last={false}
@@ -909,7 +895,7 @@ function SettingsScreenInner() {
             </div>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg>}
+            icon={<IconMusic size={19} />}
             title="Закреплённый трек"
             sub={(() => {
               const pinned = myTracks.find((t) => t.pinned);
@@ -922,7 +908,7 @@ function SettingsScreenInner() {
             </GlassButton>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline d="M14 2v20" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline d="M10 9 9 9 8 9" /></svg>}
+            icon={<IconFileText size={19} />}
             title="Условия использования"
             sub={termsAccepted ? `Принято ${legalAcceptedAt} (v${legalVersion})` : "Не принято"}
             last={false}
@@ -930,7 +916,7 @@ function SettingsScreenInner() {
             <GlassButton variant="ghost" size="sm" onClick={() => setShowTerms(true)}>Открыть</GlassButton>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z" /><path d="M12 16v-4" /><path d="M12 8h.01" /></svg>}
+            icon={<IconShieldCheck size={19} />}
             title="Политика конфиденциальности"
             sub={privacyAccepted ? `Принято ${legalAcceptedAt} (v${legalVersion})` : "Не принято"}
             last={false}
@@ -938,7 +924,7 @@ function SettingsScreenInner() {
             <GlassButton variant="ghost" size="sm" onClick={() => setShowPrivacy(true)}>Открыть</GlassButton>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M19 4v5l-4-4-4 4V4l6-6 6 6z" /></svg>}
+            icon={<IconClock size={19} />}
             title="Таймер автоудаления сообщений"
             sub="Применяется по умолчанию к новым чатам; в каждом чате можно изменить"
             last={false}
@@ -963,7 +949,7 @@ function SettingsScreenInner() {
             </div>
           </SettingRow>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><rect x="2" y="6" width="20" height="12" rx="2" /><path d="M6 12h12" /></svg>}
+            icon={<IconCookie size={19} />}
             title="Настройки Cookies"
             sub="Управление согласием на cookies"
             last={true}
@@ -974,20 +960,20 @@ function SettingsScreenInner() {
 
         <LazySection title="Устройства" delay={250} estimate={170}>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 12c2-4.5 4-4.5 6 0s4 4.5 6 0 4-4.5 6 0" /></svg>}
+            icon={<IconActivity size={19} />}
             title="Активные сессии"
             sub="Управление входами в аккаунт"
             last={true}
           >
             <GlassButton variant="ghost" size="sm" onClick={() => setSessionsOpen(true)}>
-              <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline d="M14 2v20" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline d="M10 9 9 9 8 9" /></svg> Открыть
+              <IconSmartphone size={16} /> Открыть
             </GlassButton>
           </SettingRow>
         </LazySection>
 
         <LazySection title="Данные и трафик" delay={330} estimate={440}>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 3v18h18V3H3z" /><path d="M3 13h18v-8H3v8z" /></svg>}
+            icon={<IconDownload size={19} />}
             title="Автоскачивание медиа"
             sub="Когда автоматически скачивать фото, видео и файлы"
             last={false}
@@ -1008,7 +994,7 @@ function SettingsScreenInner() {
           </SettingRow>
           {nativeMemoryManager && (
             <SettingRow
-              icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" /><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></svg>}
+              icon={<IconDatabase size={19} />}
               title="Управление памятью"
               sub="Просмотр занятого места по категориям и выборочная очистка кэша."
               last={false}
@@ -1019,7 +1005,7 @@ function SettingsScreenInner() {
             </SettingRow>
           )}
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>}
+            icon={<IconDownload size={19} />}
             title="Экспорт данных"
             sub="Скачать копию своих данных (профиль, чаты, сообщения) в JSON"
             last={true}
@@ -1032,13 +1018,13 @@ function SettingsScreenInner() {
 
         <LazySection title="Помощь и поддержка" delay={410} estimate={220}>
           <SettingRow
-            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" /></svg>}
+            icon={<IconMessageCircle size={19} />}
             title="Написать в поддержку"
             sub="Создать чат с администрацией"
             last={true}
           >
             <GlassButton variant="ghost" size="sm" onClick={handleSupport}>
-              <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg> Открыть чат
+              <IconMessageCircle size={16} /> Открыть чат
             </GlassButton>
           </SettingRow>
         </LazySection>
@@ -1194,6 +1180,9 @@ function SettingsScreenInner() {
             </div>
           )
         )}
+        <div className="text-center text-[11px] font-semibold text-[var(--tx-faint)] py-2 select-none" title="Версия приложения">
+          MAXandra {appVersion}
+        </div>
       </div>
     )}
     <MemoryStorageModal open={memoryModalOpen} onClose={() => setMemoryModalOpen(false)} />

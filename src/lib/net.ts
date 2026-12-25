@@ -1178,7 +1178,7 @@ export function authTOTPStatus(): Promise<{ enabled: boolean }> {
 }
 /* Подтвердить TOTP код и получить токен (для 2FA). */
 export function authVerifyTOTP(userId: string, code: string, totpToken?: string): Promise<{ user: Record<string, unknown>; token: string }> {
-  return apiJson("/api/auth/totp/verify", { method: "POST", body: JSON.stringify({ userId, code, totpToken }) });
+  return apiJson("/api/auth/totp/verify", { method: "POST", body: JSON.stringify({ userId, code, totpToken, deviceId: getDeviceId(), platform: getDevicePlatform() }) });
 }
 /* Безвозвратное удаление своего аккаунта (подтверждение паролем). */
 export function apiDeleteAccount(password: string): Promise<{ ok: boolean }> {

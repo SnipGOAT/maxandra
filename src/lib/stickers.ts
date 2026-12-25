@@ -52,17 +52,63 @@ export const STICKER_PACKS: StickerPackBuiltin[] = [
     "/stickers/wild_fox.svg", "/stickers/wild_bear.svg", "/stickers/wild_panda.svg", "/stickers/wild_frog.svg",
     "/stickers/wild_owl.svg", "/stickers/wild_bunny.svg", "/stickers/wild_unicorn.svg", "/stickers/wild_koala.svg",
   ] },
+  /* Готовые анимированные эмодзи-стикеры Lottie (Google Noto Animated Emoji, CC BY 4.0). */
+  { id: "builtin_lottie_winter", title: "Lottie · Зима и праздник", emoji: "❄️", stickers: [
+    "/stickers/lottie/snowman-with-snow.json", "/stickers/lottie/snowman.json", "/stickers/lottie/snowflake.json",
+    "/stickers/lottie/evergreen-tree.json", "/stickers/lottie/wrapped-gift.json", "/stickers/lottie/star.json",
+    "/stickers/lottie/sparkles.json", "/stickers/lottie/bell.json",
+  ] },
+  { id: "builtin_lottie_cats", title: "Lottie · Котики", emoji: "🐱", stickers: [
+    "/stickers/lottie/smiley-cat.json", "/stickers/lottie/heart-eyes-cat.json", "/stickers/lottie/joy-cat.json",
+    "/stickers/lottie/pouting-cat.json", "/stickers/lottie/kissing-cat.json", "/stickers/lottie/crying-cat-face.json",
+    "/stickers/lottie/smile-cat.json", "/stickers/lottie/scream-cat.json",
+  ] },
+  { id: "builtin_lottie_wild", title: "Lottie · Звери", emoji: "🦊", stickers: [
+    "/stickers/lottie/fox-face.json", "/stickers/lottie/bear-face.json", "/stickers/lottie/panda.json",
+    "/stickers/lottie/frog.json", "/stickers/lottie/owl.json", "/stickers/lottie/rabbit.json",
+    "/stickers/lottie/unicorn.json", "/stickers/lottie/dog.json",
+  ] },
+  { id: "builtin_lottie_moods", title: "Lottie · Настроения", emoji: "😊", stickers: [
+    "/stickers/lottie/grinning.json", "/stickers/lottie/joy.json", "/stickers/lottie/heart-eyes.json",
+    "/stickers/lottie/star-struck.json", "/stickers/lottie/partying-face.json", "/stickers/lottie/sunglasses-face.json",
+    "/stickers/lottie/sad.json", "/stickers/lottie/angry.json",
+  ] },
+  { id: "builtin_lottie_love", title: "Lottie · Любовь", emoji: "❤️", stickers: [
+    "/stickers/lottie/heart.json", "/stickers/lottie/red-heart.json", "/stickers/lottie/beating-heart.json",
+    "/stickers/lottie/sparkling-heart.json", "/stickers/lottie/revolving-hearts.json", "/stickers/lottie/two-hearts.json",
+    "/stickers/lottie/heart-face.json", "/stickers/lottie/heart-hands.json",
+  ] },
+  { id: "builtin_lottie_food", title: "Lottie · Еда", emoji: "🍕", stickers: [
+    "/stickers/lottie/pizza.json", "/stickers/lottie/hamburger.json", "/stickers/lottie/doughnut.json",
+    "/stickers/lottie/soft-ice-cream.json", "/stickers/lottie/ice-cream.json", "/stickers/lottie/taco.json",
+    "/stickers/lottie/birthday-cake.json", "/stickers/lottie/teacup-without-handle.json",
+  ] },
+  { id: "builtin_lottie_party", title: "Lottie · Вечеринка", emoji: "🎉", stickers: [
+    "/stickers/lottie/party-popper.json", "/stickers/lottie/clinking-glasses.json", "/stickers/lottie/confetti-ball.json",
+    "/stickers/lottie/balloon.json", "/stickers/lottie/fireworks.json", "/stickers/lottie/mirror-ball.json",
+    "/stickers/lottie/musical-notes.json", "/stickers/lottie/heart-box.json",
+  ] },
+  { id: "builtin_lottie_nature", title: "Lottie · Природа", emoji: "🌿", stickers: [
+    "/stickers/lottie/sun-with-face.json", "/stickers/lottie/rainbow.json", "/stickers/lottie/cloud.json",
+    "/stickers/lottie/rain-cloud.json", "/stickers/lottie/sunrise.json", "/stickers/lottie/sunset.json",
+    "/stickers/lottie/rose.json", "/stickers/lottie/maple-leaf.json",
+  ] },
 ];
 
-const IMAGE_STICKERS = new Set(STICKER_PACKS.flatMap((p) => p.stickers).filter((s) => s.startsWith("/stickers/")));
+const IMAGE_STICKERS = new Set(STICKER_PACKS.flatMap((p) => p.stickers).filter((s) => s.startsWith("/stickers/") && !s.endsWith(".json")));
+const LOTTIE_STICKERS = new Set(STICKER_PACKS.flatMap((p) => p.stickers).filter((s) => s.startsWith("/stickers/lottie/") && s.endsWith(".json")));
 
 /** Возвращает путь к картинке только для встроенных стикеров — чужой URL из сообщения не рендерится. */
 export function stickerImageSrc(value: string | null | undefined): string | null {
   return value && IMAGE_STICKERS.has(value) ? value : null;
 }
+/** Возвращает путь к Lottie-анимации только для встроенных стикеров. */
+export function stickerLottieSrc(value: string | null | undefined): string | null {
+  return value && LOTTIE_STICKERS.has(value) ? value : null;
+}
 export function stickerPreviewText(value: string | null | undefined): string {
   if (!value) return "Стикер";
-  return stickerImageSrc(value) ? "Стикер" : value;
+  return stickerImageSrc(value) || stickerLottieSrc(value) ? "Стикер" : value;
 }
 
 const STICKER_ANIM_CLASSES = {
@@ -128,6 +174,7 @@ const PACK_ANIM_KEYS: Record<string, Array<keyof typeof STICKER_ANIM_CLASSES>> =
 export function stickerAnimationClass(value: string | null | undefined): string {
   if (!value) return STICKER_ANIM_CLASSES.bounce;
   if (value.startsWith("/stickers/")) {
+    if (value.endsWith(".json")) return STICKER_ANIM_CLASSES.bounce;
     const file = value.split("/").pop() || "";
     return STICKER_ANIM_CLASSES[SVG_ANIMS[file] || "bounce"];
   }
@@ -194,5 +241,5 @@ export function pickerStickers(): string[] {
   pushAll(recentStickers());
   pushAll(favoriteStickers());
   for (const p of STICKER_PACKS) if (isPackInstalled(p.id)) pushAll(p.stickers);
-  return out.slice(0, 260);
+  return out.slice(0, 420);
 }

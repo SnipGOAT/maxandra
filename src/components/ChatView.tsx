@@ -11,19 +11,18 @@ import { useApp } from "../state/store";
 import { compressImage, fileToDataURL, formatDayLabel, formatDuration, formatTime, plural } from "../lib/utils";
 import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
 import {
-  Avatar, GlassButton, IconAttach, IconBack, IconCamera, IconChats, IconCheck, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
-  IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconPhone, IconPin, IconPlus, IconPoll, IconReply, IconSearch,
-  IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconWarning, IconLogout, MenuRow, Spinner,
+  Avatar, GlassButton, IconAttach, IconBack, IconBell, IconBellOff, IconCamera, IconChats, IconCheck, IconChevronDown, IconChevronUp, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
+  IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconMusic, IconPhone, IconPin, IconPlus, IconPoll, IconReply, IconSearch,
+  IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconVolume, IconVolumeOff, IconWarning, IconLogout, MenuRow, Spinner,
   ErrorBoundary, MODAL_BACKDROP, useEscapeClose,
 } from "./ui";
 import { Bubble, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
 import { NotificationBell } from "./NotificationBell";
+import { LottieSticker } from "./LottieSticker";
 
 const INPUT_EMOJIS = ["😀", "😂", "🥰", "😎", "🤔", "😅", "👍", "🙏", "👏", "💪", "❤️", "🔥", "🎉", "✨", "🌊", "☕", "🍕", "⚽", "🚀", "😴", "🤝", "💡", "🎵", "🌸"];
 const MUSIC_MENU_ICON = (
-  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M9 18V5l11-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" />
-  </svg>
+  <IconMusic size={16} />
 );
 
 interface MenuState { msg: db.MessageRow; x: number; y: number }
@@ -32,7 +31,7 @@ type FeedItem = { type: "day"; label: string; key: string } | { type: "unread"; 
 const FEED_CHUNK_SIZE = 30;
 function estimateMsgHeight(m: db.MessageRow): number {
   if (m.kind === "image" || m.kind === "video" || m.kind === "poll") return 240;
-  if (m.kind === "sticker") return stickers.stickerImageSrc(m.text) ? 136 : 110;
+  if (m.kind === "sticker") return (stickers.stickerImageSrc(m.text) || stickers.stickerLottieSrc(m.text)) ? 136 : 110;
   if (m.kind === "voice") return 96;
   if (m.kind === "file") return 84;
   return 48 + Math.min(6, Math.ceil((m.text || "").length / 60)) * 18;
@@ -182,6 +181,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const historyLoadingRef = useRef(false);
   const historyHasMoreRef = useRef(true);
   const jumpTopPendingRef = useRef(false);
+  const stickBottomRef = useRef(true);
+  const userScrolledUpRef = useRef(false);
+  const feedTouchYRef = useRef<number | null>(null);
   const scrollMsgTimerRef = useRef<number | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -194,6 +196,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const jumpToTop = () => {
     const el = scrollRef.current;
     if (!el) return;
+    stickBottomRef.current = false;
+    userScrolledUpRef.current = true;
     if (loadedCount < totalMsgCount) {
       jumpTopPendingRef.current = true;
       startTransition(() => setLoadedCount(totalMsgCount));
@@ -205,6 +209,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const jumpToBottom = () => {
     const el = scrollRef.current;
     if (!el) return;
+    stickBottomRef.current = true;
+    userScrolledUpRef.current = false;
     /* Мгновенно: плавный скролл на тысячи пикселей в фоне/на слабом железе
        может не доезжать (проверено: dist оставался ~5800px) */
     el.scrollTo({ top: el.scrollHeight });
@@ -220,11 +226,19 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   useEffect(() => {
     const onFocus = () => { taRef.current?.focus(); };
     const onSearch = () => { setSearchOpen(true); };
+    const onScrollKey = (e: KeyboardEvent) => {
+      if (["PageUp", "ArrowUp", "Home"].includes(e.key) && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
+        userScrolledUpRef.current = true;
+        stickBottomRef.current = false;
+      }
+    };
     window.addEventListener("maxandra:focus-composer", onFocus);
     window.addEventListener("maxandra:chat-search", onSearch);
+    window.addEventListener("keydown", onScrollKey);
     return () => {
       window.removeEventListener("maxandra:focus-composer", onFocus);
       window.removeEventListener("maxandra:chat-search", onSearch);
+      window.removeEventListener("keydown", onScrollKey);
     };
   }, []);
   const textRef = useRef("");
@@ -416,6 +430,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     renderedChatRef.current = chatId;
     lastRenderedIdRef.current = lastId;
     if (chatChanged) {
+      stickBottomRef.current = true;
       el.scrollTo({ top: el.scrollHeight });
       window.setTimeout(() => {
         const e2 = scrollRef.current;
@@ -426,7 +441,12 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (newLast) {
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 220;
       const lm = messages[messages.length - 1];
-      if (nearBottom || lm?.sender_id === user?.id) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      if (lm?.sender_id === user?.id) {
+        stickBottomRef.current = true;
+        el.scrollTo({ top: el.scrollHeight });
+      } else if (nearBottom) {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, chatId]);
@@ -464,7 +484,16 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     if (nextTop !== showJumpTopRef.current) { showJumpTopRef.current = nextTop; setShowJumpTop(nextTop); }
     const nextBottom = el.scrollHeight - el.scrollTop - el.clientHeight > 350;
     if (nextBottom !== showJumpBottomRef.current) { showJumpBottomRef.current = nextBottom; setShowJumpBottom(nextBottom); }
-    if (dividerId && el.scrollHeight - el.scrollTop - el.clientHeight < 150) setDividerId(null);
+    /* Прижатие к низу: пока пользователь не отлистал вверх, новые сообщения и догрузка
+       старых чанков не должны оставлять последнее сообщение за пределами экрана. */
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distFromBottom < 140) {
+      stickBottomRef.current = true;
+      userScrolledUpRef.current = false;
+    } else if (distFromBottom > 260 && userScrolledUpRef.current && !preserveScrollRef.current) {
+      stickBottomRef.current = false;
+    }
+    if (dividerId && distFromBottom < 150) setDividerId(null);
     /* Догрузка старых сообщений: окно наращивается от конца истории. */
     if (el.scrollTop < 100) {
       if (!growGuardRef.current && loadedCount < totalMsgCount) {
@@ -488,8 +517,26 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     setText(""); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); setPendingImage(null);
     setCaption(""); setPendingVoice(null); setPendingFile(null); setEditReplace(null);
     editReplaceRef.current = false; setPinnedIndex(0); setReplyTo(null); setEditing(null);
+    stickBottomRef.current = true;
+    userScrolledUpRef.current = false;
+    feedTouchYRef.current = null;
     setLoadedCount(FIRST_PAINT_LIMIT);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatId]);
+  /* Высота чанков меняется по мере догрузки/ленивого монтажа — если пользователь внизу,
+     держим ленту прижатой к последнему сообщению, а не оставляем его ниже экрана. */
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const content = el.firstElementChild as HTMLElement | null;
+    if (!content || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (!stickBottomRef.current || preserveScrollRef.current || jumpTopPendingRef.current) return;
+      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (gap > 2) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(content);
+    return () => ro.disconnect();
   }, [chatId]);
   /* Догрузка окна после первого кадра: мелкими порциями по 6 сообщений,
      с сохранением позиции скролла (пользователь остаётся внизу чата). */
@@ -524,6 +571,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
 
   /* ---------- действия ---------- */
   const scrollToMessage = (id: string) => {
+    stickBottomRef.current = false;
+    userScrolledUpRef.current = true;
     setMenu(null); setSearchOpen(false);
     const doScroll = () => {
       const el = msgEls.current.get(id);
@@ -1267,7 +1316,16 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       </AnimatePresence>
 
       {/* ======= Лента ======= */}
-      <div ref={scrollRef} onScroll={handleFeedScroll} className="flex-1 min-h-0 overflow-y-auto scroll-slim px-3 sm:px-6 py-4">
+      <div ref={scrollRef} onScroll={handleFeedScroll}
+        onWheel={(e) => { if (e.deltaY < 0) { userScrolledUpRef.current = true; stickBottomRef.current = false; } }}
+        onTouchStart={(e) => { feedTouchYRef.current = e.touches[0]?.clientY ?? null; }}
+        onTouchMove={(e) => {
+          const y = e.touches[0]?.clientY;
+          const prev = feedTouchYRef.current;
+          if (y != null && prev != null && y > prev + 4) { userScrolledUpRef.current = true; stickBottomRef.current = false; }
+          feedTouchYRef.current = y ?? null;
+        }}
+        className="flex-1 min-h-0 overflow-y-auto scroll-slim px-3 sm:px-6 py-4">
         {feed.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center gap-3">
             <div className="glass rounded-3xl px-6 py-5 max-w-[320px]">
@@ -1365,13 +1423,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           {showJumpTop && (
             <button onClick={jumpToTop} aria-label="В начало чата" title="В начало чата"
               className="w-11 h-11 rounded-full glass-deep flex items-center justify-center text-[var(--acc)] cursor-pointer control-motion">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="m6 14 6-6 6 6" /></svg>
+              <IconChevronUp size={19} sw={2.4} />
             </button>
           )}
           {showJumpBottom && (
             <button onClick={jumpToBottom} aria-label="В конец чата" title="В конец чата"
               className="w-11 h-11 rounded-full glass-deep flex items-center justify-center text-[var(--acc)] cursor-pointer control-motion">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="m6 10 6 6 6-6" /></svg>
+              <IconChevronDown size={19} sw={2.4} />
             </button>
           )}
         </div>
@@ -1428,12 +1486,15 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                       )}
                       {pickerEmojiStickers.map((emoji) => {
                         const img = stickers.stickerImageSrc(emoji);
+                        const lottie = stickers.stickerLottieSrc(emoji);
                         return (
-                          <button key={emoji} onClick={() => sendSticker(emoji)} aria-label={img ? "Стикер" : emoji}
+                          <button key={emoji} onClick={() => sendSticker(emoji)} aria-label={img || lottie ? "Стикер" : emoji}
                             className="rounded-xl py-1.5 flex items-center justify-center hover:bg-[var(--g-hover)] control-motion cursor-pointer">
-                            {img
-                              ? <img src={img} alt="Стикер" className={`sticker-anim energy-sticker-panel ${stickers.stickerAnimationClass(emoji)} w-11 h-11 object-contain select-none pointer-events-none`} draggable={false} />
-                              : <span className={`sticker-anim energy-emoji-panel ${stickers.stickerAnimationClass(emoji)} inline-block text-[26px]`}>{emoji}</span>}
+                            {lottie
+                              ? <LottieSticker src={lottie} size={44} energyKey="stickersPanel" className="select-none pointer-events-none" />
+                              : img
+                                ? <img src={img} alt="Стикер" className={`sticker-anim energy-sticker-panel ${stickers.stickerAnimationClass(emoji)} w-11 h-11 object-contain select-none pointer-events-none`} draggable={false} />
+                                : <span className={`sticker-anim energy-emoji-panel ${stickers.stickerAnimationClass(emoji)} inline-block text-[26px]`}>{emoji}</span>}
                           </button>
                         );
                       })}
@@ -1877,10 +1938,7 @@ function PendingVideoPreview({ src }: { src: string }) {
         className="absolute -bottom-1 -right-1 w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion"
         style={{ background: "var(--acc)" }}>
         {muted ? <IconSmile size={0} className="hidden" /> : null}
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 9.5v5h3l4.5 3.7V5.8L7 9.5H4Z" />
-          {muted ? <path d="m15 9.5 5 5M20 9.5l-5 5" /> : <path d="M15.5 9a4.3 4.3 0 0 1 0 6M18 6.6a8 8 0 0 1 0 10.8" />}
-        </svg>
+        {muted ? <IconVolumeOff size={18} /> : <IconVolume size={18} />}
       </button>
     </div>
   );
@@ -2048,9 +2106,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
         </button>
         <button type="button" onClick={toggleMuteChat}
           className={`glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 control-motion cursor-pointer hover:border-[var(--g-border-hi)] ${mutedNow ? "text-[var(--tx-faint)]" : "text-[var(--tx)]"}`}>
-          <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10.3 21a2 2 0 0 0 3.4 0" />{mutedNow && <path d="m3 3 18 18" />}
-          </svg>
+          {mutedNow ? <IconBellOff size={20} /> : <IconBell size={20} />}
           <span className="text-[11px] font-bold">{mutedNow ? "Звук выкл." : "Звук"}</span>
         </button>
         {onLeave && (

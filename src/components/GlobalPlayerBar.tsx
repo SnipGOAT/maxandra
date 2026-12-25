@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { globalPlayer } from "../lib/globalPlayer";
-import { IconClose, IconPause, IconPlay } from "./ui";
+import { IconClose, IconListMusic, IconPause, IconPlay } from "./ui";
 
 /** Компактная полоска плеера, закреплённая сверху поверх интерфейса (z-72 — над шторкой
  *  чужого профиля z-70, но ниже шторки плейлиста z-80 и под шапкой «Профиль» с крестиком).
@@ -32,7 +32,7 @@ export default function GlobalPlayerBar() {
       <button type="button" onClick={(e) => { e.stopPropagation(); openList(); }}
         aria-label="Плейлист" title="Плейлист"
         className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--tx-dim)] hover:text-[var(--acc)] cursor-pointer control-motion">
-        <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h10" /></svg>
+        <IconListMusic size={18} />
       </button>
       <button type="button" onClick={(e) => { e.stopPropagation(); globalPlayer.close(); }}
         aria-label="Закрыть плеер" title="Закрыть плеер"

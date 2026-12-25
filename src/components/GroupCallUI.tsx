@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import * as groupCalls from "../lib/groupCalls";
 import { useApp } from "../state/store";
-import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconPhone, IconUsers, IconVideo, IconVideoOff, ModalPortal } from "./ui";
+import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconPhone, IconUsers, IconVideo, IconVideoOff, ModalPortal } from "./ui";
 
 function fmtTime(sec: number) {
   const m = Math.floor(sec / 60), s = sec % 60;
@@ -283,10 +283,7 @@ export function GroupCallUI() {
                 title={call.screenSharing ? "Остановить демонстрацию экрана" : "Демонстрация экрана"}
                 aria-label={call.screenSharing ? "Остановить демонстрацию экрана" : "Демонстрация экрана"} aria-pressed={call.screenSharing}
                 className={`w-14 h-14 rounded-full flex items-center justify-center ${call.screenSharing ? "!bg-[var(--acc)] !text-[var(--acc-ink)]" : ""}`}>
-                <svg width={23} height={23} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="2.5" y="4" width="19" height="12.5" rx="2" /><path d="M8.5 20.5h7M12 16.5v4" />
-                  {call.screenSharing ? <path d="M9 8.5l6 3.5-6 3.5z" fill="currentColor" stroke="none" /> : <path d="M12 13V8M9.8 10l2.2-2.2L14.2 10" />}
-                </svg>
+                <IconMonitorUp size={23} sw={1.8} />
               </GlassButton>
               <span className="text-[10.5px] font-bold text-white/70">{call.screenSharing ? "Стоп экран" : "Экран"}</span>
             </div>

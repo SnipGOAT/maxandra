@@ -507,8 +507,12 @@ button:focus:not(:focus-visible), a:focus:not(:focus-visible), [role="button"]:f
   }
 }
 .liquid-btn:not(:disabled):active { transform: none; opacity: 1; }
+button svg, [role="button"] svg, a svg { transition: transform var(--motion-fast) var(--motion-ease); }
 button:not(:disabled):not(.liquid-btn--primary):not(.liquid-btn--danger):active svg,
 .nav-item:active, .mobile-tab:active, .liquid-segment:active { color: var(--acc); }
+button:not(:disabled):active svg,
+[role="button"]:not([aria-disabled="true"]):active svg,
+a:active svg { transform: scale(0.84); }
 @media (hover: hover) {
   .liquid-btn:not(:disabled):hover { transform: translateY(-1px); }
   .nav-item:hover { transform: translateY(-1px); }
@@ -745,6 +749,7 @@ button:not(:disabled):not(.liquid-btn--primary):not(.liquid-btn--danger):active 
   .liquid-btn:not(:disabled):hover, .liquid-btn:not(:disabled):active,
   .nav-item:hover, .nav-item:active, .theme-card:hover, .theme-card:active, .mobile-tab:active,
   .liquid-segment:not(:disabled):active { transform: none; }
+  button svg, [role="button"] svg, a svg { transition: none; transform: none; }
 }
 /* Ручной тумблер «Уменьшить движение интерфейса» в Настройках действует сразу,
    не только через системную настройку prefers-reduced-motion. */
@@ -779,6 +784,9 @@ html[data-reduced-motion="1"] .nav-item:hover, html[data-reduced-motion="1"] .na
 html[data-reduced-motion="1"] .theme-card:hover, html[data-reduced-motion="1"] .theme-card:active,
 html[data-reduced-motion="1"] .mobile-tab:active,
 html[data-reduced-motion="1"] .liquid-segment:not(:disabled):active { transform: none !important; }
+html[data-reduced-motion="1"] button svg,
+html[data-reduced-motion="1"] [role="button"] svg,
+html[data-reduced-motion="1"] a svg { transition: none !important; transform: none !important; }
 /* content-visibility для длинных скроллящихся списков (фаза A6):
    внеэкранные строки/пузыри не рендерятся; размер запоминается после
    первого рендера («auto» в contain-intrinsic-size), цифры — стартовые оценки.
@@ -1196,6 +1204,9 @@ html[data-energy-interface="0"] .nav-item:hover, html[data-energy-interface="0"]
 html[data-energy-interface="0"] .theme-card:hover, html[data-energy-interface="0"] .theme-card:active,
 html[data-energy-interface="0"] .mobile-tab:active,
 html[data-energy-interface="0"] .liquid-segment:not(:disabled):active { transform: none !important; }
+html[data-energy-interface="0"] button svg,
+html[data-energy-interface="0"] [role="button"] svg,
+html[data-energy-interface="0"] a svg { transition: none !important; transform: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
   .emoji-anim,

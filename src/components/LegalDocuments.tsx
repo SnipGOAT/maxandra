@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { GlassButton, IconFileText, IconCheck, IconBack, Toggle, MODAL_BACKDROP, ModalPortal } from "./ui";
+import { GlassButton, IconFileText, IconCheck, IconBack, IconClock, IconShield, IconExternalLink, Toggle, MODAL_BACKDROP, ModalPortal } from "./ui";
 import { ModalShell } from "./ChatParts";
 import { useApp } from "../state/store";
 
@@ -230,13 +230,7 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
             <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--g-border)] sticky top-0 z-10 glass-deep rounded-t-[28px]">
               <div className="flex items-center gap-3">
                 <span className="glass-soft rounded-xl p-2.5 text-[var(--acc)]">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <polyline points="14 2 14 8 20 8" />
-                    <line x1="16" y1="13" x2="8" y2="13" />
-                    <line x1="16" y1="17" x2="8" y2="17" />
-                    <polyline points="10 9 9 9 8 9" />
-                  </svg>
+                  <IconFileText size={22} />
                 </span>
                 <div>
                   <div className="font-display font-bold text-[17px] text-[var(--tx)]">{title}</div>
@@ -244,9 +238,7 @@ export function LegalDocumentModal({ title, content, onClose, open, onAccept, sh
                 </div>
               </div>
               <button onClick={onClose} className="glass-soft rounded-xl p-2 text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[var(--g-hover)] control-motion" aria-label="Закрыть">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="m14.5 5.5-6.5 6.5 6.5 6.5" />
-                </svg>
+                <IconBack size={20} />
               </button>
             </div>
 
@@ -355,10 +347,7 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
           {!expanded && (
             <div className="flex items-start gap-3">
               <span className="glass-soft rounded-xl p-2.5 text-[var(--acc)] shrink-0 mt-0.5">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 0 0 0-16 8 8 0 0 0 0 16z" />
-                  <path d="M12 6v6l4 2" />
-                </svg>
+                  <IconClock size={20} />
               </span>
               <div className="flex-1 min-w-0">
                 <div className="font-bold text-[14px] text-[var(--tx)]">Cookies и локальное хранилище</div>
@@ -376,9 +365,7 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
             <div className="space-y-3.5">
               <div className="flex items-center gap-3">
                 <span className="glass-soft rounded-xl p-2.5 text-[var(--acc)] shrink-0">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                  </svg>
+                  <IconShield size={20} />
                 </span>
                 <div>
                   <div className="font-bold text-[13.5px] text-[var(--tx)]">Обязательные (всегда включены)</div>
@@ -402,11 +389,7 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
               </div>
               <div className="flex items-center gap-3 opacity-50">
                 <span className="glass-soft rounded-xl p-2.5 text-[var(--tx-faint)] shrink-0">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                    <polyline points="15 3 21 3 21 9" />
-                    <line x1="10" y1="14" x2="21" y2="3" />
-                  </svg>
+                  <IconExternalLink size={20} />
                 </span>
                 <div>
                   <div className="font-bold text-[13.5px] text-[var(--tx-faint)]">Маркетинговые (не используются)</div>

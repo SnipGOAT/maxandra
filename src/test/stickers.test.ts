@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { STICKER_PACKS, pickerStickers, stickerImageSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
+import { STICKER_PACKS, pickerStickers, stickerImageSrc, stickerLottieSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
 
 describe("built-in stickers", () => {
   it("includes a large diverse built-in library and every referenced asset exists", () => {
@@ -22,6 +22,21 @@ describe("built-in stickers", () => {
       expect(pack, id).toBeTruthy();
       expect(pack!.stickers.length, id).toBeGreaterThanOrEqual(8);
     }
+  });
+
+  it("ships ready animated Lottie stickers from Noto Animated Emoji and resolves only bundled paths", () => {
+    const lottie = STICKER_PACKS.flatMap((p) => p.stickers).filter((s) => s.endsWith(".json"));
+    expect(new Set(lottie).size).toBeGreaterThanOrEqual(56);
+    for (const src of new Set(lottie)) {
+      const file = join(process.cwd(), "public", src);
+      expect(existsSync(file), src).toBe(true);
+      const anim = JSON.parse(readFileSync(file, "utf8")) as { layers?: unknown[] };
+      expect(Array.isArray(anim.layers) && anim.layers.length > 0, src).toBe(true);
+      expect(stickerLottieSrc(src)).toBe(src);
+      expect(stickerPreviewText(src)).toBe("Стикер");
+    }
+    expect(stickerLottieSrc("https://evil.example/a.json")).toBeNull();
+    expect(stickerLottieSrc("/stickers/lottie/not-bundled.json")).toBeNull();
   });
 
   it("only resolves built-in image stickers and keeps previews human-readable", () => {
