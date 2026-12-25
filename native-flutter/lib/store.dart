@@ -25,7 +25,7 @@ class MessengerStore extends ChangeNotifier {
   MessengerStore({String? initialBaseUrl})
       : api = ApiClient(baseUrl: initialBaseUrl ?? defaultBaseUrl);
 
-  static const defaultBaseUrl = 'https://maxandra-snipgoat.mia0.amvera.tech';
+  static const defaultBaseUrl = 'https://maxandra-snipgoat.mia0.amvera.dev';
 
   final ApiClient api;
   MaxUser? user;

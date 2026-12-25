@@ -33,7 +33,8 @@
 | `NODE_ENV` | `production` |
 | `PORT` | `8080` (контейнер слушает 8080; Amvera терминирует TLS снаружи) |
 | `TRUST_PROXY` | `1` (Amvera = один доверенный прокси-хоп; без него rate-limit видит IP прокси) |
-| `CORS_ORIGIN` | Публичный HTTPS-домен проекта на Amvera: `https://maxandra-snipgoat.mia0.amvera.tech` |
+| `CORS_ORIGIN` | Публичный HTTPS-домен проекта на Amvera: `https://maxandra-snipgoat.mia0.amvera.dev` |
+| `APP_URL` | Публичный HTTPS-адрес сервера (ссылки подтверждения email и сброса пароля): `https://maxandra-snipgoat.mia0.amvera.dev` |
 | `DATA_DIR` | `/data` (в образе задан по умолчанию) |
 
 ### Администратор и Support

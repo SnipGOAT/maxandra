@@ -231,8 +231,8 @@ node server/index.js
 1. Создайте приложение в [Amvera](https://amvera.ru) из Git-репозитория и выберите **окружение Docker** (не Node.js).
 2. В переменных окружения панели задайте значения из `.env`, а также:
    - `TRUST_PROXY=1` — сервер работает за одним доверенным proxy Amvera;
-   - `CORS_ORIGIN=https://ваш-домен.amvera.tech`;
-   - `APP_URL=https://ваш-домен.amvera.tech`.
+   - `CORS_ORIGIN=https://ваш-домен.amvera.dev`;
+   - `APP_URL=https://ваш-домен.amvera.dev`.
 3. Соберите приложение. База и вложения будут лежать в `/data` и переживут пересборки.
 
 > Сервер рассчитан на **один экземпляр процесса** (`SHARD_COUNT=1`). WebSocket-рассылка, presence и звонки не синхронизируются между несколькими репликами; `REDIS_URL` не делает realtime межэкземплярным.
