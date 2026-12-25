@@ -13,7 +13,7 @@ import {
   Droplets, Ellipsis, ExternalLink, EllipsisVertical, Eye, FileText, Filter, Folder, Forward, Gauge, GripVertical, Heart, History, Image as ImageIcon,
   Info, Keyboard, Laptop, Link2, ListMusic, Lock, LockOpen, LogOut, Mail, Megaphone, MessageCircle, MessagesSquare, Mic, MicOff,
   Moon, Monitor, MonitorUp, Music, Palette, Paperclip, Pause, Pencil, Phone, PictureInPicture2, Pin, Play, Plus, RefreshCw, Repeat, Reply, Search,
-  SendHorizontal, Settings, Shield, ShieldCheck, Shuffle, SkipBack, SkipForward, Smile, Smartphone, Square, Sticker, Sun, Trash2, TrendingUp,
+  SendHorizontal, Settings, Share2, Shield, ShieldCheck, Shuffle, SkipBack, SkipForward, Smile, Smartphone, Square, Sticker, Sun, Trash2, TrendingUp,
   TriangleAlert, Type, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -85,6 +85,7 @@ export const IconPin = makeIcon(Pin);
 export const IconTrash = makeIcon(Trash2);
 export const IconReply = makeIcon(Reply);
 export const IconForward = makeIcon(Forward);
+export const IconShare = makeIcon(Share2);
 export const IconCopy = makeIcon(Copy);
 export const IconDots = makeIcon(Ellipsis);
 export const IconFileText = makeIcon(FileText);

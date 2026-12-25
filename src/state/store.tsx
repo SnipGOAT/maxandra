@@ -872,20 +872,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [user?.id, resetAppearanceForConsent]);
 
   /* ---------- навигация (действия пишут URL, состояние восстанавливается из него) ---------- */
-  /* Адрес страницы чата: для канала/группы со ссылкой — сама ссылка (/+slug), иначе /chat/<id> */
+  /* Адреса чатов: ЛС — /chat/<логин собеседника>, Избранное — /chat/saved_messages,
+     публичные каналы/группы — /channel|group/<slug>, приватные — /+<slug>, иначе /chat/<id>. */
   const chatPath = useCallback((id: string) => {
     const me = userRef.current;
     const meta = me ? db.getChatMeta(id, me.id) : null;
-
-    /* Прямые чаты раньше адресовались как /<username>. Это ломало навигацию,
-       когда логин совпадал с зарезервированным маршрутом (/admin, /friends,
-       /settings, /profile, /user, /c): такой чат невозможно было открыть,
-       а неадмину показывался тост «Доступ запрещён». Канонический адрес —
-       /chat/<id>, а короткие /<username> остаются валидными для входящих ссылок. */
     if (!meta) return "/chat/" + id;
-
-    const chLink = (meta.type === "channel" || meta.type === "group") && meta.inviteLink ? meta.inviteLink : null;
-    return chLink ? "/+" + chLink : "/chat/" + id;
+    if (meta.type === "direct") return router.directChatPath(meta.other);
+    return router.chatInvitePath(meta.type, meta.privacy, meta.inviteLink) ?? "/chat/" + id;
   }, []);
   const openChat = useCallback((id: string, opts?: { highlight?: string }) => {
     if (opts?.highlight) setHighlight({ chatId: id, msgId: opts.highlight });
@@ -893,7 +887,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [chatPath]);
   const closeChat = useCallback(() => router.navigate("/"), []);
   const clearHighlight = useCallback(() => setHighlight(null), []);
-  const openUserProfile = useCallback((id: string) => router.navigate("/user/" + id), []);
+  const openUserProfile = useCallback((id: string) => {
+    const u = db.getUser(id);
+    router.navigate(router.userProfilePath(u ?? { id }));
+  }, []);
+  /* Открыть личный чат по логину собеседника (адрес /chat/<логин>).
+     Если профиля нет в локальном кэше — ищем на сервере. */
+  const openDirectByUsername = useCallback((raw: string, highlight?: string | null) => {
+    const me = userRef.current;
+    if (!me) return;
+    let un = String(raw || "").trim().replace(/^@/, "").toLowerCase();
+    try { un = decodeURIComponent(un).toLowerCase(); } catch { /* уже декодировано */ }
+    if (!un) return;
+    const apply = (cid: string) => {
+      setTab("chats");
+      setChatId(cid);
+      setProfileUserId(null);
+      if (highlight) setHighlight({ chatId: cid, msgId: highlight });
+    };
+    const localUser = db.getUserByUsername(un);
+    if (localUser) { apply(db.openDirectChat(me.id, localUser.id)); return; }
+    if (!db.isServer()) return;
+    void net.apiSearchUsers(un).then((rows) => {
+      const hit = rows.find((x) => String(x.username || "").toLowerCase() === un);
+      if (!hit) return;
+      db.cachePublicUsers(rows);
+      apply(db.openDirectChat(me.id, String(hit.id)));
+    }).catch(() => { /* сеть недоступна — повторим при следующем переходе */ });
+  }, []);
   const closeUserProfile = useCallback(() => {
     /* вернуться на страницу, поверх которой был открыт профиль */
     const t = tabRef.current;
@@ -914,15 +935,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
      - уже участник  → сразу открываем чат, в адресе остаётся ссылка;
      - не участник   → показываем превью (название, аватар, участники) с кнопкой «Вступить». */
   const resolveInviteLink = useCallback(
-    async (code: string) => {
+    async (code: string, kind?: "channel" | "group") => {
       const me = userRef.current;
       if (!me) return; // ещё не вошли — обработаем после загрузки
       const norm = String(code || "").replace(/^\++/, "").toLowerCase();
       let info: InvitePreview | null = null;
       let isMember = false;
+      /* /channel/<slug> — только публичные каналы, /group/<slug> — только публичные группы;
+         /+<slug> и /c/<slug> работают для любых ссылок (включая приватные). */
+      const matchesKind = (t: { type?: string; privacy?: string } | null | undefined) =>
+        !kind || (t?.type === kind && t?.privacy === "public");
 
       const local = db.findChatByCodeLocal(norm);
-      if (local) {
+      if (local && matchesKind(local)) {
         const meta = db.getChatMeta(local.id, me.id);
         info = {
           code: norm, chatId: local.id, title: local.title || "Без названия",
@@ -932,7 +957,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         isMember = !!meta?.members.find((x) => x.id === me.id);
       } else if (db.isServer()) {
         const r = await net.apiChannelByLink(norm);
-        if (r) {
+        if (r && matchesKind(r)) {
           info = {
             code: norm, chatId: r.id, title: r.title || "Без названия", description: r.description,
             avatar: r.avatar, members: r.members, type: r.type, privacy: r.privacy,
@@ -1013,37 +1038,49 @@ export function AppProvider({ children }: { children: ReactNode }) {
         case "chats":
           setTab("chats"); setChatId(null); setProfileUserId(null); break;
         case "chat": {
-          setTab("chats"); setChatId(r.chatId); setProfileUserId(null);
-          try {
-            const hl = new URLSearchParams(window.location.search).get("highlight");
-            if (hl) setHighlight({ chatId: r.chatId, msgId: hl });
-          } catch { /* noop */ }
-          break;
-        }
-        case "userChat": {
           const me = userRef.current;
-          if (me) {
-            const users = db.searchUsers(r.username, me.id);
-            const userMatch = users.find(u => u.username === r.username);
-            if (userMatch) {
-              const chatId = db.openDirectChat(me.id, userMatch.id);
-              setTab("chats"); setChatId(chatId); setProfileUserId(null);
-            } else {
-              /* Профиль мог не попасть в локальный снапшот — доискиваем на сервере. */
-              void net.apiSearchUsers(r.username).then((rows) => {
-                const match = rows.find(u => String(u.username) === r.username);
-                if (!match) { setTab("chats"); setChatId(null); setProfileUserId(null); return; }
-                db.cachePublicUsers(rows);
-                const chatId = db.openDirectChat(me.id, String(match.id));
-                setTab("chats"); setChatId(chatId); setProfileUserId(null);
-              });
+          const idOr = r.chatId;
+          let hl: string | null = null;
+          try { hl = new URLSearchParams(window.location.search).get("highlight"); } catch { /* noop */ }
+          if (idOr === router.SAVED_MESSAGES_SLUG) {
+            setTab("chats"); setProfileUserId(null);
+            if (me) {
+              const chatId = db.ensureSavedChat(me.id);
+              setChatId(chatId);
+              if (hl) setHighlight({ chatId, msgId: hl });
             }
+            break;
+          }
+          if (me && db.getChatMeta(idOr, me.id)) {
+            setTab("chats"); setProfileUserId(null);
+            setChatId(idOr);
+            if (hl) setHighlight({ chatId: idOr, msgId: hl });
+            break;
+          }
+          /* Логин собеседника (новый канонический вид) или UUID (совместимость). */
+          const uname = decodeURIComponent(idOr).replace(/^@/, "").toLowerCase();
+          if (me && db.getUserByUsername(uname)) {
+            openDirectByUsername(uname, hl);
+            break;
+          }
+          setTab("chats"); setProfileUserId(null);
+          setChatId(idOr);
+          if (me && db.isServer() && /^[a-z0-9_.-]{4,24}$/.test(uname)) {
+            void net.apiSearchUsers(uname).then((rows) => {
+              const hit = rows.find((x) => String(x.username || "").toLowerCase() === uname);
+              if (!hit) return;
+              db.cachePublicUsers(rows);
+              openDirectByUsername(uname, hl);
+            }).catch(() => { /* останется экран «Чат недоступен» */ });
           }
           break;
         }
+        case "userChat":
+          openDirectByUsername(r.username);
+          break;
         case "savedMessages": {
           const me = userRef.current;
-          if (me && me.username === r.username) {
+          if (me && (me.username === r.username || r.username === router.SAVED_MESSAGES_SLUG)) {
             const chatId = db.ensureSavedChat(me.id);
             setTab("chats"); setChatId(chatId); setProfileUserId(null);
           } else {
@@ -1079,10 +1116,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
             router.navigate("/", true);
           }
           break;
-        case "user":
-          setProfileUserId(r.userId); break; // лежащая в основе страница сохраняется
+        case "user": {
+          /* /user/<логин> (или UUID для совместимости). */
+          const key = decodeURIComponent(r.userId || "").replace(/^@/, "").trim();
+          const byId = db.getUser(key);
+          if (byId) { setProfileUserId(byId.id); break; }
+          const byName = db.getUserByUsername(key);
+          if (byName) { setProfileUserId(byName.id); break; }
+          const un = key.toLowerCase();
+          if (!db.isServer() || !/^[a-z0-9_.-]{4,24}$/.test(un)) { setProfileUserId(null); break; }
+          void net.apiSearchUsers(un).then((rows) => {
+            const hit = rows.find((x) => String(x.username || "").toLowerCase() === un);
+            if (!hit) { setProfileUserId(null); return; }
+            db.cachePublicUsers(rows);
+            setProfileUserId(String(hit.id));
+          }).catch(() => setProfileUserId(null));
+          break;
+        }
         case "channelLink":
-          void resolveInviteLink(r.code); break;
+          void resolveInviteLink(r.code, r.kind); break;
         case "verifyEmail":
           break; // страница подтверждения рендерится из маршрута в App, таб не трогаем
       }
@@ -1092,7 +1144,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
     apply();
     return router.subscribe(apply);
-  }, [booted, resolveInviteLink, user?.id]);
+  }, [booted, resolveInviteLink, openDirectByUsername, user?.id]);
 
   const sendTyping = useCallback((cid: string) => {
     const me = userRef.current;

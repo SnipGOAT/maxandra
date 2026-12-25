@@ -1104,8 +1104,15 @@ export function ForwardModal({ meId, onClose, onPick }: { meId: string; onClose:
   const chats = useMemo(() => db.listChats(meId), [meId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const ordered = useMemo(() => {
     const saved = chats.filter((c) => c.type === "direct" && !c.other);
-    return [...saved, ...chats.filter((c) => !saved.includes(c))];
-  }, [chats]);
+    const all = [...saved, ...chats.filter((c) => !saved.includes(c))];
+    /* В каналах публиковать могут только владелец/админ — остальным такой чат
+       в списке пересылки не показываем (иначе сервер отклонит сообщение). */
+    return all.filter((c) => {
+      if (c.type !== "channel") return true;
+      const m = db.getChatMeta(c.id, meId);
+      return m?.myRole === "owner" || m?.myRole === "admin";
+    });
+  }, [chats, meId]);
   return (
     <ModalShell onClose={onClose} width={360}>
       <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-3 flex items-center gap-2">

@@ -818,6 +818,13 @@ export function fetchMessage(id: string): Promise<Record<string, unknown> | null
     .then((r) => r.message)
     .catch(() => null);
 }
+/** Как fetchMessage, но различает «сообщение не найдено» (404) и временный сбой сети. */
+export function fetchMessageResult(id: string): Promise<{ row: Record<string, unknown> | null; notFound: boolean }> {
+  if (mode !== "server" || !token) return Promise.resolve({ row: null, notFound: false });
+  return apiJson<{ message: Record<string, unknown> }>("/api/message/" + encodeURIComponent(id))
+    .then((r) => ({ row: r.message ?? null, notFound: false }))
+    .catch((e) => ({ row: null, notFound: (e as { status?: number })?.status === 404 }));
+}
 
 /** URL вложения, хранящегося на сервере (/data/uploads). 
  *  Использует короткоживущий file access token (15 мин) вместо основного JWT,

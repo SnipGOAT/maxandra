@@ -28,8 +28,8 @@ interface Bulb {
   rotation: number;
 }
 
-const SNOWFLAKE_COUNT_MOBILE = 20;
-const SNOWFLAKE_COUNT_DESKTOP = 26;
+const SNOWFLAKE_COUNT_MOBILE = 26;
+const SNOWFLAKE_COUNT_DESKTOP = 28;
 const GARLAND_SEGMENTS = 28;
 const GARLAND_BULBS_DESKTOP = 13;
 const GARLAND_BULBS_MOBILE = 7;
@@ -478,14 +478,17 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
 
     const drawSnowflake = (flake: Snowflake, now: number) => {
       const unit = flake.size / 8;
+      /* На кастомных обоях цвет фона заранее неизвестен: рисуем светлую снежинку
+         с тёмной контрастной подложкой, чтобы она читалась на любых обоях. */
+      const customWallpaper = document.querySelector(".app-root")?.getAttribute("data-wallpaper") !== null;
       ctx.save();
       ctx.translate(flake.x, flake.y);
       ctx.rotate(flake.angle);
       ctx.scale(unit, unit);
-      ctx.strokeStyle = lightTheme ? "rgba(74, 118, 142, 0.9)" : "rgba(236, 249, 255, 0.95)";
-      ctx.fillStyle = lightTheme ? "rgba(74, 118, 142, 0.9)" : "rgba(255, 255, 255, 0.95)";
-      ctx.globalAlpha = Math.min(1, flake.opacity * (lightTheme ? 0.72 : 0.92));
-      ctx.lineWidth = 1.15;
+      const flakeColor = customWallpaper
+        ? "rgba(244, 251, 255, 0.97)"
+        : lightTheme ? "rgba(74, 118, 142, 0.9)" : "rgba(236, 249, 255, 0.95)";
+      ctx.globalAlpha = Math.min(1, flake.opacity * (customWallpaper ? 0.98 : lightTheme ? 0.78 : 0.95));
       ctx.lineCap = "round";
       ctx.beginPath();
       for (let arm = 0; arm < 6; arm++) {
@@ -503,6 +506,16 @@ export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?:
           }
         }
       }
+      if (customWallpaper) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(4, 14, 24, 0.55)";
+        ctx.lineWidth = 2.7;
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.strokeStyle = flakeColor;
+      ctx.fillStyle = flakeColor;
+      ctx.lineWidth = 1.15;
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(0, 0, 1.05, 0, Math.PI * 2);

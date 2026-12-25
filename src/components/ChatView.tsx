@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
+import * as router from "../lib/router";
 import * as stickers from "../lib/stickers";
 import * as groupCalls from "../lib/groupCalls";
 import { globalPlayer } from "../lib/globalPlayer";
@@ -13,7 +14,7 @@ import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
 import {
   Avatar, GlassButton, IconAttach, IconBack, IconBell, IconBellOff, IconCamera, IconChats, IconCheck, IconChevronDown, IconChevronUp, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
   IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconMusic, IconPhone, IconPin, IconPlus, IconPoll, IconReply, IconSearch,
-  IconSend, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconVolume, IconVolumeOff, IconWarning, IconLogout, MenuRow, Spinner,
+  IconSend, IconShare, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconVolume, IconVolumeOff, IconWarning, IconLogout, MenuRow, Spinner,
   ErrorBoundary, MODAL_BACKDROP, useEscapeClose,
 } from "./ui";
 import { Bubble, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
@@ -565,6 +566,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     stickBottomRef.current = true;
     scrollIntentRef.current = null;
     feedTouchYRef.current = null;
+    setScrollTargetId(null);
     setLoadedCount(FIRST_PAINT_LIMIT);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
@@ -616,7 +618,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- действия ---------- */
-  const scrollToMessage = (id: string) => {
+  const scrollToMessage = (id: string, opts?: { unpinIfMissing?: boolean }) => {
     cancelScrollNavigation();
     const run = scrollNavRunRef.current;
     stickBottomRef.current = false;
@@ -640,7 +642,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         }, delay));
       }
       scrollNavTimersRef.current.push(window.setTimeout(() => {
-        if (scrollNavRunRef.current === run) programmaticScrollRef.current = false;
+        if (scrollNavRunRef.current === run) {
+          programmaticScrollRef.current = false;
+          setScrollTargetId(null);
+        }
       }, 1000));
     };
     const doScroll = () => {
@@ -652,18 +657,42 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     };
     if (doScroll()) return;
     setScrollTargetId(id);
-    /* Сообщение старше локального снапшота (закреп/ответ): подгружаем его с сервера. */
-    if (net.isServer()) {
-      void net.fetchMessage(id).then((row) => {
-        if (!row || String(row.chat_id || "") !== chatId) return;
-        const added = db.importHistoryMessages({ messages: [row] });
-        if (added > 0) setLoadedCount((c) => c + added);
-      }).catch(() => { /* повторим по таймеру ниже */ });
+    let missingConfirmed = !net.isServer();
+    const stopMissing = () => {
+      if (scrollMsgTimerRef.current) { window.clearInterval(scrollMsgTimerRef.current); scrollMsgTimerRef.current = null; }
+      if (scrollNavRunRef.current === run) {
+        programmaticScrollRef.current = false;
+        setScrollTargetId(null);
+      }
+    };
+    const removeBrokenPin = () => {
+      if (!opts?.unpinIfMissing) return;
+      db.unpinMessage(chatId, id);
+      pushToast("info", "Закреплённое сообщение удалено", "Сообщение больше не существует");
+    };
+    /* Сообщение вне локального окна (закреп/ответ/ссылка): подгружаем его с сервера
+       или узнаём, что оно удалено. */
+    if (!db.getMessageById(chatId, id) && net.isServer()) {
+      void net.fetchMessageResult(id).then(({ row, notFound }) => {
+        if (scrollNavRunRef.current !== run) return;
+        if (row && String(row.chat_id || "") === chatId) {
+          db.importHistoryMessages({ messages: [row] });
+          setLoadedCount((c) => Math.max(c, db.countMessages(chatId)));
+          return;
+        }
+        if (notFound && !db.getMessageById(chatId, id)) {
+          missingConfirmed = true;
+          stopMissing();
+          removeBrokenPin();
+        }
+      }).catch(() => { /* сеть недоступна — попробуем доискать по таймеру */ });
     }
-    /* Сообщение старше загруженного окна — наращиваем окно порциями по 250
-       (не всю историю одним рендером) и ретраим поиск DOM-элемента. */
-    let cur = Math.min(totalMsgCount, loadedCount + 250);
-    setLoadedCount(cur);
+    /* Расширяем окно до актуального количества сообщений в локальной БД
+       (рендер виртуализирован чанками, лишние сотни сообщений не монтируются в DOM). */
+    setLoadedCount((c) => {
+      const all = db.countMessages(chatId);
+      return all > c ? all : c;
+    });
     let tries = 0;
     scrollMsgTimerRef.current = window.setInterval(() => {
       if (scrollNavRunRef.current !== run) {
@@ -672,14 +701,22 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         return;
       }
       tries += 1;
-      if (doScroll() || tries >= 24) {
+      if (db.getMessageById(chatId, id)) {
+        setLoadedCount((c) => {
+          const all = db.countMessages(chatId);
+          return all > c ? all : c;
+        });
+      }
+      if (doScroll()) {
         if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
         scrollMsgTimerRef.current = null;
-        if (tries >= 24) programmaticScrollRef.current = false;
         return;
       }
-      if (cur < totalMsgCount) { cur = Math.min(totalMsgCount, cur + 250); setLoadedCount(cur); }
-    }, 200);
+      if (tries >= 28) {
+        stopMissing();
+        if (missingConfirmed && !db.getMessageById(chatId, id)) removeBrokenPin();
+      }
+    }, 180);
   };
   const launchGroupCall = async (kind: "audio" | "video") => {
     try { await groupCalls.startGroupCall(chatId, kind); }
@@ -742,6 +779,55 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const copyMsg = (m: db.MessageRow) => {
     navigator.clipboard?.writeText(m.text).then(() => pushToast("success", "Скопировано"), () => pushToast("error", "Не удалось скопировать"));
     setMenu(null);
+  };
+  /* «Поделиться»: системное меню «Поделиться» (Web Share API, в т.ч. файлы),
+     иначе — копируем текст и ссылку на вложение для вставки в другое приложение. */
+  const shareMessage = async (m: db.MessageRow) => {
+    setMenu(null);
+    const ex = db.parseExtra(m);
+    let text = m.text || "";
+    if (m.kind === "poll") {
+      const poll = ex.poll;
+      text = poll ? `${poll.question}\n${poll.options.map((o, i) => `${i + 1}. ${o.text}`).join("\n")}` : "Опрос";
+    } else if (m.kind === "sticker") {
+      text = stickers.stickerPreviewText(m.text);
+    } else if (!text) {
+      text = m.kind === "image" ? "Фотография" : m.kind === "voice" ? "Голосовое сообщение" : m.kind === "video" ? "Видеосообщение" : m.kind === "file" ? (m.file_name || "Файл") : "Сообщение MAXandra";
+    }
+    let url = "";
+    if (m.file_ref || m.file_data) {
+      try { url = (await db.getAttachmentUrl(m)) || ""; } catch { /* без ссылки */ }
+    }
+    type ShareData = { title?: string; text?: string; url?: string; files?: File[] };
+    const nav = navigator as Navigator & { share?: (d: ShareData) => Promise<void>; canShare?: (d: ShareData) => boolean };
+    if (nav.share) {
+      try {
+        if (url && /^(image|voice|video|file|audio)$/.test(m.kind) && nav.canShare) {
+          try {
+            const resp = await fetch(url);
+            if (resp.ok) {
+              const blob = await resp.blob();
+              const file = new File([blob], m.file_name || (m.kind === "image" ? "photo.jpg" : m.kind === "video" ? "video.mp4" : m.kind === "voice" ? "voice.webm" : "file"), { type: m.file_mime || blob.type || "application/octet-stream" });
+              if (nav.canShare({ files: [file] })) {
+                await nav.share({ files: [file], title: "MAXandra", text });
+                return;
+              }
+            }
+          } catch { /* попробуем поделиться текстом/ссылкой */ }
+        }
+        await nav.share({ title: "MAXandra", ...(text ? { text } : {}), ...(url ? { url } : {}) });
+        return;
+      } catch (e) {
+        if ((e as { name?: string })?.name === "AbortError") return;
+      }
+    }
+    const payload = [text, url].filter(Boolean).join("\n");
+    try {
+      await navigator.clipboard.writeText(payload);
+      pushToast("success", "Скопировано для отправки", "Вставьте в другое приложение");
+    } catch {
+      pushToast("info", "Поделиться", payload.slice(0, 120));
+    }
   };
   const pinAudioToProfile = async (m: db.MessageRow, pin = true) => {
     try {
@@ -1360,8 +1446,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       <AnimatePresence>
         {pinnedCur && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="relative z-10 overflow-hidden shrink-0">
-            <div className="mx-3 sm:mx-6 mb-1.5 glass-flat rounded-xl pr-3 flex items-stretch gap-1 overflow-hidden border-l-[3px] border-l-[var(--acc)]">
-              <button className="flex-1 min-w-0 text-left cursor-pointer flex items-center gap-2.5 py-1.5 pl-3" onClick={() => scrollToMessage(pinnedCur.message_id)}>
+            <div className="pinned-bar mx-3 sm:mx-6 mb-1.5 glass-flat rounded-xl pr-3 flex items-stretch gap-1 overflow-hidden border-l-[3px] border-l-[var(--acc)]">
+              <button className="flex-1 min-w-0 text-left cursor-pointer flex items-center gap-2.5 py-1.5 pl-3" onClick={() => scrollToMessage(pinnedCur.message_id, { unpinIfMissing: true })}>
                 <span className="text-[var(--acc)] shrink-0"><IconPin size={15} /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[11px] font-bold text-[var(--acc)]">
@@ -1611,7 +1697,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                 <GlassButton variant="primary" size="sm" onClick={() => stopRecorder(true)}><IconCheck size={15} /> Готово</GlassButton>
               </div>
             ) : (
-              <div className="glass-panel rounded-[26px] p-1.5 pl-2 flex items-end gap-1">
+              <div className="glass-panel chat-composer rounded-[26px] p-1.5 pl-2 flex items-end gap-1">
                 <div className="relative">
                   <button onClick={() => { setEmojiOpen(false); setAttachOpen((v) => !v); }} aria-label="Вложения" title="Вложения"
                     className={`p-2.5 rounded-xl control-motion cursor-pointer ${attachOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
@@ -1783,6 +1869,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                 : <MenuRow icon={<IconPin size={16} />} label="Закрепить" onClick={() => { db.pinMessage(chatId, menu.msg.id, user.id); setMenu(null); }} />
             )}
             <MenuRow icon={<IconForward size={16} />} label="Переслать" onClick={() => { setForwardMsg(menu.msg); setMenu(null); }} />
+            <MenuRow icon={<IconShare size={16} />} label="Поделиться" onClick={() => void shareMessage(menu.msg)} />
             {menu.msg.kind === "text" && <MenuRow icon={<IconCopy size={16} />} label="Копировать" onClick={() => copyMsg(menu.msg)} />}
             {(menu.msg.kind === "image" || menu.msg.kind === "file" || menu.msg.kind === "voice" || menu.msg.kind === "video") && (menu.msg.file_data || menu.msg.file_ref) && (
               <MenuRow icon={<IconDownload size={16} />} label="Скачать" onClick={() => { setMenu(null); void downloadAttachment(menu.msg); }} />
@@ -2034,6 +2121,14 @@ function PendingVideoPreview({ src }: { src: string }) {
 }
 
 /* ================= ГРУППА / КАНАЛ ================= */
+/* Адрес ссылки: публичные каналы — /channel/<slug>, публичные группы — /group/<slug>,
+   приватные — прежний инвайт /+<slug>. */
+function groupLinkPath(meta: { type: string; privacy: string; inviteLink: string | null } | null | undefined, slug?: string | null): string {
+  const s = slug ?? meta?.inviteLink ?? "";
+  if (!s) return "";
+  if (meta?.privacy === "public") return (meta.type === "channel" ? "/channel/" : "/group/") + s;
+  return "/+" + s;
+}
 function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; meId: string; type: "group" | "channel"; onClose: () => void; onLeave?: () => void }) {
   const { tick, pushToast } = useApp();
   const meta = useMemo(() => db.getChatMeta(chatId, meId), [chatId, meId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2065,16 +2160,21 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
   };
   const saveLink = () => {
     db.updateChatMeta(chatId, { inviteLink: link });
-    pushToast("success", "Ссылка обновлена", "/+" + link);
+    const nextPath = groupLinkPath(meta, link);
+    pushToast("success", "Ссылка обновлена", nextPath);
+    /* Новый публичный адрес /channel|group/<slug> сразу отражаем в адресной строке. */
+    if (meta?.privacy === "public") {
+      try { router.navigate(nextPath, true); } catch { /* noop */ }
+    }
   };
   const publicOrigin = net.getApiBase() || window.location.origin;
   const copyLink = () => {
-    const url = publicOrigin + "/+" + (meta?.inviteLink ?? "");
+    const url = publicOrigin + groupLinkPath(meta);
     try { void navigator.clipboard.writeText(url); } catch { /* буфер недоступен */ }
     pushToast("success", "Ссылка скопирована", url);
   };
   const shareLink = () => {
-    const url = publicOrigin + "/+" + (meta?.inviteLink ?? "");
+    const url = publicOrigin + groupLinkPath(meta);
     const title = meta?.title ?? "";
     const kindLabel = meta?.type === "channel" ? "канал" : "группу";
     /* нативный «Поделиться», если доступен (мобильные) — иначе модалка выбора чата */
@@ -2088,7 +2188,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
   const sendLinkToChat = (targetChatId: string) => {
     const me = db.getUser(meId);
     if (!me) return;
-    const url = publicOrigin + "/+" + (meta?.inviteLink ?? "");
+    const url = publicOrigin + groupLinkPath(meta);
     const title = meta?.title ?? "";
     const kindLabel = meta?.type === "channel" ? "канал" : "группа";
     db.sendMessage({
@@ -2103,7 +2203,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
     db.updateChatMeta(chatId, { inviteLink: slug });
     setLink(slug);
     setLinkState("idle");
-    pushToast("success", "Новая ссылка создана", "/+" + slug);
+    pushToast("success", "Новая ссылка создана", groupLinkPath(meta, slug));
   };
   if (!meta) return null;
   const memberIds = new Set(meta.members.map((m) => m.id));
@@ -2329,31 +2429,55 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
 
             {ctab === "invite" && (
               <motion.div key="invite" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.34 }}>
-                {/* Ссылка-приглашение (группы всегда приватные — вход только по ссылке) */}
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Ссылка-приглашение</label>
-                {meta.inviteLink ? (
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">
+                  {meta.privacy === "public" ? "Ссылка на группу" : "Ссылка-приглашение"}
+                </label>
+                {meta.privacy === "public" ? (
                   <>
-                    <div className="flex items-center gap-2 mb-2">
-                      <div className="field flex-1 !py-2.5 text-[14px] text-[var(--acc)] font-bold truncate select-all">/+{meta.inviteLink}</div>
-                      <button onClick={regenLink} title="Создать новую ссылку" aria-label="Новая ссылка"
-                        className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--acc)] control-motion cursor-pointer"><IconForward size={17} /></button>
+                    <div className="flex gap-2 mb-1.5">
+                      <div className="field flex items-center gap-1 !py-2.5">
+                        <span className="text-[var(--tx-faint)] font-bold text-[13px] shrink-0">/group/</span>
+                        <input className="bg-transparent outline-none w-full text-[14px] text-[var(--tx)]" value={link}
+                          onChange={(e) => void checkLink(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} maxLength={24} placeholder="моя_группа" />
+                      </div>
+                      <GlassButton variant="soft" size="md" onClick={saveLink}
+                        disabled={linkState === "busy" || linkState === "invalid" || linkState === "checking" || link === meta.inviteLink}>
+                        <IconCheck size={16} />
+                      </GlassButton>
                     </div>
-                    <div className="flex gap-2 mb-2">
-                      <GlassButton variant="soft" size="md" className="flex-1" onClick={copyLink}>
-                        <IconCopy size={16} /> Скопировать
-                      </GlassButton>
-                      <GlassButton variant="primary" size="md" className="flex-1" onClick={shareLink}>
-                        <IconForward size={16} /> Поделиться
-                      </GlassButton>
+                    <div className="text-[11.5px] font-semibold mb-3 min-h-[16px]">
+                      {linkState === "checking" && <span className="text-[var(--tx-faint)]">Проверяем…</span>}
+                      {linkState === "free" && <span className="text-[var(--success)]">Ссылка свободна ✓</span>}
+                      {linkState === "busy" && <span className="text-[var(--danger)]">Ссылка уже занята</span>}
+                      {linkState === "invalid" && <span className="text-[var(--danger)]">4–24 символа: латиница, цифры, «_»</span>}
+                      {linkState === "idle" && link === meta.inviteLink && <span className="text-[var(--tx-faint)]">Так вас найдут: /group/{meta.inviteLink}</span>}
                     </div>
                   </>
+                ) : meta.inviteLink ? (
+                  <div className="flex items-center gap-2 mb-2">
+                    <div className="field flex-1 !py-2.5 text-[14px] text-[var(--acc)] font-bold truncate select-all">/+{meta.inviteLink}</div>
+                    <button onClick={regenLink} title="Создать новую ссылку" aria-label="Новая ссылка"
+                      className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--acc)] control-motion cursor-pointer"><IconForward size={17} /></button>
+                  </div>
                 ) : (
                   <GlassButton variant="primary" size="md" className="w-full mb-2" onClick={regenLink}>
                     <IconForward size={16} /> Создать ссылку-приглашение
                   </GlassButton>
                 )}
+                {meta.inviteLink && (
+                  <div className="flex gap-2 mb-2">
+                    <GlassButton variant="soft" size="md" className="flex-1" onClick={copyLink}>
+                      <IconCopy size={16} /> Скопировать
+                    </GlassButton>
+                    <GlassButton variant="primary" size="md" className="flex-1" onClick={shareLink}>
+                      <IconForward size={16} /> Поделиться
+                    </GlassButton>
+                  </div>
+                )}
                 <p className="text-[12px] text-[var(--tx-faint)] leading-relaxed">
-                  Группа приватная: вступить можно только по этой ссылке. При открытии ссылки появится приглашение.
+                  {meta.privacy === "public"
+                    ? "Публичная группа: видна в глобальном поиске, вступить можно по ссылке /group/… или из поиска. Ссылку можно изменить."
+                    : "Группа приватная: вступить можно только по этой ссылке. При открытии ссылки появится приглашение."}
                 </p>
               </motion.div>
             )}
@@ -2378,7 +2502,13 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Тип канала</label>
                 <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-3">
                   {([["public", "Публичный"], ["private", "Частный"]] as const).map(([v, label]) => (
-                    <button key={v} onClick={() => { db.updateChatMeta(chatId, { privacy: v }); pushToast("info", v === "public" ? "Канал стал публичным" : "Канал стал частным", v === "public" ? "Виден в каталоге каналов" : "Вход только по ссылке-приглашению"); }}
+                    <button key={v} onClick={() => {
+                      db.updateChatMeta(chatId, { privacy: v });
+                      /* Меняем маршрут вместе с приватностью: публичный /channel/<slug>, частный /+<slug>. */
+                      const next = router.chatInvitePath("channel", v, meta.inviteLink);
+                      if (next) { try { router.navigate(next, true); } catch { /* noop */ } }
+                      pushToast("info", v === "public" ? "Канал стал публичным" : "Канал стал частным", v === "public" ? "Виден в каталоге каналов" : "Вход только по ссылке-приглашению");
+                    }}
                       className={`rounded-[var(--radius-control)] py-2 text-[12.5px] font-bold control-motion cursor-pointer ${meta.privacy === v ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                       <span className="relative z-10">{label}</span>
                     </button>
@@ -2398,9 +2528,9 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
                   <>
                     <div className="flex gap-2 mb-1.5">
                       <div className="field flex items-center gap-1 !py-2.5">
-                        <span className="text-[var(--tx-faint)] font-bold text-[14px] shrink-0">/+</span>
+                        <span className="text-[var(--tx-faint)] font-bold text-[13px] shrink-0">/channel/</span>
                         <input className="bg-transparent outline-none w-full text-[14px] text-[var(--tx)]" value={link}
-                          onChange={(e) => void checkLink(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} maxLength={24} placeholder="моя_ссылка" />
+                          onChange={(e) => void checkLink(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} maxLength={24} placeholder="мой_канал" />
                       </div>
                       <GlassButton variant="soft" size="md" onClick={saveLink}
                         disabled={linkState === "busy" || linkState === "invalid" || linkState === "checking" || link === meta.inviteLink}>
@@ -2412,7 +2542,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
                       {linkState === "free" && <span className="text-[var(--success)]">Ссылка свободна ✓</span>}
                       {linkState === "busy" && <span className="text-[var(--danger)]">Ссылка уже занята</span>}
                       {linkState === "invalid" && <span className="text-[var(--danger)]">4–24 символа: латиница, цифры, «_»</span>}
-                      {linkState === "idle" && link === meta.inviteLink && <span className="text-[var(--tx-faint)]">Так вас найдут: /+{meta.inviteLink}</span>}
+                      {linkState === "idle" && link === meta.inviteLink && <span className="text-[var(--tx-faint)]">Так вас найдут: /channel/{meta.inviteLink}</span>}
                     </div>
                   </>
                 ) : (

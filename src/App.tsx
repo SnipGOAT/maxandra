@@ -270,21 +270,9 @@ function Root() {
   /* Клик по @упоминанию в сообщении → открыть профиль пользователя. */
   useEffect(() => {
     const onMention = async (e: Event) => {
-      const username = String((e as CustomEvent<{ username?: string }>).detail?.username || "").trim();
+      const username = String((e as CustomEvent<{ username?: string }>).detail?.username || "").trim().replace(/^@/, "").toLowerCase();
       if (!username) return;
-      let foundId: string | null = null;
-      try {
-        const local = db.searchUsers(username, user?.id ?? "").find((u) => u.username.toLowerCase() === username.toLowerCase());
-        if (local) foundId = local.id;
-      } catch { /* noop */ }
-      if (!foundId) {
-        try {
-          const rows = await net.apiSearchUsers(username);
-          const hit = (rows as Array<Record<string, unknown>>).find((r) => String(r.username || "").toLowerCase() === username.toLowerCase());
-          if (hit) foundId = String(hit.id);
-        } catch { /* noop */ }
-      }
-      if (foundId) navigate("/user/" + foundId);
+      navigate("/user/" + encodeURIComponent(username));
     };
     window.addEventListener("maxandra:open-mention", onMention as EventListener);
     return () => window.removeEventListener("maxandra:open-mention", onMention as EventListener);
@@ -613,6 +601,14 @@ function ChatWallpaperLayer() {
     const resolve = () => setCustomUrl(db.attachmentUrl({ file_ref: wallpaper } as Parameters<typeof db.attachmentUrl>[0]) ?? null);
     resolve();
     return db.subscribeFileUrlReady(wallpaper, resolve);
+  }, [wallpaper]);
+  /* Тип обоев на корне: CSS делает панели/ленту прозрачнее, а снежинки — контрастнее. */
+  useEffect(() => {
+    const root = document.querySelector<HTMLElement>(".app-root");
+    if (!root) return;
+    if (wallpaper) root.dataset.wallpaper = isCustomWallpaperRef(wallpaper) ? "custom" : "preset";
+    else delete root.dataset.wallpaper;
+    return () => { delete root.dataset.wallpaper; };
   }, [wallpaper]);
   if (!wallpaper) return null;
   const bg = preset ?? (customUrl ? `url("${customUrl}")` : null);

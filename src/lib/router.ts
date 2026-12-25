@@ -1,14 +1,18 @@
 /**
  * Лёгкий маршрутизатор MAXandra (History API).
  * Даёт мессенджеру настоящие страницы с реальными URL:
- *   /                 — список чатов
- *   /chat/:id         — конкретный чат / группа / канал
- *   /c/:code          — переход по ссылке на канал (публичный слаг или «+токен»)
- *   /friends          — друзья
- *   /profile          — мой профиль и настройки
- *   /user/:id         — профиль другого пользователя (оверлей)
- *   /admin            — дашборд администратора
- *   /admin/*          — страницы администратора (доступны только админам)
+ *   /                    — список чатов
+ *   /chat/:username      — личный чат (логин собеседника)
+ *   /chat/saved_messages — «Избранное»
+ *   /chat/:id            — приватный чат/группа/канал по UUID (обратная совместимость)
+ *   /channel/:slug       — публичный канал (слаг можно менять)
+ *   /group/:slug         — публичная группа (слаг можно менять)
+ *   /c/:code, /+:code    — ссылки-приглашения (в т.ч. приватные группы/каналы)
+ *   /friends             — друзья
+ *   /profile             — мой профиль и настройки
+ *   /user/:username      — профиль пользователя по логину (или UUID)
+ *   /admin               — дашборд администратора
+ *   /admin/*             — страницы администратора (доступны только админам)
  *
  * Навигация синхронизирована со стором: действия в UI пишут URL,
  * а «Назад/Вперёд» браузера и прямой переход по ссылке восстанавливают состояние.
@@ -21,7 +25,7 @@ export type Route =
   | { name: "chat"; chatId: string }
   | { name: "userChat"; username: string }
   | { name: "savedMessages"; username: string }
-  | { name: "channelLink"; code: string }
+  | { name: "channelLink"; code: string; kind?: "channel" | "group" }
   | { name: "friends" }
   | { name: "settings" }
   | { name: "profile" }
@@ -43,6 +47,32 @@ export type Route =
   | { name: "adminSupport" }
   | { name: "adminSupportTicket"; ticketId: string }
   | { name: "adminSettings" };
+
+export const SAVED_MESSAGES_SLUG = "saved_messages";
+
+/** Адрес личного чата: логин собеседника, для «Избранного» — saved_messages. */
+export function directChatPath(user: { username?: string | null; id: string } | null | undefined): string {
+  if (!user) return "/chat/" + SAVED_MESSAGES_SLUG;
+  const un = String(user.username || "").trim().toLowerCase();
+  return "/chat/" + encodeURIComponent(un || user.id);
+}
+
+/** Адрес профиля: логин пользователя (UUID остаётся запасным вариантом). */
+export function userProfilePath(user: { username?: string | null; id: string }): string {
+  const un = String(user.username || "").trim().toLowerCase();
+  return "/user/" + encodeURIComponent(un || user.id);
+}
+
+/** Адрес публичного канала/группы: /channel/<slug> или /group/<slug>. */
+export function publicChatPath(type: "channel" | "group", slug: string): string {
+  return (type === "channel" ? "/channel/" : "/group/") + encodeURIComponent(slug);
+}
+
+/** Адрес-ссылка чата: публичные — /channel|group/<slug>, приватные — /+slug. */
+export function chatInvitePath(type: "channel" | "group", privacy: string, slug: string | null | undefined): string | null {
+  if (!slug) return null;
+  return privacy === "public" ? publicChatPath(type, slug) : "/+" + encodeURIComponent(slug);
+}
 
 export function currentPath(): string {
   try {
@@ -94,6 +124,8 @@ export function parseRoute(path: string): Route {
   }
 
   if (head === "chat" && seg[1]) return { name: "chat", chatId: decodeURIComponent(seg[1]) };
+  if (head === "channel" && seg[1]) return { name: "channelLink", code: decodeURIComponent(seg[1]), kind: "channel" };
+  if (head === "group" && seg[1]) return { name: "channelLink", code: decodeURIComponent(seg[1]), kind: "group" };
   if (head === "friends") return { name: "friends" };
   if (head === "settings") return { name: "settings" };
   if (head === "profile") return { name: "profile" };

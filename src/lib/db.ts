@@ -774,6 +774,13 @@ export function getUser(id: string): UserRow | null {
   const r = get<RawUser>("SELECT * FROM users WHERE id=?", [id]);
   return r ? toUser(r) : null;
 }
+/** Поиск пользователя по точному логину (без учёта регистра). */
+export function getUserByUsername(username: string): UserRow | null {
+  const un = String(username || "").trim().replace(/^@/, "").toLowerCase();
+  if (!un) return null;
+  const r = get<RawUser>("SELECT * FROM users WHERE LOWER(username)=?", [un]);
+  return r ? toUser(r) : null;
+}
 /* Профили вне моих чатов больше не приходят в снапшоте, поэтому поиск
    дополняется серверным запросом. Локальный результат отдаём сразу, а
    найденные на сервере профили кэшируем и перерисовываем список. */
@@ -1259,7 +1266,7 @@ export function createGroup(meId: string, title: string, memberIds: string[], pr
   if (memberIds.length === 0) throw new Error("Добавьте хотя бы одного участника");
   const id = uid();
   const nowTs = Date.now();
-  const slug = genChannelSlug();
+  const slug = genSlugFromTitle(t);
   const priv = privacy === "public" ? "public" : "private";
   mutate((d) => {
     d.run("INSERT INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at) VALUES(?,'group',?,NULL,'',?,?,?,?)", [id, t, priv, slug, meId, nowTs]);
@@ -1283,13 +1290,38 @@ export function genChannelSlug(): string {
   for (let i = 0; i < 10; i++) s += abc[rnd[i] % abc.length];
   return s;
 }
+const SLUG_TRANSLIT: Record<string, string> = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y",
+  к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f",
+  х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
+};
+/** Читаемый слаг из названия канала/группы: транслит + короткий случайный хвост
+ *  (4–24 символа [a-z0-9_]); владелец может изменить его в настройках. */
+export function genSlugFromTitle(title: string): string {
+  let base = "";
+  for (const ch of String(title || "").toLowerCase()) {
+    if (/[a-z0-9]/.test(ch)) base += ch;
+    else if (ch === " " || ch === "-" || ch === "_") base += "_";
+    else if (SLUG_TRANSLIT[ch] !== undefined) base += SLUG_TRANSLIT[ch];
+  }
+  base = base.replace(/_+/g, "_").replace(/^_+|_+$/g, "").slice(0, 17).replace(/_+$/g, "");
+  if (base.length < 2) base = "chat";
+  const abc = "abcdefghjkmnpqrstuvwxyz23456789";
+  const rnd = new Uint32Array(4);
+  crypto.getRandomValues(rnd);
+  let suffix = "";
+  for (let i = 0; i < 4; i++) suffix += abc[rnd[i] % abc.length];
+  let slug = (base + "_" + suffix).slice(0, 24);
+  for (let i = 0; i < 5 && !isChatLinkFreeLocal(slug); i++) slug = (base.slice(0, 15) + "_" + genChannelSlug().slice(0, 5)).slice(0, 24);
+  return slug;
+}
 
 export function createChannel(meId: string, title: string): string {
   const t = title.trim();
   if (t.length < 2) throw new Error("Название канала: минимум 2 символа");
   const id = uid();
   const nowTs = Date.now();
-  const slug = genChannelSlug();
+  const slug = genSlugFromTitle(t);
   mutate((d) => {
     d.run("INSERT INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at) VALUES(?,'channel',?,NULL,'','public',?,?,?)", [id, t, slug, meId, nowTs]);
     d.run("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [id, meId, "owner", nowTs]);
@@ -1526,6 +1558,12 @@ export function importHistoryMessages(payload: {
     });
   } catch (e) { console.warn("[db] importHistoryMessages failed:", e); return 0; }
   return fresh.length;
+}
+
+/** Сообщение из локальной БД по id (в пределах указанного чата). */
+export function getMessageById(chatId: string, id: string): MessageRow | null {
+  const r = get<Record<string, unknown>>("SELECT * FROM messages WHERE id=? AND chat_id=?", [id, chatId]);
+  return r ? normMsg(r) : null;
 }
 
 export function listMessagesOlder(chatId: string, beforeTs: number, limit = 50): MessageRow[] {

@@ -7295,7 +7295,22 @@ app.post("/api/sync", async (req, res) => {
         const cid = opRow.chat_id ?? opRow.id ?? op.id;
         const cht = chatTypeOf(cid);
         if (!cht) return res.status(404).json({ error: "chat not found" });
-        if (isManagerOf(cid)) break;
+        if (isManagerOf(cid)) {
+          if (op.kind === "chat.meta") {
+            /* Публичный слаг (/channel/<slug>, /group/<slug>): формат и уникальность
+               среди всех каналов и групп (общее пространство ссылок). */
+            const raw = op.inviteLink ?? opRow.inviteLink ?? op.invite_link ?? opRow.invite_link;
+            if (raw !== undefined && raw !== null && raw !== "") {
+              const slug = String(raw).trim().replace(/^\+/, "").toLowerCase();
+              if (!/^[a-z0-9_]{4,24}$/.test(slug)) return res.status(400).json({ error: "bad invite link" });
+              const clash = db.prepare("SELECT id FROM chats WHERE LOWER(invite_link)=? AND id<>?").get(slug, cid);
+              if (clash) return res.status(409).json({ error: "link already taken" });
+              op.inviteLink = slug; op.invite_link = slug;
+              if (opRow && typeof opRow === "object") { opRow.inviteLink = slug; opRow.invite_link = slug; }
+            }
+          }
+          break;
+        }
         /* В личном чате нет owner/admin (оба — member): разрешаем любому
            участнику менять только autoDeleteTimer (таймер для обоих). */
         if (cht.type === "direct" && memberOf(cid) && op.kind !== "chat.rename") {

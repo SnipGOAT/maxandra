@@ -149,7 +149,7 @@ body {
   --wave-op: 0.44;
   --font-scale: 1;
   /* Верхняя полоса под гирлянду: контент Shell начинается ниже, как на входе/регистрации. */
-  --garland-zone: 86px;
+  --garland-zone: 78px;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-fast: 180ms;
   --motion-medium: 280ms;
@@ -1108,8 +1108,40 @@ html[data-motion="off"] .shell-garland-band { display: none; }
 }
 .liquid-bg { z-index: 0; }
 
-@media (max-width: 767px) { .app-root { --garland-zone: 92px; } }
+@media (max-width: 767px) { .app-root { --garland-zone: 82px; } }
 html[data-motion="off"] .app-root { --garland-zone: 0px; }
+
+/* ============ СНЕЖИНКИ И ОБОИ НА МОБИЛЬНЫХ ============ */
+/* На телефонах панели занимают весь экран, поэтому делаем их полупрозрачными:
+   глобальный слой снежинок (z-2) и обои чата (z-0) видны по всему фону. */
+@media (max-width: 767px) {
+  .glass-panel--side,
+  .glass-panel--top,
+  .glass-panel--bar {
+    background: color-mix(in srgb, var(--bg-1) 54%, transparent) !important;
+    background-color: color-mix(in srgb, var(--bg-1) 54%, transparent) !important;
+  }
+  .shell-garland-band { background-color: color-mix(in srgb, var(--bg-1) 40%, transparent); }
+  .chat-composer {
+    background: color-mix(in srgb, var(--bg-1) 58%, transparent) !important;
+    background-color: color-mix(in srgb, var(--bg-1) 58%, transparent) !important;
+  }
+  .pinned-bar {
+    background: color-mix(in srgb, var(--bg-2) 58%, transparent) !important;
+    background-color: color-mix(in srgb, var(--bg-2) 58%, transparent) !important;
+  }
+}
+/* Кастомные/пресетные обои чата: лента и шапка не прячут обои, снежинки рисуются поверх. */
+.app-root[data-wallpaper] .shell-garland-band { display: none; }
+.app-root[data-wallpaper] .glass-panel--top,
+.app-root[data-wallpaper] .chat-composer {
+  background: color-mix(in srgb, var(--bg-1) 52%, transparent) !important;
+  background-color: color-mix(in srgb, var(--bg-1) 52%, transparent) !important;
+}
+.app-root[data-wallpaper] .pinned-bar {
+  background: color-mix(in srgb, var(--bg-2) 52%, transparent) !important;
+  background-color: color-mix(in srgb, var(--bg-2) 52%, transparent) !important;
+}
 
 /* ============ АНИМИРОВАННЫЕ СТИКЕРЫ ============ */
 /* Каждый стикер выполняет своё действие; анимируются только transform/opacity. */
