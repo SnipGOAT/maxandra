@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { gradientFor, initialsOf } from "../lib/utils";
 import * as net from "../lib/net";
 import { attachmentUrl, subscribeFileUrlReady } from "../lib/db";
+import { useEnergyEnabled } from "../lib/energySaving";
 
 /** Статичная тёмная подложка полноэкранных оверлеев (без живого backdrop-filter — дешевле на телефонах). */
 export const MODAL_BACKDROP: { background: string } = { background: "rgba(2,6,12,0.82)" };
@@ -399,6 +400,7 @@ export function Avatar({ name, avatar, video = null, size = 44, online = false, 
 }) {
   const [c1] = gradientFor(name || "?");
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const animateAvatar = useEnergyEnabled("chatAnimatedAvatars");
   useEffect(() => {
     if (!video) { setVideoUrl(null); return; }
     const resolve = () => setVideoUrl(attachmentUrl({ file_ref: video } as Parameters<typeof attachmentUrl>[0]) ?? null);
@@ -407,7 +409,7 @@ export function Avatar({ name, avatar, video = null, size = 44, online = false, 
   }, [video]);
   return (
     <div className={`relative shrink-0 ${className}`} style={{ width: size, height: size }}>
-      {videoUrl ? (
+      {videoUrl && animateAvatar ? (
         <video src={videoUrl} autoPlay loop muted playsInline aria-label={name}
           className="w-full h-full rounded-full object-cover pointer-events-none"
           style={{ border: "1.5px solid var(--g-border-hi)" }} />

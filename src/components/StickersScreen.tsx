@@ -75,7 +75,7 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                   <div className="w-8 h-8 rounded-full bg-[var(--acc)] flex items-center justify-center text-[16px] shrink-0">
                     {p.emoji}
                   </div>
-                  <span className="text-[12px] font-medium text-[var(--tx)] truncate min-w-0">{p.title}</span>
+                  <span className="text-[11.5px] leading-tight font-medium text-[var(--tx)] min-w-0 break-words">{p.title}</span>
                 </div>
                 <div className="text-[11px] text-[var(--tx-dim)]">
                   {isPackInstalled(p.id) ? "Установлен" : "Нажмите, чтобы установить"}
@@ -115,8 +115,8 @@ export default function StickersScreen({ onClose }: { onClose: () => void }) {
                 >
                   <div className="w-10 h-10 mx-auto rounded-lg bg-[var(--g-panel)] flex items-center justify-center">
                     {stickerImageSrc(emoji)
-                      ? <img src={stickerImageSrc(emoji)!} alt="Стикер" className={`sticker-anim ${stickerAnimationClass(emoji)} w-9 h-9 object-contain select-none pointer-events-none`} draggable={false} />
-                      : <span className={`sticker-anim ${stickerAnimationClass(emoji)} inline-block text-[26px]`}>{emoji}</span>}
+                      ? <img src={stickerImageSrc(emoji)!} alt="Стикер" className={`sticker-anim energy-sticker-panel ${stickerAnimationClass(emoji)} w-9 h-9 object-contain select-none pointer-events-none`} draggable={false} />
+                      : <span className={`sticker-anim energy-emoji-panel ${stickerAnimationClass(emoji)} inline-block text-[26px]`}>{emoji}</span>}
                   </div>
                   <button
                     onClick={(e) => { e.stopPropagation(); toggleFavoriteSticker(emoji); force((v) => v + 1); }}

@@ -12,9 +12,45 @@ export const STICKER_PACKS: StickerPackBuiltin[] = [
   { id: "builtin_animals", title: "Животные", emoji: "🐱", stickers: ["🐱","🐶","🦊","🐻","🐼","🐨","🐯","🦁","🐸","🐵","🐧","🐥","🦄","🐳","🐙","🦋"] },
   { id: "builtin_love", title: "Эмоции", emoji: "❤️", stickers: ["❤️","🧡","💛","💚","💙","💜","🖤","🤍","💖","💯","🔥","✨","🎉","🎊","👍","🙏"] },
   { id: "builtin_food", title: "Еда", emoji: "🍕", stickers: ["🍕","🍔","🌮","🍣","🍜","🍩","🍪","🎂","🍎","🍓","🍒","🥑","☕","🍵","🍺","🥂"] },
-  { id: "builtin_winter", title: "Зимние", emoji: "❄️", stickers: [
+  { id: "builtin_winter", title: "Зимние и Новый год", emoji: "❄️", stickers: [
     "/stickers/snowman.svg", "/stickers/gingerbread.svg", "/stickers/gift.svg", "/stickers/tree.svg",
     "/stickers/snowflake.svg", "/stickers/penguin.svg", "/stickers/bell.svg", "/stickers/candycane.svg",
+    "/stickers/santa.svg", "/stickers/deer.svg", "/stickers/sleigh.svg", "/stickers/snowglobe.svg",
+    "/stickers/candle.svg", "/stickers/star.svg", "/stickers/garland.svg", "/stickers/mittens.svg",
+    "/stickers/cocoa.svg", "/stickers/elf.svg", "/stickers/fireworks.svg", "/stickers/ornament.svg",
+  ] },
+  { id: "builtin_cats", title: "Коты", emoji: "🐈", stickers: [
+    "/stickers/cat_hello.svg", "/stickers/cat_love.svg", "/stickers/cat_sleep.svg", "/stickers/cat_happy.svg",
+    "/stickers/cat_angry.svg", "/stickers/cat_cry.svg", "/stickers/cat_dance.svg", "/stickers/cat_fish.svg",
+  ] },
+  { id: "builtin_dogs", title: "Собаки", emoji: "🐕", stickers: [
+    "/stickers/dog_happy.svg", "/stickers/dog_bark.svg", "/stickers/dog_sleep.svg", "/stickers/dog_love.svg",
+    "/stickers/dog_ball.svg", "/stickers/dog_bone.svg", "/stickers/dog_sad.svg", "/stickers/dog_party.svg",
+  ] },
+  { id: "builtin_moods", title: "Настроения", emoji: "😊", stickers: [
+    "/stickers/mood_happy.svg", "/stickers/mood_laugh.svg", "/stickers/mood_love.svg", "/stickers/mood_wow.svg",
+    "/stickers/mood_sad.svg", "/stickers/mood_angry.svg", "/stickers/mood_cool.svg", "/stickers/mood_party.svg",
+  ] },
+  { id: "builtin_food_art", title: "Вкусняшки", emoji: "🍩", stickers: [
+    "/stickers/food_pizza.svg", "/stickers/food_burger.svg", "/stickers/food_donut.svg", "/stickers/food_coffee.svg",
+    "/stickers/food_icecream.svg", "/stickers/food_sushi.svg", "/stickers/food_taco.svg", "/stickers/food_cake.svg",
+  ] },
+  { id: "builtin_love_art", title: "Любовь", emoji: "💌", stickers: [
+    "/stickers/love_heart.svg", "/stickers/love_heartpair.svg", "/stickers/love_letter.svg", "/stickers/love_gift.svg",
+    "/stickers/love_rose.svg", "/stickers/love_kiss.svg", "/stickers/love_cup.svg", "/stickers/love_sparkle.svg",
+  ] },
+  { id: "builtin_party", title: "Праздник", emoji: "🎉", stickers: [
+    "/stickers/party_balloon.svg", "/stickers/party_confetti.svg", "/stickers/party_cake2.svg", "/stickers/party_champagne.svg",
+    "/stickers/party_disco.svg", "/stickers/party_hat.svg", "/stickers/party_popper.svg", "/stickers/party_music.svg",
+    "/stickers/party_firework2.svg",
+  ] },
+  { id: "builtin_nature", title: "Природа", emoji: "🌿", stickers: [
+    "/stickers/nature_sun.svg", "/stickers/nature_rainbow.svg", "/stickers/nature_cloud.svg", "/stickers/nature_flower.svg",
+    "/stickers/nature_moon.svg", "/stickers/nature_leaf.svg", "/stickers/nature_fire.svg", "/stickers/nature_wave.svg",
+  ] },
+  { id: "builtin_wild", title: "Лесные звери", emoji: "🦊", stickers: [
+    "/stickers/wild_fox.svg", "/stickers/wild_bear.svg", "/stickers/wild_panda.svg", "/stickers/wild_frog.svg",
+    "/stickers/wild_owl.svg", "/stickers/wild_bunny.svg", "/stickers/wild_unicorn.svg", "/stickers/wild_koala.svg",
   ] },
 ];
 
@@ -49,15 +85,29 @@ const STICKER_ANIM_CLASSES = {
   bounce: "sticker-anim-bounce",
 } as const;
 
-const WINTER_ANIMS: Record<string, keyof typeof STICKER_ANIM_CLASSES> = {
-  "snowman.svg": "sway",
-  "gingerbread.svg": "hop",
-  "gift.svg": "shake",
-  "tree.svg": "sway",
-  "snowflake.svg": "spin",
-  "penguin.svg": "waddle",
-  "bell.svg": "ring",
-  "candycane.svg": "bob",
+const SVG_ANIMS: Record<string, keyof typeof STICKER_ANIM_CLASSES> = {
+  "snowman.svg": "sway", "gingerbread.svg": "hop", "gift.svg": "shake", "tree.svg": "sway",
+  "snowflake.svg": "spin", "penguin.svg": "waddle", "bell.svg": "ring", "candycane.svg": "bob",
+  "santa.svg": "laugh", "deer.svg": "hop", "sleigh.svg": "wobble", "snowglobe.svg": "spin",
+  "candle.svg": "flicker", "star.svg": "twinkle", "garland.svg": "sway", "mittens.svg": "wobble",
+  "cocoa.svg": "pulse", "elf.svg": "bounce", "fireworks.svg": "twinkle", "ornament.svg": "sway",
+  "cat_hello.svg": "nod", "cat_love.svg": "heartbeat", "cat_sleep.svg": "pulse", "cat_happy.svg": "bounce",
+  "cat_angry.svg": "shake", "cat_cry.svg": "wobble", "cat_dance.svg": "sway", "cat_fish.svg": "hop",
+  "dog_happy.svg": "bounce", "dog_bark.svg": "laugh", "dog_sleep.svg": "pulse", "dog_love.svg": "heartbeat",
+  "dog_ball.svg": "hop", "dog_bone.svg": "shake", "dog_sad.svg": "wobble", "dog_party.svg": "sway",
+  "mood_happy.svg": "bounce", "mood_laugh.svg": "laugh", "mood_love.svg": "heartbeat", "mood_wow.svg": "pulse",
+  "mood_sad.svg": "wobble", "mood_angry.svg": "shake", "mood_cool.svg": "nod", "mood_party.svg": "sway",
+  "food_pizza.svg": "wobble", "food_burger.svg": "pulse", "food_donut.svg": "spin", "food_coffee.svg": "sway",
+  "food_icecream.svg": "bounce", "food_sushi.svg": "wobble", "food_taco.svg": "shake", "food_cake.svg": "hop",
+  "love_heart.svg": "heartbeat", "love_heartpair.svg": "heartbeat", "love_letter.svg": "pulse", "love_gift.svg": "shake",
+  "love_rose.svg": "sway", "love_kiss.svg": "pulse", "love_cup.svg": "heartbeat", "love_sparkle.svg": "twinkle",
+  "party_balloon.svg": "sway", "party_confetti.svg": "confetti", "party_cake2.svg": "pulse", "party_champagne.svg": "wobble",
+  "party_disco.svg": "spin", "party_hat.svg": "bounce", "party_popper.svg": "confetti", "party_music.svg": "sway",
+  "party_firework2.svg": "twinkle",
+  "nature_sun.svg": "spin", "nature_rainbow.svg": "sway", "nature_cloud.svg": "bob", "nature_flower.svg": "sway",
+  "nature_moon.svg": "pulse", "nature_leaf.svg": "wobble", "nature_fire.svg": "flicker", "nature_wave.svg": "sway",
+  "wild_fox.svg": "bounce", "wild_bear.svg": "sway", "wild_panda.svg": "nod", "wild_frog.svg": "hop",
+  "wild_owl.svg": "bob", "wild_bunny.svg": "hop", "wild_unicorn.svg": "bounce", "wild_koala.svg": "sway",
 };
 
 const SPECIAL_EMOJI_ANIMS: Record<string, keyof typeof STICKER_ANIM_CLASSES> = {
@@ -79,7 +129,7 @@ export function stickerAnimationClass(value: string | null | undefined): string 
   if (!value) return STICKER_ANIM_CLASSES.bounce;
   if (value.startsWith("/stickers/")) {
     const file = value.split("/").pop() || "";
-    return STICKER_ANIM_CLASSES[WINTER_ANIMS[file] || "bounce"];
+    return STICKER_ANIM_CLASSES[SVG_ANIMS[file] || "bounce"];
   }
   if (SPECIAL_EMOJI_ANIMS[value]) return STICKER_ANIM_CLASSES[SPECIAL_EMOJI_ANIMS[value]];
   const pack = STICKER_PACKS.find((p) => p.stickers.includes(value));
@@ -144,5 +194,5 @@ export function pickerStickers(): string[] {
   pushAll(recentStickers());
   pushAll(favoriteStickers());
   for (const p of STICKER_PACKS) if (isPackInstalled(p.id)) pushAll(p.stickers);
-  return out.slice(0, 160);
+  return out.slice(0, 260);
 }

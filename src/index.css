@@ -1134,3 +1134,76 @@ html[data-reduced-motion="1"] .sticker-anim, html[data-motion="off"] .sticker-an
 }
 html[data-reduced-motion="1"] .playlist-sheet { animation: none; }
 html[data-reduced-motion="1"] .pl-progress-fill, html[data-reduced-motion="1"] .pl-progress-buffer { transition: none; }
+
+/* ============ Энергосбережение (продвинутые переключатели анимаций) ============ */
+.emoji-anim { display: inline-block; animation: emojiFloat 2.4s ease-in-out infinite; }
+.emoji-anim:nth-child(2n) { animation-delay: 0.25s; }
+.emoji-anim:nth-child(3n) { animation-delay: 0.5s; }
+@keyframes emojiFloat {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-3px) rotate(2deg); }
+}
+html[data-energy-stickers-panel="0"] .energy-sticker-panel,
+html[data-energy-stickers-chat="0"] .energy-sticker-chat,
+html[data-energy-emoji-panel="0"] .energy-emoji-panel,
+html[data-energy-emoji-reactions="0"] .energy-emoji-reaction,
+html[data-energy-emoji-messages="0"] .energy-emoji-message,
+html[data-energy-emoji-statuses="0"] .energy-emoji-status { animation: none !important; }
+
+html[data-energy-chat-spoiler="0"] .typing-dot { animation: none !important; }
+html[data-energy-chat-wallpapers="1"] .chat-wallpaper-layer { animation: wallpaperDrift 28s ease-in-out infinite alternate; }
+@keyframes wallpaperDrift {
+  from { transform: scale(1.04) rotate(-0.5deg); }
+  to { transform: scale(1.08) rotate(0.5deg); }
+}
+html[data-energy-chat-message-effects="1"] .message-highlight { animation: messageHighlightPulse 1.6s ease-in-out infinite; }
+@keyframes messageHighlightPulse {
+  0%, 100% { outline-color: var(--acc); }
+  50% { outline-color: color-mix(in srgb, var(--acc) 38%, transparent); }
+}
+html[data-energy-calls="0"] .call-avatar-wrap.is-ringing .call-ring { animation: none !important; }
+
+html[data-energy-interface="0"] .control-motion,
+html[data-energy-interface="0"] .toggle-knob,
+html[data-energy-interface="0"] .screen-fade,
+html[data-energy-interface="0"] .screen-enter,
+html[data-energy-interface="0"] .screen-swap,
+html[data-energy-interface="0"] .screen-veil,
+html[data-energy-interface="0"] .splash-card,
+html[data-energy-interface="0"] .splash-sheen,
+html[data-energy-interface="0"] .splash-logo-wrap,
+html[data-energy-interface="0"] .splash-logo,
+html[data-energy-interface="0"] .splash-halo,
+html[data-energy-interface="0"] .splash-title,
+html[data-energy-interface="0"] .splash-sub,
+html[data-energy-interface="0"] .splash-progress,
+html[data-energy-interface="0"] .splash-progress-bar,
+html[data-energy-interface="0"] .splash-status,
+html[data-energy-interface="0"] .step-progress,
+html[data-energy-interface="0"] .playlist-sheet,
+html[data-energy-interface="0"] .pl-progress-fill,
+html[data-energy-interface="0"] .pl-progress-buffer,
+html[data-energy-interface="0"] button::after,
+html[data-energy-interface="0"] [role="button"]::after,
+html[data-energy-interface="0"] a::after,
+html[data-energy-interface="0"] .liquid-hit::after {
+  transition: none !important;
+  animation: none !important;
+}
+html[data-energy-interface="0"] .screen-veil { display: none; }
+html[data-energy-interface="0"] .liquid-btn:not(:disabled):hover, html[data-energy-interface="0"] .liquid-btn:not(:disabled):active,
+html[data-energy-interface="0"] .nav-item:hover, html[data-energy-interface="0"] .nav-item:active,
+html[data-energy-interface="0"] .theme-card:hover, html[data-energy-interface="0"] .theme-card:active,
+html[data-energy-interface="0"] .mobile-tab:active,
+html[data-energy-interface="0"] .liquid-segment:not(:disabled):active { transform: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .emoji-anim,
+  .chat-wallpaper-layer,
+  .message-highlight { animation: none !important; }
+}
+html[data-reduced-motion="1"] .emoji-anim,
+html[data-reduced-motion="1"] .chat-wallpaper-layer,
+html[data-reduced-motion="1"] .message-highlight,
+html[data-motion="off"] .emoji-anim,
+html[data-motion="off"] .message-highlight { animation: none !important; }

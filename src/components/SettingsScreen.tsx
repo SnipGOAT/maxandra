@@ -6,7 +6,9 @@ import { useApp } from "../state/store";
 import { formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
 import { BIRTH_DATE_DISPLAY_OPTIONS, formatBirthDate, isValidBirthDate } from "../lib/birthDate";
 import { isNativeCacheManagementAvailable } from "../lib/nativeCache";
+import { ENERGY_KEYS, normalizeEnergySaving } from "../lib/energySaving";
 import MemoryStorageModal from "./MemoryStorageModal";
+import EnergySavingModal from "./EnergySavingModal";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
@@ -394,6 +396,7 @@ function SettingsScreenInner() {
   /* Номер телефона (без SMS — только для поиска контактов) */
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
+  const [energyOpen, setEnergyOpen] = useState(false);
   /* Дата рождения: модалка ввода/изменения (формат YYYY-MM-DD). */
   const [birthOpen, setBirthOpen] = useState(false);
   const [birthValue, setBirthValue] = useState("");
@@ -748,6 +751,21 @@ function SettingsScreenInner() {
           </SettingRow>
         </Section>
 
+        <LazySection title="Энергосбережение" delay={110} estimate={160}>
+          <SettingRow
+            icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="8" width="17" height="9" rx="2.5" /><path d="M22 11v3" /><path d="M5.5 11.2h4" /></svg>}
+            title="Энергосбережение"
+            sub={(() => {
+              const e = normalizeEnergySaving(prefs.energySaving);
+              const off = ENERGY_KEYS.filter((k) => !e[k]).length;
+              return off ? `Отключено анимаций: ${off} из ${ENERGY_KEYS.length}` : `Все анимации включены (${ENERGY_KEYS.length}) — настройте под устройство`;
+            })()}
+            last={true}
+          >
+            <GlassButton variant="soft" size="sm" onClick={() => setEnergyOpen(true)}>Настроить</GlassButton>
+          </SettingRow>
+        </LazySection>
+
         <Section title="Горячие клавиши">
           <SettingRow
             icon={<svg width={19} height={19} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h.01M11 13h.01M15 13h.01M18 13h.01M7 16h10" /></svg>}
@@ -1032,6 +1050,16 @@ function SettingsScreenInner() {
         <TwoFactorModal open={twoFactorOpen} onClose={() => setTwoFactorOpen(false)} />
         <HotkeysSettingsModal open={hotkeysOpen} onClose={() => setHotkeysOpen(false)} />
         <DeleteAccountModal open={deleteOpen} onClose={() => setDeleteOpen(false)} />
+        {energyOpen && (
+          <EnergySavingModal
+            initial={prefs.energySaving}
+            onClose={() => setEnergyOpen(false)}
+            onSave={(next) => {
+              updateSettings({ ...settings, prefs: { ...prefs, energySaving: next } });
+              setEnergyOpen(false);
+            }}
+          />
+        )}
         {/* Номер телефона: простая установка без SMS (только для поиска контактов) */}
         {phoneModalOpen && (
           <ModalPortal>

@@ -951,8 +951,8 @@ function BubbleInner(p: BubbleProps) {
             const src = stickerImageSrc(m.text);
             const anim = stickerAnimationClass(m.text);
             return src
-              ? <img src={src} alt="Стикер" draggable={false} className={`sticker-anim ${anim} w-[112px] h-[112px] object-contain select-none pointer-events-none`} />
-              : <div className={`sticker-anim ${anim} text-[64px] leading-none py-1 select-none origin-bottom`} aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>;
+              ? <img src={src} alt="Стикер" draggable={false} className={`sticker-anim energy-sticker-chat ${anim} w-[112px] h-[112px] object-contain select-none pointer-events-none`} />
+              : <div className={`sticker-anim energy-emoji-message ${anim} text-[64px] leading-none py-1 select-none origin-bottom`} aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>;
           })()}
           {m.kind !== "sticker" && m.text && (
             <div className="min-w-0 max-w-full leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
@@ -1020,7 +1020,7 @@ function BubbleInner(p: BubbleProps) {
               <button key={e} type="button"
                 onClick={() => { onReact(e); onTogglePicker(); }}
                 className={`text-[19px] px-1 rounded-lg cursor-pointer ${myReaction === e ? "bg-[var(--g-hover)]" : ""}`}>
-                {e}
+                <span className="emoji-anim energy-emoji-reaction inline-block">{e}</span>
               </button>
             ))}
           </div>

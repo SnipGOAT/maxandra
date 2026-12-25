@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><linearGradient id="cake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e85d75"/><stop offset="1" stop-color="#b02a4a"/></linearGradient></defs>
+
+<ellipse cx="60" cy="108" rx="38" ry="5" fill="#000" opacity="0.12"/>
+<rect x="20" y="58" width="80" height="24" rx="6" fill="#ffd9c0"/>
+<path d="M20 64 Q28 74 36 64 Q44 74 52 64 Q60 74 68 64 Q76 74 84 64 Q92 74 100 64 L100 58 H20 Z" fill="#ff9bc7"/>
+<rect x="16" y="78" width="88" height="24" rx="6" fill="url(#cake)"/>
+<path d="M16 84 Q26 94 36 84 Q46 94 56 84 Q66 94 76 84 Q86 94 96 84 L104 84 L104 78 H16 Z" fill="#fff2e6"/>
+<g fill="#e63946"><circle cx="34" cy="72" r="5"/><circle cx="60" cy="72" r="5"/><circle cx="86" cy="72" r="5"/><circle cx="48" cy="94" r="4" fill="#ffd166"/><circle cx="74" cy="94" r="4" fill="#ffd166"/></g>
+<rect x="57" y="30" width="6" height="22" rx="3" fill="#8ac926"/><path d="M60 26 Q68 18 60 10 Q52 18 60 26 Z" fill="#ffbe0b"/>
+
+</svg>

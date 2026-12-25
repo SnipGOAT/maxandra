@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><radialGradient id="panda" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe5ea"/></radialGradient></defs>
+
+<ellipse cx="60" cy="110" rx="30" ry="5" fill="#000" opacity="0.12"/>
+<circle cx="30" cy="34" r="14" fill="#2b2b33"/><circle cx="90" cy="34" r="14" fill="#2b2b33"/>
+<circle cx="60" cy="66" r="36" fill="#fff"/>
+<ellipse cx="44" cy="60" rx="11" ry="13" fill="#2b2b33" transform="rotate(-15 44 60)"/><ellipse cx="76" cy="60" rx="11" ry="13" fill="#2b2b33" transform="rotate(15 76 60)"/>
+<circle cx="45" cy="61" r="3.6" fill="#fff"/><circle cx="75" cy="61" r="3.6" fill="#fff"/>
+<ellipse cx="60" cy="78" rx="7" ry="5" fill="#2b2b33"/>
+<path d="M52 88 Q60 94 68 88" stroke="#2b2b33" stroke-width="2.8" fill="none" stroke-linecap="round"/>
+<ellipse cx="32" cy="78" rx="7" ry="4" fill="#ff9a9a" opacity="0.5"/><ellipse cx="88" cy="78" rx="7" ry="4" fill="#ff9a9a" opacity="0.5"/>
+
+</svg>

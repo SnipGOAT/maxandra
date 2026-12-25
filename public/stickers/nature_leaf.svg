@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><radialGradient id="leaf" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#8be07a"/><stop offset="1" stop-color="#2f9e6e"/></radialGradient></defs>
+
+<path d="M24 94 Q22 34 92 22 Q100 80 42 100 Q32 102 24 94 Z" fill="url(#leaf)"/>
+<path d="M28 92 Q54 64 86 30" stroke="#1f6b41" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+<path d="M48 72 L38 54 M60 58 L52 40 M64 58 L82 62 M50 72 L56 92" stroke="#1f6b41" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+<circle cx="34" cy="76" r="3" fill="#fff" opacity="0.5"/>
+
+</svg>

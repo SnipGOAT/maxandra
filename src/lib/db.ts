@@ -14,6 +14,8 @@ import * as net from "./net";
 import { DEFAULT_HOTKEYS } from "./hotkeys";
 import type { HotkeyAction } from "./hotkeys";
 import { isBirthdayToday, calculateAge } from "./birthDate";
+import { DEFAULT_ENERGY_SAVING, normalizeEnergySaving } from "./energySaving";
+import type { EnergySavingPrefs } from "./energySaving";
 
 const DB_KEY = "maxandra.db.v1";
 const SETTINGS_CACHE = "maxandra.settings.cache";
@@ -62,13 +64,26 @@ export interface Prefs {
   /** Горячие клавиши на ПК: включены ли и персональные комбинации. */
   hotkeysEnabled: boolean;
   hotkeys: Record<HotkeyAction, string>;
+  /** Продвинутое энергосбережение: какие анимации и эффекты запускать. */
+  energySaving: EnergySavingPrefs;
 }
 export const DEFAULT_PREFS: Prefs = {
   themeMode: "midnight", wallpaper: "none", enterSend: true,
   bgMotion: "lively", vibration: true, hideLastSeen: false, readReceipts: true, notifPreview: true,
   fontScale: 1, reducedMotion: false, autoDownloadMedia: "wifi", autoDeleteTimer: 0, autoUpdate: true,
   hotkeysEnabled: true, hotkeys: { ...DEFAULT_HOTKEYS },
+  energySaving: { ...DEFAULT_ENERGY_SAVING },
 };
+/** Мягкое слияние prefs из БД/кэша: вложенные объекты не теряют дефолтные ключи. */
+function mergePrefs(base: Prefs, patch?: Partial<Prefs> | null): Prefs {
+  const p = patch ?? {};
+  return {
+    ...base,
+    ...p,
+    hotkeys: { ...base.hotkeys, ...(p.hotkeys ?? {}) },
+    energySaving: normalizeEnergySaving(p.energySaving ?? base.energySaving),
+  };
+}
 export interface SettingsRow {
   theme: ThemeId; sound: boolean; notifications: boolean; glass: number; calls_seen: number; prefs: Prefs;
 }
@@ -871,7 +886,7 @@ function cachedSettings(): SettingsRow | null {
     const j = JSON.parse(raw) as { theme?: ThemeId; prefs?: Partial<Prefs> };
     return {
       theme: j.theme ?? "midnight", sound: true, notifications: true, glass: 1, calls_seen: 0,
-      prefs: { ...DEFAULT_PREFS, ...(j.prefs ?? {}) },
+      prefs: mergePrefs(DEFAULT_PREFS, j.prefs),
     };
   } catch { return null; }
 }
@@ -882,7 +897,7 @@ function prefsOfUser(userId: string): Prefs {
   const r = get<{ prefs: unknown }>("SELECT prefs FROM settings WHERE user_id=?", [userId]);
   let prefs: Prefs = { ...DEFAULT_PREFS };
   if (r?.prefs) {
-    try { prefs = { ...prefs, ...(JSON.parse(String(r.prefs)) as Partial<Prefs>) }; } catch { /* значения по умолчанию */ }
+    try { prefs = mergePrefs(prefs, JSON.parse(String(r.prefs)) as Partial<Prefs>); } catch { /* значения по умолчанию */ }
   }
   return prefs;
 }
@@ -900,7 +915,7 @@ export function getSettings(userId: string): SettingsRow {
   );
   let prefs: Prefs = { ...(cached?.prefs ?? DEFAULT_PREFS) };
   if (r?.prefs) {
-    try { prefs = { ...prefs, ...(JSON.parse(String(r.prefs)) as Partial<Prefs>) }; } catch { /* значения по умолчанию */ }
+    try { prefs = mergePrefs(prefs, JSON.parse(String(r.prefs)) as Partial<Prefs>); } catch { /* значения по умолчанию */ }
   }
   const rawTheme = (r?.theme as string | undefined) ?? cached?.theme ?? "midnight";
   const theme: ThemeId = ["light", "emerald", "sunset", "amethyst", "auto"].includes(rawTheme) ? (rawTheme as ThemeId) : "midnight";
@@ -917,7 +932,7 @@ export function getSettings(userId: string): SettingsRow {
   };
 }
 export function saveSettings(userId: string, s: SettingsRow): void {
-  const prefs: Prefs = { ...DEFAULT_PREFS, ...s.prefs, themeMode: s.theme };
+  const prefs: Prefs = mergePrefs(DEFAULT_PREFS, { ...s.prefs, themeMode: s.theme });
   const prefsJson = JSON.stringify(prefs);
   const glassValue = Math.max(0, Math.min(100, Math.round(s.glass)));
   /* sound/notifications тоже в кэш: их читают обработчики push вне стора */
@@ -2127,10 +2142,16 @@ export function toggleStoryLike(storyId: string, userId: string): boolean {
 }
 export interface StoryViewDetail { user_id: string; name: string; avatar: string | null; viewed_at: number }
 export function storyViews(storyId: string): StoryViewDetail[] {
-  return all<StoryViewDetail & { avatar: unknown }>(
-    "SELECT v.user_id, v.viewed_at, u.name, u.avatar FROM story_views v JOIN users u ON u.id=v.user_id WHERE v.story_id=? ORDER BY v.viewed_at DESC",
+  /* LEFT JOIN: зритель публичной истории может не быть в локальном кэше users
+     (не контакт и не участник чатов) — его просмотр всё равно должен считаться. */
+  return all<Omit<StoryViewDetail, "name"> & { name: unknown; avatar: unknown }>(
+    "SELECT v.user_id, v.viewed_at, u.name, u.avatar FROM story_views v LEFT JOIN users u ON u.id=v.user_id WHERE v.story_id=? ORDER BY v.viewed_at DESC",
     [storyId]
-  ).map((r) => ({ ...r, avatar: typeof r.avatar === "string" ? r.avatar : null }));
+  ).map((r) => ({
+    ...r,
+    name: typeof r.name === "string" && r.name ? r.name : "Пользователь",
+    avatar: typeof r.avatar === "string" ? r.avatar : null,
+  }));
 }
 
 /* ---------- медиа ---------- */

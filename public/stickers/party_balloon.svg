@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><radialGradient id="bal" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#ff8fa3"/><stop offset="1" stop-color="#d62839"/></radialGradient></defs>
+
+<ellipse cx="60" cy="112" rx="22" ry="4" fill="#000" opacity="0.1"/>
+<path d="M60 78 Q58 94 64 110" stroke="#b8c4d0" stroke-width="2.5" fill="none"/>
+<ellipse cx="60" cy="48" rx="28" ry="34" fill="url(#bal)"/>
+<path d="M52 14 Q40 30 46 54" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" opacity="0.45"/>
+<path d="M54 82 L60 76 L66 82 L60 88 Z" fill="#c43c52"/>
+
+</svg>

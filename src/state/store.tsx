@@ -11,6 +11,7 @@ import { initCalls } from "../lib/calls";
 import { initGroupCalls } from "../lib/groupCalls";
 import { GroupCallUI } from "../components/GroupCallUI";
 import { shouldDowngradeGlass } from "../lib/perfTier";
+import { applyEnergySavingDom, normalizeEnergySaving } from "../lib/energySaving";
 import { CallUI } from "../components/CallUI";
 
 const SESSION_KEY = "maxandra.session";
@@ -572,6 +573,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const p = settings.prefs;
     root.dataset.motion = p.bgMotion ?? "lively";
     root.dataset.reducedMotion = p.reducedMotion ? "1" : "0";
+    applyEnergySavingDom(root, normalizeEnergySaving(p.energySaving));
     /* Масштаб текста сообщений применяется CSS-переменной (без ре-рендера пузырей).
        Переменная задана в CSS на .app-root — ставить её надо именно туда:
        значение с documentElement пузыри не увидят (свой cascaded --font-scale: 1

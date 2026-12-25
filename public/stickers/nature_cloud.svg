@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><radialGradient id="cloud" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe3f5"/></radialGradient></defs>
+
+<path d="M32 84 Q12 84 14 66 Q16 50 34 52 Q38 26 64 28 Q86 28 90 52 Q108 52 106 70 Q104 86 86 84 Z" fill="url(#cloud)"/>
+<path d="M40 64 Q46 57 52 64" fill="none" stroke="#4a5a6a" stroke-width="3" stroke-linecap="round"/><path d="M68 64 Q74 57 80 64" fill="none" stroke="#4a5a6a" stroke-width="3" stroke-linecap="round"/><path d="M52 72 Q60 79 68 72" stroke="#4a5a6a" stroke-width="3" fill="none" stroke-linecap="round"/>
+<g stroke="#4da6ff" stroke-width="4" stroke-linecap="round"><path d="M38 94 L34 104"/><path d="M56 94 L52 106"/><path d="M76 94 L72 104"/></g>
+
+</svg>

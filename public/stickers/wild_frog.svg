@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><radialGradient id="frog" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#a8ec7a"/><stop offset="1" stop-color="#4caf50"/></radialGradient></defs>
+
+<ellipse cx="60" cy="110" rx="30" ry="5" fill="#000" opacity="0.12"/>
+<circle cx="34" cy="40" r="17" fill="url(#frog)" stroke="#245c33" stroke-width="2.5"/><circle cx="86" cy="40" r="17" fill="url(#frog)" stroke="#245c33" stroke-width="2.5"/>
+<circle cx="34" cy="40" r="11" fill="#fff"/><circle cx="86" cy="40" r="11" fill="#fff"/><circle cx="34" cy="42" r="5" fill="#2b2233"/><circle cx="86" cy="42" r="5" fill="#2b2233"/>
+<ellipse cx="60" cy="74" rx="38" ry="30" fill="url(#frog)" stroke="#245c33" stroke-width="2.5"/>
+<path d="M34 72 Q60 92 86 72" stroke="#245c33" stroke-width="4" fill="none" stroke-linecap="round"/>
+<ellipse cx="30" cy="76" rx="7" ry="4" fill="#ff8fa3" opacity="0.55"/><ellipse cx="90" cy="76" rx="7" ry="4" fill="#ff8fa3" opacity="0.55"/>
+<circle cx="24" cy="56" r="3" fill="#8be07a"/><circle cx="96" cy="56" r="3" fill="#8be07a"/>
+
+</svg>

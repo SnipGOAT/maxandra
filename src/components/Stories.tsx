@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { compressImage, formatDayLabel, formatTime } from "../lib/utils";
+import { useEnergyEnabled } from "../lib/energySaving";
 import { Avatar, GlassButton, IconBookmark, IconCamera, IconClose, IconPlus, IconTrash, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose } from "./ui";
 
 function HeartIcon({ size = 22, filled = false }: { size?: number; filled?: boolean }) {
@@ -255,6 +256,7 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId, storie
   const progressRef = useRef(0);
   const burstTimerRef = useRef<number | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const animateStoryEmoji = useEnergyEnabled("emojiStatuses");
 
   const author = useMemo(() => db.getUser(authorId), [authorId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = useMemo(() => {
@@ -373,6 +375,7 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId, storie
   const people = [...viewerIds].map((id) => ({ id, user: db.getUser(id) }));
 
   const popHeart = () => {
+    if (!animateStoryEmoji) return;
     setBurstKey((k) => k + 1);
     setBurstVisible(true);
     if (burstTimerRef.current) window.clearTimeout(burstTimerRef.current);

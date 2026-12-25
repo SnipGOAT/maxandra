@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><linearGradient id="hat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f04a4a"/><stop offset="1" stop-color="#b81f24"/></linearGradient><radialGradient id="skin" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#ffe6d5"/><stop offset="1" stop-color="#f6bfa4"/></radialGradient></defs>
+
+<ellipse cx="60" cy="108" rx="32" ry="6" fill="#000" opacity="0.12"/>
+<circle cx="60" cy="62" r="34" fill="url(#skin)"/>
+<circle cx="60" cy="30" r="12" fill="#fff5ec"/>
+<path d="M26 48 Q30 14 60 14 Q90 14 94 48 Q74 36 60 36 Q46 36 26 48 Z" fill="url(#hat)"/>
+<rect x="23" y="40" width="74" height="16" rx="8" fill="#fff"/>
+<circle cx="88" cy="28" r="8" fill="#fff"/>
+<path d="M41 64 Q47 57 53 64" fill="none" stroke="#3a2a2a" stroke-width="3.6" stroke-linecap="round"/><path d="M67 64 Q73 57 79 64" fill="none" stroke="#3a2a2a" stroke-width="3.6" stroke-linecap="round"/>
+<ellipse cx="60" cy="74" rx="6" ry="5" fill="#f6a38b"/>
+<path d="M38 78 Q48 72 60 79 Q72 72 82 78 Q80 92 60 94 Q40 92 38 78 Z" fill="#fff"/>
+<path d="M48 88 Q60 92 72 88" stroke="#d8c8bf" stroke-width="2" fill="none" stroke-linecap="round"/>
+<ellipse cx="38" cy="76" rx="7" ry="4" fill="#ff8c8c" opacity="0.5"/><ellipse cx="82" cy="76" rx="7" ry="4" fill="#ff8c8c" opacity="0.5"/>
+
+</svg>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><radialGradient id="koala" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#c3ced9"/><stop offset="1" stop-color="#7f8f9e"/></radialGradient></defs>
+
+<ellipse cx="60" cy="110" rx="30" ry="5" fill="#000" opacity="0.12"/>
+<circle cx="26" cy="46" r="17" fill="url(#koala)" stroke="#4a5560" stroke-width="2.5"/><circle cx="94" cy="46" r="17" fill="url(#koala)" stroke="#4a5560" stroke-width="2.5"/>
+<circle cx="26" cy="46" r="9" fill="#f5d6d6"/><circle cx="94" cy="46" r="9" fill="#f5d6d6"/>
+<circle cx="60" cy="68" r="34" fill="url(#koala)" stroke="#4a5560" stroke-width="2.5"/>
+<ellipse cx="47" cy="64" rx="4.2" ry="5.300000000000001" fill="#2b2233"/><circle cx="45.6" cy="62.2" r="1.5" fill="#fff"/><ellipse cx="73" cy="64" rx="4.2" ry="5.300000000000001" fill="#2b2233"/><circle cx="71.6" cy="62.2" r="1.5" fill="#fff"/>
+<ellipse cx="60" cy="78" rx="11" ry="14" fill="#3a4652"/>
+<ellipse cx="60" cy="72" rx="7" ry="5" fill="#2b3440"/>
+<path d="M52 94 Q60 100 68 94" stroke="#3a4652" stroke-width="2.8" fill="none" stroke-linecap="round"/>
+
+</svg>

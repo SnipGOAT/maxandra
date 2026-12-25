@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><radialGradient id="moon" cx="35%" cy="30%" r="80%"><stop offset="0" stop-color="#fff3b0"/><stop offset="1" stop-color="#f4c430"/></radialGradient></defs>
+
+<path d="M70 14 Q30 24 30 64 Q30 102 72 108 Q50 88 54 58 Q58 30 82 22 Q76 16 70 14 Z" fill="url(#moon)"/>
+<path d="M50 60 Q56 53 62 60" fill="none" stroke="#8a5a1c" stroke-width="2.4" stroke-linecap="round"/><path d="M62 60 Q68 53 74 60" fill="none" stroke="#8a5a1c" stroke-width="2.4" stroke-linecap="round"/>
+<path d="M58 70 Q63 75 68 70" stroke="#8a5a1c" stroke-width="2.8" fill="none" stroke-linecap="round"/>
+<g fill="#ffd166"><path d="M88 26 l3 7 7 3 -7 3 -3 7 -3 -7 -7 -3 7 -3z"/><path d="M102 56 l2 5 5 2 -5 2 -2 5 -2 -5 -5 -2 5 -2z"/><circle cx="88" cy="84" r="3"/></g>
+
+</svg>

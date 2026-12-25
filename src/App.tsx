@@ -7,6 +7,7 @@ import { AppProvider, useApp, useAppState } from "./state/store";
 import { presetBackground, isCustomWallpaperRef } from "./lib/wallpapers";
 import type { Tab } from "./state/store";
 import { initPushNotifications } from "./lib/push";
+import { normalizeEnergySaving } from "./lib/energySaving";
 import AuthScreen from "./components/AuthScreen";
 import ChatsList from "./components/ChatsList";
 import ChatView from "./components/ChatView";
@@ -289,7 +290,7 @@ function Root() {
             Always блокирует exit-анимации модалок, поэтому оставляем "never" по умолчанию,
             но отключаем анимации если пользователь 요청ил減 movement. */}
         {/* reducedMotion: работает и системная настройка ОС, и ручной тумблер в Настройках */}
-        <MotionConfig reducedMotion={settings.prefs.reducedMotion || (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "always" : "never"}>
+        <MotionConfig reducedMotion={settings.prefs.reducedMotion || !normalizeEnergySaving(settings.prefs.energySaving).interfaceAnimations || (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "always" : "never"}>
           <ErrorBoundary>
             <TitleManager />
             <AnimatePresence mode="wait">

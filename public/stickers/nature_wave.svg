@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><linearGradient id="wave" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4da6ff"/><stop offset="1" stop-color="#1565c0"/></linearGradient></defs>
+
+<path d="M10 70 Q28 42 46 70 Q64 98 82 70 Q100 42 112 60 L112 104 L10 104 Z" fill="url(#wave)"/>
+<path d="M10 52 Q28 24 46 52 Q64 80 82 52 Q100 24 112 42 L112 64 Q100 44 82 72 Q64 100 46 72 Q28 44 10 72 Z" fill="#7be0ff" opacity="0.65"/>
+<g fill="#fff"><circle cx="42" cy="40" r="4"/><circle cx="80" cy="40" r="3"/><circle cx="58" cy="84" r="3.5"/><circle cx="92" cy="80" r="2.5"/></g>
+
+</svg>

@@ -4,13 +4,23 @@ import { describe, expect, it } from "vitest";
 import { STICKER_PACKS, pickerStickers, stickerImageSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
 
 describe("built-in stickers", () => {
-  it("includes an image pack and every referenced asset exists", () => {
-    const winter = STICKER_PACKS.find((p) => p.id === "builtin_winter");
-    expect(winter).toBeTruthy();
-    const images = winter!.stickers.filter((s) => s.startsWith("/stickers/"));
-    expect(images.length).toBeGreaterThanOrEqual(6);
-    for (const src of images) {
+  it("includes a large diverse built-in library and every referenced asset exists", () => {
+    const svgStickers = STICKER_PACKS.flatMap((p) => p.stickers).filter((s) => s.startsWith("/stickers/"));
+    expect(svgStickers.length).toBeGreaterThanOrEqual(80);
+    expect(STICKER_PACKS.length).toBeGreaterThanOrEqual(12);
+    expect(new Set(svgStickers).size).toBe(svgStickers.length);
+    for (const src of svgStickers) {
       expect(existsSync(join(process.cwd(), "public", src)), src).toBe(true);
+    }
+    const winter = STICKER_PACKS.find((p) => p.id === "builtin_winter");
+    expect(winter!.stickers.length).toBeGreaterThanOrEqual(20);
+  });
+
+  it("includes several non-New-Year themed SVG packs", () => {
+    for (const id of ["builtin_cats", "builtin_dogs", "builtin_moods", "builtin_food_art", "builtin_party", "builtin_nature", "builtin_wild"]) {
+      const pack = STICKER_PACKS.find((p) => p.id === id);
+      expect(pack, id).toBeTruthy();
+      expect(pack!.stickers.length, id).toBeGreaterThanOrEqual(8);
     }
   });
 

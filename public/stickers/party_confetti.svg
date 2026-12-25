@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+<defs><linearGradient id="cone" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb703"/><stop offset="1" stop-color="#fb5607"/></linearGradient></defs>
+
+<path d="M22 98 L58 58 L76 82 Z" fill="url(#cone)"/>
+<path d="M22 98 L58 58 L64 70 Z" fill="#ffd166" opacity="0.7"/>
+<g>
+<rect x="64" y="24" width="10" height="5" rx="2" fill="#3a86ff" transform="rotate(-25 64 24)"/>
+<rect x="82" y="36" width="10" height="5" rx="2" fill="#ff4d8d" transform="rotate(30 82 36)"/>
+<rect x="48" y="14" width="9" height="5" rx="2" fill="#2ec4b6" transform="rotate(15 48 14)"/>
+<circle cx="72" cy="50" r="3.5" fill="#ffd166"/><circle cx="94" cy="22" r="3.5" fill="#8ac926"/>
+<path d="M56 34 Q64 24 76 20" stroke="#8338ec" stroke-width="4" fill="none" stroke-linecap="round"/>
+<path d="M74 66 Q86 60 98 66" stroke="#ff7a59" stroke-width="4" fill="none" stroke-linecap="round"/>
+<circle cx="86" cy="82" r="3" fill="#3a86ff"/><circle cx="100" cy="48" r="2.8" fill="#ff4d8d"/>
+</g>
+
+</svg>

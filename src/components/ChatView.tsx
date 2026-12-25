@@ -1416,7 +1416,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     <div className="grid grid-cols-8 gap-1">
                       {INPUT_EMOJIS.map((e) => (
                         <button key={e} onClick={() => { setText((t) => t + e); taRef.current?.focus(); }}
-                          className="text-[20px] rounded-lg py-1 hover:bg-[var(--g-hover)] control-motion cursor-pointer">{e}</button>
+                          className="text-[20px] rounded-lg py-1 hover:bg-[var(--g-hover)] control-motion cursor-pointer"><span className="emoji-anim energy-emoji-panel inline-block">{e}</span></button>
                       ))}
                     </div>
                   ) : (
@@ -1432,8 +1432,8 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                           <button key={emoji} onClick={() => sendSticker(emoji)} aria-label={img ? "Стикер" : emoji}
                             className="rounded-xl py-1.5 flex items-center justify-center hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                             {img
-                              ? <img src={img} alt="Стикер" className={`sticker-anim ${stickers.stickerAnimationClass(emoji)} w-11 h-11 object-contain select-none pointer-events-none`} draggable={false} />
-                              : <span className={`sticker-anim ${stickers.stickerAnimationClass(emoji)} inline-block text-[26px]`}>{emoji}</span>}
+                              ? <img src={img} alt="Стикер" className={`sticker-anim energy-sticker-panel ${stickers.stickerAnimationClass(emoji)} w-11 h-11 object-contain select-none pointer-events-none`} draggable={false} />
+                              : <span className={`sticker-anim energy-emoji-panel ${stickers.stickerAnimationClass(emoji)} inline-block text-[26px]`}>{emoji}</span>}
                           </button>
                         );
                       })}
