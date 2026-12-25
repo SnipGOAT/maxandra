@@ -9,6 +9,7 @@ function loadFullSnapshotMessages(db, chatIds, me, nowTs, limit = 500) {
     `SELECT m.*, m.rowid AS __rowid FROM messages m
      WHERE m.chat_id=?
        AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+       AND (m.thread_post_id IS NULL OR m.thread_post_id='')
        AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
      ORDER BY m.created_at DESC, m.rowid DESC
      LIMIT ?`

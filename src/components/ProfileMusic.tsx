@@ -86,6 +86,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
   const { pushToast } = useApp();
   const [tracks, setTracks] = useState<net.MusicTrack[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pending, setPending] = useState<{ file: File; title: string; artist: string } | null>(null);
   const [pinNow, setPinNow] = useState(false);
@@ -96,8 +97,11 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    void net.apiUserMusic(userId).then((list) => { if (alive) setTracks(list); }).finally(() => { if (alive) setLoading(false); });
-    const onChanged = () => { void net.apiUserMusic(userId).then((list) => { if (alive) setTracks(list); }); };
+    void net.apiUserMusic(userId)
+      .then((list) => { if (alive) { setTracks(list); setLoadError(null); } })
+      .catch((e: unknown) => { if (alive) setLoadError(e instanceof Error ? e.message : "Не удалось загрузить музыку"); })
+      .finally(() => { if (alive) setLoading(false); });
+    const onChanged = () => { void net.apiUserMusic(userId).then((list) => { if (alive) { setTracks(list); setLoadError(null); } }).catch(() => { /* временная ошибка */ }); };
     window.addEventListener("maxandra:music-changed", onChanged);
     return () => { alive = false; window.removeEventListener("maxandra:music-changed", onChanged); };
   }, [userId]);
@@ -185,6 +189,8 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
     try {
       await net.apiDeleteMusic(track.id);
       setTracks((prev) => prev.filter((t) => t.id !== track.id));
+      if (globalPlayer.getState().track?.userTrackId === track.id) globalPlayer.close();
+      else globalPlayer.removeByFileRef(track.fileRef);
       pushToast("success", "Трек удалён из профиля", track.title);
       window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
@@ -204,7 +210,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
         <span className="min-w-[140px] flex-1">
           <span className="block font-bold text-[14px] text-[var(--tx)]">Любимая музыка</span>
           <span className="block text-[11.5px] text-[var(--tx-faint)] mt-0.5">
-            {tracks.length > 0 ? "Закреплённый трек и все добавленные песни" : own ? "Добавьте любимые треки — их увидят в вашем профиле" : "Пользователь пока не добавил треки"}
+            {loadError ? loadError : tracks.length > 0 ? "Закреплённый трек и все добавленные песни" : own ? "Добавьте любимые треки — их увидят в вашем профиле" : "Пользователь пока не добавил треки"}
           </span>
         </span>
         <div className="flex items-center gap-1.5 shrink-0">

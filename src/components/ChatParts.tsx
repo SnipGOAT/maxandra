@@ -20,35 +20,68 @@ const REACTION_EMOJIS = ["❤️", "👍", "🔥", "😂", "😮", "😢"];
 export { REACTION_EMOJIS };
 
 /* ---------- превью ссылок (Open Graph с сервера, SSRF-защищённый /api/link-preview) ---------- */
-interface LinkPreviewData { title?: string | null; description?: string | null; image_url?: string | null; site_name?: string | null }
-const lpCache = new Map<string, LinkPreviewData | null>();
+interface LinkPreviewData {
+  title?: string | null; description?: string | null; image_url?: string | null;
+  site_name?: string | null; video?: number | boolean | null;
+}
+const lpCache = new Map<string, { data: LinkPreviewData | null; ts: number }>();
 const lpPending = new Map<string, Promise<void>>();
+const LP_NEGATIVE_TTL = 5 * 60 * 1000;
 function LinkPreview({ url }: { url: string }) {
-  const [p, setP] = useState<LinkPreviewData | null>(() => lpCache.get(url) ?? null);
+  const [p, setP] = useState<LinkPreviewData | null>(() => lpCache.get(url)?.data ?? null);
   useEffect(() => {
-    if (lpCache.has(url)) { setP(lpCache.get(url) ?? null); return; }
+    const cached = lpCache.get(url);
+    if (cached && (cached.data || Date.now() - cached.ts < LP_NEGATIVE_TTL)) { setP(cached.data); return; }
     if (!net.isServer()) return;
     let alive = true;
     if (!lpPending.has(url)) {
       lpPending.set(url, net.apiLinkPreview(url)
-        .then((r) => { lpCache.set(url, ((r && r.preview) as LinkPreviewData | null) ?? null); })
-        .catch(() => { lpCache.set(url, null); })
+        .then((r) => {
+          const data = ((r && r.preview) as LinkPreviewData | null) ?? null;
+          lpCache.set(url, { data: data && (data.title || data.description || data.image_url || data.site_name) ? data : null, ts: Date.now() });
+        })
+        .catch(() => { /* временная ошибка — не кэшируем, попробуем позже */ })
         .finally(() => { lpPending.delete(url); }));
     }
-    void lpPending.get(url)?.then(() => { if (alive) setP(lpCache.get(url) ?? null); });
+    void lpPending.get(url)?.then(() => { if (alive) setP(lpCache.get(url)?.data ?? null); });
     return () => { alive = false; };
   }, [url]);
-  if (!p || (!p.title && !p.description)) return null;
-  const img = p.image_url && /^https:\/\//i.test(p.image_url) ? p.image_url : null;
+  if (!p || (!p.title && !p.description && !p.image_url && !p.site_name)) return null;
+  const rawImg = p.image_url && (/^\/api\/link-preview\/image\/[0-9a-f]{64}$/i.test(p.image_url) || /^https:\/\//i.test(p.image_url) || /^data:image\//i.test(p.image_url)) ? p.image_url : null;
+  const img = rawImg && rawImg.startsWith("/api/") ? ((net.getApiBase() || window.location.origin).replace(/\/$/, "") + rawImg) : rawImg;
+  const video = !!p.video || /(?:youtube\.com|youtu\.be|vimeo\.com)/i.test(url);
+  const hasText = !!(p.site_name || p.title || p.description);
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
-      className="block mt-1.5 rounded-xl overflow-hidden border border-[var(--g-border)] bg-[var(--g-hover)] max-w-[320px] no-underline">
-      {img && <img src={img} alt="" loading="lazy" decoding="async" className="w-full max-h-[140px] object-cover" />}
-      <div className="px-2.5 py-1.5 min-w-0">
-        {p.site_name && <div className="text-[11px] text-[var(--tx-faint)] truncate">{p.site_name}</div>}
-        {p.title && <div className="text-[12px] font-semibold text-[var(--tx)] truncate">{p.title}</div>}
-        {p.description && <div className="text-[11px] text-[var(--tx-dim)] truncate">{p.description}</div>}
-      </div>
+      data-link-preview={url}
+      className="mt-2 block max-w-[360px] rounded-2xl overflow-hidden no-underline border border-[var(--g-border)] bg-[var(--g-hover)] control-motion hover:border-[var(--g-border-hi)]">
+      {img && (
+        <div className="relative bg-black/20">
+          <img src={img} alt="" loading="lazy" decoding="async" className="w-full max-h-[240px] object-cover block" />
+          {video && (
+            <span className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <span className="w-[62px] h-[44px] rounded-2xl flex items-center justify-center" style={{ background: "rgba(220,38,38,0.92)" }}>
+                <IconPlay size={25} className="text-white ml-0.5" />
+              </span>
+            </span>
+          )}
+        </div>
+      )}
+      {hasText && (
+        <div className={`px-3 py-2 min-w-0 border-l-[3px] border-l-[var(--acc)] ${img ? "" : "rounded-xl"}`}>
+          {p.site_name && <div className="text-[11.5px] font-bold text-[var(--acc)] truncate">{p.site_name}</div>}
+          {p.title && (
+            <div className="text-[13px] font-bold text-[var(--tx)] leading-snug mt-0.5 [display:-webkit-box] [-webkit-line-clamp:2] [-webkit-box-orient:vertical] overflow-hidden [overflow-wrap:anywhere]">
+              {p.title}
+            </div>
+          )}
+          {p.description && (
+            <div className="text-[12px] text-[var(--tx-dim)] leading-snug mt-0.5 [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical] overflow-hidden [overflow-wrap:anywhere]">
+              {p.description}
+            </div>
+          )}
+        </div>
+      )}
     </a>
   );
 }
@@ -68,6 +101,20 @@ function internalPath(href: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Первая внешняя ссылка сообщения без хвостовой пунктуации (для предпросмотра). */
+function firstPreviewUrl(text: string): string | null {
+  const m = String(text || "").match(/https?:\/\/[^\s<>"']+|www\.[^\s<>"']+/i);
+  if (!m) return null;
+  let raw = m[0].replace(/[.,;:!?)\]}>»"'…]+$/g, "");
+  if (!/^https?:\/\//i.test(raw)) raw = "https://" + raw;
+  if (internalPath(raw)) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return u.toString();
+  } catch { return null; }
 }
 
 export function renderLinked(text: string): ReactNode {
@@ -160,7 +207,9 @@ export function VoicePlayer({ src, dur, title }: { src: string; dur: number; tit
   const dragRef = useRef(false);
   /* blob-URL создаётся синхронно — к первому нажатию источник уже готов */
   const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
-  useEffect(() => () => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
+  /* Blob-URL не отзываем, пока трек стоит в глобальном плеере/очереди — иначе
+     после закрытия чата воспроизведение оборвалось бы. */
+  useEffect(() => () => { if (url.startsWith("blob:") && !globalPlayer.referencesSrc(url)) URL.revokeObjectURL(url); }, [url]);
   const pstate = useSyncExternalStore(globalPlayer.subscribe, globalPlayer.getState);
   const isCurrent = pstate.track?.src === url;
   const playing = isCurrent && pstate.playing;
@@ -254,6 +303,7 @@ function blobUrl(dataUrl: string): string {
 
 /* ---------- видеосообщение в квадрате (плавная перемотка по периметру, воспроизведение по клику) ---------- */
 export function VideoCircle({ src, dur, poster }: { src: string; dur: number; poster: string | null }) {
+  const safePoster = poster && /^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(poster) ? poster : null;
   const ref = useRef<HTMLVideoElement>(null);
   const ringRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef(false);
@@ -268,8 +318,15 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
   const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
   const retryTimerRef = useRef<number | null>(null);
   const clearRetry = () => { if (retryTimerRef.current !== null) { window.clearTimeout(retryTimerRef.current); retryTimerRef.current = null; } };
+  const canCleanupRef = useRef<(() => void) | null>(null);
+  const clearCan = () => { if (canCleanupRef.current) { canCleanupRef.current(); canCleanupRef.current = null; } };
+  useEffect(() => {
+    /* Смена источника (обновление file_token/переход): сбрасываем состояние и висящие слушатели. */
+    clearRetry(); clearCan();
+    setPlaying(false); setProg(0); setFailed(false); setBuffered(0);
+  }, [url]);
   useEffect(() => () => {
-    clearRetry();
+    clearRetry(); clearCan();
     if (url.startsWith("blob:")) URL.revokeObjectURL(url);
   }, [url]);
 
@@ -278,6 +335,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
     if (!v) return;
     clearRetry();
     if (playing) { v.pause(); setPlaying(false); return; }
+    globalPlayer.pause();
     /* После ошибки повторное нажатие пробует снова (раньше failed навсегда
        блокировал плеер); play() ждёт готовности данных (canplay). */
     if (failed) setFailed(false);
@@ -285,16 +343,22 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
     setMuted(false);
     v.muted = false;
     const doPlay = () => {
-      clearRetry();
+      clearRetry(); clearCan();
       v.play().then(() => setPlaying(true)).catch(() => setFailed(true));
     };
     if (v.readyState >= 2) { doPlay(); return; }
-    const onCan = () => { v.removeEventListener("canplay", onCan); clearRetry(); doPlay(); };
+    clearCan();
+    const onCan = () => { clearRetry(); clearCan(); doPlay(); };
+    const onErr = () => { clearRetry(); clearCan(); setFailed(true); };
+    canCleanupRef.current = () => { v.removeEventListener("canplay", onCan); v.removeEventListener("error", onErr); };
     v.addEventListener("canplay", onCan);
+    v.addEventListener("error", onErr);
     v.load();
     retryTimerRef.current = window.setTimeout(() => {
       retryTimerRef.current = null;
       v.removeEventListener("canplay", onCan);
+      v.removeEventListener("error", onErr);
+      canCleanupRef.current = null;
       if (v.readyState >= 2 && v.paused && !v.ended) doPlay();
     }, 4000);
   };
@@ -345,7 +409,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
   return (
     <div className="relative w-[128px] h-[128px] my-0.5" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <button onClick={toggle} className="relative w-full h-full rounded-xl overflow-hidden cursor-pointer block border-2 border-[color-mix(in_srgb,var(--acc)_45%,transparent)]" aria-label="Видеосообщение">
-        {poster && <img src={poster} alt="" className={`absolute inset-0 w-full h-full object-cover ${playing ? "opacity-0" : "opacity-100"} transition-opacity`} />}
+        {safePoster && <img src={safePoster} alt="" className={`absolute inset-0 w-full h-full object-cover ${playing ? "opacity-0" : "opacity-100"} transition-opacity`} />}
         <video ref={ref} src={url} playsInline preload="metadata" muted={muted}
           className="w-full h-full object-cover"
           onTimeUpdate={(e) => { if (!dragRef.current) setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }}
@@ -411,7 +475,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
           if (v) v.pause();
           setPlaying(false);
           /* исходный src для data:, а не локальный blob-url: VideoCircle отзывает url при размонтировании */
-          globalVideoPlayer.open({ src: src.startsWith("data:") ? src : url, title: "Видеосообщение", poster: poster || undefined });
+          globalVideoPlayer.open({ src: src.startsWith("data:") ? src : url, title: "Видеосообщение", poster: safePoster || undefined });
         }}
         className="absolute top-1.5 left-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer control-motion z-10"
         style={{ background: "rgba(2,6,12,0.74)", border: "1px solid rgba(255,255,255,0.2)" }}
@@ -527,13 +591,16 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
   const poster = useMemo(() => {
     try {
       const ex = db.parseExtra(m);
-      return ex.poster ?? null;
+      const raw = ex.poster ?? null;
+      /* Постер берём только из собственной data:image-картинки (внешний URL = трекинг/утечка). */
+      return typeof raw === "string" && /^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(raw) ? raw : null;
     } catch { return null; }
   }, [m]);
+  const openModal = () => { globalPlayer.pause(); onOpenModal(src, m.file_name ?? "video.mp4", poster); };
 
   if (failed) {
     return (
-      <div className="flex items-center gap-3 py-1 pr-2 cursor-pointer" onClick={() => onOpenModal(src, m.file_name ?? "video.mp4", poster)}>
+      <div className="flex items-center gap-3 py-1 pr-2 cursor-pointer" onClick={openModal}>
         <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
           <IconVideo size={19} sw={2.1} />
         </span>
@@ -546,7 +613,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
   }
 
   return (
-    <div className="mb-1 cursor-pointer min-w-0 w-full" onClick={() => onOpenModal(src, m.file_name ?? "video.mp4", poster)}>
+    <div className="mb-1 cursor-pointer min-w-0 w-full" onClick={openModal}>
       <div className="relative">
         <div className="rounded-xl max-h-[300px] border border-[rgba(255,255,255,0.14)] bg-black/40" style={{ width: "min(100%, 340px)" }}>
           {poster ? (
@@ -568,7 +635,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
         <span className="text-[11.5px] text-[var(--tx-dim)] truncate flex-1 min-w-0">{m.file_name ?? "видео"}{size ? ` · ${formatBytes(size)}` : ""}</span>
         <button type="button"
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => { e.stopPropagation(); e.preventDefault(); globalVideoPlayer.open({ src, title: m.file_name || "Видео", poster: poster || undefined }); }}
+          onClick={(e) => { e.stopPropagation(); e.preventDefault(); globalPlayer.pause(); globalVideoPlayer.open({ src, title: m.file_name || "Видео", poster: poster || undefined }); }}
           aria-label="В плавающем плеере" title="Открыть в плавающем плеере"
           className="p-1.5 rounded-lg glass-soft text-[var(--acc)] cursor-pointer shrink-0">
           <IconPictureInPicture size={15} />
@@ -587,7 +654,7 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
   const waveRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef(false);
   const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
-  useEffect(() => () => { if (url.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
+  useEffect(() => () => { if (url.startsWith("blob:") && !globalPlayer.referencesSrc(url)) URL.revokeObjectURL(url); }, [url]);
   const pstate = useSyncExternalStore(globalPlayer.subscribe, globalPlayer.getState);
   const isCurrent = pstate.track?.src === url || (!!m.file_data && pstate.track?.src === m.file_data) || (!!m.file_ref && !!pstate.track?.fileRef && pstate.track.fileRef === m.file_ref);
   const playing = isCurrent && pstate.playing;
@@ -595,33 +662,41 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
   const buffered = isCurrent ? pstate.buffered : 0;
   const error = isCurrent && pstate.error;
   const title = (m.file_name || m.text || "Аудио").replace(/\.[^.]+$/, "") || "Аудио";
-  const buildChatQueue = (): { queue: PlayerTrack[]; idx: number } | null => {
+  /* Очередь музыки чата: дожидаемся file-token для треков, у которых src ещё не
+     готов (раньше такие треки молча выпадали из очереди до прогрева кэша). */
+  const buildChatQueue = async (): Promise<{ queue: PlayerTrack[]; idx: number } | null> => {
     const rows = db.chatAudioMessages(m.chat_id);
-    const pairs = rows.map((item) => {
+    const resolved = await Promise.all(rows.map(async (item) => {
       const mine = item.id === m.id;
-      const itemSrc = mine ? url : (db.attachmentUrl(item) || "");
+      let itemSrc = mine ? url : (db.attachmentUrl(item) || "");
+      if (!itemSrc && item.file_ref) {
+        try { itemSrc = (await net.fileUrl(item.file_ref)) || ""; } catch { itemSrc = ""; }
+      }
+      if (!itemSrc && !mine && item.file_data) itemSrc = item.file_data;
       if (!itemSrc) return null;
+      const u = db.getUser(item.sender_id);
       const track: PlayerTrack = {
         src: itemSrc,
         title: (item.file_name || item.text || "Аудио").replace(/\.[^.]+$/,"") || "Аудио",
-        subtitle: mine ? subtitle : (db.getUser(item.sender_id)?.name || undefined),
+        subtitle: mine ? subtitle : (u ? db.displayName(u) : undefined),
         kind: "audio",
         fileRef: item.file_ref || undefined,
       };
       return { id: item.id, track };
-    }).filter((x): x is { id: string; track: PlayerTrack } => !!x);
+    }));
+    const pairs = resolved.filter((x): x is { id: string; track: PlayerTrack } => !!x);
     const idx = pairs.findIndex((p) => p.id === m.id);
     if (idx < 0) return null;
     return { queue: pairs.map((p) => p.track), idx };
   };
-  const playFromChat = (startFrac?: number) => {
-    const built = buildChatQueue();
+  const playFromChat = async (startFrac?: number) => {
+    const built = await buildChatQueue();
     if (built) globalPlayer.playQueue(built.queue, built.idx, { type: "chat", chatId: m.chat_id }, startFrac);
     else globalPlayer.playTrack({ src: url, title, subtitle, kind: "audio", fileRef: m.file_ref || undefined }, startFrac);
   };
   const toggle = () => {
     if (isCurrent) globalPlayer.toggle();
-    else playFromChat();
+    else void playFromChat();
   };
   const seekTo = (clientX: number) => {
     const el = waveRef.current;
@@ -629,7 +704,7 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
     const rect = el.getBoundingClientRect();
     const frac = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     if (isCurrent) globalPlayer.seek(frac);
-    else playFromChat(frac);
+    else void playFromChat(frac);
   };
   const bars = 22;
   let seed = 0;
@@ -948,8 +1023,8 @@ function BubbleInner(p: BubbleProps) {
             <div className="min-w-0 max-w-full leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
               {renderLinked(m.text)}
               {m.kind === "text" && (() => {
-                const mm = m.text.match(/https?:\/\/[^\s<>"']+/);
-                return mm ? <LinkPreview url={mm[0]} /> : null;
+                const previewUrl = firstPreviewUrl(m.text);
+                return previewUrl ? <LinkPreview url={previewUrl} /> : null;
               })()}
             </div>
           )}

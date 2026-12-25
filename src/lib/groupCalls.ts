@@ -8,6 +8,7 @@ import { useSyncExternalStore } from "react";
 import * as net from "./net";
 import * as db from "./db";
 import { startNativeScreenShare, stopNativeScreenShare, supportsNativeScreenShare } from "./screenCapture";
+import { globalPlayer } from "./globalPlayer";
 
 export type GroupCallType = "audio" | "video";
 export type GroupCallStatus = "idle" | "incoming" | "connected";
@@ -420,6 +421,7 @@ async function acquireMedia(callType: GroupCallType): Promise<MediaStream> {
 /* ======================= PUBLIC ACTIONS ======================= */
 export async function startGroupCall(chatId: string, callType: GroupCallType): Promise<void> {
   initGroupCalls();
+  globalPlayer.pause();
   if (snapshot.status !== "idle") throw new Error("Уже идёт звонок");
   if (!net.isServer()) throw new Error("Групповые звонки доступны при подключении к серверу");
   const me = meId();
@@ -440,6 +442,7 @@ export async function startGroupCall(chatId: string, callType: GroupCallType): P
 
 export async function acceptGroupCall(): Promise<void> {
   initGroupCalls();
+  globalPlayer.pause();
   if (snapshot.status !== "incoming" || !snapshot.chatId || !snapshot.callId) return;
   clearIncomingTimer();
   const { chatId, callId, incomingCallType, incomingFrom: from } = snapshot;

@@ -1,0 +1,404 @@
+import { useEffect, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import * as net from "../lib/net";
+import * as db from "../lib/db";
+import { useApp } from "../state/store";
+import { GlassButton, IconClose, IconSend, IconUsers, Spinner, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
+
+/* Прямая трансляция в канале/группе: ведущий (владелец/админ) раздаёт видео
+   каждому зрителю напрямую по WebRTC (P2P), сигналинг — через WS-ретранслятор
+   сервера (канал чата), комментарии и реакции — REST + WS-события. */
+
+interface FloatingReaction { key: number; emoji: string; name: string; x: number }
+
+function LiveVideo({ stream, muted, mirrored }: { stream: MediaStream | null; muted?: boolean; mirrored?: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    v.srcObject = stream;
+    if (stream) void v.play().catch(() => { /* автоплей может быть заблокирован до жеста */ });
+  }, [stream]);
+  return (
+    <video ref={ref} autoPlay playsInline muted={muted}
+      className={`w-full h-full object-cover bg-black ${mirrored ? "-scale-x-100" : ""}`} />
+  );
+}
+
+export default function LiveModal({ chatId, chatTitle, hostMode = false, live: initialLive = null, onClose }: {
+  chatId: string; chatTitle: string; hostMode?: boolean; live?: net.LiveInfo | null; onClose: () => void;
+}) {
+  const { user, pushToast } = useApp();
+  const [live, setLive] = useState<net.LiveInfo | null>(initialLive);
+  const [starting, setStarting] = useState(false);
+  const [title, setTitle] = useState("Прямой эфир");
+  const [ended, setEnded] = useState(false);
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [viewers, setViewers] = useState(0);
+  const [comments, setComments] = useState<net.LiveComment[]>([]);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [floaters, setFloaters] = useState<FloatingReaction[]>([]);
+  const [connected, setConnected] = useState(false);
+  useEscapeClose(true, onClose);
+
+  const liveRef = useRef<net.LiveInfo | null>(live);
+  liveRef.current = live;
+  const localRef = useRef<MediaStream | null>(null);
+  localRef.current = localStream;
+  const hostPcsRef = useRef<Map<string, { pc: RTCPeerConnection; pendingIce: RTCIceCandidateInit[] }>>(new Map());
+  const viewerPcRef = useRef<RTCPeerConnection | null>(null);
+  const viewerPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const viewerIdRef = useRef<string | null>(null);
+  const floatSeqRef = useRef(0);
+  const commentEndRef = useRef<HTMLDivElement>(null);
+
+  const addFloater = (emoji: string, name: string) => {
+    const key = ++floatSeqRef.current;
+    setFloaters((prev) => [...prev.slice(-24), { key, emoji, name, x: 10 + Math.random() * 70 }]);
+    window.setTimeout(() => setFloaters((prev) => prev.filter((f) => f.key !== key)), 1900);
+  };
+
+  const cleanupMedia = () => {
+    for (const { pc } of hostPcsRef.current.values()) { try { pc.close(); } catch { /* noop */ } }
+    hostPcsRef.current.clear();
+    if (viewerPcRef.current) { try { viewerPcRef.current.close(); } catch { /* noop */ } viewerPcRef.current = null; }
+    const stream = localRef.current;
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    setLocalStream(null);
+    setRemoteStream(null);
+  };
+  const cleanupRef = useRef(cleanupMedia);
+  cleanupRef.current = cleanupMedia;
+
+  /* Загрузка текущего эфира и истории комментариев (зритель). */
+  useEffect(() => {
+    if (hostMode || initialLive) return;
+    let alive = true;
+    void net.apiGetLive(chatId).then((r) => {
+      if (!alive) return;
+      if (!r.live) { setEnded(true); return; }
+      setLive(r.live);
+      setComments(r.comments || []);
+      setViewers(r.viewers || 0);
+    }).catch(() => { if (alive) setEnded(true); });
+    return () => { alive = false; };
+  }, [chatId, hostMode, initialLive]);
+
+  /* WebRTC-соединение зрителя с ведущим. */
+  const connectViewer = async (info: net.LiveInfo) => {
+    if (!user || viewerPcRef.current) return;
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+    viewerPcRef.current = pc;
+    const remote = new MediaStream();
+    setRemoteStream(remote);
+    pc.ontrack = (ev) => {
+      if (!remote.getTracks().some((t) => t.id === ev.track.id)) remote.addTrack(ev.track);
+      setRemoteStream(new MediaStream(remote.getTracks()));
+      setConnected(true);
+    };
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate) net.rtLive({ chatId, liveId: info.id, kind: "signal", to: info.host_id, data: { candidate: ev.candidate.toJSON() } });
+    };
+    pc.onconnectionstatechange = () => { if (pc.connectionState === "connected") setConnected(true); };
+    viewerPendingIceRef.current = [];
+    await net.apiLiveJoin(info.id, false).then((r) => setViewers(r.viewers)).catch(() => {});
+    net.rtLive({ chatId, liveId: info.id, kind: "join", to: info.host_id });
+  };
+
+  /* Запуск эфира ведущим (жест пользователя: сначала медиа, потом старт). */
+  const startHosting = async () => {
+    if (!user || starting) return;
+    setStarting(true);
+    try {
+      let stream: MediaStream | null = null;
+      try { stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true }); } catch { /* пробуем аудио */ }
+      if (!stream) {
+        try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { /* нет доступа */ }
+      }
+      if (!stream) { pushToast("error", "Нет доступа к камере и микрофону", "Разрешите доступ, чтобы начать эфир"); setStarting(false); return; }
+      const res = await net.apiStartLive(chatId, title.trim().slice(0, 120) || "Прямой эфир");
+      setLive(res.live);
+      setLocalStream(stream);
+    } catch (e) {
+      pushToast("error", "Не удалось начать эфир", e instanceof Error ? e.message : undefined);
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const endHosting = async (notify = true) => {
+    const cur = liveRef.current;
+    if (cur && notify) { try { await net.apiEndLive(cur.id); } catch { /* уже завершён */ } }
+    cleanupMedia();
+    onClose();
+  };
+
+  /* Создание peer-соединения для нового зрителя (ведущий). */
+  const connectHostPeer = async (info: net.LiveInfo, viewerId: string) => {
+    const local = localRef.current;
+    if (!local || hostPcsRef.current.has(viewerId)) return;
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+    const entry = { pc, pendingIce: [] as RTCIceCandidateInit[] };
+    hostPcsRef.current.set(viewerId, entry);
+    for (const track of local.getTracks()) pc.addTrack(track, local);
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate) net.rtLive({ chatId, liveId: info.id, kind: "signal", to: viewerId, data: { candidate: ev.candidate.toJSON() } });
+    };
+    pc.onconnectionstatechange = () => {
+      if (["failed", "disconnected", "closed"].includes(pc.connectionState)) {
+        try { pc.close(); } catch { /* noop */ }
+        hostPcsRef.current.delete(viewerId);
+      }
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    net.rtLive({ chatId, liveId: info.id, kind: "signal", to: viewerId, data: { type: "offer", sdp: pc.localDescription?.sdp } });
+  };
+  const connectHostPeerRef = useRef(connectHostPeer);
+  connectHostPeerRef.current = connectHostPeer;
+  const connectViewerRef = useRef(connectViewer);
+  connectViewerRef.current = connectViewer;
+
+  /* Сигналинг и live-события через WS. */
+  useEffect(() => {
+    const off = net.addLiveHandler((msg) => {
+      const msgChat = String(msg.chatId || (msg.live as { chat_id?: string } | undefined)?.chat_id || "");
+      if (msgChat !== chatId) return;
+      const kind = String(msg.kind || "");
+      const from = String(msg.from || "");
+      const info = liveRef.current;
+      const uid = user?.id || "";
+      if (kind === "started") {
+        const started = msg.live as net.LiveInfo;
+        if (!hostMode && !hostMode) { setLive((prev) => prev || started); setEnded(false); }
+        return;
+      }
+      if (kind === "ended") {
+        if (!hostMode && (!info || String(msg.liveId) === info.id)) { setEnded(true); cleanupMedia(); }
+        return;
+      }
+      if (kind === "viewers") {
+        if (info && String(msg.liveId) === info.id) setViewers(Number(msg.count) || 0);
+        return;
+      }
+      if (kind === "comment") {
+        const c = msg.comment as net.LiveComment;
+        if (c && (!info || c.live_id === info.id)) setComments((prev) => [...prev.slice(-199), c]);
+        return;
+      }
+      if (kind === "react") {
+        if (info && String(msg.liveId) === info.id && from !== uid) addFloater(String(msg.emoji || "❤️"), String(msg.name || ""));
+        return;
+      }
+      if (!info) return;
+      if (String(msg.liveId || "") !== info.id) return;
+      if (hostMode) {
+        if (String(msg.to || "") !== uid) return;
+        if (kind === "join") {
+          void connectHostPeerRef.current(info, from).catch(() => { /* noop */ });
+          return;
+        }
+        if (kind === "leave") {
+          const entry = hostPcsRef.current.get(from);
+          if (entry) { try { entry.pc.close(); } catch { /* noop */ } hostPcsRef.current.delete(from); }
+          return;
+        }
+        if (kind === "signal") {
+          const entry = hostPcsRef.current.get(from);
+          if (!entry) return;
+          const data = (msg.data || {}) as { sdp?: string; type?: string; candidate?: RTCIceCandidateInit };
+          void (async () => {
+            try {
+              if (data.sdp && data.type === "answer") {
+                await entry.pc.setRemoteDescription({ type: "answer", sdp: data.sdp });
+                for (const c of entry.pendingIce.splice(0)) await entry.pc.addIceCandidate(c).catch(() => undefined);
+              } else if (data.candidate) {
+                if (entry.pc.remoteDescription) await entry.pc.addIceCandidate(data.candidate).catch(() => undefined);
+                else entry.pendingIce.push(data.candidate);
+              }
+            } catch { /* noop */ }
+          })();
+        }
+        return;
+      }
+      /* Зритель: сигналы от ведущего. */
+      if (from !== info.host_id) return;
+      const pc = viewerPcRef.current;
+      if (!pc) return;
+      const data = (msg.data || {}) as { sdp?: string; type?: string; candidate?: RTCIceCandidateInit };
+      void (async () => {
+        try {
+          if (data.sdp && data.type === "offer") {
+            await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            net.rtLive({ chatId, liveId: info.id, kind: "signal", to: info.host_id, data: { type: "answer", sdp: pc.localDescription?.sdp } });
+            for (const c of viewerPendingIceRef.current.splice(0)) await pc.addIceCandidate(c).catch(() => undefined);
+          } else if (data.candidate) {
+            if (pc.remoteDescription) await pc.addIceCandidate(data.candidate).catch(() => undefined);
+            else viewerPendingIceRef.current.push(data.candidate);
+          }
+        } catch { /* noop */ }
+      })();
+    });
+    return off;
+  }, [chatId, hostMode, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Подключение зрителя, когда эфир известен. */
+  useEffect(() => {
+    if (hostMode || !live || ended || !user) return;
+    if (viewerIdRef.current === live.id) return;
+    viewerIdRef.current = live.id;
+    void connectViewerRef.current(live);
+    return () => {
+      const info = liveRef.current;
+      if (info) {
+        net.rtLive({ chatId, liveId: info.id, kind: "leave", to: info.host_id });
+        void net.apiLiveJoin(info.id, true).catch(() => undefined);
+      }
+    };
+  }, [live?.id, ended, hostMode, chatId, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (comments.length) commentEndRef.current?.scrollIntoView({ block: "end" });
+  }, [comments.length]);
+
+  useEffect(() => () => { cleanupRef.current(); }, []);
+
+  const sendComment = async () => {
+    const t = text.trim();
+    const info = liveRef.current;
+    if (!t || !info || sending) return;
+    setSending(true);
+    try {
+      await net.apiLiveComment(info.id, t);
+      setText("");
+    } catch (e) {
+      pushToast("error", "Не удалось отправить комментарий", e instanceof Error ? e.message : undefined);
+    } finally { setSending(false); }
+  };
+  const sendReaction = (emoji: string) => {
+    const info = liveRef.current;
+    if (!info) return;
+    addFloater(emoji, user?.name || "");
+    void net.apiLiveReact(info.id, emoji).catch(() => undefined);
+  };
+
+  if (hostMode && !live) {
+    return (
+      <ModalPortal>
+        <div className="fixed inset-0 z-[85] flex items-center justify-center p-4" style={MODAL_BACKDROP} onClick={onClose}>
+          <div className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[400px] p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Начать прямой эфир">
+            <div className="flex items-center justify-between mb-3">
+              <div className="font-display font-bold text-[17px] text-[var(--tx)]">Прямой эфир</div>
+              <button type="button" onClick={onClose} aria-label="Закрыть" className="p-1.5 rounded-lg text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={18} /></button>
+            </div>
+            <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mb-3">
+              Трансляция для участников «{chatTitle}». Подписчики увидят эфир в чате, смогут комментировать и ставить реакции.
+            </p>
+            <input className="field mb-4" placeholder="Название эфира" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
+            <GlassButton variant="primary" size="lg" className="w-full" disabled={starting} onClick={() => void startHosting()}>
+              {starting ? <Spinner size={18} /> : "Начать эфир"}
+            </GlassButton>
+          </div>
+        </div>
+      </ModalPortal>
+    );
+  }
+
+  return (
+    <ModalPortal>
+      <div className="fixed inset-0 z-[85] bg-black flex flex-col sm:flex-row" role="dialog" aria-modal="true" aria-label="Прямой эфир">
+        <div className="relative flex-1 min-h-0 bg-black overflow-hidden">
+          {hostMode ? (
+            localStream ? <LiveVideo stream={localStream} muted mirrored /> : (
+              <div className="w-full h-full flex items-center justify-center text-white/70 text-[13px]">Камера недоступна — только звук</div>
+            )
+          ) : remoteStream ? (
+            <LiveVideo stream={remoteStream} muted={false} />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-white/80">
+              {ended ? null : <Spinner size={28} />}
+              <span className="text-[13.5px] font-semibold">{ended ? "Эфир завершён" : live ? "Подключение к эфиру…" : "Загрузка…"}</span>
+            </div>
+          )}
+
+          {/* Верхняя плашка */}
+          <div className="absolute top-0 inset-x-0 p-3 flex items-center gap-2" style={{ background: "rgba(2,6,12,0.5)" }}>
+            <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold text-white" style={{ background: "rgba(220,38,38,0.92)" }}>
+              <span className="w-2 h-2 rounded-full bg-white animate-pulse" /> LIVE
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13.5px] font-bold text-white truncate">{live?.title || title || "Прямой эфир"}</div>
+              <div className="text-[11.5px] text-white/75 truncate">{hostMode ? chatTitle : (live?.host_name || chatTitle)}</div>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-bold text-white" style={{ background: "rgba(2,6,12,0.55)" }}>
+              <IconUsers size={13} /> {viewers}
+            </span>
+            {hostMode ? (
+              <button type="button" onClick={() => void endHosting(true)} data-live-end
+                className="rounded-full px-3 py-1.5 text-[12px] font-bold text-white cursor-pointer" style={{ background: "var(--danger-solid)" }}>
+                Завершить
+              </button>
+            ) : (
+              <button type="button" onClick={onClose} aria-label="Выйти из эфира" title="Выйти"
+                className="rounded-full p-2 text-white cursor-pointer" style={{ background: "rgba(2,6,12,0.55)" }}>
+                <IconClose size={17} />
+              </button>
+            )}
+          </div>
+
+          {/* Плавающие реакции */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            <AnimatePresence>
+              {floaters.map((f) => (
+                <motion.span key={f.key} initial={{ opacity: 0, y: 0, scale: 0.6 }} animate={{ opacity: 1, y: -140, scale: 1.25 }} exit={{ opacity: 0 }}
+                  transition={{ duration: 1.7, ease: "easeOut" }}
+                  className="absolute bottom-24 text-[30px]" style={{ left: `${f.x}%` }}>
+                  {f.emoji}
+                </motion.span>
+              ))}
+            </AnimatePresence>
+          </div>
+        </div>
+
+        {/* Панель комментариев и реакций */}
+        <div className="w-full sm:w-[320px] shrink-0 flex flex-col min-h-0 max-h-[42dvh] sm:max-h-none bg-[rgba(8,14,24,0.94)] border-t sm:border-t-0 sm:border-l border-white/10">
+          <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-3 py-2 space-y-1.5">
+            {comments.length === 0 && <p className="text-[12px] text-white/50 text-center py-4">Комментариев пока нет — напишите первым</p>}
+            {comments.map((c) => (
+              <div key={c.id} className="text-[13px] leading-snug text-white/90 break-words">
+                <span className="font-bold text-[var(--acc)] mr-1">{db.getContactName(c.user_id) ?? c.name ?? "Участник"}</span>
+                <span className="whitespace-pre-wrap">{c.text}</span>
+              </div>
+            ))}
+            <div ref={commentEndRef} />
+          </div>
+          <div className="shrink-0 px-3 pt-2 pb-3 border-t border-white/10 flex flex-col gap-2">
+            <div className="flex items-center gap-1.5">
+              {["❤️", "🔥", "👍", "😮", "😂"].map((e) => (
+                <button key={e} type="button" onClick={() => sendReaction(e)} aria-label={`Реакция ${e}`}
+                  className="text-[20px] rounded-full px-2 py-1 hover:bg-white/10 control-motion cursor-pointer disabled:opacity-40" disabled={ended || !live}>
+                  {e}
+                </button>
+              ))}
+            </div>
+            <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void sendComment(); }}>
+              <input className="flex-1 min-w-0 rounded-full px-3.5 py-2 text-[13px] text-white placeholder:text-white/45 outline-none"
+                style={{ background: "rgba(255,255,255,0.1)" }}
+                placeholder={ended ? "Эфир завершён" : "Комментарий…"} value={text} disabled={ended || !live}
+                onChange={(e) => setText(e.target.value)} maxLength={500} />
+              <button type="submit" disabled={!text.trim() || sending || ended || !live} aria-label="Отправить комментарий"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] disabled:opacity-40 cursor-pointer shrink-0"
+                style={{ background: "var(--acc)" }}>
+                {sending ? <Spinner size={15} /> : <IconSend size={16} />}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </ModalPortal>
+  );
+}

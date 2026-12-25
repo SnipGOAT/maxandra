@@ -77,7 +77,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
     setPeopleLoading(true);
     void net.apiSearchUsers(debounced).then((rows) => {
       if (!alive || seq !== peopleSeqRef.current) return;
-      try { db.cachePublicUsers(rows); } catch { /* noop */ }
+      try { db.cachePublicUsers(rows); db.applyServerContactNames(rows); } catch { /* noop */ }
       setServerPeople(rows
         .map((r) => ({
           id: String(r.id || ""), name: String(r.name || ""), username: String(r.username || ""),

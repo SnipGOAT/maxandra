@@ -1,5 +1,6 @@
 import { registerPlugin } from "@capacitor/core";
 import { isCapacitorPlatform } from "./tauri-adapter";
+import { setPhoneContactName, getPhoneContactName } from "./db";
 
 export interface PickedPhoneContact { name: string; phone: string; digits: string }
 
@@ -8,7 +9,6 @@ interface NativeContactsPicker {
 }
 
 const NativePicker = registerPlugin<NativeContactsPicker>("ContactsPicker");
-const PHONE_NAMES_KEY = "maxandra.phoneContactNames";
 
 export function phoneDigits(phone: string): string {
   return String(phone || "").replace(/\D/g, "");
@@ -53,39 +53,16 @@ export async function pickPhoneContact(): Promise<PickedPhoneContact | null> {
   }
 }
 
-function readMap(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(PHONE_NAMES_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === "object" ? parsed as Record<string, string> : {};
-  } catch {
-    return {};
-  }
-}
-
-/** Запоминает имя из телефонной книги для номера (чтобы подставлять его при добавлении). */
+/** Запоминает имя из телефонной книги для номера и синхронизирует его на сервер
+ *  (имя применяется к аккаунту, к которому привязан номер, на всех устройствах). */
 export function rememberPhoneContactName(phone: string, name: string): void {
   const digits = phoneDigits(phone);
   const clean = name.trim();
-  if (digits.length < 10 || !clean) return;
-  try {
-    const map = readMap();
-    map[digits] = clean;
-    localStorage.setItem(PHONE_NAMES_KEY, JSON.stringify(map));
-  } catch { /* хранилище недоступно */ }
+  if (digits.length < 7 || !clean) return;
+  setPhoneContactName(digits, clean);
 }
 
 /** Имя из контактов телефона, ранее сохранённое для этого номера. */
 export function rememberedPhoneContactName(phone: string): string | null {
-  const digits = phoneDigits(phone);
-  if (digits.length < 10) return null;
-  const map = readMap();
-  if (map[digits]) return map[digits];
-  /* Совпадение по последним 10 цифрам (номер может быть с +7 / 8). */
-  const tail = digits.slice(-10);
-  for (const [k, v] of Object.entries(map)) {
-    if (k.slice(-10) === tail) return v;
-  }
-  return null;
+  return getPhoneContactName(phone);
 }

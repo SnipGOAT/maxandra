@@ -51,6 +51,7 @@ export default function PlaylistSheet() {
   const [reorderBusy, setReorderBusy] = useState(false);
   const [playBusy, setPlayBusy] = useState(false);
   const [pinBusyId, setPinBusyId] = useState<string | null>(null);
+  const [musicError, setMusicError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragFromRef = useRef<number | null>(null);
   const reqSeqRef = useRef(0);
@@ -63,11 +64,12 @@ export default function PlaylistSheet() {
     const seq = ++reqSeqRef.current;
     setQuery("");
     setSearchOpen(false);
+    setMusicError(null);
     if (source.type === "user") {
       setLoading(true);
       void net.apiUserMusic(source.userId)
-        .then((list) => { if (seq === reqSeqRef.current) setTracks(list); })
-        .catch(() => { if (seq === reqSeqRef.current) setTracks([]); })
+        .then((list) => { if (seq === reqSeqRef.current) { setTracks(list); setMusicError(null); } })
+        .catch((e: unknown) => { if (seq === reqSeqRef.current) { setTracks([]); setMusicError(e instanceof Error ? e.message : "Не удалось загрузить плейлист"); } })
         .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
     } else {
       setTracks([]);
@@ -79,7 +81,7 @@ export default function PlaylistSheet() {
     if (!st.playlistOpen || source.type !== "user") return;
     const uid = source.userId;
     const onChange = () => {
-      void net.apiUserMusic(uid).then((list) => setTracks(list)).catch(() => {});
+      void net.apiUserMusic(uid).then((list) => { setTracks(list); setMusicError(null); }).catch((e: unknown) => setMusicError(e instanceof Error ? e.message : "Не удалось загрузить плейлист"));
     };
     window.addEventListener("maxandra:music-changed", onChange);
     return () => window.removeEventListener("maxandra:music-changed", onChange);
@@ -99,14 +101,15 @@ export default function PlaylistSheet() {
         fileName: m.file_name || `${title}.mp3`,
         mime: m.file_mime || "audio/mpeg",
         title,
-        artist: db.getUser(m.sender_id)?.name || "Чат",
+        artist: (() => { const u = db.getUser(m.sender_id); return u ? db.displayName(u) : "Чат"; })(),
       };
     });
   }, [source, st.playlistOpen, tick]);
 
   const ownerName = useMemo(() => {
     if (source.type !== "user") return "";
-    return db.getUser(source.userId)?.name || "Пользователь";
+    const u = db.getUser(source.userId);
+    return u ? db.displayName(u) : "Пользователь";
   }, [source, tick]);
 
   const q = query.trim().toLowerCase();
@@ -211,7 +214,9 @@ export default function PlaylistSheet() {
     try {
       await net.apiDeleteMusic(t.id);
       setTracks((prev) => prev.filter((x) => x.id !== t.id));
-      if (st.track && (st.track.userTrackId === t.id || st.track.fileRef === t.fileRef)) globalPlayer.close();
+      /* Убираем трек и из очереди глобального плеера (раньше играл дальше/падал). */
+      if (st.track && st.track.userTrackId === t.id) globalPlayer.close();
+      else globalPlayer.removeByFileRef(t.fileRef);
       pushToast("success", "Трек удалён из плейлиста", t.title);
       window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
@@ -279,6 +284,7 @@ export default function PlaylistSheet() {
     const okMime = (f.type || "").startsWith("audio/") || /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|webm)$/i.test(f.name || "");
     if (!okMime) { pushToast("error", "Можно добавить только аудиофайл"); return; }
     if (f.size <= 0) { pushToast("error", "Пустой аудиофайл"); return; }
+    if (f.size > 20 * 1024 * 1024) { pushToast("error", "Аудиофайл больше 20 МБ", "Выберите файл поменьше"); return; }
     setBusy(true);
     try {
       const title = (f.name || "Трек").replace(/\.[^.]+$/, "").trim().slice(0, 120) || "Трек";
@@ -349,7 +355,7 @@ export default function PlaylistSheet() {
             ) : source.type === "user" ? (
               visibleTracks.length === 0 ? (
                 <div className="text-center text-[12.5px] text-[var(--tx-faint)] py-8">
-                  {q ? "Ничего не найдено" : ownProfile ? "Плейлист пуст — нажмите «+», чтобы добавить трек" : "Треков пока нет"}
+                  {musicError ? `Не удалось загрузить плейлист: ${musicError}` : q ? "Ничего не найдено" : ownProfile ? "Плейлист пуст — нажмите «+», чтобы добавить трек" : "Треков пока нет"}
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -364,7 +370,7 @@ export default function PlaylistSheet() {
                         onDragOver={(e) => { if (ownProfile && !q) e.preventDefault(); }}
                         onDrop={(e) => { e.preventDefault(); const from = dragFromRef.current; dragFromRef.current = null; if (from !== null) void moveTrack(from, realIdx); }}
                         className={`flex items-center gap-3 px-2.5 py-2 rounded-2xl control-motion ${active ? "bg-[var(--g-hover)]" : "hover:bg-[var(--g-hover)]"}`}>
-                        <button type="button" onClick={() => void playUserTrack(t, visibleTracks, source.type === "user" ? source.userId : "")}
+                        <button type="button" onClick={() => void playUserTrack(t, tracks, source.type === "user" ? source.userId : "")}
                           disabled={playBusy}
                           aria-label={isPlayingThis ? `Пауза: ${t.title}` : `Воспроизвести: ${t.title}`}
                           className={playBtnClass(active)}>
@@ -417,7 +423,7 @@ export default function PlaylistSheet() {
                     const isPlayingThis = active && st.playing;
                     return (
                       <div key={item.id} className={`flex items-center gap-3 px-2.5 py-2 rounded-2xl control-motion ${active ? "bg-[var(--g-hover)]" : "hover:bg-[var(--g-hover)]"}`}>
-                        <button type="button" onClick={() => void playChatAudio(item, visibleChatItems)} disabled={playBusy}
+                        <button type="button" onClick={() => void playChatAudio(item, chatItems)} disabled={playBusy}
                           aria-label={isPlayingThis ? `Пауза: ${item.title}` : `Воспроизвести: ${item.title}`}
                           className={playBtnClass(active)}>
                           {isPlayingThis ? <IconPause size={17} /> : <IconPlay size={17} sw={2.2} />}

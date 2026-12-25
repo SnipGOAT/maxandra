@@ -84,7 +84,7 @@ export default function ChatsList() {
     const t = window.setTimeout(() => {
       void net.apiSearchUsers(q).then((rows) => {
         if (!alive || seq !== peopleSeqRef.current) return;
-        try { db.cachePublicUsers(rows); } catch { /* noop */ }
+        try { db.cachePublicUsers(rows); db.applyServerContactNames(rows); } catch { /* noop */ }
         setServerPeople(rows
           .map((r) => ({
             id: String(r.id || ""), name: String(r.name || ""), username: String(r.username || ""),
@@ -160,7 +160,7 @@ export default function ChatsList() {
     setChatMenu({
       id: c.id, pinned: c.pinned, archived: c.archived, muted: c.muted, type: c.type,
       saved: c.type === "direct" && !c.other,
-      title: c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other?.name ?? "Диалог") : c.title,
+      title: c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "Диалог") : c.title,
       x, y,
     });
 
@@ -584,7 +584,7 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
     const t = window.setTimeout(() => {
       void net.apiSearchUsers(q).then((rows) => {
         if (!alive || seq !== peopleSeqRef.current) return;
-        try { db.cachePublicUsers(rows); } catch { /* noop */ }
+        try { db.cachePublicUsers(rows); db.applyServerContactNames(rows); } catch { /* noop */ }
         setServerPeople(rows.map((r) => ({
           id: String(r.id || ""), name: String(r.name || ""), username: String(r.username || ""),
           avatar: (r.avatar as string | null) ?? null,
@@ -705,17 +705,20 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
                 </div>
               ) : (
                 <div className="space-y-1">
-                  {people.map((p) => (
+                  {people.map((p) => {
+                    const nm = db.getContactName(p.id) ?? p.name;
+                    return (
                     <button key={p.id}
                       onClick={() => startDirect(p.id)}
                       className="w-full flex items-center gap-3 rounded-[var(--radius-card)] px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
-                      <Avatar name={p.name} avatar={p.avatar} video={p.video_avatar} size={42} />
+                      <Avatar name={nm} avatar={p.avatar} video={p.video_avatar} size={42} />
                       <span className="flex-1 min-w-0">
-                        <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{p.name}</span>
+                        <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{nm}</span>
                         <span className="block text-[12.5px] text-[var(--tx-faint)]">@{p.username}{p.status ? ` · ${p.status}` : ""}</span>
                       </span>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </>
@@ -740,12 +743,13 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
                 <div className="space-y-1">
                   {people.map((p) => {
                     const on = picked.includes(p.id);
+                    const nm = db.getContactName(p.id) ?? p.name;
                     return (
                       <button key={p.id} onClick={() => setPicked((arr) => (on ? arr.filter((x) => x !== p.id) : [...arr, p.id]))}
                         className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
-                        <Avatar name={p.name} avatar={p.avatar} video={p.video_avatar} size={40} />
+                        <Avatar name={nm} avatar={p.avatar} video={p.video_avatar} size={40} />
                         <span className="flex-1 min-w-0">
-                          <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{p.name}</span>
+                          <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{nm}</span>
                           <span className="block text-[12.5px] text-[var(--tx-faint)]">@{p.username}</span>
                         </span>
                         <span className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion ${on ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}

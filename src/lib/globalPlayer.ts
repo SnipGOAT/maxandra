@@ -3,6 +3,7 @@
  * Голосовые, музыка из чатов и профилей играют через него — полоска закреплена
  * сверху интерфейса, а шторка плейлиста управляет очередью (prev/next/repeat/shuffle).
  */
+import * as net from "./net";
 export interface PlayerTrack {
   src: string;
   title: string;
@@ -46,6 +47,7 @@ class GlobalPlayer {
   private listeners = new Set<Listener>();
   private fallbackTimer: number | null = null;
   private canplayCleanup: (() => void) | null = null;
+  private startRun = 0;
 
   private clearFallback() {
     if (this.fallbackTimer !== null) { window.clearTimeout(this.fallbackTimer); this.fallbackTimer = null; }
@@ -128,22 +130,47 @@ class GlobalPlayer {
     }, 4000);
   }
 
+  /** Обновляет короткоживущий file_token URL трека перед воспроизведением. */
+  private resolveFreshSrc(track: PlayerTrack): Promise<string> {
+    if (track.fileRef && net.isServer()) {
+      return net.fileUrl(track.fileRef).then((u) => u || track.src).catch(() => track.src);
+    }
+    return Promise.resolve(track.src);
+  }
+
   private startAt(queueIndex: number, startFrac?: number, forcePlay = true) {
     if (queueIndex < 0 || queueIndex >= this.state.queue.length) return;
-    const track = this.state.queue[queueIndex];
-    if (!track?.src) return;
+    const initial = this.state.queue[queueIndex];
+    if (!initial?.src) return;
+    const run = ++this.startRun;
     const a = this.ensureAudio();
     this.clearFallback();
-    this.emit({ track, queueIndex, playing: false, currentTime: 0, duration: 0, buffered: 0, error: false });
-    a.src = track.src;
-    if (forcePlay) this.loadAndPlay(startFrac);
-    else a.load();
+    this.emit({ track: initial, queueIndex, playing: false, currentTime: 0, duration: 0, buffered: 0, error: false });
+    const begin = (src: string, track: PlayerTrack) => {
+      if (this.startRun !== run) return;
+      if (src && src !== track.src) {
+        const updated = { ...track, src };
+        const queue = this.state.queue.map((t, i) => (i === queueIndex ? updated : t));
+        this.emit({ track: updated, queue });
+      }
+      a.src = src || track.src;
+      if (forcePlay) this.loadAndPlay(startFrac);
+      else a.load();
+    };
+    if (initial.fileRef && net.isServer()) {
+      void this.resolveFreshSrc(initial).then((src) => begin(src, initial));
+    } else {
+      begin(initial.src, initial);
+    }
   }
 
   playQueue(tracks: PlayerTrack[], index: number, source?: PlaylistSource | null, startFrac?: number): void {
-    const queue = tracks.filter((t) => !!t && !!t.src);
-    if (!queue.length) return;
-    const qIndex = Math.min(queue.length - 1, Math.max(0, Number.isFinite(index) ? Math.trunc(index) : 0));
+    const indexed = tracks.map((t, i) => ({ t, i })).filter(({ t }) => !!t && !!t.src);
+    if (!indexed.length) return;
+    const queue = indexed.map(({ t }) => t);
+    const wanted = Number.isFinite(index) ? Math.trunc(index) : 0;
+    const mapped = indexed.findIndex(({ i }) => i === wanted);
+    const qIndex = mapped >= 0 ? mapped : Math.min(queue.length - 1, Math.max(0, wanted));
     this.emit({ queue, playlistSource: source !== undefined ? source : this.state.playlistSource });
     this.startAt(qIndex, startFrac, true);
   }
@@ -203,6 +230,22 @@ class GlobalPlayer {
     this.clearFallback();
     if (!a.paused) { a.pause(); return; }
     if (this.state.error) this.emit({ error: false });
+    const track = this.state.track;
+    /* После ошибки (в т.ч. истёкшего file_token) пробуем свежий URL файла. */
+    if (this.state.error && track.fileRef && net.isServer()) {
+      const run = ++this.startRun;
+      void this.resolveFreshSrc(track).then((src) => {
+        if (this.startRun !== run) return;
+        if (src && src !== track.src) {
+          const updated = { ...track, src };
+          const queue = this.state.queue.map((t, i) => (i === this.state.queueIndex ? updated : t));
+          this.emit({ track: updated, queue });
+          a.src = src;
+        }
+        this.loadAndPlay();
+      });
+      return;
+    }
     this.loadAndPlay();
   }
 
@@ -236,13 +279,38 @@ class GlobalPlayer {
     this.emit({ currentTime: nt });
   }
 
+  /** Используется ли blob-URL в текущем треке/очереди (чтобы не отзывать его при размонтировании пузыря). */
+  referencesSrc(src: string): boolean {
+    if (!src) return false;
+    return this.state.track?.src === src || this.state.queue.some((t) => t.src === src);
+  }
+
+  /** Убрать трек из очереди (например, после удаления из профиля). */
+  removeByFileRef(fileRef: string): void {
+    if (!fileRef) return;
+    const queue = this.state.queue.filter((t) => t.fileRef !== fileRef);
+    if (queue.length === this.state.queue.length) return;
+    const currentRemoved = this.state.track?.fileRef === fileRef;
+    if (currentRemoved) {
+      this.close();
+      return;
+    }
+    const newIndex = Math.max(0, this.state.queue.slice(0, this.state.queueIndex).filter((t) => t.fileRef !== fileRef).length);
+    this.emit({ queue, queueIndex: Math.min(newIndex, Math.max(0, queue.length - 1)) });
+  }
+
   close(): void {
     this.clearFallback();
+    this.startRun += 1;
     if (this.audio) {
       this.audio.pause();
       this.audio.removeAttribute("src");
       try { this.audio.load(); } catch { /* noop */ }
     }
+    const blobs = new Set<string>();
+    if (this.state.track?.src?.startsWith("blob:")) blobs.add(this.state.track.src);
+    for (const t of this.state.queue) if (t.src?.startsWith("blob:")) blobs.add(t.src);
+    for (const b of blobs) { try { URL.revokeObjectURL(b); } catch { /* noop */ } }
     this.state = INITIAL;
     this.listeners.forEach((fn) => fn());
   }

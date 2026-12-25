@@ -99,6 +99,8 @@ export interface MessageRow {
   created_at: number; reply_to: string | null; edited: number; forwarded_from: string | null; extra: string | null;
   /** send_at — время отправки (для запланированных/отложенных), ttl — таймер самоуничтожения (сек, для секретных чатов) */
   send_at: number; ttl: number;
+  /** Комментарий к посту (id поста-родителя в том же чате); null/undefined — обычное сообщение/пост. */
+  thread_post_id?: string | null;
 }
 export interface ReactionRow { message_id: string; user_id: string; emoji: string; created_at: number }
 export interface VoteRow { message_id: string; user_id: string; option_id: string; created_at: number }
@@ -122,7 +124,9 @@ export interface ChatMeta {
 }
 export interface StoryRow {
   id: string; user_id: string; data: string; caption: string | null;
-  created_at: number; duration_h: number; privacy: "all" | "friends" | "private"; saved: boolean;
+  created_at: number; duration_h: number; privacy: "all" | "friends" | "private" | "chat"; saved: boolean;
+  /** История от лица канала/группы (chat_id) — видна участникам чата. */
+  chat_id?: string | null;
 }
 export interface StoryViewRow { story_id: string; user_id: string; viewed_at: number }
 export interface StoryLikeRow { story_id: string; user_id: string; liked_at: number }
@@ -169,6 +173,21 @@ export function isServer(): boolean { return serverMode; }
 export function setCurrentUser(id: string | null) {
   if (id !== currentUser) { try { localStorage.removeItem(SETTINGS_CACHE); } catch { /* noop */ } }
   currentUser = id;
+  /* Снапшот может прийти до восстановления текущего пользователя (тогда
+     контактные имена легли под ключ anon) — переносим их в аккаунт. */
+  try {
+    if (id && typeof localStorage !== "undefined") {
+      const anonKey = CONTACT_NAMES_PREFIX + "anon";
+      const raw = localStorage.getItem(anonKey);
+      if (raw) {
+        const anon = loadMapByKey(anonKey);
+        const mineKey = CONTACT_NAMES_PREFIX + id;
+        const merged = { ...anon, ...loadMapByKey(mineKey) };
+        saveMapByKey(mineKey, merged);
+        localStorage.removeItem(anonKey);
+      }
+    }
+  } catch { /* noop */ }
 }
 export function getCurrentUser(): string | null { return currentUser; }
 
@@ -271,7 +290,10 @@ const SCHEMA = `
     joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
   CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
-    reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
+    reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, thread_post_id TEXT);
+  CREATE TABLE IF NOT EXISTS comment_counts(post_id TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS chat_mutes(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, muted_until INTEGER DEFAULT 0, PRIMARY KEY(chat_id, user_id));
+  CREATE TABLE IF NOT EXISTS chat_bans(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, banned_by TEXT, banned_at INTEGER NOT NULL, reason TEXT DEFAULT '', PRIMARY KEY(chat_id, user_id));
   CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS message_hides(message_id TEXT NOT NULL, user_id TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
@@ -286,7 +308,7 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS muted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(user_id, chat_id));
   CREATE TABLE IF NOT EXISTS friends(user_id TEXT NOT NULL, friend_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, friend_id));
   CREATE TABLE IF NOT EXISTS stories(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, data TEXT NOT NULL, caption TEXT,
-    created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0);
+    created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0, chat_id TEXT);
   CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
   CREATE TABLE IF NOT EXISTS story_likes(story_id TEXT NOT NULL, user_id TEXT NOT NULL, liked_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
   CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL,
@@ -363,6 +385,8 @@ function schema(d: Database) {
     "ALTER TABLE chats ADD COLUMN wallpaper TEXT",
     "ALTER TABLE messages ADD COLUMN send_at INTEGER",
     "ALTER TABLE messages ADD COLUMN ttl INTEGER DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN thread_post_id TEXT",
+    "ALTER TABLE stories ADD COLUMN chat_id TEXT",
   ]) {
     try { d.run(sql); } catch { /* колонка уже есть */ }
   }
@@ -426,15 +450,23 @@ async function openLocal(): Promise<Database> {
   return fresh;
 }
 
+export interface SoundEvent { kind: "message" | "delete"; chatId: string; senderId?: string; messageId?: string }
 export interface RtHandlers {
   onInfo?: (info: MsgInfo) => void;
   onPresence?: (online: string[], lastSeen: Record<string, number>) => void;
   onRt?: (msg: Record<string, unknown>) => void;
   onPushFail?: (msg: string) => void;
+  /** События для звуков в открытом чате (приход/удаление сообщения). */
+  onSoundEvent?: (ev: SoundEvent) => void;
+}
+let soundEventHandler: ((ev: SoundEvent) => void) | null = null;
+function fireSoundEvent(ev: SoundEvent): void {
+  try { soundEventHandler?.(ev); } catch { /* noop */ }
 }
 export async function initDatabase(rt?: RtHandlers): Promise<void> {
   if (db) return;
   net.setPushFailHandler((m) => rt?.onPushFail?.(m));
+  soundEventHandler = rt?.onSoundEvent ?? null;
   /* Когда тяжёлое вложение загружено на сервер — выкидываем большой file_data из
      локальной БД и оставляем file_ref. Иначе localStorage переполняется, и файлы
      «пропадают» после перезагрузки страницы. */
@@ -604,6 +636,7 @@ function normMsg(m: Record<string, unknown>): MessageRow {
     extra: m.extra == null ? null : String(m.extra),
     send_at: Number(m.send_at) || 0,
     ttl: Number(m.ttl) || 0,
+    thread_post_id: m.thread_post_id == null || m.thread_post_id === "" ? null : String(m.thread_post_id),
   };
 }
 
@@ -612,7 +645,13 @@ function normMsg(m: Record<string, unknown>): MessageRow {
  *  нативном WebView (React 18 не блокирует javascript: в href). */
 export function sanitizeInlineDataUrl(v: string | null | undefined): string | null {
   if (!v) return null;
-  return /^data:(?:image|audio|video|application|text)\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*;base64,[a-z0-9+/=\s]*$/i.test(v) ? v : null;
+  const m = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)(?:;[a-z0-9=.+-]+)*;base64,([a-z0-9+/=\s]*)$/i.exec(v);
+  if (!m) return null;
+  const mime = m[1].toLowerCase();
+  if (/^image\/(jpeg|jpg|png|gif|webp|avif|bmp)$/.test(mime)) return v;
+  if (/^(audio|video)\/[a-z0-9.+-]+$/.test(mime)) return v;
+  if (mime === "text/plain" || mime === "application/pdf" || mime === "application/octet-stream") return v;
+  return null;
 }
 
 let fileUrlEmitTimer: number | null = null;
@@ -857,31 +896,106 @@ export function touchLastSeen(id: string): void {
   try { db.run("UPDATE users SET last_seen=? WHERE id=?", [Date.now(), id]); } catch { /* игнорируем */ }
 }
 
-/* ---------- контактные имена (локальные псевдонимы для других пользователей) ----------
- * Позволяют переименовать друга/собеседника для удобства — изменение хранится
- * только локально (в localStorage), не синхронизируется на сервер и не видно другим. */
-const CONTACT_NAMES_KEY = "maxandra.contactNames";
-function loadContactNames(): Record<string, string> {
+/* ---------- контактные имена (псевдонимы, синхронизируются через сервер) ----------
+ * Хранятся по аккаунту (ключ с uid) — чтобы контакты одного пользователя не
+ * протекали другому на общем устройстве. Изменения уходят на сервер (contact.set)
+ * и приходят в снапшоте вместе с именами из телефонной книги (phone_contacts). */
+const CONTACT_NAMES_PREFIX = "maxandra.contactNames.";
+const PHONE_CONTACTS_PREFIX = "maxandra.phoneContacts.";
+const LEGACY_CONTACT_NAMES_KEY = "maxandra.contactNames";
+function scopedKey(prefix: string): string { return prefix + (currentUser || "anon"); }
+function loadMapByKey(key: string): Record<string, string> {
   try {
-    const raw = localStorage.getItem(CONTACT_NAMES_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) if (typeof v === "string" && v.trim()) out[k] = v;
+    return out;
   } catch { return {}; }
 }
-function saveContactNames(map: Record<string, string>): void {
-  try { localStorage.setItem(CONTACT_NAMES_KEY, JSON.stringify(map)); } catch { /* игнорируем */ }
+function saveMapByKey(key: string, map: Record<string, string>): void {
+  try { localStorage.setItem(key, JSON.stringify(map)); } catch { /* игнорируем */ }
 }
-/** Возвращает локальное контактное имя пользователя, если задано. */
+function loadContactNames(): Record<string, string> {
+  const map = loadMapByKey(scopedKey(CONTACT_NAMES_PREFIX));
+  /* Одноразовая миграция старого глобального формата в текущий аккаунт. */
+  try {
+    const legacyRaw = localStorage.getItem(LEGACY_CONTACT_NAMES_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw) as unknown;
+      if (legacy && typeof legacy === "object") {
+        for (const [k, v] of Object.entries(legacy as Record<string, unknown>)) {
+          if (typeof v === "string" && v.trim() && !map[k]) map[k] = v.trim();
+        }
+        if (currentUser) saveMapByKey(scopedKey(CONTACT_NAMES_PREFIX), map);
+      }
+      localStorage.removeItem(LEGACY_CONTACT_NAMES_KEY);
+    }
+  } catch { /* noop */ }
+  return map;
+}
+function storeContactNameLocal(userId: string, name: string | null): void {
+  const map = loadContactNames();
+  const v = name?.trim() ?? "";
+  if (v) map[userId] = v; else delete map[userId];
+  saveMapByKey(scopedKey(CONTACT_NAMES_PREFIX), map);
+}
+/** Возвращает контактное имя пользователя (с учётом телефонной книги), если задано. */
 export function getContactName(userId: string): string | null {
   const v = loadContactNames()[userId];
   return v && v.trim() ? v.trim() : null;
 }
-/** Устанавливает локальное контактное имя для пользователя. Пустая строка — сброс. */
+/** Устанавливает контактное имя для пользователя. Пустая строка — сброс. Синхронизируется на сервер. */
 export function setContactName(userId: string, name: string | null): void {
-  const map = loadContactNames();
   const v = name?.trim() ?? "";
-  if (v) map[userId] = v;
-  else delete map[userId];
-  saveContactNames(map);
+  storeContactNameLocal(userId, v || null);
+  if (serverMode) void net.push({ kind: "contact.set", row: { user_id: userId, name: v } });
+  emit();
+}
+/** Имя из телефонной книги (по номеру) для текущего аккаунта. */
+export function getPhoneContactName(phone: string): string | null {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (digits.length < 7) return null;
+  const map = loadMapByKey(scopedKey(PHONE_CONTACTS_PREFIX));
+  if (map[digits]) return map[digits];
+  const tail = digits.slice(-10);
+  for (const [k, v] of Object.entries(map)) if (k.slice(-10) === tail) return v;
+  return null;
+}
+/** Сохраняет имя контакта из телефонной книги и отправляет его на сервер (привязка к аккаунту по номеру). */
+export function setPhoneContactName(phone: string, name: string | null): void {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (digits.length < 7) return;
+  const v = name?.trim() ?? "";
+  const map = loadMapByKey(scopedKey(PHONE_CONTACTS_PREFIX));
+  if (v) map[digits] = v; else delete map[digits];
+  saveMapByKey(scopedKey(PHONE_CONTACTS_PREFIX), map);
+  if (serverMode) {
+    void net.push({ kind: "phonecontact.set", row: { phone: digits, name: v } });
+    /* Полная синхронизация всех сохранённых контактов телефонной книги. */
+    void net.push({
+      kind: "phonecontacts.sync",
+      contacts: Object.entries(map).map(([ph, nm]) => ({ phone: ph, name: nm })),
+    });
+  }
+  emit();
+}
+/** Имя из контактов по номеру (локально), для отображения в поиске. */
+export function rememberedPhoneContactName(phone: string): string | null {
+  return getPhoneContactName(phone);
+}
+/** Сохраняет контактные имена, пришедшие с сервера (результаты поиска), без обратной отправки. */
+export function applyServerContactNames(rows: Array<Record<string, unknown>>): void {
+  const map = loadContactNames();
+  let changed = false;
+  for (const r of rows) {
+    const id = String(r.id || "");
+    const nm = String(r.contact_name || "").trim();
+    if (id && nm && map[id] !== nm) { map[id] = nm; changed = true; }
+  }
+  if (changed) { saveMapByKey(scopedKey(CONTACT_NAMES_PREFIX), map); emit(); }
 }
 /** Отображаемое имя пользователя: контактное (если задано) или реальное. */
 export function displayName(user: { id: string; name: string }): string {
@@ -893,9 +1007,13 @@ function cachedSettings(): SettingsRow | null {
   try {
     const raw = localStorage.getItem(SETTINGS_CACHE);
     if (!raw) return null;
-    const j = JSON.parse(raw) as { theme?: ThemeId; prefs?: Partial<Prefs> };
+    const j = JSON.parse(raw) as { theme?: ThemeId; sound?: boolean; notifications?: boolean; glass?: number; calls_seen?: number; prefs?: Partial<Prefs> };
     return {
-      theme: j.theme ?? "midnight", sound: true, notifications: true, glass: 1, calls_seen: 0,
+      theme: j.theme ?? "midnight",
+      sound: j.sound !== false,
+      notifications: j.notifications !== false,
+      glass: Number.isFinite(Number(j.glass)) ? Number(j.glass) : 1,
+      calls_seen: Number(j.calls_seen) || 0,
       prefs: mergePrefs(DEFAULT_PREFS, j.prefs),
     };
   } catch { return null; }
@@ -1453,6 +1571,51 @@ export function removeMember(chatId: string, userId: string): void {
   mutate((d) => d.run("DELETE FROM chat_members WHERE chat_id=? AND user_id=?", [chatId, userId]));
   net.push({ kind: "member.remove", chat_id: chatId, user_id: userId });
 }
+/* ---------- мьют и бан участников канала/группы (управление админами) ---------- */
+export function muteChatMember(chatId: string, userId: string, mutedUntil = 0): void {
+  const until = Number(mutedUntil) || 0;
+  const nowTs = Date.now();
+  mutate((d) => d.run("INSERT OR REPLACE INTO chat_mutes(chat_id,user_id,muted_until) VALUES(?,?,?)", [chatId, userId, until]));
+  net.push({ kind: "chat.mute", row: { chat_id: chatId, user_id: userId, muted_until: until, muted_at: nowTs } });
+}
+export function unmuteChatMember(chatId: string, userId: string): void {
+  mutate((d) => d.run("DELETE FROM chat_mutes WHERE chat_id=? AND user_id=?", [chatId, userId]));
+  net.push({ kind: "chat.unmute", chat_id: chatId, user_id: userId });
+}
+export function banChatMember(chatId: string, userId: string, reason = ""): void {
+  const nowTs = Date.now();
+  mutate((d) => {
+    d.run("INSERT OR REPLACE INTO chat_bans(chat_id,user_id,banned_by,banned_at,reason) VALUES(?,?,?,?,?)", [chatId, userId, currentUser || "", nowTs, reason]);
+    d.run("DELETE FROM chat_members WHERE chat_id=? AND user_id=?", [chatId, userId]);
+    d.run("DELETE FROM chat_mutes WHERE chat_id=? AND user_id=?", [chatId, userId]);
+  });
+  net.push({ kind: "chat.ban", row: { chat_id: chatId, user_id: userId, banned_at: nowTs, reason } });
+}
+export function unbanChatMember(chatId: string, userId: string): void {
+  mutate((d) => d.run("DELETE FROM chat_bans WHERE chat_id=? AND user_id=?", [chatId, userId]));
+  net.push({ kind: "chat.unban", chat_id: chatId, user_id: userId });
+}
+export interface ChatBanRow { chat_id: string; user_id: string; banned_by: string | null; banned_at: number; reason: string }
+export function listChatBans(chatId: string): ChatBanRow[] {
+  return all<ChatBanRow>("SELECT chat_id,user_id,banned_by,banned_at,reason FROM chat_bans WHERE chat_id=? ORDER BY banned_at DESC", [chatId]);
+}
+/** Замьючен ли пользователь в чате (muted_until=0 — навсегда; истёкшие считаются снятыми). */
+export function isChatMuted(chatId: string, userId: string): boolean {
+  const r = get<{ muted_until: number }>("SELECT muted_until FROM chat_mutes WHERE chat_id=? AND user_id=?", [chatId, userId]);
+  if (!r) return false;
+  return Number(r.muted_until || 0) === 0 || Number(r.muted_until) > Date.now();
+}
+export function getChatMuteUntil(chatId: string, userId: string): number | null {
+  const r = get<{ muted_until: number }>("SELECT muted_until FROM chat_mutes WHERE chat_id=? AND user_id=?", [chatId, userId]);
+  if (!r) return null;
+  return Number(r.muted_until || 0);
+}
+export function isChatBanned(chatId: string, userId: string): boolean {
+  return !!get("SELECT 1 FROM chat_bans WHERE chat_id=? AND user_id=?", [chatId, userId]);
+}
+export function listChatMutes(chatId: string): Array<{ user_id: string; muted_until: number }> {
+  return all<{ user_id: string; muted_until: number }>("SELECT user_id, muted_until FROM chat_mutes WHERE chat_id=?", [chatId]);
+}
 export function deleteChat(chatId: string): void {
   mutate((d) => {
     d.run("DELETE FROM messages WHERE chat_id=?", [chatId]);
@@ -1510,16 +1673,76 @@ export function setAutoDeleteTimer(chatId: string, seconds: number): void {
 /* ---------- сообщения ---------- */
 export function listMessages(chatId: string, limit = 100, offset = 0): MessageRow[] {
   return all<Record<string, unknown>>(
-    "SELECT * FROM messages WHERE chat_id=? ORDER BY created_at ASC, rowid ASC LIMIT ? OFFSET ?",
+    "SELECT * FROM messages WHERE chat_id=? AND (thread_post_id IS NULL OR thread_post_id='') ORDER BY created_at ASC, rowid ASC LIMIT ? OFFSET ?",
     [chatId, limit, offset]
   ).map(normMsg);
 }
 /** Последние N сообщений чата в хронологическом порядке (окно ленты). */
 export function listMessagesRecent(chatId: string, limit = 50): MessageRow[] {
   return all<Record<string, unknown>>(
-    "SELECT * FROM messages WHERE chat_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+    "SELECT * FROM messages WHERE chat_id=? AND (thread_post_id IS NULL OR thread_post_id='') ORDER BY created_at DESC, rowid DESC LIMIT ?",
     [chatId, limit]
   ).map(normMsg).reverse();
+}
+/** Комментарии к посту (ветка), по возрастанию времени. */
+export function listThreadComments(chatId: string, postId: string): MessageRow[] {
+  return all<Record<string, unknown>>(
+    "SELECT * FROM messages WHERE chat_id=? AND thread_post_id=? ORDER BY created_at ASC, rowid ASC",
+    [chatId, postId]
+  ).map(normMsg);
+}
+export function getCommentCount(postId: string): number {
+  const r = get<{ count: number }>("SELECT count FROM comment_counts WHERE post_id=?", [postId]);
+  return Number(r?.count || 0);
+}
+export function setCommentCount(postId: string, count: number): void {
+  try {
+    mutate((d) => d.run("INSERT INTO comment_counts(post_id,count) VALUES(?,?) ON CONFLICT(post_id) DO UPDATE SET count=excluded.count", [postId, Math.max(0, Math.floor(count))]));
+  } catch { /* noop */ }
+}
+/** Импорт комментариев с сервера в локальную БД (сообщения + реакции/голоса/прочтения). */
+export function importComments(payload: {
+  postId?: string;
+  comments?: Array<Record<string, unknown>>;
+  reactions?: Array<Record<string, unknown>>;
+  votes?: Array<Record<string, unknown>>;
+  reads?: Array<Record<string, unknown>>;
+  hasMore?: boolean;
+}): number {
+  if (!db || !Array.isArray(payload.comments)) return 0;
+  try {
+    mutate((d) => {
+      d.run("BEGIN");
+      try {
+        for (const m of payload.comments!) {
+          const tp = m.thread_post_id == null ? null : String(m.thread_post_id);
+          d.run(
+            "INSERT OR IGNORE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl,thread_post_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [m.id == null ? null : String(m.id), m.chat_id == null ? null : String(m.chat_id), m.sender_id == null ? null : String(m.sender_id), m.kind == null ? "text" : String(m.kind),
+              m.text == null ? "" : String(m.text), m.file_name == null ? null : String(m.file_name), m.file_mime == null ? null : String(m.file_mime), m.file_data == null ? null : String(m.file_data),
+              m.file_ref == null ? null : String(m.file_ref), Number(m.created_at) || 0, m.reply_to == null ? null : String(m.reply_to), Number(m.edited) || 0,
+              m.forwarded_from == null ? null : String(m.forwarded_from), m.extra == null ? null : String(m.extra), Number(m.send_at) || 0, Number(m.ttl) || 0, tp]
+          );
+        }
+        for (const rx of payload.reactions || []) {
+          if (rx && rx.message_id && rx.user_id && rx.emoji) d.run("INSERT OR IGNORE INTO reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)", [String(rx.message_id), String(rx.user_id), String(rx.emoji), Number(rx.created_at) || 0]);
+        }
+        for (const v of payload.votes || []) {
+          if (v && v.message_id && v.user_id && v.option_id) d.run("INSERT OR IGNORE INTO poll_votes(message_id,user_id,option_id,created_at) VALUES(?,?,?,?)", [String(v.message_id), String(v.user_id), String(v.option_id), Number(v.created_at) || 0]);
+        }
+        for (const rd of payload.reads || []) {
+          if (rd && rd.message_id && rd.user_id) d.run("INSERT OR IGNORE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)", [String(rd.message_id), String(rd.user_id), Number(rd.read_at) || 0]);
+        }
+        if (payload.postId && !payload.hasMore) {
+          const post = String(payload.postId);
+          const n = payload.comments!.length;
+          d.run("INSERT INTO comment_counts(post_id,count) VALUES(?,?) ON CONFLICT(post_id) DO UPDATE SET count=excluded.count", [post, n]);
+        }
+        d.run("COMMIT");
+      } catch (e) { try { d.run("ROLLBACK"); } catch { /* noop */ } throw e; }
+    });
+  } catch (e) { console.warn("[db] importComments failed:", e); return 0; }
+  return payload.comments.length;
 }
 
 /** Добавляет старую историю из /api/chats/:id/messages в локальную БД (для чатов >500). */
@@ -1537,11 +1760,12 @@ export function importHistoryMessages(payload: {
       d.run("BEGIN");
       try {
         for (const m of fresh) {
-          d.run("INSERT OR IGNORE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+          d.run("INSERT OR IGNORE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl,thread_post_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [
             m.id == null ? null : String(m.id), m.chat_id == null ? null : String(m.chat_id), m.sender_id == null ? null : String(m.sender_id), m.kind == null ? "text" : String(m.kind),
             m.text == null ? "" : String(m.text), m.file_name == null ? null : String(m.file_name), m.file_mime == null ? null : String(m.file_mime), m.file_data == null ? null : String(m.file_data),
             m.file_ref == null ? null : String(m.file_ref), Number(m.created_at) || 0, m.reply_to == null ? null : String(m.reply_to), Number(m.edited) || 0,
             m.forwarded_from == null ? null : String(m.forwarded_from), m.extra == null ? null : String(m.extra), Number(m.send_at) || 0, Number(m.ttl) || 0,
+            m.thread_post_id == null || m.thread_post_id === "" ? null : String(m.thread_post_id),
           ]);
         }
         for (const rx of payload.reactions || []) {
@@ -1568,20 +1792,20 @@ export function getMessageById(chatId: string, id: string): MessageRow | null {
 
 export function listMessagesOlder(chatId: string, beforeTs: number, limit = 50): MessageRow[] {
   return all<Record<string, unknown>>(
-    "SELECT * FROM messages WHERE chat_id=? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+    "SELECT * FROM messages WHERE chat_id=? AND (thread_post_id IS NULL OR thread_post_id='') AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
     [chatId, beforeTs, limit]
   ).map(normMsg);
 }
 
 export function listMessagesNewer(chatId: string, afterTs: number, limit = 50): MessageRow[] {
   return all<Record<string, unknown>>(
-    "SELECT * FROM messages WHERE chat_id=? AND created_at > ? ORDER BY created_at ASC, rowid ASC LIMIT ?",
+    "SELECT * FROM messages WHERE chat_id=? AND (thread_post_id IS NULL OR thread_post_id='') AND created_at > ? ORDER BY created_at ASC, rowid ASC LIMIT ?",
     [chatId, afterTs, limit]
   ).map(normMsg);
 }
 
 export function countMessages(chatId: string): number {
-  const row = get<{ n: number }>("SELECT COUNT(*) n FROM messages WHERE chat_id=?", [chatId]);
+  const row = get<{ n: number }>("SELECT COUNT(*) n FROM messages WHERE chat_id=? AND (thread_post_id IS NULL OR thread_post_id='')", [chatId]);
   return row?.n ?? 0;
 }
 export interface ExtraData { scheduledAt?: number; delivered?: number; dur?: number; poster?: string | null; size?: number; thumb?: string | null; thumbFileId?: string | null; poll?: { question: string; options: Array<{ id: string; text: string }> } }
@@ -1719,13 +1943,15 @@ export function sendMessage(args: {
   /** Существующий серверный файл (пересылка вложения без повторной загрузки). */
   fileRef?: string | null;
   replyTo?: string | null; forwardedFrom?: string | null; extra?: string | null;
+  /** Комментарий к посту (ветка): id поста-родителя. */
+  threadPostId?: string | null;
 }): MessageRow {
   const row: MessageRow = {
     id: uid(), chat_id: args.chatId, sender_id: args.senderId, kind: args.kind,
     text: args.text ?? "", file_name: args.fileName ?? null, file_mime: args.fileMime ?? null,
     file_data: args.fileBlob ? null : (args.fileData ?? null), file_ref: args.fileRef ?? null, created_at: Date.now(),
     reply_to: args.replyTo ?? null, edited: 0, forwarded_from: args.forwardedFrom ?? null, extra: args.extra ?? null,
-    send_at: Date.now(), ttl: 0,
+    send_at: Date.now(), ttl: 0, thread_post_id: args.threadPostId ?? null,
   };
   const preview =
     args.kind === "sticker" ? "Стикер" :
@@ -1735,13 +1961,13 @@ export function sendMessage(args: {
     args.kind === "poll" ? "Опрос" :
     args.kind === "audio" ? `Аудио · ${row.file_name || "Трек"}` :
     args.kind === "file" ? `Файл · ${row.file_name}` : row.text;
-  mutate((d) =>
+  mutate((d) => {
     d.run(
-      "INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      [row.id, row.chat_id, row.sender_id, row.kind, row.text, row.file_name, row.file_mime, row.file_data, row.file_ref, row.created_at, row.reply_to, row.edited, row.forwarded_from, row.extra, row.send_at, row.ttl]
-    ),
-    { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind }
-  );
+      "INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl,thread_post_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [row.id, row.chat_id, row.sender_id, row.kind, row.text, row.file_name, row.file_mime, row.file_data, row.file_ref, row.created_at, row.reply_to, row.edited, row.forwarded_from, row.extra, row.send_at, row.ttl, row.thread_post_id ?? null]
+    );
+    if (row.thread_post_id) d.run("INSERT INTO comment_counts(post_id,count) VALUES(?,1) ON CONFLICT(post_id) DO UPDATE SET count=count+1", [row.thread_post_id]);
+  }, { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind });
   /* Отложенное на будущее: НЕ публикуем на сервер до срока (получатель не должен
      видеть текст раньше времени, а created_at при доставке выставит поллер). */
   let scheduledAt = 0;
@@ -1775,22 +2001,47 @@ export function updateMessage(id: string, patch: { text?: string; fileName?: str
     undefined, patch.fileBlob ? { blob: patch.fileBlob, size: patch.fileBlob.size } : null);
 }
 export function deleteMessage(id: string): void {
+  let chatId = "";
+  let tp: string | null = null;
+  try {
+    const row = get<{ chat_id: string; thread_post_id: string | null }>("SELECT chat_id, thread_post_id FROM messages WHERE id=?", [id]);
+    chatId = row?.chat_id ?? "";
+    tp = row?.thread_post_id ?? null;
+  } catch { /* noop */ }
   mutate((d) => {
-    d.run("DELETE FROM messages WHERE id=?", [id]);
-    d.run("DELETE FROM reactions WHERE message_id=?", [id]);
-    d.run("DELETE FROM message_reads WHERE message_id=?", [id]);
-    d.run("DELETE FROM message_deliveries WHERE message_id=?", [id]);
-    d.run("DELETE FROM poll_votes WHERE message_id=?", [id]);
-    d.run("DELETE FROM message_hides WHERE message_id=?", [id]);
-    d.run("DELETE FROM pinned_messages WHERE message_id=?", [id]);
+    const ids: string[] = [id];
+    if (!tp) {
+      for (const c of all<{ id: string }>("SELECT id FROM messages WHERE thread_post_id=?", [id])) ids.push(String(c.id));
+      d.run("DELETE FROM comment_counts WHERE post_id=?", [id]);
+    } else {
+      d.run("UPDATE comment_counts SET count=MAX(0,count-1) WHERE post_id=?", [tp]);
+    }
+    for (const mid of ids) {
+      d.run("DELETE FROM messages WHERE id=?", [mid]);
+      d.run("DELETE FROM reactions WHERE message_id=?", [mid]);
+      d.run("DELETE FROM message_reads WHERE message_id=?", [mid]);
+      d.run("DELETE FROM message_deliveries WHERE message_id=?", [mid]);
+      d.run("DELETE FROM poll_votes WHERE message_id=?", [mid]);
+      d.run("DELETE FROM message_hides WHERE message_id=?", [mid]);
+      d.run("DELETE FROM pinned_messages WHERE message_id=?", [mid]);
+    }
   });
+  if (chatId) fireSoundEvent({ kind: "delete", chatId, messageId: id });
   void idbDelBlob(id);
   net.push({ kind: "msg.delete", id });
 }
 /* Удалить сообщение только для себя (скрыто на сервере для моего аккаунта и удалено локально). */
 export function hideMessageForMe(id: string, userId: string): void {
   const nowTs = Date.now();
+  let chatId = "";
+  let tp: string | null = null;
+  try {
+    const row = get<{ chat_id: string; thread_post_id: string | null }>("SELECT chat_id, thread_post_id FROM messages WHERE id=?", [id]);
+    chatId = row?.chat_id ?? "";
+    tp = row?.thread_post_id ?? null;
+  } catch { /* noop */ }
   mutate((d) => {
+    if (tp) d.run("UPDATE comment_counts SET count=MAX(0,count-1) WHERE post_id=?", [tp]);
     d.run("INSERT OR REPLACE INTO message_hides(message_id,user_id,hidden_at) VALUES(?,?,?)", [id, userId, nowTs]);
     d.run("DELETE FROM messages WHERE id=?", [id]);
     d.run("DELETE FROM reactions WHERE message_id=?", [id]);
@@ -1799,6 +2050,7 @@ export function hideMessageForMe(id: string, userId: string): void {
     d.run("DELETE FROM poll_votes WHERE message_id=?", [id]);
     d.run("DELETE FROM pinned_messages WHERE message_id=?", [id]);
   });
+  if (chatId) fireSoundEvent({ kind: "delete", chatId, messageId: id });
   void idbDelBlob(id);
   net.push({ kind: "msg.hide", id });
 }
@@ -2126,18 +2378,34 @@ function normStory(s: Record<string, unknown>): StoryRow {
     caption: s.caption == null ? null : String(s.caption),
     created_at: Number(s.created_at) || 0,
     duration_h: Number(s.duration_h) || 24,
-    privacy: (["all", "friends", "private"].includes(String(s.privacy)) ? String(s.privacy) : "all") as StoryRow["privacy"],
+    privacy: (["all", "friends", "private", "chat"].includes(String(s.privacy)) ? String(s.privacy) : "all") as StoryRow["privacy"],
     saved: Number(s.saved) === 1,
+    chat_id: s.chat_id == null || s.chat_id === "" ? null : String(s.chat_id),
   };
 }
-export function publishStory(userId: string, dataUrl: string, caption: string, durationH: number, privacy: StoryRow["privacy"], saved: boolean): StoryRow {
-  const row: StoryRow = { id: uid(), user_id: userId, data: dataUrl, caption: caption || null, created_at: Date.now(), duration_h: durationH, privacy, saved };
+/** История пользователя или от лица канала/группы (chatId — id чата, публикует владелец/админ). */
+export function publishStory(userId: string, dataUrl: string, caption: string, durationH: number, privacy: StoryRow["privacy"], saved: boolean, chatId?: string | null): StoryRow {
+  const row: StoryRow = {
+    id: uid(), user_id: userId, data: dataUrl, caption: caption || null, created_at: Date.now(),
+    duration_h: durationH, privacy: chatId ? "chat" : privacy, saved, chat_id: chatId || null,
+  };
   mutate((d) =>
-    d.run("INSERT INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved) VALUES(?,?,?,?,?,?,?,?)",
-      [row.id, row.user_id, row.data, row.caption, row.created_at, row.duration_h, row.privacy, row.saved ? 1 : 0])
+    d.run("INSERT INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved,chat_id) VALUES(?,?,?,?,?,?,?,?,?)",
+      [row.id, row.user_id, row.data, row.caption, row.created_at, row.duration_h, row.privacy, row.saved ? 1 : 0, row.chat_id ?? null])
   );
   net.push({ kind: "story.add", row: { ...row, saved: row.saved ? 1 : 0 } });
   return row;
+}
+/** Участник ли чат (по локальному кэшу). */
+export function isChatMember(chatId: string, userId: string): boolean {
+  return !!get("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?", [chatId, userId]);
+}
+/** Активные истории канала/группы (для вкладки/кольца/историй чата). */
+export function chatStories(chatId: string): StoryRow[] {
+  const nowTs = Date.now();
+  return all<Record<string, unknown>>("SELECT * FROM stories WHERE chat_id=? ORDER BY created_at ASC", [chatId])
+    .map(normStory)
+    .filter((s) => s.created_at + s.duration_h * 3600000 > nowTs);
 }
 /** Контакты, чьи истории показываются в ленте (как в Telegram): сам пользователь,
  *  друзья (в обе стороны) и собеседники личных чатов. */
@@ -2158,7 +2426,7 @@ export function storyFeedContacts(meId: string): Set<string> {
 /** Истории для ленты: активные видимые истории только от контактов/друзей/себя. */
 export function visibleFeedStories(meId: string): StoryRow[] {
   const contacts = storyFeedContacts(meId);
-  return visibleStories(meId).filter((s) => contacts.has(String(s.user_id)));
+  return visibleStories(meId).filter((s) => (s.chat_id ? isChatMember(s.chat_id, meId) : contacts.has(String(s.user_id))));
 }
 /** Удаляет историю и её следы (просмотры/лайки). */
 export function deleteStory(id: string): void {
@@ -2178,6 +2446,7 @@ export function toggleStorySaved(id: string): void {
 }
 export function storyIsVisible(s: StoryRow, viewerId: string): boolean {
   if (s.user_id === viewerId) return true;
+  if (s.chat_id) return isChatMember(s.chat_id, viewerId);
   if (s.privacy === "private") return false;
   if (s.privacy === "friends" && !(isFriend(s.user_id, viewerId) && isFriend(viewerId, s.user_id))) return false;
   const active = s.created_at + s.duration_h * 3600000 > Date.now();
@@ -2192,7 +2461,7 @@ export function visibleStories(meId: string): StoryRow[] {
 }
 /** Истории для профиля: автору — все активные + все сохранённые; другим — только видимые. */
 export function userProfileStories(userId: string, viewerId: string): StoryRow[] {
-  const rows = all<Record<string, unknown>>("SELECT * FROM stories WHERE user_id=? ORDER BY created_at DESC", [userId]).map(normStory);
+  const rows = all<Record<string, unknown>>("SELECT * FROM stories WHERE user_id=? AND (chat_id IS NULL OR chat_id='') ORDER BY created_at DESC", [userId]).map(normStory);
   if (userId === viewerId) {
     const nowTs = Date.now();
     return rows.filter((s) => s.saved || s.created_at + s.duration_h * 3600000 > nowTs);
@@ -2312,19 +2581,31 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
   switch (o.kind) {
     case "msg.upsert": {
       const r = (o.row ?? o) as Record<string, unknown>;
+      const tp = r.thread_post_id == null || r.thread_post_id === "" ? null : String(r.thread_post_id);
+      let existed = false;
+      try {
+        const st = d.prepare("SELECT 1 FROM messages WHERE id=?");
+        st.bind([str(r.id)]);
+        existed = st.step();
+        st.free();
+      } catch { /* noop */ }
       d.run(
-        `INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        `INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,thread_post_id)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET text=excluded.text, file_name=excluded.file_name, file_mime=excluded.file_mime,
          file_data=COALESCE(excluded.file_data,messages.file_data), file_ref=COALESCE(excluded.file_ref,messages.file_ref),
          created_at=excluded.created_at, reply_to=excluded.reply_to, edited=excluded.edited, forwarded_from=excluded.forwarded_from, extra=excluded.extra`,
-        [str(r.id), str(r.chat_id), str(r.sender_id), str(r.kind) ?? "text", str(r.text), str(r.file_name), str(r.file_mime), str(r.file_data), str(r.file_ref), num(r.created_at), str(r.reply_to), num(r.edited), str(r.forwarded_from), str(r.extra)]
+        [str(r.id), str(r.chat_id), str(r.sender_id), str(r.kind) ?? "text", str(r.text), str(r.file_name), str(r.file_mime), str(r.file_data), str(r.file_ref), num(r.created_at), str(r.reply_to), num(r.edited), str(r.forwarded_from), str(r.extra), tp]
       );
+      if (tp && !existed) d.run("INSERT INTO comment_counts(post_id,count) VALUES(?,1) ON CONFLICT(post_id) DO UPDATE SET count=count+1", [tp]);
       break;
     }
     case "msg.hide": {
       const id = str(g(o, "id")) ?? "";
       const r = (o.row ?? o) as Record<string, unknown>;
+      let tp: string | null = null;
+      try { const st = d.prepare("SELECT thread_post_id FROM messages WHERE id=?"); st.bind([id]); if (st.step()) tp = (st.getAsObject().thread_post_id as string) || null; st.free(); } catch { /* noop */ }
+      if (tp) d.run("UPDATE comment_counts SET count=MAX(0,count-1) WHERE post_id=?", [tp]);
       if (id && r.user_id) d.run("INSERT OR REPLACE INTO message_hides(message_id,user_id,hidden_at) VALUES(?,?,?)", [id, str(r.user_id), num(r.hidden_at) || Date.now()]);
       d.run("DELETE FROM messages WHERE id=?", [id]);
       d.run("DELETE FROM reactions WHERE message_id=?", [id]);
@@ -2335,14 +2616,26 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       break;
     }
     case "msg.delete": {
-      const id = str(g(o, "id"));
-      d.run("DELETE FROM messages WHERE id=?", [id]);
-      d.run("DELETE FROM reactions WHERE message_id=?", [id]);
-      d.run("DELETE FROM message_reads WHERE message_id=?", [id]);
-      d.run("DELETE FROM message_deliveries WHERE message_id=?", [id]);
-      d.run("DELETE FROM poll_votes WHERE message_id=?", [id]);
-      d.run("DELETE FROM message_hides WHERE message_id=?", [id]);
-      d.run("DELETE FROM pinned_messages WHERE message_id=?", [id]);
+      const id = str(g(o, "id")) ?? "";
+      let tp: string | null = null;
+      try { const st = d.prepare("SELECT thread_post_id FROM messages WHERE id=?"); st.bind([id]); if (st.step()) tp = (st.getAsObject().thread_post_id as string) || null; st.free(); } catch { /* noop */ }
+      const ids: string[] = [id];
+      if (!tp) {
+        /* Удаление поста: убираем и комментарии под ним. */
+        for (const c of all<{ id: string }>("SELECT id FROM messages WHERE thread_post_id=?", [id])) ids.push(String(c.id));
+        d.run("DELETE FROM comment_counts WHERE post_id=?", [id]);
+      } else {
+        d.run("UPDATE comment_counts SET count=MAX(0,count-1) WHERE post_id=?", [tp]);
+      }
+      for (const mid of ids) {
+        d.run("DELETE FROM messages WHERE id=?", [mid]);
+        d.run("DELETE FROM reactions WHERE message_id=?", [mid]);
+        d.run("DELETE FROM message_reads WHERE message_id=?", [mid]);
+        d.run("DELETE FROM message_deliveries WHERE message_id=?", [mid]);
+        d.run("DELETE FROM poll_votes WHERE message_id=?", [mid]);
+        d.run("DELETE FROM message_hides WHERE message_id=?", [mid]);
+        d.run("DELETE FROM pinned_messages WHERE message_id=?", [mid]);
+      }
       break;
     }
     case "msg.update": {
@@ -2430,9 +2723,24 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
     }
     case "member.add":
       d.run("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [str(g(o, "chat_id")), str(g(o, "user_id")), str(g(o, "role")) ?? "member", num(g(o, "joined_at"))]);
+      d.run("DELETE FROM chat_bans WHERE chat_id=? AND user_id=?", [str(g(o, "chat_id")), str(g(o, "user_id"))]);
       break;
     case "member.remove":
       d.run("DELETE FROM chat_members WHERE chat_id=? AND user_id=?", [str(g(o, "chat_id")), str(g(o, "user_id"))]);
+      break;
+    case "chat.mute":
+      d.run("INSERT OR REPLACE INTO chat_mutes(chat_id,user_id,muted_until) VALUES(?,?,?)", [str(g(o, "chat_id")), str(g(o, "user_id")), num(g(o, "muted_until"))]);
+      break;
+    case "chat.unmute":
+      d.run("DELETE FROM chat_mutes WHERE chat_id=? AND user_id=?", [str(g(o, "chat_id")), str(g(o, "user_id"))]);
+      break;
+    case "chat.ban":
+      d.run("INSERT OR REPLACE INTO chat_bans(chat_id,user_id,banned_by,banned_at,reason) VALUES(?,?,?,?,?)", [str(g(o, "chat_id")), str(g(o, "user_id")), str(g(o, "banned_by")), num(g(o, "banned_at")) || Date.now(), str(g(o, "reason")) ?? ""]);
+      d.run("DELETE FROM chat_members WHERE chat_id=? AND user_id=?", [str(g(o, "chat_id")), str(g(o, "user_id"))]);
+      d.run("DELETE FROM chat_mutes WHERE chat_id=? AND user_id=?", [str(g(o, "chat_id")), str(g(o, "user_id"))]);
+      break;
+    case "chat.unban":
+      d.run("DELETE FROM chat_bans WHERE chat_id=? AND user_id=?", [str(g(o, "chat_id")), str(g(o, "user_id"))]);
       break;
     case "pin.set":
       d.run("INSERT OR REPLACE INTO pinned_chats(user_id,chat_id,pinned_at) VALUES(?,?,?)", [str(g(o, "user_id")), str(g(o, "chat_id")), num(g(o, "pinned_at"))]);
@@ -2490,8 +2798,8 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       break;
     case "story.add": {
       const r = (o.row ?? o) as Record<string, unknown>;
-      d.run("INSERT OR IGNORE INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved) VALUES(?,?,?,?,?,?,?,?)",
-        [str(r.id), str(r.user_id), str(r.data), str(r.caption), num(r.created_at), num(r.duration_h) || 24, str(r.privacy) ?? "all", num(r.saved)]);
+      d.run("INSERT OR IGNORE INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved,chat_id) VALUES(?,?,?,?,?,?,?,?,?)",
+        [str(r.id), str(r.user_id), str(r.data), str(r.caption), num(r.created_at), num(r.duration_h) || 24, str(r.privacy) ?? "all", num(r.saved), str(r.chat_id)]);
       break;
     }
     case "story.update":
@@ -2598,7 +2906,36 @@ function applyRemoteOp(op: SyncOpLike): void {
     return;
   }
   try {
+    /* Синхронизация контактного имени с другого устройства (без повторной отправки на сервер). */
+    if (op.kind === "contact.set") {
+      const r = (op.row ?? op) as Record<string, unknown>;
+      const target = r.user_id == null ? "" : String(r.user_id);
+      if (target) { storeContactNameLocal(target, String(r.name ?? "").trim() || null); emit(); }
+      return;
+    }
+    /* Звуки прихода/удаления для открытого чата (событие обрабатывает стор). */
+    let soundEvent: SoundEvent | null = null;
+    if (op.kind === "msg.upsert") {
+      const r = (op.row ?? op) as Record<string, unknown>;
+      const id = r.id == null ? "" : String(r.id);
+      const chatId = r.chat_id == null ? "" : String(r.chat_id);
+      const existed = id ? !!get("SELECT 1 FROM messages WHERE id=?", [id]) : false;
+      let pendingScheduled = false;
+      try {
+        const ex = JSON.parse(String(r.extra || "{}")) as { scheduledAt?: number; delivered?: number };
+        pendingScheduled = !!(ex.scheduledAt && !ex.delivered);
+      } catch { /* noop */ }
+      if (id && chatId && !existed && !pendingScheduled) {
+        soundEvent = { kind: "message", chatId, senderId: String(r.sender_id ?? ""), messageId: id };
+      }
+    } else if (op.kind === "msg.delete") {
+      const id = op.id == null ? String(g(op, "id") ?? "") : String(op.id);
+      const prev = id ? get<{ chat_id: string }>("SELECT chat_id FROM messages WHERE id=?", [id]) : null;
+      const chatId = prev?.chat_id ?? String(g(op, "chat_id") ?? "");
+      if (chatId) soundEvent = { kind: "delete", chatId, messageId: id };
+    }
     applyOpLocal(op, db);
+    if (soundEvent) fireSoundEvent(soundEvent);
     /* Новый чат/участник может ссылаться на пользователя, которого ещё нет в
        локальном кэше (в списке чатов он отобразится как «Чат»). Один отложенный
        ресинк подтягивает снапшот и заполняет имена/аватары. */
@@ -2693,7 +3030,8 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     db.run("BEGIN");
     if (!incremental) {
       for (const t of ["users", "chats", "chat_members", "messages", "message_reads", "message_deliveries", "reactions", "settings",
-        "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views", "story_likes", "blocked_users"]) {
+        "pinned_chats", "drafts", "poll_votes", "pinned_messages", "archived_chats", "muted_chats", "friends", "stories", "story_views", "story_likes", "blocked_users",
+        "comment_counts", "chat_mutes", "chat_bans"]) {
         db.run(`DELETE FROM ${t}`);
       }
     }
@@ -2701,7 +3039,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
       user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,video_avatar,wallpaper,description,privacy,invite_link,created_by,created_at,auto_delete_timer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"),
       member: db.prepare("INSERT OR REPLACE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)"),
-      msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+      msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl,thread_post_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       read: db.prepare("INSERT OR REPLACE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)"),
       delivery: db.prepare("INSERT OR REPLACE INTO message_deliveries(message_id,user_id,delivered_at) VALUES(?,?,?)"),
       react: db.prepare("INSERT OR REPLACE INTO reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)"),
@@ -2713,10 +3051,13 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
       arch: db.prepare("INSERT OR REPLACE INTO archived_chats(user_id,chat_id,archived_at) VALUES(?,?,?)"),
       mute: db.prepare("INSERT OR REPLACE INTO muted_chats(user_id,chat_id) VALUES(?,?)"),
       friend: db.prepare("INSERT OR REPLACE INTO friends(user_id,friend_id,created_at) VALUES(?,?,?)"),
-      story: db.prepare("INSERT OR REPLACE INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved) VALUES(?,?,?,?,?,?,?,?)"),
+      story: db.prepare("INSERT OR REPLACE INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved,chat_id) VALUES(?,?,?,?,?,?,?,?,?)"),
       sview: db.prepare("INSERT OR REPLACE INTO story_views(story_id,user_id,viewed_at) VALUES(?,?,?)"),
       slike: db.prepare("INSERT OR REPLACE INTO story_likes(story_id,user_id,liked_at) VALUES(?,?,?)"),
       blocked: db.prepare("INSERT OR IGNORE INTO blocked_users(user_id,blocked_user_id,blocked_at) VALUES(?,?,?)"),
+      cc: db.prepare("INSERT OR REPLACE INTO comment_counts(post_id,count) VALUES(?,?)"),
+      cmute: db.prepare("INSERT OR REPLACE INTO chat_mutes(chat_id,user_id,muted_until) VALUES(?,?,?)"),
+      cban: db.prepare("INSERT OR REPLACE INTO chat_bans(chat_id,user_id,banned_by,banned_at,reason) VALUES(?,?,?,?,?)"),
     };
     /* is_admin обязан пережить импорт снапшота: иначе после перезагрузки
        администратор теряет доступ к админ-центру (кнопка исчезает, /admin
@@ -2736,7 +3077,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     for (let i = 0; i < s.messages.length; i += 150) {
       for (let j = i; j < Math.min(i + 150, s.messages.length); j++) {
         const m = s.messages[j];
-        ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl)]);
+        ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl), str(m.thread_post_id) || null]);
       }
       if (i + 150 < s.messages.length) await yieldToMain();
     }
@@ -2751,17 +3092,35 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     for (const a of s.archived ?? []) ins.arch.run([str(a.user_id), str(a.chat_id), num(a.archived_at)]);
     for (const mu of s.muted ?? []) ins.mute.run([str(mu.user_id), str(mu.chat_id)]);
     for (const f of s.friends ?? []) ins.friend.run([str(f.user_id), str(f.friend_id), num(f.created_at)]);
-    for (const st of s.stories ?? []) ins.story.run([str(st.id), str(st.user_id), str(st.data), str(st.caption), num(st.created_at), num(st.duration_h) || 24, str(st.privacy) ?? "all", num(st.saved)]);
+    for (const st of s.stories ?? []) ins.story.run([str(st.id), str(st.user_id), str(st.data), str(st.caption), num(st.created_at), num(st.duration_h) || 24, str(st.privacy) ?? "all", num(st.saved), str(st.chat_id) || null]);
     for (const sv of s.storyViews ?? []) ins.sview.run([str(sv.story_id), str(sv.user_id), num(sv.viewed_at)]);
     for (const sl of s.storyLikes ?? []) ins.slike.run([str(sl.story_id), str(sl.user_id), num(sl.liked_at)]);
     for (const b of (s as { blocked?: Array<Record<string, unknown>> }).blocked ?? []) ins.blocked.run([str(b.user_id), str(b.blocked_user_id), num(b.blocked_at)]);
+    for (const cc of (s as { commentCounts?: Array<Record<string, unknown>> }).commentCounts ?? []) {
+      if (cc && cc.post_id) ins.cc.run([str(cc.post_id), num(cc.count)]);
+    }
+    for (const mu of (s as { mutes?: Array<Record<string, unknown>> }).mutes ?? []) {
+      if (mu && mu.chat_id && mu.user_id) ins.cmute.run([str(mu.chat_id), str(mu.user_id), num(mu.muted_until)]);
+    }
+    for (const bn of (s as { banned?: Array<Record<string, unknown>> }).banned ?? []) {
+      if (bn && bn.chat_id && bn.user_id) ins.cban.run([str(bn.chat_id), str(bn.user_id), str(bn.banned_by), num(bn.banned_at), str(bn.reason) ?? ""]);
+    }
     for (const m of pending) {
-      ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl)]);
+      ins.msg.run([str(m.id), str(m.chat_id), str(m.sender_id), str(m.kind), str(m.text), str(m.file_name), str(m.file_mime), str(m.file_data), str(m.file_ref), num(m.created_at), str(m.reply_to), num(m.edited), str(m.forwarded_from), str(m.extra), num(m.send_at), num(m.ttl), m.thread_post_id ?? null]);
     }
     /* После снапшота подтверждаем доставку всего входящего: получатель мог не
        открывать чаты, но устройства сообщения уже получили. */
     db.run("COMMIT");
     if (currentUser) ackIncomingDeliveries(currentUser);
+    /* Контактные имена (владельца + разрешённые по номеру из телефонной книги). */
+    try {
+      const cn = (s as { contactNames?: Array<{ user_id?: string; name?: string }> }).contactNames;
+      if (Array.isArray(cn)) {
+        const map: Record<string, string> = {};
+        for (const c of cn) if (c && c.user_id && c.name && String(c.name).trim()) map[String(c.user_id)] = String(c.name).trim();
+        saveMapByKey(scopedKey(CONTACT_NAMES_PREFIX), map);
+      }
+    } catch { /* noop */ }
     emit();
     /* Воспроизводим WS-операции, пришедшие во время импорта (были в очереди,
        чтобы не перезаписаться снапшотом). */

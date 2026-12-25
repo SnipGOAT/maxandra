@@ -16,7 +16,7 @@ import { formatDuration, formatLastSeen, formatListTime } from "../lib/utils";
 
 interface SearchedPerson {
   id: string; name: string; username: string; avatar: string | null;
-  video_avatar?: string | null; status: string;
+  video_avatar?: string | null; status: string; contact_name?: string | null;
 }
 
 type SortKey = "online" | "name" | "new";
@@ -80,13 +80,14 @@ export default function FriendsScreen() {
     const t = window.setTimeout(() => {
       void net.apiSearchUsers(q).then((rows) => {
         if (searchSeqRef.current !== seq) return;
-        try { db.cachePublicUsers(rows); } catch { /* noop */ }
+        try { db.cachePublicUsers(rows); db.applyServerContactNames(rows); } catch { /* noop */ }
         setServerPeople(rows
           .map((r) => ({
             id: String(r.id || ""), name: String(r.name || ""), username: String(r.username || ""),
             avatar: (r.avatar as string | null) ?? null,
             video_avatar: (r.video_avatar as string | null) ?? null,
             status: String(r.status || ""),
+            contact_name: (r.contact_name as string | null) ?? null,
           }))
           .filter((p) => p.id && p.id !== user.id));
         setSearching(false);
@@ -313,7 +314,7 @@ export default function FriendsScreen() {
                 people.map((p) => {
                   const added = friendIds.has(p.id);
                   const mutual = added && db.isFriend(p.id, user.id);
-                  const cname = pickedForQuery?.name ?? db.getContactName(p.id);
+                  const cname = pickedForQuery?.name ?? db.getContactName(p.id) ?? ((p as unknown as SearchedPerson).contact_name || null);
                   const st = statusOf(p);
                   return (
                     <div key={p.id} className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion">

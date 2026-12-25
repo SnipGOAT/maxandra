@@ -376,3 +376,242 @@ test("pinned message is hidden only for its hider and removed for everyone on de
   assert.equal(snapAfter.status, 200, snapAfter.text);
   assert.ok(!snapAfter.json.pinnedMessages.some((p) => p.message_id === msgId), "deleted message must be unpinned for everyone");
 });
+
+test("email verify auto-login: code is one-time, GET redirect leaks no code, TOTP is not bypassed", async () => {
+  const a = await register();
+  const raw = new Database(path.join(dataDir, "maxandra.db"));
+  raw.pragma("busy_timeout = 5000");
+  const vt = `vt-${crypto.randomUUID()}`;
+  raw.prepare("UPDATE users SET email='a@example.test', email_verified=0, verification_token=?, verification_expires=? WHERE id=?").run(vt, Date.now() + 600000, a.id);
+  // GET-совместимость: редирект на страницу без кода/сессии в URL
+  const getRes = await fetch(base + "/api/auth/verify-email?token=" + encodeURIComponent(vt), { redirect: "manual" });
+  assert.equal(getRes.status, 302);
+  const loc = String(getRes.headers.get("location") || "");
+  assert.ok(loc.includes("status=success"), loc);
+  assert.ok(!/[?&]code=/.test(loc), "GET redirect must not leak auto-login code");
+
+  // POST: обычный аккаунт получает сессию и одноразовый код
+  const vt2 = `vt-${crypto.randomUUID()}`;
+  raw.prepare("UPDATE users SET verification_token=?, verification_expires=? WHERE id=?").run(vt2, Date.now() + 600000, a.id);
+  const post = await api("/api/auth/verify-email", { body: { token: vt2 } });
+  assert.equal(post.status, 200, post.text);
+  assert.ok(post.json.token, "browser session token expected");
+  const code = post.json.deepLinkCode;
+  assert.ok(code && code.length >= 32, "deep link code expected");
+  const al1 = await api("/api/auth/auto-login", { body: { code } });
+  assert.equal(al1.status, 200, al1.text);
+  assert.ok(al1.json.token);
+  const al2 = await api("/api/auth/auto-login", { body: { code } });
+  assert.equal(al2.status, 401, "auto-login code must be single-use");
+
+  // TOTP-аккаунт: подтверждение email не выдаёт сессию/код в обход второго фактора
+  const vt3 = `vt-${crypto.randomUUID()}`;
+  raw.prepare("UPDATE users SET email_verified=0, verification_token=?, verification_expires=?, totp_enabled=1, totp_secret='JBSWY3DPEHPK3PXP' WHERE id=?").run(vt3, Date.now() + 600000, a.id);
+  const totpPost = await api("/api/auth/verify-email", { body: { token: vt3 } });
+  assert.equal(totpPost.status, 200, totpPost.text);
+  assert.equal(totpPost.json.totp_required, true);
+  assert.equal(totpPost.json.token, undefined);
+  assert.equal(totpPost.json.deepLinkCode, undefined);
+  raw.close();
+});
+
+test("contact names sync across devices and resolve phone-book names", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const raw = new Database(path.join(dataDir, "maxandra.db"));
+  raw.pragma("busy_timeout = 5000");
+  const phone = raw.prepare("SELECT phone FROM users WHERE id=?").get(b.id)?.phone || "";
+  raw.close();
+  assert.ok(phone, "registered user must have phone");
+  const setAlias = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "contact.set", row: { user_id: b.id, name: "Лучший друг" } } },
+  });
+  assert.equal(setAlias.status, 200, setAlias.text);
+  const setPhone = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "phonecontact.set", row: { phone, name: "Из телефонной книги" } } },
+  });
+  assert.equal(setPhone.status, 200, setPhone.text);
+  const snapA = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(snapA.status, 200, snapA.text);
+  const alias = (snapA.json.contactNames || []).find((c) => c.user_id === b.id);
+  assert.ok(alias, "contactNames must include resolved alias");
+  assert.equal(alias.name, "Из телефонной книги", "latest phone-book name wins");
+  const snapB = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(!(snapB.json.contactNames || []).some((c) => c.user_id === b.id), "aliases are private to owner");
+  const search = await api("/api/users/search?q=" + encodeURIComponent("телефонной"), { method: "GET", token: a.token });
+  assert.equal(search.status, 200, search.text);
+  const found = search.json.find((u) => u.id === b.id);
+  assert.ok(found, "search by contact alias must find user");
+  assert.equal(found.contact_name, "Из телефонной книги");
+  const clear = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "phonecontact.set", row: { phone, name: "" } } },
+  });
+  assert.equal(clear.status, 200, clear.text);
+  const snapA2 = await api("/api/snapshot", { method: "GET", token: a.token });
+  const alias2 = (snapA2.json.contactNames || []).find((c) => c.user_id === b.id);
+  assert.equal(alias2?.name, "Лучший друг", "explicit alias survives phone contact removal");
+});
+
+async function createChat(owner, type, title, members = []) {
+  const chatId = `${type}-${crypto.randomUUID().slice(0, 18)}`;
+  const r = await api("/api/sync", {
+    token: owner.token,
+    body: {
+      op: {
+        kind: "chat.upsert",
+        row: { id: chatId, type, title, avatar: null, created_by: owner.id, created_at: Date.now(), privacy: "public", invite_link: `slug_${crypto.randomUUID().slice(0, 8)}` },
+        members: [
+          { chat_id: chatId, user_id: owner.id, role: "owner", joined_at: Date.now() },
+          ...members.map((m) => ({ chat_id: chatId, user_id: m.id, role: "member", joined_at: Date.now() })),
+        ],
+      },
+    },
+  });
+  assert.equal(r.status, 200, r.text);
+  return chatId;
+}
+
+test("channel: admins post, subscribers comment, mute/ban/unban, stats, stories, live", async () => {
+  const [a, b, c] = await Promise.all([register(), register(), register()]);
+  const d = await register();
+  const chatId = await createChat(a, "channel", "Test Channel", [b, c]);
+  const postId = `post-${crypto.randomUUID()}`;
+  const post = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "msg.upsert", row: { id: postId, chat_id: chatId, sender_id: a.id, kind: "text", text: "Пост канала", created_at: Date.now() } } },
+  });
+  assert.equal(post.status, 200, post.text);
+  // Подписчик не может публиковать посты, но может комментировать
+  const bPost = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "msg.upsert", row: { id: `p-${crypto.randomUUID()}`, chat_id: chatId, sender_id: b.id, kind: "text", text: "самозваный пост", created_at: Date.now() } } },
+  });
+  assert.equal(bPost.status, 403, bPost.text);
+  const commentId = `c-${crypto.randomUUID()}`;
+  const bComment = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "msg.upsert", row: { id: commentId, chat_id: chatId, sender_id: b.id, kind: "text", text: "Комментарий подписчика", created_at: Date.now(), thread_post_id: postId } } },
+  });
+  assert.equal(bComment.status, 200, bComment.text);
+  const comments = await api(`/api/message/${postId}/comments`, { method: "GET", token: b.token });
+  assert.equal(comments.status, 200, comments.text);
+  assert.equal(comments.json.comments.length, 1);
+  assert.equal(comments.json.comments[0].id, commentId);
+  const snapB = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(snapB.json.messages.some((m) => m.id === postId), "post must be in snapshot");
+  assert.ok(!snapB.json.messages.some((m) => m.id === commentId), "comments are loaded on demand, not in main snapshot");
+  assert.equal((snapB.json.commentCounts || []).find((x) => x.post_id === postId)?.count, 1);
+
+  // Мьют: смотрит посты, но не пишет комментарии
+  const mute = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.mute", row: { chat_id: chatId, user_id: b.id, muted_until: 0 } } } });
+  assert.equal(mute.status, 200, mute.text);
+  const mutedComment = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "msg.upsert", row: { id: `c-${crypto.randomUUID()}`, chat_id: chatId, sender_id: b.id, kind: "text", text: "нельзя", created_at: Date.now(), thread_post_id: postId } } },
+  });
+  assert.equal(mutedComment.status, 403, mutedComment.text);
+  assert.ok((await api("/api/snapshot", { method: "GET", token: b.token })).json.chats.some((ch) => ch.id === chatId), "muted user still sees the channel");
+  const unmute = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.unmute", chat_id: chatId, user_id: b.id } } });
+  assert.equal(unmute.status, 200, unmute.text);
+
+  // Бан: удаляет из чата и запрещает возвращаться
+  const ban = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.ban", row: { chat_id: chatId, user_id: b.id } } } });
+  assert.equal(ban.status, 200, ban.text);
+  const snapBan = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(!snapBan.json.chats.some((ch) => ch.id === chatId), "banned user loses chat");
+  const rejoin = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "member.add", row: { chat_id: chatId, user_id: b.id, role: "member", joined_at: Date.now() } } },
+  });
+  assert.equal(rejoin.status, 403, rejoin.text);
+  const banList = await api("/api/chats/" + chatId + "/stats", { method: "GET", token: a.token });
+  assert.equal(banList.status, 200, banList.text);
+  assert.equal(banList.json.stats.banned, 1);
+  assert.ok(banList.json.stats.posts >= 1 && banList.json.stats.comments >= 1);
+  const statsForbidden = await api("/api/chats/" + chatId + "/stats", { method: "GET", token: d.token });
+  assert.equal(statsForbidden.status, 403);
+  const unban = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.unban", chat_id: chatId, user_id: b.id } } });
+  assert.equal(unban.status, 200, unban.text);
+  const rejoin2 = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "member.add", row: { chat_id: chatId, user_id: b.id, role: "member", joined_at: Date.now() } } },
+  });
+  assert.equal(rejoin2.status, 200, rejoin2.text);
+
+  // История от лица канала: только менеджер публикует, видят только участники
+  const storyId = `story-${crypto.randomUUID()}`;
+  const badStory = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "story.add", row: { id: `story-${crypto.randomUUID()}`, data: "data:image/png;base64,iVBORw0KGgo=", created_at: Date.now(), duration_h: 24, chat_id: chatId } } },
+  });
+  assert.equal(badStory.status, 403, badStory.text);
+  const okStory = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "story.add", row: { id: storyId, data: "data:image/png;base64,iVBORw0KGgo=", caption: "от канала", created_at: Date.now(), duration_h: 24, chat_id: chatId } } },
+  });
+  assert.equal(okStory.status, 200, okStory.text);
+  assert.ok((await api("/api/snapshot", { method: "GET", token: b.token })).json.stories.some((s) => s.id === storyId), "member sees channel story");
+  assert.ok(!(await api("/api/snapshot", { method: "GET", token: d.token })).json.stories.some((s) => s.id === storyId), "non-member does not see channel story");
+
+  // Прямой эфир: менеджер запускает, участники смотрят/комментируют, не-участник — нет
+  const liveStartForbidden = await api(`/api/chats/${chatId}/live/start`, { token: b.token, body: { title: "нельзя" } });
+  assert.equal(liveStartForbidden.status, 403, liveStartForbidden.text);
+  const liveStart = await api(`/api/chats/${chatId}/live/start`, { token: a.token, body: { title: "Эфир тест" } });
+  assert.equal(liveStart.status, 200, liveStart.text);
+  const liveId = liveStart.json.live.id;
+  const liveView = await api(`/api/chats/${chatId}/live`, { method: "GET", token: b.token });
+  assert.equal(liveView.status, 200, liveView.text);
+  assert.equal(liveView.json.live?.id, liveId);
+  const liveComment = await api(`/api/live/${liveId}/comment`, { token: b.token, body: { text: "Привет с эфира" } });
+  assert.equal(liveComment.status, 200, liveComment.text);
+  const liveCommentForbidden = await api(`/api/live/${liveId}/comment`, { token: d.token, body: { text: "чужой" } });
+  assert.equal(liveCommentForbidden.status, 403, liveCommentForbidden.text);
+  const liveReact = await api(`/api/live/${liveId}/react`, { token: b.token, body: { emoji: "🔥" } });
+  assert.equal(liveReact.status, 200, liveReact.text);
+  const liveEnd = await api(`/api/live/${liveId}/end`, { token: a.token, body: {} });
+  assert.equal(liveEnd.status, 200, liveEnd.text);
+  const liveAfter = await api(`/api/chats/${chatId}/live`, { method: "GET", token: b.token });
+  assert.equal(liveAfter.json.live, null);
+
+  // Удаление поста удаляет комментарии под ним
+  const delPost = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.delete", id: postId } } });
+  assert.equal(delPost.status, 200, delPost.text);
+  const commentsAfter = await api(`/api/message/${postId}/comments`, { method: "GET", token: a.token });
+  assert.equal(commentsAfter.status, 404);
+});
+
+test("blocked user cannot edit old messages or react in direct chat", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const chatId = await createDirect(a, b);
+  const msgId = `msg-${crypto.randomUUID()}`;
+  const sent = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "msg.upsert", row: { id: msgId, chat_id: chatId, sender_id: b.id, kind: "text", text: "до блокировки", created_at: Date.now() } } },
+  });
+  assert.equal(sent.status, 200, sent.text);
+  const blk = await api(`/api/blocked-users/${b.id}`, { token: a.token, body: {} });
+  assert.equal(blk.status, 200, blk.text);
+  const edit = await api("/api/sync", { token: b.token, body: { op: { kind: "msg.update", id: msgId, text: "после блокировки" } } });
+  assert.equal(edit.status, 403, edit.text);
+  const react = await api("/api/sync", { token: b.token, body: { op: { kind: "react.set", message_id: msgId, emoji: "👍" } } });
+  assert.equal(react.status, 403, react.text);
+  const send = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "msg.upsert", row: { id: `msg-${crypto.randomUUID()}`, chat_id: chatId, sender_id: b.id, kind: "text", text: "нельзя", created_at: Date.now() } } },
+  });
+  assert.equal(send.status, 403, send.text);
+});
+
+test("link preview rejects private/loopback addresses (SSRF)", async () => {
+  const a = await register();
+  for (const target of ["http://127.0.0.1:" + new URL(base).port + "/api/health", "http://169.254.169.254/latest/meta-data/", "http://[::1]/", "javascript:alert(1)"]) {
+    const r = await api("/api/link-preview", { token: a.token, body: { url: target } });
+    if (r.status === 200) {
+      assert.equal(r.json.preview, null, target + " must not return a preview");
+    } else {
+      assert.equal(r.status, 400, target + " must be rejected: " + r.text);
+    }
+  }
+});

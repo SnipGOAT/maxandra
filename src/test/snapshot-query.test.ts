@@ -23,12 +23,12 @@ beforeAll(async () => {
   sq = (await import("../../server/snapshot-query.cjs")) as unknown as SnapshotQuery;
   db = new DatabaseSync(":memory:");
   db.exec(`
-    CREATE TABLE messages(id TEXT PRIMARY KEY, chat_id TEXT, sender_id TEXT, created_at INTEGER, text TEXT, scheduled_ts INTEGER);
+    CREATE TABLE messages(id TEXT PRIMARY KEY, chat_id TEXT, sender_id TEXT, created_at INTEGER, text TEXT, scheduled_ts INTEGER, thread_post_id TEXT);
     CREATE INDEX idx_messages_chat ON messages(chat_id, created_at);
     CREATE TABLE reactions(message_id TEXT, user_id TEXT, emoji TEXT, created_at INTEGER);
     CREATE TABLE message_hides(message_id TEXT, user_id TEXT, hidden_at INTEGER, PRIMARY KEY(message_id, user_id));
   `);
-  const ins = db.prepare("INSERT INTO messages VALUES(?,?,?,?,?,?)");
+  const ins = db.prepare("INSERT INTO messages(id,chat_id,sender_id,created_at,text,scheduled_ts) VALUES(?,?,?,?,?,?)");
   for (let i = 1; i <= 510; i++) ins.run(`m${i}`, "c1", "u1", i, `text ${i}`, null);
   ins.run("future", "c1", "u2", 2000, "FUTURE", 2000);
   ins.run("c2a", "c2", "u2", 5, "two a", null);

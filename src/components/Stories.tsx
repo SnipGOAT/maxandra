@@ -69,14 +69,22 @@ export function storyRingBackground(list: db.StoryRow[], viewerId: string, activ
 export function StoriesBar() {
   const { user, tick } = useApp();
   const [publishOpen, setPublishOpen] = useState(false);
-  const [viewerFor, setViewerFor] = useState<{ userId: string; authorIds: string[] } | null>(null);
+  const [viewerFor, setViewerFor] = useState<{ userId: string; authorIds: string[]; chatId?: string } | null>(null);
 
   const stories = useMemo(() => (user ? db.visibleFeedStories(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!user) return null;
 
   /* Один пользователь — один кружок; все его истории идут сегментами кольца
-     в хронологическом порядке (тот же порядок, что и в просмотрщике). */
-  const groups = groupStoriesByAuthor(stories).map((g) => [g.authorId, g.stories] as const);
+     в хронологическом порядке (тот же порядок, что и в просмотрщике).
+     Истории каналов/групп показываются отдельными кружками по chat_id. */
+  const groups = groupStoriesByAuthor(stories.filter((s) => !s.chat_id)).map((g) => [g.authorId, g.stories] as const);
+  const chatGroupsMap = new Map<string, db.StoryRow[]>();
+  for (const s of stories) {
+    if (!s.chat_id) continue;
+    const arr = chatGroupsMap.get(s.chat_id);
+    if (arr) arr.push(s); else chatGroupsMap.set(s.chat_id, [s]);
+  }
+  const chatGroups = [...chatGroupsMap.entries()].map(([cid, list]) => [cid, sortStoriesAsc(list)] as const);
   const myGroup = groups.find(([id]) => id === user.id);
   const myHas = !!myGroup;
   const myList = myGroup ? myGroup[1] : [];
@@ -120,16 +128,34 @@ export function StoriesBar() {
             </button>
           );
         })}
+        {chatGroups.map(([cid, list]) => {
+          const cm = db.getChatMeta(cid, user.id);
+          if (!cm) return null;
+          const viewed = list.every((s) => db.storyViews(s.id).some((v) => v.user_id === user.id));
+          return (
+            <button key={`chat:${cid}`} data-story-chat={cid} data-story-count={list.length} title={`${cm.title || "Чат"}: историй ${list.length}`}
+              onClick={() => setViewerFor({ userId: user.id, authorIds: [], chatId: cid })} className="story-feed-btn shrink-0 flex flex-col items-center gap-1 cursor-pointer">
+              <span className="rounded-full p-[3.5px]" style={{ background: storyRingBackground(list, user.id, STORY_RING_NEW, viewedColor) }}>
+                <span className="block rounded-full p-[2px]" style={{ background: "var(--bg-1)" }}>
+                  <Avatar name={cm.title || "Чат"} avatar={cm.avatar} video={cm.videoAvatar} size={48} />
+                </span>
+              </span>
+              <span className={`text-[11px] font-bold max-w-[64px] truncate ${viewed ? "text-[var(--tx-faint)]" : "text-[var(--tx-dim)]"}`}>
+                {(cm.title || "Чат").split(" ")[0]}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       <AnimatePresence>{publishOpen && <StoryPublisher onClose={() => setPublishOpen(false)} />}</AnimatePresence>
-      <AnimatePresence>{viewerFor && <StoryViewer userId={viewerFor.userId} authorIds={viewerFor.authorIds} onClose={() => setViewerFor(null)} />}</AnimatePresence>
+      <AnimatePresence>{viewerFor && <StoryViewer userId={viewerFor.userId} authorIds={viewerFor.authorIds} chatId={viewerFor.chatId} onClose={() => setViewerFor(null)} />}</AnimatePresence>
     </div>
   );
 }
 
 /* ================= ПУБЛИКАЦИЯ ================= */
-export function StoryPublisher({ onClose }: { onClose: () => void }) {
+export function StoryPublisher({ onClose, chatId, chatTitle }: { onClose: () => void; chatId?: string | null; chatTitle?: string }) {
   const { user, pushToast } = useApp();
   const [img, setImg] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
@@ -153,8 +179,13 @@ export function StoryPublisher({ onClose }: { onClose: () => void }) {
     if (!img) return;
     setBusy(true);
     try {
-      db.publishStory(user.id, img, caption.trim(), duration, privacy, saved);
-      pushToast("success", "История опубликована", `Видна ${duration} ч · ${privacy === "all" ? "всем" : privacy === "friends" ? "друзьям" : "только вам"}${saved ? " · сохранена в профиле" : ""}`);
+      if (chatId) {
+        db.publishStory(user.id, img, caption.trim(), duration, "chat", saved, chatId);
+        pushToast("success", "История опубликована", `От имени «${chatTitle || "чата"}» · видна участникам ${duration} ч`);
+      } else {
+        db.publishStory(user.id, img, caption.trim(), duration, privacy, saved);
+        pushToast("success", "История опубликована", `Видна ${duration} ч · ${privacy === "all" ? "всем" : privacy === "friends" ? "друзьям" : "только вам"}${saved ? " · сохранена в профиле" : ""}`);
+      }
       onClose();
     } catch { pushToast("error", "Не удалось опубликовать"); }
     finally { setBusy(false); }
@@ -170,7 +201,7 @@ export function StoryPublisher({ onClose }: { onClose: () => void }) {
         transition={{ duration: 0.16, ease: "easeOut" }} onClick={(e) => e.stopPropagation()}
         className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[420px] max-h-[85dvh] overflow-y-auto scroll-slim p-6">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="font-display font-bold text-[18px] text-[var(--tx)]">Новая история</h3>
+          <h3 className="font-display font-bold text-[18px] text-[var(--tx)]">{chatId ? `История: ${chatTitle || "канал"}` : "Новая история"}</h3>
           <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={20} /></button>
         </div>
 
@@ -202,19 +233,28 @@ export function StoryPublisher({ onClose }: { onClose: () => void }) {
           ))}
         </div>
 
-        <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Кто видит</label>
-        <div className="space-y-1.5 mb-4">
-          {([["all", "Все пользователи"], ["friends", "Только друзья"], ["private", "Только я"]] as const).map(([v, label]) => (
-            <button key={v} onClick={() => setPrivacy(v)}
-              className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13.5px] font-semibold cursor-pointer control-motion border ${
-                privacy === v ? "glass text-[var(--tx)] !border-[color-mix(in_srgb,var(--acc)_55%,transparent)]" : "glass-soft text-[var(--tx-dim)]"}`}>
-              <span className={`w-[16px] h-[16px] rounded-full border-2 flex items-center justify-center ${privacy === v ? "!border-[var(--acc)]" : "border-[var(--tx-faint)]"}`}>
-                {privacy === v && <span className="w-[8px] h-[8px] rounded-full" style={{ background: "var(--acc)" }} />}
-              </span>
-              {label}
-            </button>
-          ))}
-        </div>
+        {!chatId && (
+          <>
+            <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Кто видит</label>
+            <div className="space-y-1.5 mb-4">
+              {([["all", "Все пользователи"], ["friends", "Только друзья"], ["private", "Только я"]] as const).map(([v, label]) => (
+                <button key={v} onClick={() => setPrivacy(v)}
+                  className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13.5px] font-semibold cursor-pointer control-motion border ${
+                    privacy === v ? "glass text-[var(--tx)] !border-[color-mix(in_srgb,var(--acc)_55%,transparent)]" : "glass-soft text-[var(--tx-dim)]"}`}>
+                  <span className={`w-[16px] h-[16px] rounded-full border-2 flex items-center justify-center ${privacy === v ? "!border-[var(--acc)]" : "border-[var(--tx-faint)]"}`}>
+                    {privacy === v && <span className="w-[8px] h-[8px] rounded-full" style={{ background: "var(--acc)" }} />}
+                  </span>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {chatId && (
+          <p className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed mb-4">
+            История появится в ленте от имени «{chatTitle || "чата"}» и будет видна всем его участникам.
+          </p>
+        )}
 
         <button type="button" aria-pressed={saved} onClick={() => setSaved((v) => !v)}
           className="w-full flex items-center gap-3 glass-soft rounded-xl px-3.5 py-3 mb-5 cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
@@ -239,7 +279,7 @@ export function StoryPublisher({ onClose }: { onClose: () => void }) {
 }
 
 /* ================= ПРОСМОТРЩИК ================= */
-export function StoryViewer({ userId, authorIds, onClose, initialStoryId, storiesOverride }: { userId: string; authorIds?: string[]; onClose: () => void; initialStoryId?: string | null; storiesOverride?: db.StoryRow[] }) {
+export function StoryViewer({ userId, authorIds, chatId, onClose, initialStoryId, storiesOverride }: { userId: string; authorIds?: string[]; chatId?: string | null; onClose: () => void; initialStoryId?: string | null; storiesOverride?: db.StoryRow[] }) {
   const { user, tick, pushToast } = useApp();
   const [authorId, setAuthorId] = useState(userId);
   const [idx, setIdx] = useState(0);
@@ -258,13 +298,15 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId, storie
   const animateStoryEmoji = useEnergyEnabled("emojiStatuses");
 
   const author = useMemo(() => db.getUser(authorId), [authorId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const chatMeta = useMemo(() => (chatId && user ? db.getChatMeta(chatId, user.id) : null), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = useMemo(() => {
+    if (chatId) return sortStoriesAsc(storiesOverride ?? db.chatStories(chatId));
     if (storiesOverride) return sortStoriesAsc(storiesOverride.filter((s) => s.user_id === authorId));
     return sortStoriesAsc(user ? db.userProfileStories(authorId, user.id).filter((s) => {
       const active = s.created_at + s.duration_h * 3600000 > Date.now();
       return active || s.saved;
     }) : []);
-  }, [user, authorId, tick, storiesOverride]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user, authorId, chatId, tick, storiesOverride]); // eslint-disable-line react-hooks/exhaustive-deps
   const authorIdx = authorIds ? authorIds.indexOf(authorId) : -1;
   const mine = user?.id === authorId;
   const cur = startReady ? list[idx] : undefined;
@@ -366,7 +408,7 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId, storie
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cur?.id, paused, idx, showStats, replyOpen, authorIds, authorId, authorIdx, list.length, startReady]);
 
-  if (!user || !cur || !author) return null;
+  if (!user || !cur || (!author && !chatMeta)) return null;
   const likes = db.storyLikes(cur.id);
   const liked = likes.some((l) => l.user_id === user.id);
   const views = mine ? db.storyViews(cur.id) : [];
@@ -454,11 +496,15 @@ export function StoryViewer({ userId, authorIds, onClose, initialStoryId, storie
         <div className="absolute top-6 left-3 right-3 z-30 flex items-center gap-2.5">
           <span className="rounded-full p-[2px]" style={{ background: "var(--acc)" }}>
             <span className="block rounded-full p-[1.5px]" style={{ background: "rgba(2,6,12,0.7)" }}>
-              <Avatar name={db.displayName(author)} avatar={author.avatar} size={34} />
+              {chatMeta
+                ? <Avatar name={chatMeta.title || "Чат"} avatar={chatMeta.avatar} video={chatMeta.videoAvatar} size={34} />
+                : <Avatar name={author ? db.displayName(author) : "?"} avatar={author?.avatar} size={34} />}
             </span>
           </span>
           <div className="min-w-0 flex-1">
-            <div className="font-bold text-[13.5px] text-white truncate drop-shadow-sm">{mine ? "Моя история" : db.displayName(author)}</div>
+            <div className="font-bold text-[13.5px] text-white truncate drop-shadow-sm">
+              {chatMeta ? (chatMeta.title || "Чат") : mine ? "Моя история" : (author ? db.displayName(author) : "История")}
+            </div>
             <div className="text-[11px] text-[rgba(255,255,255,0.72)] truncate">
               {mine ? `${formatDayLabel(cur.created_at)}, ${formatTime(cur.created_at)} · ${cur.duration_h} ч` : `${formatDayLabel(cur.created_at)}, ${formatTime(cur.created_at)}`}
             </div>

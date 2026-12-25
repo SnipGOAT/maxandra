@@ -29,6 +29,10 @@ export interface Snapshot {
   storyViews?: Array<Record<string, unknown>>;
   storyLikes?: Array<Record<string, unknown>>;
   blocked?: Array<{ user_id: string; blocked_user_id: string; blocked_at: number }>;
+  contactNames?: Array<{ user_id: string; name: string }>;
+  commentCounts?: Array<{ post_id: string; count: number }>;
+  banned?: Array<{ chat_id: string; user_id: string; banned_by?: string | null; banned_at: number; reason?: string }>;
+  mutes?: Array<{ chat_id: string; user_id: string; muted_until: number }>;
   ts?: number;
   /** true, если снапшот инкрементальный (только изменения с since_ts) — импорт без wipe */
   incremental?: boolean;
@@ -194,7 +198,7 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
   };
   /* 401 от самих попыток входа (неверный пароль/код 2FA) — это ошибка формы,
      а не истёкшая сессия: не сбрасываем токен и показываем текст сервера. */
-  const isAuthAttempt = /^\/api\/auth\/(login|totp\/verify|register)$/.test(path);
+  const isAuthAttempt = /^\/api\/auth\/(login|totp\/verify|register|auto-login|verify-email)$/.test(path);
   if (res.status === 401 && !isAuthAttempt) {
     /* Сессия истекла или недействительна — сбрасываем токен */
     setToken(null);
@@ -318,6 +322,10 @@ async function connectWs() {
       if (d.t === "resync") { void loadSnapshot(); return; }
       if (d.t === "call") {
         for (const h of [...callHandlers]) { try { h(d); } catch (e) { console.error("[call] handler error:", e); } }
+        return;
+      }
+      if (d.t === "live") {
+        for (const h of [...liveHandlers]) { try { h(d); } catch (e) { console.error("[live] handler error:", e); } }
         return;
       }
       handlers.onRt(d);
@@ -1086,15 +1094,29 @@ export function authResetPasswordToken(token: string, newPassword: string): Prom
 export function authRequestVerification(username: string): Promise<void> {
   return apiJson("/api/auth/request-verification", { method: "POST", body: JSON.stringify({ username }) }).then(() => undefined);
 }
-/* Подтверждение email по ссылке из письма (страница /verify-email). */
-export function authVerifyEmail(token: string): Promise<{ ok: boolean; code?: string; error?: string }> {
-  return apiJson<{ ok: boolean; code?: string; error?: string }>("/api/auth/verify-email", { method: "POST", body: JSON.stringify({ token }) })
-    .then(() => ({ ok: true }))
+/* Подтверждение email по ссылке из письма (страница /verify-email).
+   Сервер сразу возвращает сессию и одноразовый код для deep link в приложение. */
+export interface VerifyEmailResult {
+  ok: boolean; code?: string; error?: string;
+  token?: string; user?: Record<string, unknown>; deepLinkCode?: string; totpRequired?: boolean;
+}
+export function authVerifyEmail(token: string): Promise<VerifyEmailResult> {
+  return apiJson<{ ok: boolean; token?: string; user?: Record<string, unknown>; deepLinkCode?: string; totp_required?: boolean }>("/api/auth/verify-email", {
+    method: "POST",
+    body: JSON.stringify({ token, deviceId: getDeviceId(), platform: getDevicePlatform() }),
+  })
+    .then((r) => ({ ok: true, token: r.token, user: r.user, deepLinkCode: r.deepLinkCode, totpRequired: r.totp_required }))
     .catch((e: unknown) => {
       const msg = e instanceof Error ? e.message : "invalid";
-      /* apiJson бросает только текст ошибки — код восстанавливаем по нему */
-      return { ok: false, code: msg.includes("истекла") ? "expired" : "invalid", error: msg };
+      const code = (e as { code?: string; status?: number })?.code;
+      return { ok: false, code: code || (msg.includes("истекла") ? "expired" : "invalid"), error: msg };
     });
+}
+export function authAutoLogin(code: string): Promise<{ user: Record<string, unknown>; token: string }> {
+  return apiJson<{ user: Record<string, unknown>; token: string }>("/api/auth/auto-login", {
+    method: "POST",
+    body: JSON.stringify({ code, deviceId: getDeviceId(), platform: getDevicePlatform() }),
+  });
 }
 
 /* ---------- Номер телефона на аккаунте (только для поиска контактов) ----------
@@ -1231,6 +1253,60 @@ export function rtCall(to: string, data: unknown) {
   wsSend(msg);
 }
 
+/* ---------- прямые трансляции: WebRTC-сигнализация и события через WebSocket ---------- */
+const liveHandlers = new Set<(msg: Record<string, unknown>) => void>();
+export function addLiveHandler(fn: (msg: Record<string, unknown>) => void): () => void {
+  liveHandlers.add(fn);
+  return () => { liveHandlers.delete(fn); };
+}
+export function rtLive(msg: Record<string, unknown>) {
+  if (mode !== "server") return;
+  wsSend({ ...msg, t: "live" });
+}
+
+/* ---------- комментарии, статистика, трансляции ---------- */
+export interface ChatStats {
+  type: string; title: string; created_at: number; members: number; joined7d: number; joined30d: number;
+  posts: number; comments: number; reactions: number; stories: number; liveNow: number; livesTotal: number; banned: number; muted: number;
+}
+export function apiChatStats(chatId: string): Promise<ChatStats> {
+  return apiJson<{ stats: ChatStats }>("/api/chats/" + encodeURIComponent(chatId) + "/stats").then((r) => r.stats);
+}
+export interface CommentsResponse {
+  postId: string;
+  comments: Array<Record<string, unknown>>;
+  reactions: Array<Record<string, unknown>>;
+  votes: Array<Record<string, unknown>>;
+  reads: Array<Record<string, unknown>>;
+  hasMore: boolean;
+}
+export function apiMessageComments(postId: string, limit = 200): Promise<CommentsResponse> {
+  return apiJson<CommentsResponse>("/api/message/" + encodeURIComponent(postId) + "/comments?limit=" + limit);
+}
+export interface LiveInfo {
+  id: string; chat_id: string; host_id: string; title: string; status: string; started_at: number; ended_at: number; peak_viewers: number;
+  host_name?: string; host_avatar?: string | null;
+}
+export interface LiveComment { id: string; live_id: string; user_id: string; text: string; created_at: number; name?: string; avatar?: string | null }
+export function apiGetLive(chatId: string): Promise<{ live: LiveInfo | null; comments: LiveComment[]; viewers: number }> {
+  return apiJson("/api/chats/" + encodeURIComponent(chatId) + "/live");
+}
+export function apiStartLive(chatId: string, title: string): Promise<{ live: LiveInfo }> {
+  return apiJson("/api/chats/" + encodeURIComponent(chatId) + "/live/start", { method: "POST", body: JSON.stringify({ title }) });
+}
+export function apiEndLive(liveId: string): Promise<{ ok: boolean }> {
+  return apiJson("/api/live/" + encodeURIComponent(liveId) + "/end", { method: "POST", body: JSON.stringify({}) });
+}
+export function apiLiveJoin(liveId: string, leave = false): Promise<{ ok: boolean; viewers: number }> {
+  return apiJson("/api/live/" + encodeURIComponent(liveId) + "/join", { method: "POST", body: JSON.stringify({ leave }) });
+}
+export function apiLiveComment(liveId: string, text: string): Promise<{ comment: LiveComment }> {
+  return apiJson("/api/live/" + encodeURIComponent(liveId) + "/comment", { method: "POST", body: JSON.stringify({ text }) });
+}
+export function apiLiveReact(liveId: string, emoji: string): Promise<{ ok: boolean }> {
+  return apiJson("/api/live/" + encodeURIComponent(liveId) + "/react", { method: "POST", body: JSON.stringify({ emoji }) });
+}
+
 /* ================= ПАПКИ ЧАТОВ ================= */
 export function apiChatFolders(): Promise<Record<string, unknown>> {
   return apiJson("/api/chat-folders");
@@ -1278,8 +1354,7 @@ function mapMusicTrack(r: Record<string, unknown>): MusicTrack | null {
 export function apiUserMusic(userId: string): Promise<MusicTrack[]> {
   if (mode !== "server" || !token) return Promise.resolve([]);
   return apiJson<{ tracks?: Array<Record<string, unknown>> }>("/api/users/" + encodeURIComponent(userId) + "/music")
-    .then((r) => (r.tracks || []).map(mapMusicTrack).filter((x): x is MusicTrack => !!x))
-    .catch(() => []);
+    .then((r) => (r.tracks || []).map(mapMusicTrack).filter((x): x is MusicTrack => !!x));
 }
 export function apiAddMusic(fileRef: string, title: string, artist: string, opts?: { pin?: boolean }): Promise<MusicTrack> {
   return apiJson<{ track: Record<string, unknown> }>("/api/music", { method: "POST", body: JSON.stringify({ fileRef, title, artist, pin: !!opts?.pin }) })

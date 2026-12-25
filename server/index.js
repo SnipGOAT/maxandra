@@ -28,6 +28,7 @@ import compression from 'compression';
 import { rateLimit } from 'express-rate-limit';
 import { createTransport } from 'nodemailer';
 import dns from "dns";
+import { isIP } from "net";
 import { pipeline } from "stream/promises";
 import { Transform } from "stream";
 
@@ -539,14 +540,27 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
   CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT, platform TEXT);
   CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, sid TEXT);
+  /* Одноразовые коды автовхода по ссылке из письма (deep link в приложение / fallback в браузер). */
+  CREATE TABLE IF NOT EXISTS auto_login_tokens(code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
     title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
     created_by TEXT, created_at INTEGER NOT NULL, auto_delete_timer INTEGER DEFAULT 0, video_avatar TEXT, wallpaper TEXT);
   CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
     joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
+  /* Мьют (muted_until=0 — навсегда) и бан подписчиков/участников канала/группы. */
+  CREATE TABLE IF NOT EXISTS chat_mutes(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, muted_until INTEGER DEFAULT 0,
+    muted_by TEXT, muted_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
+  CREATE TABLE IF NOT EXISTS chat_bans(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, banned_by TEXT,
+    banned_at INTEGER NOT NULL, reason TEXT DEFAULT '', PRIMARY KEY(chat_id, user_id));
+  CREATE TABLE IF NOT EXISTS chat_lives(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, host_id TEXT NOT NULL,
+    title TEXT DEFAULT '', status TEXT DEFAULT 'live', started_at INTEGER NOT NULL, ended_at INTEGER DEFAULT 0, peak_viewers INTEGER DEFAULT 0);
+  CREATE INDEX IF NOT EXISTS idx_chat_lives_chat ON chat_lives(chat_id, status, started_at);
+  CREATE TABLE IF NOT EXISTS live_comments(id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL,
+    text TEXT NOT NULL, created_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS idx_live_comments_live ON live_comments(live_id, created_at);
   CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
-    reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, scheduled_ts INTEGER);
+    reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, scheduled_ts INTEGER, thread_post_id TEXT);
   CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS message_hides(message_id TEXT NOT NULL, user_id TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
@@ -561,7 +575,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS muted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(user_id, chat_id));
   CREATE TABLE IF NOT EXISTS friends(user_id TEXT NOT NULL, friend_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, friend_id));
   CREATE TABLE IF NOT EXISTS stories(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, data TEXT NOT NULL, caption TEXT,
-    created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0);
+    created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0,
+    chat_id TEXT);
   CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
   CREATE TABLE IF NOT EXISTS story_likes(story_id TEXT NOT NULL, user_id TEXT NOT NULL, liked_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
   CREATE TABLE IF NOT EXISTS user_music(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, file_ref TEXT NOT NULL,
@@ -598,11 +613,18 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_chat_folder_chats_folder ON chat_folder_chats(folder_id);
   /* ---------- ПРЕВЬЮ ССЫЛОК ---------- */
   CREATE TABLE IF NOT EXISTS link_previews(url TEXT PRIMARY KEY, title TEXT, description TEXT, image_url TEXT,
-    site_name TEXT, fetched_at INTEGER NOT NULL);
+    site_name TEXT, fetched_at INTEGER NOT NULL, video INTEGER DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS link_preview_images(hash TEXT PRIMARY KEY, content_type TEXT NOT NULL, data BLOB NOT NULL, fetched_at INTEGER NOT NULL);
   /* ---------- ЗАБЛОКИРОВАННЫЕ ПОЛЬЗОВАТЕЛИ ---------- */
   CREATE TABLE IF NOT EXISTS blocked_users(user_id TEXT NOT NULL, blocked_user_id TEXT NOT NULL,
     blocked_at INTEGER NOT NULL, PRIMARY KEY(user_id, blocked_user_id));
   CREATE INDEX IF NOT EXISTS idx_blocked_users_user ON blocked_users(user_id);
+  /* ---------- КОНТАКТНЫЕ ИМЕНА (синхронизируются между устройствами владельца) ---------- */
+  CREATE TABLE IF NOT EXISTS contact_names(owner_id TEXT NOT NULL, target_user_id TEXT NOT NULL, name TEXT NOT NULL,
+    updated_at INTEGER NOT NULL, PRIMARY KEY(owner_id, target_user_id));
+  CREATE TABLE IF NOT EXISTS phone_contacts(owner_id TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL,
+    updated_at INTEGER NOT NULL, PRIMARY KEY(owner_id, phone));
+  CREATE INDEX IF NOT EXISTS idx_phone_contacts_owner ON phone_contacts(owner_id);
   CREATE TABLE IF NOT EXISTS admin_audit(
     id TEXT PRIMARY KEY,
     admin_id TEXT NOT NULL,
@@ -698,6 +720,9 @@ for (const sql of [
   "ALTER TABLE messages ADD COLUMN ttl INTEGER DEFAULT 0",
   "ALTER TABLE messages ADD COLUMN updated_at INTEGER DEFAULT 0",
   "ALTER TABLE messages ADD COLUMN scheduled_ts INTEGER",
+  "ALTER TABLE link_previews ADD COLUMN video INTEGER DEFAULT 0",
+  "ALTER TABLE messages ADD COLUMN thread_post_id TEXT",
+  "ALTER TABLE stories ADD COLUMN chat_id TEXT",
 ]) {
   try { db.exec(sql); } catch { /* колонка уже есть */ }
 }
@@ -712,6 +737,8 @@ try {
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, device_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_messages_file_ref ON messages(file_ref) WHERE file_ref IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_messages_scheduled ON messages(scheduled_ts) WHERE scheduled_ts IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_post_id, created_at) WHERE thread_post_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_stories_chat ON stories(chat_id, created_at) WHERE chat_id IS NOT NULL;
   `);
 } catch (e) { console.warn("⚠️ Отложенные индексы не созданы:", e.message); }
 
@@ -1102,7 +1129,9 @@ setInterval(() => {
    раньше он утекал всем участникам чатов через snapshot и поиск пользователей. */
 const pub = (u, self = false) => ({
   id: u.id, name: u.name, username: u.username, avatar: u.avatar ?? null, video_avatar: u.video_avatar ?? null,
-  birth_date: u.birth_date ?? null,
+  /* Дата рождения скрытого профиля не уходит другим пользователям (раньше
+     скрытие было только визуальным на клиенте). */
+  ...(self || String(u.birth_date_display || "full") !== "hidden" ? { birth_date: u.birth_date ?? null } : {}),
   birth_date_display: ["full", "dayMonth", "age", "hidden"].includes(String(u.birth_date_display || "")) ? String(u.birth_date_display) : "full",
   profile_stories_audience: ["all", "friends", "none"].includes(String(u.profile_stories_audience || "")) ? String(u.profile_stories_audience) : "all",
   profile_saved_stories: Number(u.profile_saved_stories ?? 1) ? 1 : 0,
@@ -1526,7 +1555,7 @@ function initShardSchemas() {
   const shardSchema = `
     CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
       kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
-      reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, scheduled_ts INTEGER);
+      reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, scheduled_ts INTEGER, thread_post_id TEXT);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_chat ON messages(chat_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_sender ON messages(sender_id);
     CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
@@ -1549,8 +1578,10 @@ function initShardSchemas() {
     /* Миграция шардов задним числом: колонка + индекс ПОСЛЕ неё + бэкфилл
        (CREATE TABLE IF NOT EXISTS не добавляет колонки существующим шардам). */
     try { shardDb.exec("ALTER TABLE messages ADD COLUMN scheduled_ts INTEGER"); } catch { /* колонка уже есть */ }
+    try { shardDb.exec("ALTER TABLE messages ADD COLUMN thread_post_id TEXT"); } catch { /* колонка уже есть */ }
     try {
       shardDb.exec("CREATE INDEX IF NOT EXISTS idx_shard_messages_scheduled ON messages(scheduled_ts) WHERE scheduled_ts IS NOT NULL");
+      shardDb.exec("CREATE INDEX IF NOT EXISTS idx_shard_messages_thread ON messages(thread_post_id, created_at) WHERE thread_post_id IS NOT NULL");
       shardDb.exec("UPDATE messages SET scheduled_ts=CAST(json_extract(CASE WHEN json_valid(extra) THEN extra ELSE '{}' END,'$.scheduledAt') AS INTEGER) WHERE scheduled_ts IS NULL AND extra LIKE '%scheduledAt%'");
     } catch { /* индекс/бэкфилл не критичны: планировщик упадёт в LIKE-фолбэк */ }
   }
@@ -1728,6 +1759,7 @@ function normalizeSyncOp(op) {
         const f = field(keys); if (f.err) return f.err;
         if (!f.present) continue;
         if (f.v !== null && (typeof f.v !== "string" || f.v.length > max)) return "bad " + keys[0];
+        if (keys[0] === "privacy" && f.v !== null && !["public", "private"].includes(String(f.v))) return "bad privacy";
         if (keys[0] === "title" || keys[0] === "avatar" || keys[0] === "description" || keys[0] === "privacy") {
           op[keys[0]] = f.v; if (row) row[keys[0]] = f.v;
         } else {
@@ -1865,6 +1897,7 @@ function validateProfileFields(r, me) {
     const v = r.video_avatar;
     if (v === null || v === "") r.video_avatar = null;
     else if (typeof v !== "string" || v.length > 128 || !/^[A-Za-z0-9:_-]+$/.test(v)) return { error: "bad video_avatar" };
+    else if (!canAttachFileRef(v, me)) return { error: "file_ref forbidden", status: 403 };
   }
   if (r.birthDate !== undefined && r.birth_date === undefined) r.birth_date = r.birthDate;
   delete r.birthDate;
@@ -1946,13 +1979,13 @@ function applyOp(op) {
          эффективного чтения истории. Активность пользователя — на шарде пользователя. */
       const shardDb = SHARD_COUNT <= 1 ? db : getShardDbForChat(r.chat_id);
       const userShardDb = SHARD_COUNT <= 1 ? db : getShardDb(r.sender_id);
-      shardDb.prepare(`INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,scheduled_ts)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      shardDb.prepare(`INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,scheduled_ts,thread_post_id)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET text=excluded.text, file_name=excluded.file_name, file_mime=excluded.file_mime,
         file_data=COALESCE(excluded.file_data,messages.file_data), file_ref=COALESCE(excluded.file_ref,messages.file_ref),
         reply_to=excluded.reply_to, edited=excluded.edited, forwarded_from=excluded.forwarded_from, extra=excluded.extra, scheduled_ts=excluded.scheduled_ts`)
         .run(r.id, r.chat_id, r.sender_id, r.kind ?? "text", r.text ?? "", r.file_name ?? null, r.file_mime ?? null,
-          r.file_data ?? null, r.file_ref ?? null, r.created_at ?? now(), r.reply_to ?? null, r.edited ?? 0, r.forwarded_from ?? null, r.extra ?? null, scheduledTsOf(r.extra ?? null));
+          r.file_data ?? null, r.file_ref ?? null, r.created_at ?? now(), r.reply_to ?? null, r.edited ?? 0, r.forwarded_from ?? null, r.extra ?? null, scheduledTsOf(r.extra ?? null), r.thread_post_id ?? null);
       /* Инкрементальный подсчёт активности пользователя для daily stats (в шард пользователя) */
       try {
         const msgDate = new Date((r.created_at ?? now())).toISOString().split('T')[0];
@@ -1977,19 +2010,23 @@ function applyOp(op) {
     }
     case "msg.delete": {
       const id = g(op, "id");
-      const msg = db.prepare("SELECT file_ref, extra FROM messages WHERE id=?").get(id);
-      for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "message_hides"]) {
-        db.prepare(`DELETE FROM ${t} WHERE message_id=?`).run(id);
+      /* Удаление поста удаляет и комментарии под ним (вместе с их реакциями/голосами/файлами). */
+      const toDelete = [id, ...db.prepare("SELECT id FROM messages WHERE thread_post_id=?").all(id).map((r) => String(r.id))];
+      for (const mid of toDelete) {
+        const msg = db.prepare("SELECT file_ref, extra FROM messages WHERE id=?").get(mid);
+        for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "message_hides"]) {
+          db.prepare(`DELETE FROM ${t} WHERE message_id=?`).run(mid);
+        }
+        db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(mid);
+        db.prepare("DELETE FROM messages WHERE id=?").run(mid);
+        if (msg && msg.file_ref && !db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(msg.file_ref)) {
+          deleteFileRef(msg.file_ref, deferredFileCleanup);
+        }
+        try {
+          const thumbId = String(parseExtraSafe(msg && msg.extra).thumbFileId || "");
+          if (/^[0-9a-f-]{36}$/.test(thumbId) && !db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId, deferredFileCleanup);
+        } catch { /* thumb cleanup best effort */ }
       }
-      db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(id);
-      db.prepare("DELETE FROM messages WHERE id=?").run(id);
-      if (msg && msg.file_ref && !db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(msg.file_ref)) {
-        deleteFileRef(msg.file_ref, deferredFileCleanup);
-      }
-      try {
-        const thumbId = String(parseExtraSafe(msg && msg.extra).thumbFileId || "");
-        if (/^[0-9a-f-]{36}$/.test(thumbId) && !db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId, deferredFileCleanup);
-      } catch { /* thumb cleanup best effort */ }
       break;
     }
     case "msg.update": {
@@ -2082,7 +2119,7 @@ function applyOp(op) {
       for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "pinned_messages"]) {
         db.prepare(`DELETE FROM ${t} WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)`).run(cid);
       }
-      for (const t of ["messages", "chat_members", "pinned_messages", "drafts", "chat_folder_chats", "pinned_chats", "archived_chats", "muted_chats", "chat_flags", "support_tickets"]) {
+      for (const t of ["messages", "chat_members", "pinned_messages", "drafts", "chat_folder_chats", "pinned_chats", "archived_chats", "muted_chats", "chat_flags", "support_tickets", "chat_mutes", "chat_bans", "chat_lives"]) {
         try { db.prepare(`DELETE FROM ${t} WHERE chat_id=?`).run(cid); } catch { /* optional table */ }
       }
       db.prepare("DELETE FROM chats WHERE id=?").run(cid);
@@ -2157,10 +2194,30 @@ function applyOp(op) {
       break;
     case "story.add": {
       const r = op.row ?? op;
-      db.prepare("INSERT OR IGNORE INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved) VALUES(?,?,?,?,?,?,?,?)")
-        .run(r.id, r.user_id, r.data, r.caption ?? null, r.created_at ?? now(), r.duration_h ?? 24, r.privacy ?? "all", r.saved ?? 0);
+      db.prepare("INSERT OR IGNORE INTO stories(id,user_id,data,caption,created_at,duration_h,privacy,saved,chat_id) VALUES(?,?,?,?,?,?,?,?,?)")
+        .run(r.id, r.user_id, r.data, r.caption ?? null, r.created_at ?? now(), r.duration_h ?? 24, r.privacy ?? "all", r.saved ?? 0, r.chat_id ?? null);
       break;
     }
+    case "chat.mute": {
+      db.prepare(`INSERT INTO chat_mutes(chat_id,user_id,muted_until,muted_by,muted_at) VALUES(?,?,?,?,?)
+        ON CONFLICT(chat_id,user_id) DO UPDATE SET muted_until=excluded.muted_until, muted_by=excluded.muted_by, muted_at=excluded.muted_at`)
+        .run(g(op, "chat_id"), g(op, "user_id"), Number(g(op, "muted_until") ?? 0) || 0, g(op, "muted_by") ?? null, Number(g(op, "muted_at")) || now());
+      break;
+    }
+    case "chat.unmute":
+      db.prepare("DELETE FROM chat_mutes WHERE chat_id=? AND user_id=?").run(g(op, "chat_id"), g(op, "user_id"));
+      break;
+    case "chat.ban": {
+      const cid = g(op, "chat_id"), uid = g(op, "user_id");
+      db.prepare("INSERT OR REPLACE INTO chat_bans(chat_id,user_id,banned_by,banned_at,reason) VALUES(?,?,?,?,?)")
+        .run(cid, uid, g(op, "banned_by") ?? null, Number(g(op, "banned_at")) || now(), String(g(op, "reason") ?? "").slice(0, 200));
+      db.prepare("DELETE FROM chat_members WHERE chat_id=? AND user_id=?").run(cid, uid);
+      db.prepare("DELETE FROM chat_mutes WHERE chat_id=? AND user_id=?").run(cid, uid);
+      break;
+    }
+    case "chat.unban":
+      db.prepare("DELETE FROM chat_bans WHERE chat_id=? AND user_id=?").run(g(op, "chat_id"), g(op, "user_id"));
+      break;
     case "story.update":
       db.prepare("UPDATE stories SET saved=? WHERE id=?").run(op.saved ?? 0, op.id);
       break;
@@ -2182,6 +2239,39 @@ function applyOp(op) {
       if (!r.story_id || !r.user_id) break;
       if (Number(r.liked)) db.prepare("INSERT OR REPLACE INTO story_likes(story_id,user_id,liked_at) VALUES(?,?,?)").run(r.story_id, r.user_id, Number(r.liked_at) || now());
       else db.prepare("DELETE FROM story_likes WHERE story_id=? AND user_id=?").run(r.story_id, r.user_id);
+      break;
+    }
+    case "contact.set": {
+      const owner = String(g(op, "owner_id") ?? op.owner_id ?? "");
+      const target = String(g(op, "user_id") ?? op.user_id ?? "");
+      const name = String(g(op, "name") ?? op.name ?? "").trim();
+      if (!owner || !target) break;
+      if (name) db.prepare("INSERT INTO contact_names(owner_id,target_user_id,name,updated_at) VALUES(?,?,?,?) ON CONFLICT(owner_id,target_user_id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at").run(owner, target, name, Number(g(op, "updated_at") ?? op.updated_at) || now());
+      else db.prepare("DELETE FROM contact_names WHERE owner_id=? AND target_user_id=?").run(owner, target);
+      break;
+    }
+    case "phonecontact.set": {
+      const owner = String(g(op, "owner_id") ?? op.owner_id ?? "");
+      const key = normalizePhoneKey(g(op, "phone") ?? op.phone);
+      const name = String(g(op, "name") ?? op.name ?? "").trim();
+      if (!owner || !key) break;
+      if (name) db.prepare("INSERT INTO phone_contacts(owner_id,phone,name,updated_at) VALUES(?,?,?,?) ON CONFLICT(owner_id,phone) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at").run(owner, key, name, Number(g(op, "updated_at") ?? op.updated_at) || now());
+      else db.prepare("DELETE FROM phone_contacts WHERE owner_id=? AND phone=?").run(owner, key);
+      break;
+    }
+    case "phonecontacts.sync": {
+      const owner = String(op.owner_id ?? g(op, "owner_id") ?? "");
+      if (!owner) break;
+      const list = Array.isArray(op.contacts) ? op.contacts.slice(0, 2000) : [];
+      db.prepare("DELETE FROM phone_contacts WHERE owner_id=?").run(owner);
+      const ts = now();
+      for (const c of list) {
+        if (!c || typeof c !== "object") continue;
+        const key = normalizePhoneKey(c.phone);
+        const name = String(c.name || "").trim().slice(0, 100);
+        if (!key || !name) continue;
+        db.prepare("INSERT OR REPLACE INTO phone_contacts(owner_id,phone,name,updated_at) VALUES(?,?,?,?)").run(owner, key, name, ts);
+      }
       break;
     }
     case "settings.upsert": {
@@ -2303,10 +2393,23 @@ function initializeDatabase() {
     "ALTER TABLE messages ADD COLUMN ttl INTEGER DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN updated_at INTEGER DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN scheduled_ts INTEGER",
+    "ALTER TABLE link_previews ADD COLUMN video INTEGER DEFAULT 0",
+    "ALTER TABLE messages ADD COLUMN thread_post_id TEXT",
+    "ALTER TABLE stories ADD COLUMN chat_id TEXT",
   ];
   for (const sql of migrations) {
     try { db.exec(sql); } catch { /* колонка уже есть */ }
   }
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS chat_mutes(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, muted_until INTEGER DEFAULT 0, muted_by TEXT, muted_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
+      CREATE TABLE IF NOT EXISTS chat_bans(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, banned_by TEXT, banned_at INTEGER NOT NULL, reason TEXT DEFAULT '', PRIMARY KEY(chat_id, user_id));
+      CREATE TABLE IF NOT EXISTS chat_lives(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, host_id TEXT NOT NULL, title TEXT DEFAULT '', status TEXT DEFAULT 'live', started_at INTEGER NOT NULL, ended_at INTEGER DEFAULT 0, peak_viewers INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS live_comments(id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_post_id, created_at) WHERE thread_post_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_stories_chat ON stories(chat_id, created_at) WHERE chat_id IS NOT NULL;
+    `);
+  } catch { /* noop */ }
   searchIndexAvailable = searchIndex.ensureSearchIndex(db);
   cleanupOrphanPinnedMessages();
 }
@@ -2465,7 +2568,7 @@ function initShardSchemas() {
   const shardSchema = `
     CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
       kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
-      reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, scheduled_ts INTEGER);
+      reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, scheduled_ts INTEGER, thread_post_id TEXT);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_chat ON messages(chat_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_shard_messages_sender ON messages(sender_id);
     CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
@@ -2488,8 +2591,10 @@ function initShardSchemas() {
     /* Миграция шардов задним числом: колонка + индекс ПОСЛЕ неё + бэкфилл
        (CREATE TABLE IF NOT EXISTS не добавляет колонки существующим шардам). */
     try { shardDb.exec("ALTER TABLE messages ADD COLUMN scheduled_ts INTEGER"); } catch { /* колонка уже есть */ }
+    try { shardDb.exec("ALTER TABLE messages ADD COLUMN thread_post_id TEXT"); } catch { /* колонка уже есть */ }
     try {
       shardDb.exec("CREATE INDEX IF NOT EXISTS idx_shard_messages_scheduled ON messages(scheduled_ts) WHERE scheduled_ts IS NOT NULL");
+      shardDb.exec("CREATE INDEX IF NOT EXISTS idx_shard_messages_thread ON messages(thread_post_id, created_at) WHERE thread_post_id IS NOT NULL");
       shardDb.exec("UPDATE messages SET scheduled_ts=CAST(json_extract(CASE WHEN json_valid(extra) THEN extra ELSE '{}' END,'$.scheduledAt') AS INTEGER) WHERE scheduled_ts IS NULL AND extra LIKE '%scheduledAt%'");
     } catch { /* индекс/бэкфилл не критичны: планировщик упадёт в LIKE-фолбэк */ }
   }
@@ -2502,14 +2607,20 @@ initShardSchemas();
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
         pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, video_avatar TEXT, birth_date TEXT, birth_date_display TEXT DEFAULT 'full', profile_stories_audience TEXT DEFAULT 'all', profile_saved_stories INTEGER DEFAULT 1, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, ua TEXT, device_id TEXT, platform TEXT);
+      CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, sid TEXT);
+      CREATE TABLE IF NOT EXISTS auto_login_tokens(code_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, type TEXT NOT NULL CHECK(type IN ('direct','group','channel')),
         title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
         created_by TEXT, created_at INTEGER NOT NULL, video_avatar TEXT, wallpaper TEXT);
       CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
         joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
+      CREATE TABLE IF NOT EXISTS chat_mutes(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, muted_until INTEGER DEFAULT 0, muted_by TEXT, muted_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
+      CREATE TABLE IF NOT EXISTS chat_bans(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, banned_by TEXT, banned_at INTEGER NOT NULL, reason TEXT DEFAULT '', PRIMARY KEY(chat_id, user_id));
+      CREATE TABLE IF NOT EXISTS chat_lives(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, host_id TEXT NOT NULL, title TEXT DEFAULT '', status TEXT DEFAULT 'live', started_at INTEGER NOT NULL, ended_at INTEGER DEFAULT 0, peak_viewers INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS live_comments(id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
         kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
-        reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT);
+        reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, thread_post_id TEXT);
       CREATE TABLE IF NOT EXISTS message_reads(message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
       CREATE TABLE IF NOT EXISTS message_hides(message_id TEXT NOT NULL, user_id TEXT NOT NULL, hidden_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
       CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
@@ -2524,7 +2635,7 @@ initShardSchemas();
       CREATE TABLE IF NOT EXISTS muted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(user_id, chat_id));
       CREATE TABLE IF NOT EXISTS friends(user_id TEXT NOT NULL, friend_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, friend_id));
       CREATE TABLE IF NOT EXISTS stories(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, data TEXT NOT NULL, caption TEXT,
-        created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0);
+        created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0, chat_id TEXT);
       CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
       CREATE TABLE IF NOT EXISTS story_likes(story_id TEXT NOT NULL, user_id TEXT NOT NULL, liked_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
       CREATE TABLE IF NOT EXISTS user_music(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, file_ref TEXT NOT NULL,
@@ -2532,6 +2643,14 @@ initShardSchemas();
       CREATE INDEX IF NOT EXISTS idx_user_music_user ON user_music(user_id, created_at);
       CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, name TEXT, mime TEXT, size INTEGER DEFAULT 0,
         created_at INTEGER NOT NULL, owner_id TEXT);
+      CREATE TABLE IF NOT EXISTS link_previews(url TEXT PRIMARY KEY, title TEXT, description TEXT, image_url TEXT,
+        site_name TEXT, fetched_at INTEGER NOT NULL, video INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS link_preview_images(hash TEXT PRIMARY KEY, content_type TEXT NOT NULL, data BLOB NOT NULL, fetched_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS contact_names(owner_id TEXT NOT NULL, target_user_id TEXT NOT NULL, name TEXT NOT NULL,
+        updated_at INTEGER NOT NULL, PRIMARY KEY(owner_id, target_user_id));
+      CREATE TABLE IF NOT EXISTS phone_contacts(owner_id TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL,
+        updated_at INTEGER NOT NULL, PRIMARY KEY(owner_id, phone));
+      CREATE INDEX IF NOT EXISTS idx_phone_contacts_owner ON phone_contacts(owner_id);
       CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_members_user ON chat_members(user_id);
       CREATE INDEX IF NOT EXISTS idx_message_reads_message ON message_reads(message_id);
@@ -2571,6 +2690,17 @@ initShardSchemas();
 
 /* ================= EXPRESS ================= */
 const app = express();
+
+/* Express 4 не ловит reject из async-обработчиков: ошибка БД внутри async-роута
+   подвешивала запрос навсегда. Оборачиваем все async-хендлеры в catch(next). */
+for (const method of ["get", "post", "put", "patch", "delete", "all"]) {
+  const orig = app[method].bind(app);
+  app[method] = (routePath, ...handlers) => orig(routePath, ...handlers.map((h) => (
+    typeof h === "function" && h.constructor && h.constructor.name === "AsyncFunction"
+      ? (req, res, next) => { Promise.resolve(h(req, res, next)).catch(next); }
+      : h
+  )));
+}
 
 /* Trust proxy: по умолчанию ВЫКЛ — иначе любой клиент может подделать X-Forwarded-For
    и обойти IP-based rate limiting (express-rate-limit ERR_ERL_PERMISSIVE_TRUST_PROXY).
@@ -2926,6 +3056,11 @@ db.exec(`CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id)
 // Функция отправки push-уведомления пользователю
 async function sendPushNotification(userId, payload) {
   const subs = db.prepare("SELECT * FROM push_subscriptions WHERE user_id = ?").all(userId);
+  /* soundOn раньше была объявлена только в notifyNewMessage — здесь это давало
+     ReferenceError при сборке FCM/APNs payload для мобильных подписок (пуши
+     звонков молча не уходили). */
+  const soundOn = !(payload && (payload.silent === true || payload.sound === false || payload.silent === "true"));
+  const isCallPush = !!(payload && (payload.type === "call" || (payload.data && payload.data.type === "call")));
   
   for (const sub of subs) {
     try {
@@ -2969,14 +3104,14 @@ async function sendPushNotification(userId, payload) {
               android: {
                 priority: 'high',
                 notification: {
-                  sound: 'notification_sound',
-                  channelId: payload.data && payload.data.type === 'call' ? 'calls' : 'messages'
+                  sound: isCallPush ? 'notification_sound' : (soundOn ? 'notification_sound' : undefined),
+                  channelId: isCallPush ? 'calls' : (soundOn ? 'messages' : 'silent')
                 }
               },
               apns: {
                 payload: {
                   aps: {
-                    sound: soundOn ? 'notification-sound.mp3' : undefined
+                    sound: soundOn ? (isCallPush ? 'default' : 'notification-sound.mp3') : undefined
                   }
                 }
               }
@@ -3002,7 +3137,7 @@ async function sendPushNotification(userId, payload) {
 }
 
 // Отправка уведомления о новом сообщении
-async function notifyNewMessage(chatId, messageId, recipientIds, senderName, preview) {
+async function notifyNewMessage(chatId, messageId, recipientIds, senderName, preview, senderId = "") {
   console.log(`🔔 [notifyNewMessage] Начинаем отправку уведомлений для чата ${chatId}, сообщение ${messageId}`);
   console.log(`🔔 [notifyNewMessage] Получатели: ${recipientIds.join(', ')}`);
   /* текст сообщения и push-токены в логи НЕ пишем: только длины/хеши тел. */
@@ -3046,19 +3181,22 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
       continue;
     }
     const rawPreview = preview || 'Новое сообщение';
+    /* Имя отправителя в пуше — контактное имя получателя (если задано/из телефонной книги). */
+    const displaySender = (senderId && contactAliasOf(recipientId, senderId)) || senderName || "";
+    const pushTitleFor = isDirectChat ? (displaySender || "MAXandra") : (chatTitle || displaySender || "MAXandra");
     /* В группах в теле пуша добавляем автора: «Имя: текст». */
     const notifBody = previewOn
-      ? (isDirectChat || isChannelChat ? rawPreview : `${senderName || "Сообщение"}: ${rawPreview}`)
+      ? (isDirectChat || isChannelChat ? rawPreview : `${displaySender || "Сообщение"}: ${rawPreview}`)
       : 'Новое сообщение';
     const bodyHash = crypto.createHash("sha256").update(String(notifBody || "")).digest("hex").slice(0, 16);
     console.log(`📱 [notifyNewMessage] Уведомление bodyLen=${String(notifBody || "").length} bodyHash=${bodyHash}`);
     const payload = {
-      title: pushTitle,
+      title: pushTitleFor,
       body: notifBody,
       chatId,
       chatTitle,
       messageId,
-      senderName,
+      senderName: displaySender,
       /* PNG-иконки: Chrome не показывает SVG в уведомлениях, а favicon.svg ещё и весит 1.1 МБ. */
       icon: '/android-chrome-192x192.png',
       badge: '/favicon-32x32.png',
@@ -3231,10 +3369,14 @@ function dispatchNewMessageNotifications(row, { includeInfo = true } = {}) {
   const isDirectChat = String(chat.type || "direct") === "direct";
   const chatTitle = String(chat.title || "").trim();
   const members = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=?").all(chatId);
-  const recipientIds = members.map((m) => String(m.user_id)).filter((id) => id && id !== senderId);
+  let recipientIds = members.map((m) => String(m.user_id)).filter((id) => id && id !== senderId);
+  /* Комментарий в ветке: уведомляем автора поста и админов чата (а не всех подписчиков). */
+  if (row.thread_post_id) {
+    const parent = db.prepare("SELECT sender_id FROM messages WHERE id=?").get(String(row.thread_post_id));
+    const managers = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=? AND role IN ('owner','admin')").all(chatId).map((m) => String(m.user_id));
+    recipientIds = [...new Set([parent?.sender_id, ...managers].filter(Boolean).map(String))].filter((id) => id !== senderId);
+  }
   const preview = messagePreviewFor(row);
-  const inAppTitle = isDirectChat || !chatTitle ? String(sender.name || "MAXandra") : chatTitle;
-  const inAppBody = isDirectChat || !chatTitle ? preview : `${sender.name || "Сообщение"}: ${preview}`;
   const info = {
     chatId,
     senderId,
@@ -3251,11 +3393,17 @@ function dispatchNewMessageNotifications(row, { includeInfo = true } = {}) {
     while ((match = mentionRegex.exec(String(row.text))) !== null) {
       const username = match[1].toLowerCase();
       const mu = db.prepare("SELECT id FROM users WHERE LOWER(username) = ?").get(username);
-      if (mu && allowed.includes(String(mu.id)) && String(mu.id) !== senderId) mentionedIds.add(String(mu.id));
+      if (!mu || String(mu.id) === senderId) continue;
+      const mid = String(mu.id);
+      /* Упоминание в комментарии уведомляет упомянутого участника чата, даже если он не автор поста/админ. */
+      if (!allowed.includes(mid) && row.thread_post_id && members.some((m) => String(m.user_id) === mid) && !isBlockedBetween(mid, senderId)) {
+        allowed.push(mid);
+      }
+      if (allowed.includes(mid)) mentionedIds.add(mid);
     }
   }
   if (includeInfo) broadcastAudience(allowed, { t: "info", info, src: null });
-  notifyNewMessage(chatId, String(row.id || ""), allowed, sender.name, preview).catch((err) => {
+  notifyNewMessage(chatId, String(row.id || ""), allowed, sender.name, preview, senderId).catch((err) => {
     console.error("[notify] error:", err);
   });
   for (const recipientId of allowed) {
@@ -3263,13 +3411,17 @@ function dispatchNewMessageNotifications(row, { includeInfo = true } = {}) {
     if (muted) continue;
     const st = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(recipientId);
     if (st && Number(st.notifications) === 0) continue;
+    /* Контактное имя получателя для уведомления (синхронизируется из телефонной книги). */
+    const displaySender = contactAliasOf(recipientId, senderId) || String(sender.name || "MAXandra");
     if (mentionedIds.has(recipientId)) {
-      createNotification(recipientId, "mention", isDirectChat ? "Упоминание" : (chatTitle || "Упоминание"), `${sender.name} упомянул вас`, {
-        chatId, messageId: String(row.id || ""), senderId, senderName: sender.name,
+      createNotification(recipientId, "mention", isDirectChat ? "Упоминание" : (chatTitle || "Упоминание"), `${displaySender} упомянул вас`, {
+        chatId, messageId: String(row.id || ""), senderId, senderName: displaySender,
       }).catch((err) => console.error("[createNotification] mention error:", err));
     } else {
+      const inAppTitle = isDirectChat || !chatTitle ? displaySender : chatTitle;
+      const inAppBody = isDirectChat || !chatTitle ? preview : `${displaySender}: ${preview}`;
       createNotification(recipientId, "message", inAppTitle, inAppBody, {
-        chatId, messageId: String(row.id || ""), senderId, senderName: sender.name,
+        chatId, messageId: String(row.id || ""), senderId, senderName: displaySender,
       }).catch((err) => console.error("[createNotification] error:", err));
     }
   }
@@ -3698,6 +3850,20 @@ function isSafeMedia(mime) {
   return SAFE_MEDIA_MIME.has(String(mime || "").toLowerCase());
 }
 
+/** Допустимый file_data/fileData: base64 или безопасный data:-URL (без SVG/HTML/JS). */
+function isSafeInlineFileData(value) {
+  const raw = String(value || "");
+  if (!raw) return true;
+  if (!/^data:/i.test(raw)) return /^[a-z0-9+/=\s]+$/i.test(raw);
+  const m = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+)(?:;[a-z0-9=.+-]+)*;base64,([a-z0-9+/=\s]+)$/i.exec(raw);
+  if (!m) return false;
+  const mime = m[1].toLowerCase();
+  if (/^image\/(jpeg|jpg|png|gif|webp|avif|bmp)$/.test(mime)) return true;
+  if (/^(audio|video)\/[a-z0-9.+-]+$/.test(mime)) return true;
+  if (mime === "text/plain" || mime === "application/pdf" || mime === "application/octet-stream") return true;
+  return false;
+}
+
 /* ================= ШИФРОВАНИЕ ФАЙЛОВ НА ДИСКЕ (AES-256-GCM) ================= */
 const FILE_ENCRYPTION_KEY_HEX = process.env.FILE_ENCRYPTION_KEY || "";
 const FILE_ENCRYPTION_KEY = FILE_ENCRYPTION_KEY_HEX ? Buffer.from(FILE_ENCRYPTION_KEY_HEX, "hex") : null;
@@ -4064,23 +4230,63 @@ function verifyEmailByToken(token) {
     return { ok: false, status: 400, error: "Ссылка истекла", code: "expired" };
   }
   db.prepare("UPDATE users SET email_verified=1, verification_token=NULL, verification_expires=NULL WHERE id=?").run(row.id);
-  return { ok: true };
+  return { ok: true, userId: String(row.id) };
 }
 
-/* Подтверждение со страницы /verify-email (SPA шлёт токен из адресной строки) */
+/* Одноразовый код автовхода (10 минут, хранится только SHA-256-хеш). */
+function issueAutoLoginCode(userId) {
+  try { db.prepare("DELETE FROM auto_login_tokens WHERE expires_at < ?").run(now()); } catch { /* noop */ }
+  const code = crypto.randomBytes(24).toString("hex");
+  const hash = crypto.createHash("sha256").update(code).digest("hex");
+  db.prepare("INSERT OR REPLACE INTO auto_login_tokens(code_hash,user_id,expires_at) VALUES(?,?,?)").run(hash, userId, now() + 10 * 60 * 1000);
+  return code;
+}
+
+/* Подтверждение со страницы /verify-email (SPA шлёт токен из адресной строки).
+   Сразу выдаём сессию (для кнопки автовхода в браузере) и одноразовый код
+   для deep link в нативное приложение / fallback-страницы. */
 app.post("/api/auth/verify-email", (req, res) => {
   const token = String((req.body || {}).token || "");
   const r = verifyEmailByToken(token);
   if (!r.ok) return res.status(r.status).json({ error: r.error, code: r.code });
-  res.json({ ok: true });
+  const row = db.prepare("SELECT * FROM users WHERE id=?").get(r.userId);
+  if (!row) return res.status(400).json({ error: "Пользователь не найден", code: "invalid" });
+  if (Number(row.banned_until || 0) > now()) return res.status(403).json({ error: "Аккаунт заблокирован", code: "banned" });
+  /* Если включена 2FA — не выдаём сессию/код автовхода в обход второго фактора. */
+  if (Number(row.totp_enabled || 0) === 1) {
+    return res.json({ ok: true, totp_required: true });
+  }
+  const sessionToken = issueToken(row.id, req);
+  const deepLinkCode = issueAutoLoginCode(row.id);
+  res.json({ ok: true, token: sessionToken, user: pub(row, true), deepLinkCode });
 });
 
-/* Совместимость со ссылками из ранее отправленных писем: подтверждаем и редиректим на страницу результата */
+/* Совместимость со ссылками из ранее отправленных писем: подтверждаем и редиректим на страницу результата.
+   НЕ выдаём здесь код/сессию в URL (утечка в логи/Referer/историю); автовход — только через POST-страницу. */
 app.get("/api/auth/verify-email", (req, res) => {
   const token = String(req.query.token || "");
   const r = verifyEmailByToken(token);
   const status = r.ok ? "success" : (r.code === "expired" ? "expired" : "invalid");
   res.redirect(302, `${baseUrl(req)}/verify-email?status=${status}`);
+});
+
+/* Обмен одноразового кода автовхода (из deep link maxandra://auth?code=... или
+   fallback-страницы ?auto=...) на полноценную сессию. Код одноразовый, 10 минут. */
+app.post("/api/auth/auto-login", (req, res) => {
+  const raw = String((req.body || {}).code || "").trim();
+  if (!raw || raw.length < 16 || raw.length > 128) return res.status(400).json({ error: "Недействительный код" });
+  const hash = crypto.createHash("sha256").update(raw).digest("hex");
+  const rec = db.prepare("SELECT user_id, expires_at FROM auto_login_tokens WHERE code_hash=?").get(hash);
+  if (!rec) return res.status(401).json({ error: "Код недействителен или уже использован" });
+  db.prepare("DELETE FROM auto_login_tokens WHERE code_hash=?").run(hash);
+  if (Number(rec.expires_at) < now()) return res.status(401).json({ error: "Срок действия кода истёк" });
+  const row = db.prepare("SELECT * FROM users WHERE id=?").get(rec.user_id);
+  if (!row) return res.status(401).json({ error: "Пользователь не найден" });
+  if (Number(row.banned_until || 0) > now()) return res.status(403).json({ error: "Аккаунт заблокирован" });
+  if (row.email && Number(row.email_verified) !== 1) return res.status(403).json({ error: "Email не подтверждён" });
+  if (Number(row.totp_enabled || 0) === 1) return res.status(403).json({ error: "Для входа включите двухфакторную аутентификацию" });
+  const sessionToken = issueToken(row.id, req);
+  res.json({ ok: true, user: pub(row, true), token: sessionToken });
 });
 
 /* ================= TOTP (2FA) ================= */
@@ -4118,6 +4324,7 @@ app.post("/api/auth/totp/enable", async (req, res) => {
   const matched = verifyTOTPWithCounter(secret, code);
   if (matched === null) return res.status(400).json({ error: "Неверный код" });
   db.prepare("UPDATE users SET totp_secret=?, totp_enabled=1, totp_last_counter=? WHERE id=?").run(secret, matched, userId);
+  try { db.prepare("DELETE FROM auto_login_tokens WHERE user_id=?").run(userId); } catch { /* noop */ }
   res.json({ ok: true });
 });
 /* Выключить 2FA. Требует пароль (reauth): одного украденного JWT недостаточно,
@@ -4132,6 +4339,7 @@ app.post("/api/auth/totp/disable", async (req, res) => {
     return res.status(403).json({ error: "Неверный пароль" });
   }
   db.prepare("UPDATE users SET totp_secret=NULL, totp_enabled=0, totp_last_counter=0 WHERE id=?").run(userId);
+  try { db.prepare("DELETE FROM auto_login_tokens WHERE user_id=?").run(userId); } catch { /* noop */ }
   res.json({ ok: true });
 });
 /* Статус 2FA для текущего пользователя. */
@@ -4259,6 +4467,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
     .run(await hashPassword(newPassword, salt), salt, row.id);
   db.prepare("DELETE FROM sessions WHERE user_id=?").run(row.id);
   db.prepare("DELETE FROM ws_tokens WHERE user_id=?").run(row.id);
+  try { db.prepare("DELETE FROM auto_login_tokens WHERE user_id=?").run(row.id); } catch { /* noop */ }
   disconnectUser(row.id, "password_reset");
   res.json({ ok: true });
 });
@@ -4287,7 +4496,12 @@ app.post("/api/auth/phone/set", authLimiter, (req, res) => {
   if (!/^\+\d{7,15}$/.test(p)) return res.status(400).json({ error: "Некорректный номер телефона" });
   const existing = db.prepare("SELECT id FROM users WHERE phone=? AND id<>?").get(p, userId);
   if (existing) return res.status(409).json({ error: "Этот номер уже привязан к другому аккаунту" });
-  db.prepare("UPDATE users SET phone=?, phone_verified=0 WHERE id=?").run(p, userId);
+  try {
+    db.prepare("UPDATE users SET phone=?, phone_verified=0 WHERE id=?").run(p, userId);
+  } catch (e) {
+    if (/UNIQUE/i.test(String(e && e.message || ""))) return res.status(409).json({ error: "Этот номер уже привязан к другому аккаунту" });
+    throw e;
+  }
   const row = db.prepare("SELECT id,name,username,avatar,video_avatar,status,phone,phone_verified FROM users WHERE id=?").get(userId);
   res.json({ ok: true, phone: p, user: row });
 });
@@ -4666,37 +4880,54 @@ app.delete("/api/blocked-users/:userId", (req, res) => {
 /* ================= ПРЕВЬЮ ССЫЛОК ================= */
 /* Проверка IP на принадлежность к приватным/служебным диапазонам (защита от SSRF). */
 function isPrivateIp(ip) {
-  const addr = String(ip || "").trim().toLowerCase();
+  let addr = String(ip || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
   if (!addr) return true;
-  if (addr === "::1" || addr === "::") return true;
-  if (addr.startsWith("fc") || addr.startsWith("fd")) return true; /* fc00::/8 unique-local */
-  if (/^fe[89ab]/.test(addr)) return true; /* fe80::/10 link-local */
-  if (addr.startsWith("ff")) return true; /* multicast */
-  if (addr.startsWith("::ffff:")) {
-    const tail = addr.slice("::ffff:".length);
+  const zone = addr.indexOf("%");
+  if (zone >= 0) addr = addr.slice(0, zone);
+  if (addr === "::" || addr === "::1" || addr === "0:0:0:0:0:0:0:1" || addr === "0:0:0:0:0:0:0:0") return true;
+  if (/^::ffff:/.test(addr)) {
+    const tail = addr.slice(7);
     if (/^\d+\.\d+\.\d+\.\d+$/.test(tail)) return isPrivateIp(tail);
+    const hex = addr.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (hex) {
+      const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16);
+      return isPrivateIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    const dotted = addr.match(/^::ffff:([0-9a-f]{1,4}):(\d+\.\d+\.\d+\.\d+)$/);
+    if (dotted) {
+      const hi = parseInt(dotted[1], 16);
+      return isPrivateIp(`${hi >> 8}.${hi & 255}.${dotted[2]}`);
+    }
+    return true;
   }
-  /* Глобальные IPv6 (2000::/3 и т.п.) после отсева приватных префиксов выше —
-     публичные: раньше они попадали в parts.length !== 4 и блокировали,
-     например, fcm.googleapis.com (web push) на dual-stack DNS. */
-  if (addr.includes(":")) return false;
+  if (addr.includes(":")) {
+    /* IPv6: блокируем loopback, ULA, link-local, multicast, documentation
+       и NAT64/6to4-туннели, через которые возможен обход. */
+    if (/^(fc|fd)/.test(addr)) return true;
+    if (/^fe[89ab]/.test(addr)) return true;
+    if (/^ff/.test(addr)) return true;
+    if (/^2001:(db8|10|2|0)(:|$)/.test(addr)) return true;
+    if (/^100::/.test(addr)) return true;
+    if (/^(64:ff9b|2002):/.test(addr)) return true;
+    return false;
+  }
   const parts = addr.split(".").map(Number);
   if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
-  const [a, b] = parts;
+  const [a, b, c] = parts;
   if (a === 0 || a === 10 || a === 127) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
   if (a === 169 && b === 254) return true; /* link-local / cloud metadata */
   if (a === 100 && b >= 64 && b <= 127) return true; /* CGNAT 100.64/10 */
   if (a >= 224) return true; /* multicast 224/4 + reserved 240/4 + broadcast */
-  if (a === 192 && b === 0) return true; /* 192.0.0/24 IETF special (incl. TEST-NET-1) */
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; /* IETF special / TEST-NET-1 */
   if (a === 198 && (b === 18 || b === 19)) return true; /* benchmarking 198.18/15 */
-  if ((a === 198 && b === 51 && parts[2] === 100) || (a === 203 && b === 0 && parts[2] === 113)) return true; /* documentation ranges */
+  if ((a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) return true; /* documentation */
   return false;
 }
-/* Безопасный fetch публичного URL: только http/https, DNS-резолв с запретом
-   приватных адресов, таймаут 5c, лимит тела 1 МБ, редиректы вручную с перепроверкой. */
-async function fetchPublicUrl(rawUrl) {
+/* Безопасная загрузка публичного URL: только http/https, DNS-пиннинг с запретом
+   приватных адресов (включая IPv6 в скобках), таймаут, лимит байт, ручные редиректы. */
+async function fetchPublicResource(rawUrl, { binary = false, maxBytes = 1024 * 1024, accept = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5" } = {}) {
   let current = rawUrl;
   for (let hop = 0; hop <= 5; hop++) {
     let u;
@@ -4704,27 +4935,28 @@ async function fetchPublicUrl(rawUrl) {
     if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("bad protocol");
     if (u.username || u.password) throw new Error("credentials in url forbidden");
     if (u.port && u.port !== "80" && u.port !== "443") throw new Error("bad port");
-    const host = u.hostname;
-    const isIpLiteral = /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":");
+    const host = u.hostname.replace(/^\[|\]$/g, "");
     let ips = [];
-    if (isIpLiteral) ips = [host];
+    if (isIP(host)) ips = [host];
     else ips = (await dns.promises.lookup(host, { all: true })).map((r) => r.address);
     if (!ips.length || ips.some(isPrivateIp)) throw new Error("blocked address");
-    /* ПИННИНГ DNS: запрос идёт на ПРОВЕРЕННЫЙ IP (lookup подменён), а SNI/Host
-       остаются исходным хостом. Иначе второй резолв внутри fetch мог отдать
-       приватный адрес (DNS-rebinding TOCTOU). */
     const pinnedIp = ips[0];
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const timer = setTimeout(() => ctrl.abort(), 6000);
     let resp;
     try {
       resp = await new Promise((resolve, reject) => {
         const lib = u.protocol === "https:" ? https : http;
         const req = lib.request(u, {
           method: "GET",
-          headers: { "User-Agent": "MAXandra/1.0 link-preview", Host: u.host },
-          servername: u.hostname,
-          lookup: (_h, _o, cb) => cb(null, pinnedIp, pinnedIp.includes(":") ? 6 : 4),
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; MAXandraBot/1.0; +https://maxandra)",
+            Accept: accept,
+            "Accept-Language": "ru,en;q=0.8",
+            Host: u.host,
+          },
+          servername: host,
+          lookup: (_h, _o, cb) => cb(null, pinnedIp, isIP(pinnedIp) || 4),
           signal: ctrl.signal,
         }, resolve);
         req.on("error", reject);
@@ -4740,39 +4972,204 @@ async function fetchPublicUrl(rawUrl) {
       continue;
     }
     if (status < 200 || status >= 300) { resp.resume(); throw new Error(`upstream ${status}`); }
-    const chunks = [];
-    let total = 0;
-    for await (const chunk of resp) {
-      total += chunk.length;
-      if (total > 1024 * 1024) break;
-      chunks.push(chunk);
-    }
-    return Buffer.concat(chunks).toString("utf8");
+    const ctype = String(resp.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (binary && !/^image\/(jpeg|jpg|png|webp|gif|avif|bmp)$/.test(ctype)) { resp.resume(); throw new Error("not image"); }
+    const buffer = await new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      let done = false;
+      const finish = (err) => {
+        if (done) return;
+        done = true;
+        if (err) reject(err); else resolve(Buffer.concat(chunks));
+      };
+      resp.on("data", (chunk) => {
+        total += chunk.length;
+        if (total > maxBytes) { finish(new Error("response too large")); try { resp.destroy(); } catch { /* noop */ } return; }
+        chunks.push(chunk);
+      });
+      resp.on("end", () => finish(null));
+      resp.on("error", (e) => finish(e));
+    });
+    return { buffer, contentType: ctype, finalUrl: current };
   }
   throw new Error("too many redirects");
 }
-
+function decodeHtmlEntities(s) {
+  return String(s || "").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, code) => {
+    const c = String(code).toLowerCase();
+    if (c === "amp") return "&";
+    if (c === "lt") return "<";
+    if (c === "gt") return ">";
+    if (c === "quot") return '"';
+    if (c === "apos" || c === "nbsp") return c === "apos" ? "'" : " ";
+    const named = { mdash: "—", ndash: "–", hellip: "…", laquo: "«", raquo: "»", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”", copy: "©", reg: "®", trade: "™" };
+    if (named[c]) return named[c];
+    if (c.startsWith("#x")) { try { return String.fromCodePoint(parseInt(c.slice(2), 16)); } catch { return m; } }
+    if (c.startsWith("#")) { try { return String.fromCodePoint(parseInt(c.slice(1), 10)); } catch { return m; } }
+    return m;
+  });
+}
+function cleanPreviewText(value, max = 400) {
+  return decodeHtmlEntities(String(value ?? "")).replace(/\s+/g, " ").trim().slice(0, max);
+}
+function parseHtmlMeta(html) {
+  const meta = new Map();
+  const tags = String(html || "").match(/<meta\b[^>]*>/gi) || [];
+  for (const tag of tags) {
+    const attrs = {};
+    const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+    let m;
+    while ((m = re.exec(tag)) !== null) attrs[m[1].toLowerCase()] = decodeHtmlEntities(m[2] ?? m[3] ?? m[4] ?? "");
+    const key = String(attrs.property || attrs.name || attrs.itemprop || "").trim().toLowerCase();
+    const content = String(attrs.content || "").trim();
+    if (key && content && !meta.has(key)) meta.set(key, content);
+  }
+  const linkImage = (() => {
+    const tags = String(html || "").match(/<link\b[^>]*>/gi) || [];
+    for (const tag of tags) {
+      if (!/rel\s*=\s*["']?image_src["']?/i.test(tag)) continue;
+      const m = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(tag);
+      if (m) return decodeHtmlEntities(m[1] ?? m[2] ?? m[3] ?? "");
+    }
+    return "";
+  })();
+  const titleTag = String(html || "").match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "";
+  return { meta, linkImage, titleTag };
+}
+function parseYouTubeId(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.replace(/^www\./m, "").toLowerCase();
+    if (host === "youtu.be") return u.pathname.split("/").filter(Boolean)[0] || null;
+    if (host === "youtube.com" || host === "m.youtube.com" || host === "music.youtube.com") {
+      if (u.pathname === "/watch") return u.searchParams.get("v");
+      const m = u.pathname.match(/^\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{6,})/);
+      if (m) return m[1];
+    }
+  } catch { /* noop */ }
+  return null;
+}
+function resolveHttpUrl(value, base) {
+  try {
+    const u = new URL(String(value || ""), base);
+    return (u.protocol === "http:" || u.protocol === "https:") ? u.toString() : null;
+  } catch { return null; }
+}
+async function cachePreviewImage(imageUrl) {
+  const resolved = resolveHttpUrl(imageUrl, imageUrl);
+  if (!resolved) return null;
+  try {
+    const res = await fetchPublicResource(resolved, { binary: true, maxBytes: 3 * 1024 * 1024, accept: "image/avif,image/webp,image/*,*/*;q=0.8" });
+    const hash = crypto.createHash("sha256").update(res.finalUrl).digest("hex");
+    db.prepare("INSERT OR REPLACE INTO link_preview_images(hash,content_type,data,fetched_at) VALUES(?,?,?,?)").run(hash, res.contentType, res.buffer, now());
+    return "/api/link-preview/image/" + hash;
+  } catch { return null; }
+}
+function previewShape(row) {
+  if (!row) return null;
+  return {
+    url: row.url,
+    title: row.title ?? null,
+    description: row.description ?? null,
+    image_url: row.image_url ?? null,
+    site_name: row.site_name ?? null,
+    video: Number(row.video) || 0,
+    fetched_at: Number(row.fetched_at) || 0,
+  };
+}
+const PREVIEW_TTL_MS = 7 * 24 * 3600 * 1000;
+app.get("/api/link-preview/image/:hash", (req, res) => {
+  const hash = String(req.params.hash || "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(hash)) return res.status(400).end();
+  try {
+    const row = db.prepare("SELECT content_type, data FROM link_preview_images WHERE hash=?").get(hash);
+    if (!row) return res.status(404).end();
+    res.setHeader("Content-Type", row.content_type || "image/jpeg");
+    res.setHeader("Content-Length", String(row.data.length));
+    res.setHeader("Cache-Control", "public, max-age=604800, immutable");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    res.end(row.data);
+  } catch { res.status(500).end(); }
+});
 app.post("/api/link-preview", async (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
-  const { url } = req.body || {};
-  if (typeof url !== "string" || !url || url.length > 2048) return res.status(400).json({ error: "url обязателен" });
+  const rawUrl = String((req.body || {}).url || "").trim();
+  if (!rawUrl || rawUrl.length > 2048) return res.status(400).json({ error: "url обязателен" });
+  let parsedUrl;
+  try { parsedUrl = new URL(rawUrl); } catch { return res.status(400).json({ error: "bad url" }); }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") return res.status(400).json({ error: "bad url" });
+  const url = parsedUrl.toString();
   try {
     const existing = db.prepare("SELECT * FROM link_previews WHERE url=?").get(url);
-    if (existing) return res.json({ preview: existing });
-    /* Простой парсинг Open Graph из HTML (только публичные адреса — защита от SSRF) */
-    const html = await fetchPublicUrl(String(url));
-    const og = (key) => {
-      const m = html.match(new RegExp(`property="og:${key}"[^>]*content="([^"]*)"`, "i"));
-      return m ? m[1] : null;
-    };
-    const title = og("title") || html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] || null;
-    const description = og("description") || null;
-    const image = og("image") || null;
-    const siteName = og("site_name") || null;
-    db.prepare("INSERT OR REPLACE INTO link_previews(url,title,description,image_url,site_name,fetched_at) VALUES(?,?,?,?,?,?)").run(url, title, description, image, siteName, Date.now());
-    res.json({ preview: { url, title, description, image_url: image, site_name: siteName, fetched_at: Date.now() } });
+    const age = existing ? now() - Number(existing.fetched_at || 0) : Infinity;
+    const hasExternalImage = existing && existing.image_url && !String(existing.image_url).startsWith("/api/link-preview/image/");
+    if (existing && !hasExternalImage && age < PREVIEW_TTL_MS) {
+      return res.json({ preview: previewShape(existing) });
+    }
+    if (existing && hasExternalImage && age < PREVIEW_TTL_MS) {
+      const proxied = await cachePreviewImage(String(existing.image_url));
+      const updated = { ...existing, image_url: proxied };
+      db.prepare("UPDATE link_previews SET image_url=? WHERE url=?").run(proxied, url);
+      return res.json({ preview: previewShape(updated) });
+    }
+    const ytId = parseYouTubeId(url);
+    let html = "";
+    let finalUrl = url;
+    if (ytId) {
+      /* oEmbed YouTube отдаёт чистые title/thumbnail без тяжёлой страницы. */
+      try {
+        const oe = await fetchPublicResource("https://www.youtube.com/oembed?url=" + encodeURIComponent(url) + "&format=json", { maxBytes: 128 * 1024, accept: "application/json" });
+        const j = JSON.parse(oe.buffer.toString("utf8"));
+        const thumb = resolveHttpUrl(j.thumbnail_url, oe.finalUrl) || `https://i.ytimg.com/vi/${encodeURIComponent(ytId)}/hqdefault.jpg`;
+        const imgUrl = await cachePreviewImage(thumb);
+        const row = {
+          url, title: cleanPreviewText(j.title || "YouTube", 200), description: "Видео на YouTube",
+          image_url: imgUrl, site_name: "YouTube", fetched_at: now(), video: 1,
+        };
+        db.prepare("INSERT OR REPLACE INTO link_previews(url,title,description,image_url,site_name,fetched_at,video) VALUES(?,?,?,?,?,?,?)")
+          .run(row.url, row.title, row.description, row.image_url, row.site_name, row.fetched_at, row.video);
+        return res.json({ preview: previewShape(row) });
+      } catch { /* ниже попробуем HTML */ }
+    }
+    const fetched = await fetchPublicResource(url, { maxBytes: 1024 * 1024 });
+    html = fetched.buffer.toString("utf8");
+    finalUrl = fetched.finalUrl;
+    const { meta, linkImage, titleTag } = parseHtmlMeta(html);
+    let title = meta.get("og:title") || meta.get("twitter:title") || titleTag || "";
+    let description = meta.get("og:description") || meta.get("twitter:description") || meta.get("description") || "";
+    let siteName = meta.get("og:site_name") || parsedUrl.hostname.replace(/^www\./, "");
+    const video = !!(ytId || /video/i.test(meta.get("og:type") || "") || meta.get("og:video") || meta.get("twitter:player"));
+    const imageCandidates = [
+      meta.get("og:image:secure_url"), meta.get("og:image"), meta.get("og:image:url"),
+      meta.get("twitter:image"), meta.get("twitter:image:src"), linkImage,
+    ].map((x) => resolveHttpUrl(x, finalUrl)).filter((x) => !!x);
+    if (ytId) imageCandidates.push(`https://i.ytimg.com/vi/${encodeURIComponent(ytId)}/hqdefault.jpg`);
+    let imageProxy = null;
+    for (const candidate of [...new Set(imageCandidates)].slice(0, 3)) {
+      imageProxy = await cachePreviewImage(candidate);
+      if (imageProxy) break;
+    }
+    title = cleanPreviewText(title, 200) || (parsedUrl.hostname.replace(/^www\./, ""));
+    description = cleanPreviewText(description, 400);
+    siteName = cleanPreviewText(siteName, 100) || parsedUrl.hostname.replace(/^www\./, "");
+    if (ytId && siteName === parsedUrl.hostname.replace(/^www\./, "")) siteName = "YouTube";
+    const fetchedAt = now();
+    db.prepare("INSERT OR REPLACE INTO link_previews(url,title,description,image_url,site_name,fetched_at,video) VALUES(?,?,?,?,?,?,?)")
+      .run(url, title, description, imageProxy, siteName, fetchedAt, video ? 1 : 0);
+    /* Не даём таблице расти бесконечно: чистим старые записи пачкой. */
+    try {
+      const count = db.prepare("SELECT COUNT(*) AS n FROM link_previews").get().n;
+      if (count > 5000) db.prepare("DELETE FROM link_previews WHERE url IN (SELECT url FROM link_previews ORDER BY fetched_at ASC LIMIT ?)").run(count - 4000);
+    } catch { /* noop */ }
+    res.json({ preview: { url, title, description, image_url: imageProxy, site_name: siteName, video: video ? 1 : 0, fetched_at: fetchedAt } });
   } catch (e) {
+    try {
+      const existing = db.prepare("SELECT * FROM link_previews WHERE url=?").get(url);
+      if (existing) return res.json({ preview: previewShape(existing) });
+    } catch { /* noop */ }
     res.json({ preview: null, error: "preview unavailable" });
   }
 });
@@ -5252,6 +5649,11 @@ app.post("/api/channels/join", (req, res) => {
   if (!ch) return res.status(404).json({ error: "Канал с такой ссылкой не найден" });
   const already = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=? AND user_id=?").get(ch.id, me);
   if (!already) {
+    if (isChatBanned(ch.id, me)) return res.status(403).json({ error: "Вы заблокированы в этом чате" });
+    const flag = db.prepare("SELECT frozen FROM chat_flags WHERE chat_id=?").get(ch.id);
+    if (flag && flag.frozen === 1) return res.status(423).json({ error: "Чат заморожен администратором" });
+    const cnt = Number(db.prepare("SELECT COUNT(*) n FROM chat_members WHERE chat_id=?").get(ch.id)?.n || 0);
+    if (cnt >= 500) return res.status(413).json({ error: "Чат заполнен" });
     db.prepare("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)").run(ch.id, me, "member", now());
     const joinOp = { kind: "member.add", row: { chat_id: ch.id, user_id: me, role: "member", joined_at: now() } };
     broadcastAudience(audienceFor(joinOp), { t: "db", src: null, op: joinOp, info: null });
@@ -5279,10 +5681,11 @@ app.get("/api/users/search", (req, res) => {
     const pd = String(u.phone).replace(/\D/g, "");
     return pd === digits || pd.endsWith(digits) || digits.endsWith(pd);
   };
+  const aliasMap = buildContactAliases(me);
   const matched = needle
-    ? allUsers.filter((u) => String(u.name || "").toLowerCase().includes(needle) || String(u.username || "").toLowerCase().includes(needle) || phoneHit(u))
+    ? allUsers.filter((u) => String(u.name || "").toLowerCase().includes(needle) || String(u.username || "").toLowerCase().includes(needle) || phoneHit(u) || (aliasMap.get(String(u.id))?.name || "").toLowerCase().includes(needle))
     : allUsers;
-  res.json(matched.slice(0, 30).map((u) => publicUser(u, hiddenSeen)));
+  res.json(matched.slice(0, 30).map((u) => ({ ...publicUser(u, hiddenSeen), contact_name: aliasMap.get(String(u.id))?.name || null })));
 });
 
 app.get("/api/stats", requireAdmin, (req, res) => {
@@ -5390,6 +5793,7 @@ app.post("/api/admin/users/:id/ban", requireAdmin, (req, res) => {
     if (newBannedUntil > 0) {
       db.prepare("DELETE FROM sessions WHERE user_id=?").run(targetId);
       db.prepare("DELETE FROM ws_tokens WHERE user_id=?").run(targetId);
+      try { db.prepare("DELETE FROM auto_login_tokens WHERE user_id=?").run(targetId); } catch { /* noop */ }
       disconnectUser(targetId, "account_banned");
     }
     
@@ -5706,6 +6110,8 @@ function purgeUserAccountData(userId) {
     ["DELETE FROM blocked_users WHERE user_id=? OR blocked_user_id=?", [userId, userId]],
     ["DELETE FROM friends WHERE friend_id=?", [userId]],
     ["DELETE FROM pinned_messages WHERE pinned_by=?", [userId]],
+    ["DELETE FROM contact_names WHERE owner_id=? OR target_user_id=?", [userId, userId]],
+    ["DELETE FROM phone_contacts WHERE owner_id=?", [userId]],
   ]) {
     try { db.prepare(sql).run(...args); } catch { /* optional table/column */ }
   }
@@ -6238,6 +6644,7 @@ app.post("/api/admin/reports/:id/action", requireAdmin, (req, res) => {
       const banned = db.prepare("UPDATE users SET banned_until=? WHERE id=?").run(now() + 365 * 86400000, targetUserId).changes;
       if (!banned) return res.status(404).json({ error: "user not found" });
       db.prepare("DELETE FROM sessions WHERE user_id=?").run(targetUserId);
+      try { db.prepare("DELETE FROM auto_login_tokens WHERE user_id=?").run(targetUserId); } catch { /* noop */ }
       disconnectUser(targetUserId, "account_banned");
       logAdminAction(req.adminId, "ban_user", "user", targetUserId, { from_report: report.id }, req);
       resolution = `ban_user:${targetUserId}`;
@@ -6553,9 +6960,9 @@ app.get("/api/snapshot", (req, res) => {
   const memberArgs = isIncremental ? [me, sinceTs] : [me];
   const pinnedMsgArgs = isIncremental ? [me, me, sinceTs] : [me, me];
   const friendsArgs = isIncremental ? [me, me, sinceTs] : [me, me];
-  const storiesArgs = isIncremental ? [me, me, me, now(), sinceTs] : [me, me, me, now()];
-  const storyViewsArgs = isIncremental ? [me, sinceTs] : [me];
-  const storyLikesArgs = isIncremental ? [me, me, me, now(), sinceTs] : [me, me, me, now()];
+  const storiesArgs = isIncremental ? [me, me, now(), me, me, now(), sinceTs] : [me, me, now(), me, me, now()];
+  const storyViewsArgs = isIncremental ? [me, me, sinceTs] : [me, me];
+  const storyLikesArgs = isIncremental ? [me, me, me, me, now(), sinceTs] : [me, me, me, me, now()];
   const deliveriesArgs = isIncremental ? [me, sinceTs] : [me];
   const snapNow = now();
   const chatRows = db.prepare(`SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=?${incChats}`)
@@ -6566,7 +6973,7 @@ app.get("/api/snapshot", (req, res) => {
   let votes;
   if (isIncremental) {
     messages = db.prepare(
-      `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND (created_at > ? OR updated_at > ?) AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)) WHERE rn <= 500) AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?) ORDER BY m.created_at ASC, m.rowid ASC`
+      `SELECT m.* FROM messages m WHERE m.id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) rn FROM messages WHERE chat_id IN (${myChats}) AND (created_at > ? OR updated_at > ?) AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?) AND (thread_post_id IS NULL OR thread_post_id='')) WHERE rn <= 500) AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?) ORDER BY m.created_at ASC, m.rowid ASC`
     ).all(me, sinceTs, sinceTs, me, snapNow, me);
     const msgChildArgs = [me, me, snapNow, sinceTs];
     reads = db.prepare(`SELECT r.* FROM message_reads r WHERE r.message_id IN (${myMessages})${incReads}`)
@@ -6588,7 +6995,7 @@ app.get("/api/snapshot", (req, res) => {
 
   res.json({
     users: db.prepare(`SELECT u.* FROM users u WHERE u.id IN (${visibleIds.map(() => "?").join(",")})${incUsers}`)
-      .all(...userArgs).map((u) => publicUser(u, snapshotHiddenSeen)),
+      .all(...userArgs).map((u) => publicUser(u, snapshotHiddenSeen, String(u.id) === String(me))),
     chats: chatRows,
     members: db.prepare(`SELECT * FROM chat_members WHERE chat_id IN (${myChats})${incMembers}`)
       .all(...memberArgs),
@@ -6614,22 +7021,33 @@ app.get("/api/snapshot", (req, res) => {
       `SELECT * FROM stories s
        WHERE s.user_id=?
           OR (
-            (s.privacy='all' OR (s.privacy='friends' AND EXISTS(
-               SELECT 1 FROM friends f WHERE f.user_id=s.user_id AND f.friend_id=?
-                 AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=s.user_id)
-            )))
+            s.chat_id IS NOT NULL
+            AND s.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id=?)
+            AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)
+          )
+          OR (
+            s.chat_id IS NULL
+            AND (
+              s.privacy='all' OR (s.privacy='friends' AND EXISTS(
+                SELECT 1 FROM friends f WHERE f.user_id=s.user_id AND f.friend_id=?
+                  AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=s.user_id)
+              ))
+            )
             AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)
           )${incStories}`
-    ).all(...storiesArgs).filter((s) => s.user_id === me || Number(s.saved) !== 1 || ownerAllowsSavedStories(s.user_id, me)),
+    ).all(...storiesArgs).filter((s) => (s.user_id === me || !!s.chat_id) || Number(s.saved) !== 1 || ownerAllowsSavedStories(s.user_id, me)),
     storyViews: db.prepare(
-      `SELECT sv.* FROM story_views sv JOIN stories s ON s.id=sv.story_id WHERE s.user_id=?${incStoryViews}`
+      `SELECT sv.* FROM story_views sv JOIN stories s ON s.id=sv.story_id
+       WHERE (s.user_id=? OR (s.chat_id IS NOT NULL AND s.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id=?)))${incStoryViews}`
     ).all(...storyViewsArgs),
     storyLikes: db.prepare(
       `SELECT sl.* FROM story_likes sl JOIN stories s ON s.id=sl.story_id
-       WHERE (s.user_id=? OR ((s.privacy='all' OR (s.privacy='friends' AND EXISTS(
-         SELECT 1 FROM friends f WHERE f.user_id=s.user_id AND f.friend_id=?
-           AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=s.user_id)
-       ))) AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)))${isIncremental ? " AND sl.liked_at > ?" : ""}`
+       WHERE (s.user_id=?
+         OR (s.chat_id IS NOT NULL AND s.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id=?))
+         OR (s.chat_id IS NULL AND ((s.privacy='all' OR (s.privacy='friends' AND EXISTS(
+           SELECT 1 FROM friends f WHERE f.user_id=s.user_id AND f.friend_id=?
+             AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=s.user_id)
+         ))) AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?))))${isIncremental ? " AND sl.liked_at > ?" : ""}`
     ).all(...storyLikesArgs),
     deliveries: db.prepare(
       `SELECT d.* FROM message_deliveries d JOIN messages m ON m.id=d.message_id WHERE m.sender_id=?${incDeliveries}`
@@ -6637,6 +7055,35 @@ app.get("/api/snapshot", (req, res) => {
     /* Свои блокировки: клиент проверяет их локально (db.isBlocked) — без этого
        после перезагрузки баннер «Заблокирован» пропадал, а сообщение получало 403. */
     blocked: db.prepare("SELECT * FROM blocked_users WHERE user_id=?").all(me),
+    contactNames: [...buildContactAliases(me).entries()].map(([user_id, v]) => ({ user_id, name: v.name })),
+    commentCounts: (() => {
+      try {
+        return db.prepare(
+          `SELECT m.thread_post_id AS post_id, COUNT(*) AS count FROM messages m
+           JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
+           WHERE m.thread_post_id IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
+           GROUP BY m.thread_post_id ORDER BY MAX(m.created_at) DESC LIMIT 2000`
+        ).all(me, me);
+      } catch { return []; }
+    })(),
+    banned: (() => {
+      try {
+        return db.prepare(
+          `SELECT b.chat_id, b.user_id, b.banned_at, b.reason FROM chat_bans b
+           JOIN chat_members cm ON cm.chat_id=b.chat_id AND cm.user_id=? AND cm.role IN ('owner','admin')`
+        ).all(me);
+      } catch { return []; }
+    })(),
+    mutes: (() => {
+      try {
+        return db.prepare(
+          `SELECT mo.chat_id, mo.user_id, mo.muted_until FROM chat_mutes mo
+           JOIN chat_members cm ON cm.chat_id=mo.chat_id AND cm.user_id=?
+           WHERE mo.user_id=? OR cm.role IN ('owner','admin')`
+        ).all(me, me);
+      } catch { return []; }
+    })(),
     ts: now(),
   });
 });
@@ -6778,7 +7225,7 @@ app.get("/api/chats/:id/messages", (req, res) => {
     const beforeTs = Number(req.query.before_ts || 0) || 0;
     const beforeId = String(req.query.before_id || "");
     const t = now();
-    const notFuture = "(sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?) AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)";
+    const notFuture = "(sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?) AND (thread_post_id IS NULL OR thread_post_id='') AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)";
     let rows;
     if (beforeTs > 0) {
       const br = beforeId ? db.prepare("SELECT rowid FROM messages WHERE id=? AND chat_id=?").get(beforeId, chatId) : null;
@@ -6810,6 +7257,190 @@ app.get("/api/chats/:id/messages", (req, res) => {
     console.error("Chat history error:", e);
     res.status(500).json({ error: "internal error" });
   }
+});
+
+/* Комментарии к посту (ветка): сообщения с thread_post_id=postId в том же чате.
+   Полный набор как у обычных сообщений: реакции, голоса опросов, прочтения. */
+app.get("/api/message/:id/comments", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const postId = String(req.params.id || "");
+    const post = db.prepare(
+      `SELECT m.id, m.chat_id FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=? WHERE m.id=? AND (m.thread_post_id IS NULL OR m.thread_post_id='')`
+    ).get(me, postId);
+    if (!post) return res.status(404).json({ error: "post not found" });
+    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit) || 200));
+    const beforeTs = Number(req.query.before_ts || 0) || 0;
+    const t = now();
+    const baseArgs = [me, t, me];
+    const rows = beforeTs > 0
+      ? db.prepare(
+          `SELECT * FROM messages WHERE thread_post_id=? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
+             AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)
+             AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?`
+        ).all(postId, ...baseArgs, beforeTs, limit + 1)
+      : db.prepare(
+          `SELECT * FROM messages WHERE thread_post_id=? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
+             AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)
+             ORDER BY created_at DESC, rowid DESC LIMIT ?`
+        ).all(postId, ...baseArgs, limit + 1);
+    const hasMore = rows.length > limit;
+    const comments = rows.slice(0, limit).reverse();
+    const ids = comments.map((m) => m.id);
+    let reactions = [], votes = [], reads = [];
+    if (ids.length) {
+      const ph = ids.map(() => "?").join(",");
+      reactions = db.prepare(`SELECT * FROM reactions WHERE message_id IN (${ph})`).all(...ids);
+      votes = db.prepare(`SELECT * FROM poll_votes WHERE message_id IN (${ph})`).all(...ids);
+      const receiptOff = readReceiptsOffSet();
+      reads = db.prepare(`SELECT * FROM message_reads WHERE message_id IN (${ph})`).all(...ids)
+        .filter((r) => r.user_id === me || !receiptOff.has(r.user_id));
+    }
+    res.json({ postId, comments, reactions, votes, reads, hasMore });
+  } catch (e) {
+    console.error("Comments error:", e);
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
+/* Статистика канала/группы — только владельцу/админам. */
+app.get("/api/chats/:id/stats", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const chatId = String(req.params.id || "");
+    const role = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(chatId, me)?.role;
+    if (role !== "owner" && role !== "admin") return res.status(403).json({ error: "only managers can view stats" });
+    const chat = db.prepare("SELECT type, title, created_at FROM chats WHERE id=?").get(chatId);
+    if (!chat) return res.status(404).json({ error: "chat not found" });
+    const n = (sql, ...args) => Number(db.prepare(sql).get(...args)?.n || 0);
+    const t = now();
+    res.json({
+      stats: {
+        type: chat.type, title: chat.title, created_at: Number(chat.created_at) || 0,
+        members: n("SELECT COUNT(*) n FROM chat_members WHERE chat_id=?", chatId),
+        joined7d: n("SELECT COUNT(*) n FROM chat_members WHERE chat_id=? AND joined_at > ?", chatId, t - 7 * 86400000),
+        joined30d: n("SELECT COUNT(*) n FROM chat_members WHERE chat_id=? AND joined_at > ?", chatId, t - 30 * 86400000),
+        posts: n("SELECT COUNT(*) n FROM messages WHERE chat_id=? AND (thread_post_id IS NULL OR thread_post_id='')", chatId),
+        comments: n("SELECT COUNT(*) n FROM messages WHERE chat_id=? AND thread_post_id IS NOT NULL", chatId),
+        reactions: n("SELECT COUNT(*) n FROM reactions r JOIN messages m ON m.id=r.message_id WHERE m.chat_id=?", chatId),
+        stories: n("SELECT COUNT(*) n FROM stories WHERE chat_id=? AND created_at + duration_h*3600000 > ?", chatId, t),
+        liveNow: n("SELECT COUNT(*) n FROM chat_lives WHERE chat_id=? AND status='live'", chatId),
+        livesTotal: n("SELECT COUNT(*) n FROM chat_lives WHERE chat_id=?", chatId),
+        banned: n("SELECT COUNT(*) n FROM chat_bans WHERE chat_id=?", chatId),
+        muted: n("SELECT COUNT(*) n FROM chat_mutes WHERE chat_id=? AND (muted_until=0 OR muted_until>?)", chatId, t),
+      },
+    });
+  } catch (e) {
+    console.error("Stats error:", e);
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
+/* ================= ПРЯМЫЕ ТРАНСЛЯЦИИ В КАНАЛАХ/ГРУППАХ ================= */
+const liveViewers = new Map(); // liveId -> Set<userId>
+function liveViewerCount(liveId) { return (liveViewers.get(String(liveId)) || new Set()).size; }
+function activeLiveOf(chatId) {
+  try {
+    return db.prepare("SELECT * FROM chat_lives WHERE chat_id=? AND status='live' ORDER BY started_at DESC LIMIT 1").get(chatId) || null;
+  } catch { return null; }
+}
+function broadcastLive(chatId, payload) {
+  try { broadcastAudience(chatMembersOf(chatId), payload); } catch { /* noop */ }
+}
+app.get("/api/chats/:id/live", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const chatId = String(req.params.id || "");
+    if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(chatId, me)) return res.status(403).json({ error: "not a member" });
+    const live = activeLiveOf(chatId);
+    if (!live) return res.json({ live: null, comments: [], viewers: 0 });
+    const comments = db.prepare("SELECT * FROM live_comments WHERE live_id=? ORDER BY created_at DESC LIMIT 100").all(live.id).reverse();
+    const host = db.prepare("SELECT id, name, avatar FROM users WHERE id=?").get(live.host_id);
+    res.json({ live: { ...live, host_name: host?.name || "", host_avatar: host?.avatar || null }, comments, viewers: liveViewerCount(live.id) });
+  } catch (e) { res.status(500).json({ error: "internal error" }); }
+});
+app.post("/api/chats/:id/live/start", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const chatId = String(req.params.id || "");
+    const role = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(chatId, me)?.role;
+    if (role !== "owner" && role !== "admin") return res.status(403).json({ error: "only managers can start live" });
+    const title = String((req.body || {}).title || "").trim().slice(0, 120);
+    /* Один активный эфир на чат: предыдущий закрываем. */
+    for (const old of db.prepare("SELECT id FROM chat_lives WHERE chat_id=? AND status='live'").all(chatId)) {
+      db.prepare("UPDATE chat_lives SET status='ended', ended_at=? WHERE id=?").run(now(), old.id);
+      broadcastLive(chatId, { t: "live", kind: "ended", liveId: old.id, chatId });
+    }
+    const id = crypto.randomUUID();
+    const startedAt = now();
+    db.prepare("INSERT INTO chat_lives(id,chat_id,host_id,title,status,started_at,ended_at,peak_viewers) VALUES(?,?,?,?, 'live', ?, 0, 0)")
+      .run(id, chatId, me, title, startedAt);
+    const host = db.prepare("SELECT id, name, avatar FROM users WHERE id=?").get(me);
+    const live = { id, chat_id: chatId, host_id: me, title, status: "live", started_at: startedAt, ended_at: 0, peak_viewers: 0, host_name: host?.name || "", host_avatar: host?.avatar || null };
+    broadcastLive(chatId, { t: "live", kind: "started", chatId, live });
+    res.json({ live });
+  } catch (e) { res.status(500).json({ error: "internal error" }); }
+});
+app.post("/api/live/:id/end", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const live = db.prepare("SELECT * FROM chat_lives WHERE id=?").get(req.params.id);
+    if (!live) return res.status(404).json({ error: "live not found" });
+    const role = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(live.chat_id, me)?.role;
+    if (String(live.host_id) !== me && role !== "owner" && role !== "admin") return res.status(403).json({ error: "forbidden" });
+    db.prepare("UPDATE chat_lives SET status='ended', ended_at=?, peak_viewers=MAX(peak_viewers, ?) WHERE id=?").run(now(), liveViewerCount(live.id), live.id);
+    liveViewers.delete(String(live.id));
+    broadcastLive(live.chat_id, { t: "live", kind: "ended", liveId: live.id, chatId: live.chat_id });
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: "internal error" }); }
+});
+app.post("/api/live/:id/join", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const live = db.prepare("SELECT * FROM chat_lives WHERE id=?").get(req.params.id);
+  if (!live || live.status !== "live") return res.status(404).json({ error: "live not found" });
+  if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(live.chat_id, me)) return res.status(403).json({ error: "not a member" });
+  const leaving = !!(req.body || {}).leave;
+  let set = liveViewers.get(String(live.id));
+  if (!set) { set = new Set(); liveViewers.set(String(live.id), set); }
+  if (leaving) set.delete(me); else if (String(live.host_id) !== me) set.add(me);
+  const count = set.size;
+  if (count > Number(live.peak_viewers || 0)) db.prepare("UPDATE chat_lives SET peak_viewers=? WHERE id=?").run(count, live.id);
+  broadcastLive(live.chat_id, { t: "live", kind: "viewers", liveId: live.id, chatId: live.chat_id, count });
+  res.json({ ok: true, viewers: count });
+});
+app.post("/api/live/:id/comment", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const live = db.prepare("SELECT * FROM chat_lives WHERE id=?").get(req.params.id);
+  if (!live || live.status !== "live") return res.status(404).json({ error: "live not found" });
+  if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(live.chat_id, me)) return res.status(403).json({ error: "not a member" });
+  const text = String((req.body || {}).text || "").trim().slice(0, 500);
+  if (!text) return res.status(400).json({ error: "empty comment" });
+  const id = crypto.randomUUID();
+  const createdAt = now();
+  db.prepare("INSERT INTO live_comments(id,live_id,user_id,text,created_at) VALUES(?,?,?,?,?)").run(id, live.id, me, text, createdAt);
+  const u = db.prepare("SELECT name, avatar FROM users WHERE id=?").get(me);
+  const comment = { id, live_id: live.id, user_id: me, text, created_at: createdAt, name: u?.name || "", avatar: u?.avatar || null };
+  broadcastLive(live.chat_id, { t: "live", kind: "comment", liveId: live.id, chatId: live.chat_id, comment });
+  res.json({ comment });
+});
+app.post("/api/live/:id/react", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const live = db.prepare("SELECT * FROM chat_lives WHERE id=?").get(req.params.id);
+  if (!live || live.status !== "live") return res.status(404).json({ error: "live not found" });
+  if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(live.chat_id, me)) return res.status(403).json({ error: "not a member" });
+  const emoji = String((req.body || {}).emoji || "").trim();
+  if (!emoji || emoji.length > 16) return res.status(400).json({ error: "bad emoji" });
+  const u = db.prepare("SELECT name FROM users WHERE id=?").get(me);
+  broadcastLive(live.chat_id, { t: "live", kind: "react", liveId: live.id, chatId: live.chat_id, userId: me, name: u?.name || "", emoji });
+  res.json({ ok: true });
 });
 
 /* Перевод сообщения. Требует TRANSLATE_API_KEY в окружении.
@@ -6917,11 +7548,15 @@ function messageChatOf(messageId) {
 }
 function storyOf(storyId) {
   if (!storyId) return null;
-  return db.prepare("SELECT user_id, privacy FROM stories WHERE id=?").get(storyId) ?? null;
+  return db.prepare("SELECT user_id, privacy, chat_id FROM stories WHERE id=?").get(storyId) ?? null;
 }
 function friendsOf(userId) {
   if (!userId) return [];
-  return db.prepare("SELECT friend_id FROM friends WHERE user_id=?").all(userId).map((r) => r.friend_id);
+  /* Только взаимная дружба: односторонняя заявка не должна раскрывать
+     friends-only истории (снапшот тоже требует взаимность). */
+  return db.prepare(
+    "SELECT f.friend_id FROM friends f JOIN friends f2 ON f2.user_id=f.friend_id AND f2.friend_id=f.user_id WHERE f.user_id=?"
+  ).all(userId).map((r) => r.friend_id);
 }
 function audienceFor(op) {
   return realtimeAudience.opAudience(op, {
@@ -6988,10 +7623,63 @@ function prefsSets() {
 function readReceiptsOffSet() { return prefsSets().receiptsOff; }
 function hiddenLastSeenSet() { return prefsSets().hidden; }
 /** Публичный профиль: скрываем точное время входа, если пользователь просил. */
-function publicUser(row, hiddenSeen) {
-  const u = pub(row);
+function publicUser(row, hiddenSeen, self = false) {
+  const u = pub(row, self);
   if (hiddenSeen && hiddenSeen.has(u.id)) u.last_seen = 0;
   return u;
+}
+
+/* ---------- контактные имена: синхронизация и разрешение по номеру ---------- */
+function normalizePhoneKey(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length >= 7 && digits.length <= 16 ? "+" + digits : "";
+}
+/** Карта user_id → контактное имя для владельца: явные имена + телефонная книга
+ *  (имя из контактов применяется, если номер привязан к аккаунту). */
+function buildContactAliases(ownerId) {
+  const out = new Map();
+  try {
+    for (const r of db.prepare("SELECT target_user_id, name, updated_at FROM contact_names WHERE owner_id=?").all(ownerId)) {
+      if (r.name && String(r.name).trim()) out.set(String(r.target_user_id), { name: String(r.name).trim(), ts: Number(r.updated_at || 0) });
+    }
+    const phones = db.prepare("SELECT phone, name, updated_at FROM phone_contacts WHERE owner_id=?").all(ownerId);
+    if (phones.length) {
+      const byPhone = new Map();
+      for (const r of phones) {
+        const key = normalizePhoneKey(r.phone);
+        if (key && r.name && String(r.name).trim()) byPhone.set(key, { name: String(r.name).trim(), ts: Number(r.updated_at || 0) });
+      }
+      if (byPhone.size) {
+        for (const u of db.prepare("SELECT id, phone FROM users WHERE phone IS NOT NULL AND phone<>''").all()) {
+          const key = normalizePhoneKey(u.phone);
+          const hit = key ? byPhone.get(key) : null;
+          if (!hit) continue;
+          const cur = out.get(String(u.id));
+          if (!cur || hit.ts >= cur.ts) out.set(String(u.id), hit);
+        }
+      }
+    }
+  } catch { /* таблицы ещё не созданы — пусто */ }
+  return out;
+}
+function contactAliasOf(ownerId, targetId) {
+  if (!ownerId || !targetId) return null;
+  const hit = buildContactAliases(ownerId).get(String(targetId));
+  return hit ? hit.name : null;
+}
+
+/* ---------- мьют/бан участников каналов и групп ---------- */
+function isChatBanned(chatId, userId) {
+  if (!chatId || !userId) return false;
+  try { return !!db.prepare("SELECT 1 FROM chat_bans WHERE chat_id=? AND user_id=?").get(chatId, userId); } catch { return false; }
+}
+function isChatMuted(chatId, userId) {
+  if (!chatId || !userId) return false;
+  try {
+    const r = db.prepare("SELECT muted_until FROM chat_mutes WHERE chat_id=? AND user_id=?").get(chatId, userId);
+    if (!r) return false;
+    return Number(r.muted_until || 0) === 0 || Number(r.muted_until) > now();
+  } catch { return false; }
 }
 
 /* Можно ли прикрепить file_ref в своё сообщение: файл принадлежит мне
@@ -7051,6 +7739,13 @@ app.post("/api/sync", async (req, res) => {
       const r = db.prepare("SELECT type, privacy, invite_link FROM chats WHERE id=?").get(chatId);
       return r || null;
     };
+    /* Заблокирован ли собеседник в этом личном чате (в любую сторону). */
+    const directBlocked = (chatId) => {
+      const c = chatTypeOf(chatId);
+      if (!c || c.type !== "direct") return false;
+      const other = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?").get(chatId, me);
+      return !!other && isBlockedBetween(me, other.user_id);
+    };
     const requireMessageAccess = (messageId) => {
       const chatId = messageChatOf(messageId);
       if (!chatId || !memberOf(chatId)) return false;
@@ -7083,20 +7778,37 @@ app.post("/api/sync", async (req, res) => {
           if (op.row) op.row.created_at = opRow.created_at;
         }
         {
-          /* В каналах публиковать могут только owner/admin. */
+          /* В каналах публиковать посты могут только owner/admin; комментарии
+             в ветке под постом могут писать все подписчики, кроме замьюченных. */
           const cht = chatTypeOf(opRow.chat_id);
-          if (cht && cht.type === "channel" && !isManagerOf(opRow.chat_id)) {
+          const threadPostId = opRow.thread_post_id == null ? "" : String(opRow.thread_post_id);
+          if (cht && cht.type === "channel" && !threadPostId && !isManagerOf(opRow.chat_id)) {
             return res.status(403).json({ error: "only channel admins can post" });
           }
+          if (threadPostId) {
+            if (cht && cht.type === "direct") return res.status(400).json({ error: "comments are not available in direct chats" });
+            const parent = db.prepare("SELECT id, chat_id, thread_post_id FROM messages WHERE id=?").get(threadPostId);
+            if (!parent || String(parent.chat_id) !== String(opRow.chat_id)) return res.status(404).json({ error: "post not found" });
+            if (parent.thread_post_id) return res.status(400).json({ error: "nested comments are not allowed" });
+            op.thread_post_id = threadPostId;
+            if (op.row && op.row !== opRow) opRow.thread_post_id = threadPostId;
+          }
+          if (opRow.thread_post_id !== undefined && opRow.thread_post_id !== null && typeof opRow.thread_post_id !== "string") {
+            return res.status(400).json({ error: "bad thread_post_id" });
+          }
+          if (opRow.thread_post_id != null && String(opRow.thread_post_id).length > 128) return res.status(400).json({ error: "bad thread_post_id" });
+          /* Замьюченный участник/подписчик не пишет ни посты, ни комментарии. */
+          if (isChatMuted(opRow.chat_id, me)) return res.status(403).json({ error: "Вы заглушены в этом чате и не можете писать" });
+          if (isChatBanned(opRow.chat_id, me)) return res.status(403).json({ error: "Вы заблокированы в этом чате" });
           /* Перезапись существующего сообщения разрешена только его автору. */
           const prev = db.prepare("SELECT sender_id, chat_id FROM messages WHERE id=?").get(opRow.id);
+          if (cht && cht.type === "direct" && directBlocked(opRow.chat_id)) {
+            /* Заблокированный пользователь не может писать/менять сообщения в личном чате. */
+            return res.status(403).json({ error: "blocked" });
+          }
           if (prev) {
             if (String(prev.sender_id) !== me) return res.status(403).json({ error: "not your message" });
             if (String(prev.chat_id) !== String(opRow.chat_id)) return res.status(400).json({ error: "chat mismatch" });
-          } else if (cht && cht.type === "direct") {
-            /* Заблокированный пользователь не может писать в личный чат. */
-            const other = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?").get(opRow.chat_id, me);
-            if (other && isBlockedBetween(me, other.user_id)) return res.status(403).json({ error: "blocked" });
           }
           if (typeof opRow.text === "string" && opRow.text.length > 1000000) {
             return res.status(413).json({ error: "Сообщение слишком длинное" });
@@ -7111,7 +7823,7 @@ app.post("/api/sync", async (req, res) => {
           /* Инлайн-вложение — только data:-URL (base64): javascript:/vbscript: в
              file_data выполнялся бы в href карточки файла в нативном WebView. */
           if (typeof opRow.file_data === "string" && opRow.file_data.length > 0 &&
-              !/^(?:data:(?:image|audio|video|application|text)\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*;base64,)?[a-z0-9+/=\s]+$/i.test(opRow.file_data)) {
+              !isSafeInlineFileData(opRow.file_data)) {
             return res.status(400).json({ error: "bad file_data" });
           }
           if (opRow.file_name != null && (typeof opRow.file_name !== "string" || opRow.file_name.length > 255)) {
@@ -7145,6 +7857,7 @@ app.post("/api/sync", async (req, res) => {
       case "msg.update":
       case "msg.delete": {
         const mid = op.id ?? opRow.id;
+        if (op.kind === "msg.update" && opRow.thread_post_id !== undefined) return res.status(400).json({ error: "cannot change thread" });
         const prev = db.prepare("SELECT sender_id, chat_id FROM messages WHERE id=?").get(mid);
         if (!prev) return res.status(403).json({ error: "not a member" });
         const mChat = String(prev.chat_id);
@@ -7152,6 +7865,7 @@ app.post("/api/sync", async (req, res) => {
         if (op.kind === "msg.update") {
           const flag = db.prepare("SELECT frozen FROM chat_flags WHERE chat_id=?").get(mChat);
           if (flag && flag.frozen === 1) return res.status(423).json({ error: "chat is frozen" });
+          if (directBlocked(mChat)) return res.status(403).json({ error: "blocked" });
         }
         if (String(prev.sender_id) !== me) {
           const mType = chatTypeOf(mChat)?.type;
@@ -7170,8 +7884,7 @@ app.post("/api/sync", async (req, res) => {
           if (op.fileData != null && (typeof op.fileData !== "string" || op.fileData.length > 16000000)) {
             return res.status(413).json({ error: "fileData too large" });
           }
-          if (typeof op.fileData === "string" && op.fileData.length > 0 &&
-              !/^(?:data:(?:image|audio|video|application|text)\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*;base64,)?[a-z0-9+/=\s]+$/i.test(op.fileData)) {
+          if (typeof op.fileData === "string" && op.fileData.length > 0 && !isSafeInlineFileData(op.fileData)) {
             return res.status(400).json({ error: "bad fileData" });
           }
           if (op.extra != null && (typeof op.extra !== "string" || op.extra.length > 100000)) {
@@ -7193,6 +7906,7 @@ app.post("/api/sync", async (req, res) => {
       case "react.set":
       case "react.del": {
         if (!requireMessageAccess(opRow.message_id)) return res.status(403).json({ error: "not a member" });
+        if (directBlocked(messageChatOf(opRow.message_id))) return res.status(403).json({ error: "blocked" });
         if (op.kind === "react.set") {
           const emoji = opRow.emoji;
           if (typeof emoji !== "string" || !emoji.trim() || emoji.length > 32) return res.status(400).json({ error: "bad emoji" });
@@ -7204,6 +7918,7 @@ app.post("/api/sync", async (req, res) => {
       case "vote.set":
       case "vote.del": {
         if (!requireMessageAccess(opRow.message_id)) return res.status(403).json({ error: "not a member" });
+        if (directBlocked(messageChatOf(opRow.message_id))) return res.status(403).json({ error: "blocked" });
         if (op.kind === "vote.set") {
           const oid = opRow.option_id;
           if (typeof oid !== "string" || !oid || oid.length > 128) return res.status(400).json({ error: "bad option" });
@@ -7230,8 +7945,12 @@ app.post("/api/sync", async (req, res) => {
       case "draft.del":
         if (!memberOf(opRow.chat_id ?? op.chat_id)) return res.status(403).json({ error: "not a member" });
         if (op.kind === "draft.set") {
-          const dt = opRow.text;
+          /* applyOp читает поля через g() (row ?? плоские): проверяем оба варианта,
+             иначе row:{} + text на верхнем уровне обходил лимит 100 КБ. */
+          const dt = opRow.text !== undefined ? opRow.text : op.text;
           if (dt != null && (typeof dt !== "string" || dt.length > 100000)) return res.status(413).json({ error: "draft too large" });
+          if (opRow && typeof opRow === "object") opRow.text = dt;
+          op.text = dt;
         }
         opRow.user_id = me; op.user_id = me;
         break;
@@ -7251,6 +7970,7 @@ app.post("/api/sync", async (req, res) => {
           /* Само-вступление: только по верной ссылке-приглашению или в публичный
              group/channel. В ЛИЧНЫЙ чат (direct) посторонний вступить не может даже
              по известному chat_id (privacy у direct = 'public' по умолчанию). */
+          if (isChatBanned(cid, me)) return res.status(403).json({ error: "Вы заблокированы в этом чате" });
           if (!memberOf(cid)) {
             const cht = chatTypeOf(cid);
             if (!cht) return res.status(404).json({ error: "chat not found" });
@@ -7260,6 +7980,10 @@ app.post("/api/sync", async (req, res) => {
             const link = String(op.inviteLink ?? opRow.inviteLink ?? op.invite_link ?? "");
             const linkOk = !!cht.invite_link && !!link && String(cht.invite_link).toLowerCase() === normLink(link).toLowerCase();
             if (!linkOk && cht.privacy !== "public") return res.status(403).json({ error: "invite required" });
+            const flag = db.prepare("SELECT frozen FROM chat_flags WHERE chat_id=?").get(cid);
+            if (flag && flag.frozen === 1) return res.status(423).json({ error: "chat is frozen" });
+            const cnt = db.prepare("SELECT COUNT(*) n FROM chat_members WHERE chat_id=?").get(cid)?.n || 0;
+            if (cnt >= 500) return res.status(413).json({ error: "chat is full" });
           }
           opRow.role = "member";
           op.role = "member";
@@ -7267,6 +7991,7 @@ app.post("/api/sync", async (req, res) => {
           /* Добавление другого человека — только менеджер чата; owner назначить нельзя. */
           if (!isManagerOf(cid)) return res.status(403).json({ error: "only chat managers can add members" });
           if (!db.prepare("SELECT 1 FROM users WHERE id=?").get(targetId)) return res.status(404).json({ error: "user not found" });
+          if (isChatBanned(cid, targetId)) return res.status(403).json({ error: "Пользователь заблокирован в этом чате — сначала разблокируйте" });
           const cnt = db.prepare("SELECT COUNT(*) n FROM chat_members WHERE chat_id=?").get(cid)?.n || 0;
           if (cnt >= 500) return res.status(413).json({ error: "chat is full" });
           const want = String(opRow.role ?? op.role ?? "member");
@@ -7307,6 +8032,17 @@ app.post("/api/sync", async (req, res) => {
         if (!cht) return res.status(404).json({ error: "chat not found" });
         if (isManagerOf(cid)) {
           if (op.kind === "chat.meta") {
+            /* Видеоаватар и обои чата могут ссылаться только на свой/расшаренный файл
+               или пресет — иначе можно было подставить чужой приватный file_ref и
+               получить к нему доступ через общие ассеты. */
+            const va = op.videoAvatar ?? op.video_avatar ?? opRow.videoAvatar ?? opRow.video_avatar;
+            if (va && typeof va === "string" && !va.startsWith("preset:") && !canAttachFileRef(va, me)) {
+              return res.status(403).json({ error: "file_ref forbidden" });
+            }
+            const wp = op.wallpaper ?? opRow.wallpaper;
+            if (wp && typeof wp === "string" && !wp.startsWith("preset:") && !canAttachFileRef(wp, me)) {
+              return res.status(403).json({ error: "file_ref forbidden" });
+            }
             /* Публичный слаг (/channel/<slug>, /group/<slug>): формат и уникальность
                среди всех каналов и групп (общее пространство ссылок). */
             const raw = op.inviteLink ?? opRow.inviteLink ?? op.invite_link ?? opRow.invite_link;
@@ -7332,6 +8068,12 @@ app.post("/api/sync", async (req, res) => {
               return false;
             });
             if (wantsMeta) return res.status(403).json({ error: "only autoDeleteTimer is editable in direct chat" });
+            const wp = op.wallpaper ?? opRow.wallpaper;
+            if (wp && typeof wp === "string" && !wp.startsWith("preset:") && !canAttachFileRef(wp, me)) {
+              return res.status(403).json({ error: "file_ref forbidden" });
+            }
+            const va = op.videoAvatar ?? op.video_avatar ?? opRow.videoAvatar ?? opRow.video_avatar;
+            if (va) return res.status(403).json({ error: "only managers can edit video avatar" });
           }
           break;
         }
@@ -7376,6 +8118,35 @@ app.post("/api/sync", async (req, res) => {
       case "friend.del":
         opRow.user_id = me; op.user_id = me;
         break;
+      case "contact.set": {
+        const target = String(opRow.user_id ?? op.user_id ?? "");
+        if (!target || target === me) return res.status(400).json({ error: "bad contact.set" });
+        if (!db.prepare("SELECT 1 FROM users WHERE id=?").get(target)) return res.status(404).json({ error: "user not found" });
+        const name = String(opRow.name ?? op.name ?? "").trim();
+        if (name.length > 64) return res.status(400).json({ error: "bad contact name" });
+        opRow.name = name; op.name = name;
+        opRow.owner_id = me; op.owner_id = me;
+        if (!opRow.updated_at) { opRow.updated_at = now(); op.updated_at = opRow.updated_at; }
+        break;
+      }
+      case "phonecontact.set": {
+        const key = normalizePhoneKey(opRow.phone ?? op.phone);
+        if (!key) return res.status(400).json({ error: "bad phone" });
+        const name = String(opRow.name ?? op.name ?? "").trim();
+        if (name.length > 100) return res.status(400).json({ error: "bad contact name" });
+        opRow.phone = key; op.phone = key;
+        opRow.name = name; op.name = name;
+        opRow.owner_id = me; op.owner_id = me;
+        if (!opRow.updated_at) { opRow.updated_at = now(); op.updated_at = opRow.updated_at; }
+        break;
+      }
+      case "phonecontacts.sync": {
+        const list = Array.isArray(op.contacts) ? op.contacts : [];
+        if (list.length > 2000) return res.status(413).json({ error: "too many contacts" });
+        op.contacts = list.filter((c) => c && normalizePhoneKey(c.phone) && String(c.name || "").trim()).slice(0, 2000).map((c) => ({ phone: normalizePhoneKey(c.phone), name: String(c.name).trim().slice(0, 100) }));
+        op.owner_id = me;
+        break;
+      }
       case "story.add": {
         opRow.user_id = me;
         const r = opRow;
@@ -7385,7 +8156,20 @@ app.post("/api/sync", async (req, res) => {
           return res.status(413).json({ error: "bad story data" });
         }
         if (r.caption != null && (typeof r.caption !== "string" || r.caption.length > 1000)) return res.status(400).json({ error: "bad caption" });
-        if (!["all", "friends", "private"].includes(String(r.privacy ?? "all"))) return res.status(400).json({ error: "bad privacy" });
+        /* История от лица канала/группы: публиковать может только владелец/админ чата. */
+        const storyChatId = r.chat_id ?? op.chat_id ?? null;
+        if (storyChatId) {
+          const cid = String(storyChatId);
+          const ctype = chatTypeOf(cid);
+          if (!ctype || ctype.type === "direct") return res.status(400).json({ error: "bad chat_id" });
+          const mrole = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(cid, me)?.role;
+          if (mrole !== "owner" && mrole !== "admin") return res.status(403).json({ error: "only chat managers can post stories" });
+          r.chat_id = cid; op.chat_id = cid;
+          r.privacy = "chat";
+        } else {
+          delete r.chat_id; delete op.chat_id;
+        }
+        if (!["all", "friends", "private", "chat"].includes(String(r.privacy ?? "all"))) return res.status(400).json({ error: "bad privacy" });
         const dur = Number(r.duration_h ?? 24);
         if (!Number.isFinite(dur) || dur < 1 || dur > 168) return res.status(400).json({ error: "bad duration" });
         r.duration_h = Math.round(dur);
@@ -7394,31 +8178,47 @@ app.post("/api/sync", async (req, res) => {
           const t = now(), n = Number(r.created_at);
           r.created_at = Number.isFinite(n) && n > 0 ? Math.min(t + 300000, Math.max(t - 30 * 86400000, Math.floor(n))) : t;
         }
+        try {
+          const cntRow = db.prepare(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(data)),0) AS bytes FROM stories WHERE user_id=? AND (saved=1 OR created_at + duration_h*3600000 > ?)"
+          ).get(me, now());
+          if (Number(cntRow?.n || 0) >= 100 || Number(cntRow?.bytes || 0) + r.data.length > 100 * 1024 * 1024) {
+            return res.status(413).json({ error: "Слишком много активных историй" });
+          }
+        } catch { /* noop */ }
         break;
       }
       case "story.update":
       case "story.del": {
         const sid = opRow.id ?? op.id;
-        const st = db.prepare("SELECT user_id FROM stories WHERE id=?").get(sid);
-        if (!st || String(st.user_id) !== me) return res.status(403).json({ error: "not your story" });
+        const st = db.prepare("SELECT user_id, chat_id FROM stories WHERE id=?").get(sid);
+        if (!st) return res.status(403).json({ error: "not your story" });
+        if (String(st.user_id) !== me) {
+          const mrole = st.chat_id ? db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(String(st.chat_id), me)?.role : null;
+          if (mrole !== "owner" && mrole !== "admin") return res.status(403).json({ error: "not your story" });
+        }
         break;
       }
       case "storyview.add": {
         /* Просмотр считаем только для реально видимой истории: своя, публичная
            или «только друзья» при взаимной/двусторонней дружбе. Иначе — накрутка. */
         const sid = opRow.story_id ?? op.story_id;
-        const st = db.prepare("SELECT user_id, privacy FROM stories WHERE id=?").get(sid);
+        const st = db.prepare("SELECT user_id, privacy, chat_id FROM stories WHERE id=?").get(sid);
         if (!st) return res.status(404).json({ error: "story not found" });
         const ownerId = String(st.user_id);
         if (ownerId !== me) {
-          const priv = String(st.privacy || "public");
-          if (priv === "private") return res.status(403).json({ error: "story is private" });
-          if (priv === "friends") {
-            /* Только взаимная дружба (раньше хватало односторонней заявки). */
-            const fr = db.prepare(
-              "SELECT 1 FROM friends WHERE user_id=? AND friend_id=? AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=?) LIMIT 1"
-            ).get(ownerId, me, me, ownerId);
-            if (!fr) return res.status(403).json({ error: "story is for friends" });
+          if (st.chat_id) {
+            if (!chatMembersOf(String(st.chat_id)).includes(me)) return res.status(403).json({ error: "story is for chat members" });
+          } else {
+            const priv = String(st.privacy || "public");
+            if (priv === "private") return res.status(403).json({ error: "story is private" });
+            if (priv === "friends") {
+              /* Только взаимная дружба (раньше хватало односторонней заявки). */
+              const fr = db.prepare(
+                "SELECT 1 FROM friends WHERE user_id=? AND friend_id=? AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=?) LIMIT 1"
+              ).get(ownerId, me, me, ownerId);
+              if (!fr) return res.status(403).json({ error: "story is for friends" });
+            }
           }
         }
         opRow.user_id = me; op.user_id = me;
@@ -7426,22 +8226,73 @@ app.post("/api/sync", async (req, res) => {
       }
       case "storylike.set": {
         const sid = opRow.story_id;
-        const st = db.prepare("SELECT user_id, privacy FROM stories WHERE id=?").get(sid);
+        const st = db.prepare("SELECT user_id, privacy, chat_id FROM stories WHERE id=?").get(sid);
         if (!st) return res.status(404).json({ error: "story not found" });
         const ownerId = String(st.user_id);
         if (ownerId !== me) {
-          const priv = String(st.privacy || "all");
-          if (priv === "private") return res.status(403).json({ error: "story is private" });
-          if (priv === "friends") {
-            const fr = db.prepare(
-              "SELECT 1 FROM friends WHERE user_id=? AND friend_id=? AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=?) LIMIT 1"
-            ).get(ownerId, me, me, ownerId);
-            if (!fr) return res.status(403).json({ error: "story is for friends" });
+          if (st.chat_id) {
+            if (!chatMembersOf(String(st.chat_id)).includes(me)) return res.status(403).json({ error: "story is for chat members" });
+          } else {
+            const priv = String(st.privacy || "all");
+            if (priv === "private") return res.status(403).json({ error: "story is private" });
+            if (priv === "friends") {
+              const fr = db.prepare(
+                "SELECT 1 FROM friends WHERE user_id=? AND friend_id=? AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=?) LIMIT 1"
+              ).get(ownerId, me, me, ownerId);
+              if (!fr) return res.status(403).json({ error: "story is for friends" });
+            }
           }
         }
         opRow.user_id = me; op.user_id = me;
         opRow.liked = Number(opRow.liked) ? 1 : 0; op.liked = opRow.liked;
         opRow.liked_at = now(); op.liked_at = opRow.liked_at;
+        break;
+      }
+      case "chat.mute": {
+        const cid = String(opRow.chat_id ?? op.chat_id ?? "");
+        const target = String(opRow.user_id ?? op.user_id ?? "");
+        const cht = chatTypeOf(cid);
+        if (!cht || cht.type === "direct") return res.status(400).json({ error: "bad chat" });
+        if (!isManagerOf(cid)) return res.status(403).json({ error: "only managers can mute" });
+        const trole = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(cid, target)?.role;
+        if (!trole) return res.status(404).json({ error: "member not found" });
+        if (trole === "owner" || target === me) return res.status(403).json({ error: "cannot mute owner" });
+        if (trole === "admin" && roleOf(cid) !== "owner") return res.status(403).json({ error: "only owner can mute admins" });
+        const until = Number(opRow.muted_until ?? op.muted_until ?? 0) || 0;
+        if (!Number.isFinite(until) || until < 0) return res.status(400).json({ error: "bad duration" });
+        opRow.chat_id = cid; op.chat_id = cid; opRow.user_id = target; op.user_id = target;
+        opRow.muted_until = until; op.muted_until = until;
+        opRow.muted_by = me; op.muted_by = me; opRow.muted_at = now(); op.muted_at = opRow.muted_at;
+        break;
+      }
+      case "chat.unmute": {
+        const cid = String(opRow.chat_id ?? op.chat_id ?? "");
+        const target = String(opRow.user_id ?? op.user_id ?? "");
+        if (!isManagerOf(cid)) return res.status(403).json({ error: "only managers can unmute" });
+        opRow.chat_id = cid; op.chat_id = cid; opRow.user_id = target; op.user_id = target;
+        break;
+      }
+      case "chat.ban": {
+        const cid = String(opRow.chat_id ?? op.chat_id ?? "");
+        const target = String(opRow.user_id ?? op.user_id ?? "");
+        const cht = chatTypeOf(cid);
+        if (!cht || cht.type === "direct") return res.status(400).json({ error: "bad chat" });
+        if (!isManagerOf(cid)) return res.status(403).json({ error: "only managers can ban" });
+        if (target === me) return res.status(400).json({ error: "cannot ban yourself" });
+        if (!db.prepare("SELECT 1 FROM users WHERE id=?").get(target)) return res.status(404).json({ error: "user not found" });
+        const trole = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(cid, target)?.role;
+        if (trole === "owner") return res.status(403).json({ error: "cannot ban owner" });
+        if (trole === "admin" && roleOf(cid) !== "owner") return res.status(403).json({ error: "only owner can ban admins" });
+        opRow.chat_id = cid; op.chat_id = cid; opRow.user_id = target; op.user_id = target;
+        opRow.banned_by = me; op.banned_by = me; opRow.banned_at = now(); op.banned_at = opRow.banned_at;
+        if (opRow.reason != null) opRow.reason = String(opRow.reason).slice(0, 200);
+        break;
+      }
+      case "chat.unban": {
+        const cid = String(opRow.chat_id ?? op.chat_id ?? "");
+        const target = String(opRow.user_id ?? op.user_id ?? "");
+        if (!isManagerOf(cid)) return res.status(403).json({ error: "only managers can unban" });
+        opRow.chat_id = cid; op.chat_id = cid; opRow.user_id = target; op.user_id = target;
         break;
       }
       case "chat.upsert": {
@@ -7451,17 +8302,30 @@ app.post("/api/sync", async (req, res) => {
         if (opRow.title != null && (typeof opRow.title !== "string" || opRow.title.length > 200)) return res.status(400).json({ error: "bad title" });
         if (opRow.description != null && (typeof opRow.description !== "string" || opRow.description.length > 4000)) return res.status(400).json({ error: "bad description" });
         if (opRow.avatar != null && (typeof opRow.avatar !== "string" || opRow.avatar.length > 300000)) return res.status(400).json({ error: "bad avatar" });
-        if (opRow.video_avatar != null && (typeof opRow.video_avatar !== "string" || opRow.video_avatar.length > 128)) return res.status(400).json({ error: "bad video_avatar" });
-        if (opRow.wallpaper != null && (typeof opRow.wallpaper !== "string" || opRow.wallpaper.length > 128)) return res.status(400).json({ error: "bad wallpaper" });
+        if (opRow.video_avatar != null && (typeof opRow.video_avatar !== "string" || opRow.video_avatar.length > 128 || !/^[A-Za-z0-9:_-]+$/.test(opRow.video_avatar))) return res.status(400).json({ error: "bad video_avatar" });
+        if (opRow.wallpaper != null && (typeof opRow.wallpaper !== "string" || opRow.wallpaper.length > 128 || !/^[A-Za-z0-9:_-]+$/.test(opRow.wallpaper))) return res.status(400).json({ error: "bad wallpaper" });
+        if (opRow.video_avatar && !opRow.video_avatar.startsWith("preset:") && !canAttachFileRef(opRow.video_avatar, me)) return res.status(403).json({ error: "file_ref forbidden" });
+        if (opRow.wallpaper && !opRow.wallpaper.startsWith("preset:") && !canAttachFileRef(opRow.wallpaper, me)) return res.status(403).json({ error: "file_ref forbidden" });
         if (opRow.privacy != null && !["public", "private"].includes(String(opRow.privacy))) return res.status(400).json({ error: "bad privacy" });
         if (opRow.type != null && !["direct", "group", "channel"].includes(String(opRow.type))) return res.status(400).json({ error: "bad type" });
         if (opRow.invite_link != null && (typeof opRow.invite_link !== "string" || opRow.invite_link.length > 200)) return res.status(400).json({ error: "bad invite_link" });
+        if (opRow.invite_link) {
+          const slug = String(opRow.invite_link).trim().replace(/^\+/, "").toLowerCase();
+          if (!/^[a-z0-9_]{4,24}$/.test(slug)) return res.status(400).json({ error: "bad invite_link" });
+          const clash = db.prepare("SELECT id FROM chats WHERE LOWER(invite_link)=? AND id<>?").get(slug, cid);
+          if (clash) return res.status(409).json({ error: "link already taken" });
+          opRow.invite_link = slug;
+          op.invite_link = slug;
+        }
         const existing = db.prepare("SELECT id, type, created_by FROM chats WHERE id=?").get(cid);
         const members = Array.isArray(op.members) ? op.members : [];
         if (members.length > 500) return res.status(413).json({ error: "too many members" });
         if (existing) {
           if (existing.type === "direct") return res.status(403).json({ error: "direct chat cannot be modified" });
           if (!isManagerOf(cid)) return res.status(403).json({ error: "only managers can update chat" });
+          const existingMembers = new Set(db.prepare("SELECT user_id FROM chat_members WHERE chat_id=?").all(cid).map((x) => String(x.user_id)));
+          for (const m of members) if (m && String(m.user_id ?? m.id ?? "")) existingMembers.add(String(m.user_id ?? m.id));
+          if (existingMembers.size > 500) return res.status(413).json({ error: "too many members" });
           for (const m of members) {
             if (!m) continue;
             const mid = String(m.user_id ?? m.id ?? "");
@@ -7502,7 +8366,7 @@ app.post("/api/sync", async (req, res) => {
 
     /* Неизвестный kind отклоняем: раньше такая операция молча применялась
        (no-op) и могла рассылать info-кадры всем клиентам. */
-    const KNOWN_OPS = new Set(["user.upsert", "user.patch", "msg.upsert", "msg.delete", "msg.update", "react.set", "react.del", "read.add", "chat.upsert", "chat.rename", "chat.meta", "chat.auto_delete", "member.role", "chat.delete", "member.add", "member.remove", "pin.set", "pin.del", "draft.set", "draft.del", "vote.set", "vote.del", "pinmsg.add", "pinmsg.del", "archive.set", "archive.del", "mute.set", "mute.del", "friend.add", "friend.del", "story.add", "story.update", "story.del", "storyview.add", "storylike.set", "msg.hide", "settings.upsert", "delivery.add"]);
+    const KNOWN_OPS = new Set(["user.upsert", "user.patch", "msg.upsert", "msg.delete", "msg.update", "react.set", "react.del", "read.add", "chat.upsert", "chat.rename", "chat.meta", "chat.auto_delete", "member.role", "chat.delete", "member.add", "member.remove", "chat.mute", "chat.unmute", "chat.ban", "chat.unban", "pin.set", "pin.del", "draft.set", "draft.del", "vote.set", "vote.del", "pinmsg.add", "pinmsg.del", "archive.set", "archive.del", "mute.set", "mute.del", "friend.add", "friend.del", "contact.set", "phonecontact.set", "phonecontacts.sync", "story.add", "story.update", "story.del", "storyview.add", "storylike.set", "msg.hide", "settings.upsert", "delivery.add"]);
     if (!KNOWN_OPS.has(op.kind)) return res.status(400).json({ error: "unknown op" });
 
     /* Новое ли сообщение и не отложено ли оно на будущее — считаем ДО applyOp:
@@ -7528,6 +8392,18 @@ app.post("/api/sync", async (req, res) => {
     const futureScheduled = (op.kind === "msg.upsert" && isFutureScheduledRow(opRow))
       || (op.kind === "msg.update" && isFutureScheduledRow({ extra: op.extra ?? storedExtraForUpdate }));
     audience = audienceFor(op);
+    /* Мьют/бан и истории канала адресуем всей аудитории чата (вычисляем ДО applyOp:
+       при бане участник ещё в chat_members и получит событие/ресинк). */
+    if (["chat.mute", "chat.unmute", "chat.ban", "chat.unban"].includes(op.kind)) {
+      const cid = String(opRow.chat_id ?? op.chat_id ?? "");
+      const targetUid = String(opRow.user_id ?? op.user_id ?? "");
+      audience = [...new Set([...chatMembersOf(cid), targetUid].filter(Boolean))];
+    }
+    if ((op.kind === "story.add" || op.kind === "story.update" || op.kind === "story.del")) {
+      const st = op.kind === "story.add" ? opRow : (storyOf(opRow.id ?? op.id) || {});
+      const scid = String(st.chat_id ?? opRow.chat_id ?? op.chat_id ?? "");
+      if (scid) audience = [...new Set([...chatMembersOf(scid), me])];
+    }
     /* Отложенное на будущее: рассылаем только отправителю (его устройствам),
        получатели получат сообщение от планировщика в срок. */
     if (futureScheduled) audience = [me];
@@ -7537,6 +8413,8 @@ app.post("/api/sync", async (req, res) => {
        ни галочку, ни факт прочтения. */
     if (op.kind === "read.add" && !readReceiptsEnabledFor(me)) audience = [me];
     if (op.kind === "msg.hide") audience = [me];
+    /* Контактные имена приватны для владельца — синхронизируем только его устройства. */
+    if (op.kind === "contact.set" || op.kind === "phonecontact.set" || op.kind === "phonecontacts.sync") audience = [me];
     let opKindPrevReactionEmoji = null;
     if (op.kind === "react.set") {
       try {
@@ -7544,6 +8422,11 @@ app.post("/api/sync", async (req, res) => {
       } catch { /* noop */ }
     }
     applyOp(op);
+    /* Забаненный пользователь должен потерять чат из локального списка сразу. */
+    if (op.kind === "chat.ban") {
+      const targetUid = String(opRow.user_id ?? op.user_id ?? "");
+      if (targetUid) sendToUsers([targetUid], { t: "resync", src: null });
+    }
     /* Контакты для presence могли измениться (новый чат/друг) — кэш контактов сбросить */
     if (op.kind === "member.add" || op.kind === "member.remove" || op.kind === "chat.upsert" || op.kind === "friend.add" || op.kind === "friend.del") {
       presenceContactsCache.clear();
@@ -7871,11 +8754,13 @@ wss.on("connection", (ws, req) => {
   }
   presenceLastWrite.set(userId, now()); /* heartbeat в первые 30 с повторно в БД не пишем */
 
-  sendPresenceAll();
+  void Promise.resolve(sendPresenceAll()).catch(() => undefined);
 
   ws.on("message", (raw) => {
     let d;
     try { d = JSON.parse(raw); } catch { return; }
+    if (!d || typeof d !== "object" || Array.isArray(d)) return;
+    try {
     if (d.t === "presence") {
       /* Троттлинг записи last_seen: не чаще раза в 30 с на пользователя —
          heartbeat приходит каждые ~8 с, а запись в БД одна и та же. */
@@ -7976,6 +8861,25 @@ wss.on("connection", (ws, req) => {
       }
       return;
     }
+    /* --- прямые трансляции: WebRTC-сигнализация host↔viewer (только участники чата) --- */
+    if (d.t === "live") {
+      const lChat = String(d.chatId || "");
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(lChat)) return;
+      if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(lChat, userId)) return;
+      const nowMs = Date.now();
+      wsCallHits.set(userId, (wsCallHits.get(userId) || []).filter((x) => nowMs - x < 60000));
+      const lhits = wsCallHits.get(userId);
+      if (lhits.length >= 900) return;
+      lhits.push(nowMs);
+      const lTarget = String(d.to || "");
+      if (!lTarget || lTarget === userId) return;
+      if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(lChat, lTarget)) return;
+      const lPayload = JSON.stringify({ t: "live", from: userId, to: lTarget, chatId: lChat, liveId: String(d.liveId || ""), kind: String(d.kind || "signal"), data: d.data ?? null });
+      for (const c of getLocalSockets(lTarget)) {
+        if (c !== ws && c.readyState === 1) c.send(lPayload);
+      }
+      return;
+    }
     /* --- видеозвонки: WebRTC-сигнализация (offer/answer/ICE) ---
        Сервер просто ретранслирует сообщения между участниками звонка. */
     if (d.t === "call") {
@@ -8023,17 +8927,23 @@ wss.on("connection", (ws, req) => {
       const refChat = d.msgId ? messageChatOf(String(d.msgId)) : null;
       if (refChat && chatMembersOf(refChat).includes(userId)) sendToUsers(chatMembersOf(refChat), { t: "db-refetch", msgId: d.msgId, src: d.src ?? null }, ws);
     }
+    } catch (e) {
+      /* Кривой/неожиданный кадр не должен ронять процесс — только логируем. */
+      console.warn("[ws] message handler error:", e && e.message ? e.message : e);
+    }
   });
 
   const drop = () => {
-    /* Удаляем сокет из локального presence и Redis SET */
-    void setUserOffline(userId, ws);
-    const sockets = getLocalSockets(userId);
-    if (sockets.size === 0) {
-      const leftAt = now();
-      db.prepare("UPDATE users SET last_seen=? WHERE id=?").run(leftAt, userId);
-      void sendPresenceAll({ [userId]: leftAt });
-    }
+    try {
+      /* Удаляем сокет из локального presence и Redis SET */
+      void setUserOffline(userId, ws);
+      const sockets = getLocalSockets(userId);
+      if (sockets.size === 0) {
+        const leftAt = now();
+        try { db.prepare("UPDATE users SET last_seen=? WHERE id=?").run(leftAt, userId); } catch { /* noop */ }
+        void sendPresenceAll({ [userId]: leftAt }).catch(() => undefined);
+      }
+    } catch { /* noop */ }
   };
   ws.on("close", drop);
   ws.on("error", drop);
@@ -8057,8 +8967,10 @@ const wsPingTimer = setInterval(() => {
 
 const presenceTimer = setInterval(() => { void sendPresenceAll(); }, 15000);
 const cleanupTimer = setInterval(() => {
+  try {
   db.prepare("DELETE FROM sessions WHERE created_at < ?").run(now() - 90 * 86400000);
   db.prepare("DELETE FROM ws_tokens WHERE expires_at < ?").run(now());
+  db.prepare("DELETE FROM auto_login_tokens WHERE expires_at < ?").run(now());
   db.prepare(`DELETE FROM story_likes WHERE story_id IN (SELECT id FROM stories WHERE saved=0 AND created_at + duration_h*3600000 <= ?)`).run(now());
   db.prepare(`DELETE FROM story_views WHERE story_id IN (SELECT id FROM stories WHERE saved=0 AND created_at + duration_h*3600000 <= ?)`).run(now());
   db.prepare("DELETE FROM stories WHERE saved=0 AND created_at + duration_h*3600000 <= ?").run(now());
@@ -8093,6 +9005,7 @@ const cleanupTimer = setInterval(() => {
       if (oldMessages.length) sendToUsers(chatMembersOf(ch.id), { t: "resync", src: null });
     }
   } catch { /* игнорируем ошибки автоудаления */ }
+  } catch (e) { console.warn("[cleanup] error:", e && e.message ? e.message : e); }
 }, 60000);
 
 /* ================= СЕРВЕРНЫЙ ПЛАНИРОВЩИК ОТЛОЖЕННЫХ СООБЩЕНИЙ ================= */

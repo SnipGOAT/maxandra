@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import * as router from "../lib/router";
-import { uid, playPing } from "../lib/utils";
+import { uid, playPing, playDeleteSound } from "../lib/utils";
+import { globalPlayer } from "../lib/globalPlayer";
+import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import type { TypingLike } from "../lib/realtime";
 import { mergeLastSeen, mergePresenceAll, prunePresenceMap } from "../lib/realtime";
 import { resetPushInitialization, unsubscribeFromPush, initPushNotifications } from "../lib/push";
@@ -165,6 +167,8 @@ export interface AppActions {
   pushToast: (kind: Toast["kind"], title: string, text?: string) => void;
   dismissToast: (id: string) => void;
   login: (username: string, password: string, remember: boolean) => Promise<void>;
+  /** Автовход по готовому токену (подтверждение email / deep link maxandra://auth). */
+  loginWithToken: (token: string, user?: Record<string, unknown> | null) => Promise<void>;
   register: (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean, phone?: string) => Promise<void>;
   verifyTotp: (code: string) => Promise<void>;
   cancelTotp: () => void;
@@ -295,10 +299,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!s.notifications) return;
     const chatOpen = chatIdRef.current === info.chatId;
     const chatVisible = chatOpen && typeof document !== "undefined" && !document.hidden && document.hasFocus();
-    /* Звук — один раз на событие (второй WS-кадр notification гасит throttle выше). */
-    if (s.sound) dingNotification();
+    /* В открытом чате звук приходит из onSoundEvent (работает независимо от
+       переключателя уведомлений); здесь озвучиваем только сообщения других чатов. */
+    if (s.sound && !chatOpen) dingNotification();
     if (!chatVisible)
-      pushToast("info", info.senderName, s.prefs.notifPreview ? info.preview : "Новое сообщение");
+      pushToast("info", db.getContactName(info.senderId) ?? info.senderName, s.prefs.notifPreview ? info.preview : "Новое сообщение");
     /* На Tauri desktop в фоне/свёрнутом окне показываем системное уведомление:
        встроенный Web Push в WebView недоступен, а локальные уведомления работают.
        WebView2 на Windows не меняет document.hidden/hasFocus при сворачивании,
@@ -378,11 +383,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (seen.size > 1000) { const first = seen.values().next().value; if (first) seen.delete(first); }
       setNotifications((prev) => [n, ...prev].slice(0, 500));
       setUnreadNotificationsCount((prev) => prev + 1);
-      // Play notification sound if enabled
       const s = settingsRef.current;
-      if (s.sound && s.notifications) dingNotification();
-      // Show toast if not in app or not focused
-      if (s.notifications && document.hidden) {
+      let notifChatId = "";
+      try {
+        const pl = n.payload ? JSON.parse(String(n.payload)) as { chatId?: string; senderId?: string } : null;
+        notifChatId = String(pl?.chatId || "");
+      } catch { /* noop */ }
+      const muted = notifChatId && me ? db.isMuted(notifChatId, me.id) : false;
+      /* Сообщения/упоминания озвучиваются через handleInfo/onSoundEvent (без дубля). */
+      const soundHandledByMessage = n.type === "message" || n.type === "mention";
+      if (s.sound && s.notifications && !muted && !soundHandledByMessage) dingNotification();
+      if (s.notifications && !muted && (document.hidden || !document.hasFocus())) {
         pushToast("info", n.title, s.prefs.notifPreview ? (n.body || "") : "Новое уведомление");
       }
       return;
@@ -400,6 +411,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLastSeen((prev) => mergeLastSeen(prev, ls, online));
   }, []);
 
+  /* Звуки прямо в открытом чате: приход нового сообщения и удаление сообщения.
+     Не зависят от переключателя «Уведомления» (тосты/пуши), но уважают «Звук». */
+  const handleSoundEvent = useCallback((ev: db.SoundEvent) => {
+    const me = userRef.current;
+    if (!me) return;
+    if (settingsRef.current.sound === false) return;
+    if (!ev.chatId || ev.chatId !== chatIdRef.current) return;
+    if (ev.kind === "message" && ev.senderId === me.id) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    try {
+      if (ev.kind === "message") playPing("msg");
+      else playDeleteSound();
+    } catch { /* без звука */ }
+  }, []);
+
   /* ---------- инициализация ---------- */
   useEffect(() => {
     let cancelled = false;
@@ -407,9 +433,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await db.initDatabase({
         onInfo: handleInfo, onPresence: handlePresenceAll, onRt: handleRt,
         onPushFail: (m) => pushToast("error", "Не удалось отправить", m),
+        onSoundEvent: handleSoundEvent,
       });
       net.setSessionExpiredHandler(() => {
         db.logoutLocal();
+        try { globalPlayer.close(); globalVideoPlayer.close(); } catch { /* noop */ }
         setUser(null);
         net.setToken(null);
         setChatId(null);
@@ -701,6 +729,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
     pushToast("success", `Добро пожаловать, ${u.name}!`);
   }, [pushToast, loadNotifications]);
 
+  const loginWithToken = useCallback(async (tokenValue: string, userHint?: Record<string, unknown> | null) => {
+    const jwt = String(tokenValue || "");
+    if (!jwt) throw new Error("Нет токена для входа");
+    net.setTokenPersistLocal(true);
+    net.setToken(jwt);
+    let row: Record<string, unknown> | null = userHint ?? null;
+    if (!row?.id) row = await net.authMe();
+    const uid = String(row.id || "");
+    if (!uid) throw new Error("Не удалось получить профиль");
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+      localStorage.setItem(SESSION_KEY, uid);
+    } catch { /* noop */ }
+    const prevUid = db.getCurrentUser();
+    if (prevUid && prevUid !== uid) db.logoutLocal();
+    db.setCurrentUser(uid);
+    await db.resyncNow();
+    const fresh = db.getUser(uid) ?? row;
+    db.ackIncomingDeliveries(uid);
+    setUser({
+      id: uid, name: String(fresh.name || ""), username: String(fresh.username || ""),
+      avatar: (fresh.avatar as string | null) ?? null,
+      video_avatar: (fresh.video_avatar as string | null) ?? null,
+      status: String(fresh.status || ""),
+      is_admin: Number(fresh.is_admin ?? 0),
+      phone: (fresh.phone as string | null) ?? null,
+      phone_verified: Number(fresh.phone_verified ?? 0),
+    });
+    setSettings(db.getSettings(uid));
+    setProfileUserId(null);
+    setPendingTotpUser(null);
+    setPendingTotpToken(null);
+    db.ensureSavedChat(uid);
+    router.navigate("/", true);
+    initPushNotifications(uid).catch(console.error);
+    loadNotifications();
+  }, [loadNotifications]);
+
   const verifyTotp = useCallback(async (code: string) => {
     const u = pendingTotpUser;
     if (!u) throw new Error("Нет пользователя для подтверждения 2FA");
@@ -774,6 +840,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
        и обнулял подписку — отписка становилась no-op, и push продолжали приходить
        уже залогиненному-никем браузеру. */
     unsubscribeFromPush().catch(console.error);
+    try { globalPlayer.close(); globalVideoPlayer.close(); } catch { /* noop */ }
     try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* игнорируем */ }
     void net.apiLogout(); // завершаем сессию на сервере (до сброса токена)
     // Синхронно сбрасываем флаг инициализации push, чтобы при следующем входе
@@ -1195,12 +1262,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       acceptInvite, closeInvitePreview,
       setTab: setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      login, loginWithToken, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
       loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
     }),
     [acceptInvite, closeInvitePreview,
       setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
-      login, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
+      login, loginWithToken, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
       loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications]
   );
 

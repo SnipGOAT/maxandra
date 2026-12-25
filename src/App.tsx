@@ -51,6 +51,7 @@ import { HotkeysHelpModal } from "./components/HotkeysModal";
 import { comboMatches, isEditableTarget, normalizeHotkeys } from "./lib/hotkeys";
 import { initNativeAppMenu } from "./lib/nativeMenu";
 import { installPullToRefresh, reloadMessenger } from "./lib/reloadApp";
+import { deepLinkAppPath, initDeepLinkListener, parseAutoLoginCode, setDeepLinkHandler } from "./lib/deepLink";
 import { NewYearDecorations } from "./components/NewYearDecorations";
 import { GlassButton, IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
@@ -67,7 +68,7 @@ export default function App() {
 /* Минимальная длительность интро-заставки при каждом запуске/перезагрузке. */
 const SPLASH_MIN_MS = 2000;
 function Root() {
-  const { booted, user, settings, effectiveTheme, profileUserId, closeUserProfile, invitePreview, closeInvitePreview, tab, setTab, openChat, chatId } = useApp();
+  const { booted, user, settings, effectiveTheme, profileUserId, closeUserProfile, invitePreview, closeInvitePreview, tab, setTab, openChat, chatId, loginWithToken, pushToast } = useApp();
   const route = useRoute();
   const isVerifyEmail = route.name === "verifyEmail";
   const isResetPassword = route.name === "resetPassword";
@@ -86,8 +87,31 @@ function Root() {
   useEffect(() => {
     const cleanupPull = installPullToRefresh();
     void initNativeAppMenu();
+    void initDeepLinkListener();
     return cleanupPull;
   }, []);
+
+  /* Deep link maxandra://auth?code=...: обмен одноразового кода на сессию
+     (автовход после подтверждения email в нативном приложении). */
+  useEffect(() => {
+    if (!booted) return;
+    setDeepLinkHandler(async (raw) => {
+      const code = parseAutoLoginCode(raw);
+      if (code) {
+        try {
+          const r = await net.authAutoLogin(code);
+          await loginWithToken(r.token, r.user);
+          pushToast("success", "Вход выполнен");
+        } catch (e) {
+          pushToast("error", "Не удалось войти по ссылке", e instanceof Error ? e.message : undefined);
+        }
+        return;
+      }
+      const path = deepLinkAppPath(raw);
+      if (path) navigate(path);
+    });
+    return () => setDeepLinkHandler(null);
+  }, [booted, loginWithToken, pushToast]);
 
   useEffect(() => {
     const onSettings = () => { if (user) setTab("settings"); };
@@ -351,8 +375,8 @@ function Root() {
             </Suspense>
             <Toasts />
             {user && !showSplash && <GlobalPlayerBar />}
-            <PlaylistSheet />
-            <FloatingVideoPlayer />
+            {user && <PlaylistSheet />}
+            {user && <FloatingVideoPlayer />}
             {supportOpen && user && <SupportChat onClose={() => setSupportOpen(false)} />}
             <HotkeysHelpModal open={hotkeysHelpOpen && !!user} onClose={() => setHotkeysHelpOpen(false)} />
             {/* Cookie Consent Banner — показывается только если пользователь не дал согласия и интро уже завершилось */}

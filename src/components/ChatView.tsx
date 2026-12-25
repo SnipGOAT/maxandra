@@ -17,11 +17,13 @@ import {
   Avatar, GlassButton, IconAttach, IconBack, IconBell, IconBellOff, IconCamera, IconChats, IconCheck, IconChevronDown, IconChevronUp, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
   IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconMusic, IconPhone, IconPin, IconPlus, IconPoll, IconReply, IconSearch,
   IconSend, IconShare, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconVolume, IconVolumeOff, IconWarning, IconLogout, MenuRow, Spinner,
-  ErrorBoundary, MODAL_BACKDROP, useEscapeClose,
+  ErrorBoundary, MODAL_BACKDROP, ModalPortal, useEscapeClose,
 } from "./ui";
 import { Bubble, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
 import { NotificationBell } from "./NotificationBell";
 import { LottieSticker } from "./LottieSticker";
+import { StoryPublisher, StoryViewer } from "./Stories";
+import LiveModal from "./LiveModal";
 
 const INPUT_EMOJIS = ["😀", "😂", "🥰", "😎", "🤔", "😅", "👍", "🙏", "👏", "💪", "❤️", "🔥", "🎉", "✨", "🌊", "☕", "🍕", "⚽", "🚀", "😴", "🤝", "💡", "🎵", "🌸"];
 const MUSIC_MENU_ICON = (
@@ -105,7 +107,8 @@ function FeedChunk({
   );
 }
 
-function ChatViewInner({ chatId }: { chatId: string }) {
+function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId: string; threadPostId?: string | null; onCloseThread?: () => void }) {
+  const isThread = !!threadPostId;
   const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications } = useApp();
   /* Слабому железу — без layout-анимации высоты (height 0<->auto заставляет браузер
      каждый кадр пересчитывать layout): блоки поиска/закрепа просто появляются (opacity). */
@@ -167,6 +170,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   const [videoProcessing, setVideoProcessing] = useState(false);
   const [videoProgress, setVideoProgress] = useState(0);
   const [calling, setCalling] = useState(false); // состояние вызова
+  /* Открытая ветка комментариев к посту (канал/группа). */
+  const [threadPost, setThreadPost] = useState<string | null>(null);
+  /* Прямой эфир канала/группы: активный эфир для баннера + модалка ведущего/зрителя. */
+  const [liveInfo, setLiveInfo] = useState<net.LiveInfo | null>(null);
+  const [liveViewLive, setLiveViewLive] = useState<net.LiveInfo | null>(null);
+  const [liveHostOpen, setLiveHostOpen] = useState(false);
+  const [liveViewOpen, setLiveViewOpen] = useState(false);
 
   /* ---------- окно ленты: последние N сообщений, догрузка вверх наращивает окно ----------
    * Раньше было «первые 50 за всё время» (ORDER ASC LIMIT 50 OFFSET) — в чатах
@@ -284,8 +294,49 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   vidSecRef.current = vidSec;
 
   const meta = useMemo(() => (user ? db.getChatMeta(chatId, user.id) : null), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const messages = useMemo(() => db.listMessagesRecent(chatId, loadedCount), [chatId, loadedCount, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const totalMsgCount = useMemo(() => db.countMessages(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const messages = useMemo(
+    () => (threadPostId ? db.listThreadComments(chatId, threadPostId) : db.listMessagesRecent(chatId, loadedCount)),
+    [chatId, threadPostId, loadedCount, tick]
+  ); // eslint-disable-line react-hooks/exhaustive-deps
+  const totalMsgCount = useMemo(
+    () => (threadPostId ? db.listThreadComments(chatId, threadPostId).length : db.countMessages(chatId)),
+    [chatId, threadPostId, tick]
+  ); // eslint-disable-line react-hooks/exhaustive-deps
+  /* Ветка комментариев: подгружаем все комментарии поста с сервера (снапшот несёт только посты). */
+  useEffect(() => {
+    if (!threadPostId || !net.isServer()) return;
+    let alive = true;
+    void net.apiMessageComments(threadPostId).then((res) => {
+      if (!alive) return;
+      db.importComments({
+        postId: res.postId || threadPostId,
+        comments: res.comments, reactions: res.reactions, votes: res.votes, reads: res.reads, hasMore: res.hasMore,
+      });
+    }).catch(() => { /* сеть недоступна — покажем локальные */ });
+    return () => { alive = false; };
+  }, [threadPostId]);
+  /* Прямой эфир: активный эфир чата (переживает перезагрузку) + live-события WS. */
+  useEffect(() => {
+    const mt = meta?.type;
+    if (!mt || mt === "direct" || threadPostId || !net.isServer()) { setLiveInfo(null); return; }
+    let alive = true;
+    void net.apiGetLive(chatId).then((r) => { if (alive) setLiveInfo(r.live); }).catch(() => { /* нет эфира */ });
+    const off = net.addLiveHandler((msg) => {
+      const msgChat = String(msg.chatId || (msg.live as { chat_id?: string } | undefined)?.chat_id || "");
+      if (msgChat !== chatId) return;
+      const kind = String(msg.kind || "");
+      if (kind === "started") {
+        const lv = msg.live as net.LiveInfo;
+        if (lv && lv.id) {
+          setLiveInfo(lv);
+          pushToast("info", "Прямой эфир", `${lv.title || "Эфир"} — нажмите «Смотреть»`);
+        }
+      } else if (kind === "ended") {
+        setLiveInfo((prev) => (prev && prev.id === String(msg.liveId) ? null : prev));
+      }
+    });
+    return () => { alive = false; off(); };
+  }, [chatId, meta?.type, threadPostId, pushToast]);
   const reactions = useMemo(() => db.reactionsForChat(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const readSet = useMemo(() => (user ? db.readsByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const deliveredSet = useMemo(() => (user ? db.deliveriesByOthers(chatId, user.id) : new Set<string>()), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -380,12 +431,16 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         ? `${meta.members.length} ${plural(meta.members.length, "подписчик", "подписчика", "подписчиков")}${meta.description ? " · " + meta.description : ""}`
         : `${meta.members.length} ${plural(meta.members.length, "участник", "участника", "участников")}${meta.description ? " · " + meta.description : ""}`;
   const memberById = new Map(meta.members.map((m) => [m.id, m]));
+  const memberLabel = (id: string) => { const m = memberById.get(id); return m ? db.displayName(m) : "…"; };
   const isManager = myRole === "owner" || myRole === "admin";
-  /* Писать могут: личные чаты — всегда; группы — все участники (раньше обычный
-     участник группы видел «только администраторы» — баг); каналы — только админы. */
-  const canPost = isDirect || meta.type === "group" || isManager;
+  /* Писать могут: личные чаты — всегда; группы — все участники; каналы — только
+     owner/админы (комментарии в ветке под постом — все подписчики, кроме заглушённых). */
+  const mutedHere = !isDirect && (db.isChatMuted(chatId, user.id) || db.isChatBanned(chatId, user.id));
+  const canPost = isThread
+    ? (!!myRole && !mutedHere)
+    : (!mutedHere && (isDirect || meta.type === "group" || isManager));
   const otherBlocked = isDirect && meta.other ? db.isBlocked(user.id, meta.other.id) : false;
-  const isChannelReader = meta.type === "channel" && !myRole;
+  const isChannelReader = !isThread && meta.type === "channel" && !myRole;
 
   /* ---------- эффекты ---------- */
   useEffect(() => {
@@ -515,7 +570,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, chatId]);
   const loadOlderHistory = useCallback(async () => {
-    if (!net.isServer() || historyLoadingRef.current || !historyHasMoreRef.current) return;
+    if (isThread || !net.isServer() || historyLoadingRef.current || !historyHasMoreRef.current) return;
     historyLoadingRef.current = true;
     setLoadingOlder(true);
     try {
@@ -607,7 +662,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   /* Догрузка окна после первого кадра: мелкими порциями по 6 сообщений,
      с сохранением позиции скролла (пользователь остаётся внизу чата). */
   useEffect(() => {
-    if (loadedCount >= initialLimit || loadedCount >= totalMsgCount) return;
+    if (isThread || loadedCount >= initialLimit || loadedCount >= totalMsgCount) return;
     const timer = window.setTimeout(() => {
       const el = scrollRef.current;
       if (el) preserveScrollRef.current = { h: el.scrollHeight, t: el.scrollTop };
@@ -622,11 +677,12 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [highlight, chatId, tick]);
   useEffect(() => {
-    // восстановление черновика
+    // восстановление черновика (в ветке комментариев черновик чата не трогаем)
+    if (isThread) { setText(""); return; }
     const d = db.getDraftSafe(user.id, chatId);
     if (d) setText(d);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId]);
+  }, [chatId, threadPostId]);
   useEffect(() => () => {
     stopRecorder(false); stopVideoRec(false);
     if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
@@ -772,10 +828,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       pushToast("success", "Сообщение изменено");
     } else {
       if (!t) return;
-      db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "text", text: t, replyTo: replyTo?.id ?? null });
+      db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "text", text: t, replyTo: replyTo?.id ?? null, threadPostId: threadPostId ?? null });
     }
     setText(""); setEditReplace(null); editReplaceRef.current = false; clearComposer();
-    db.setDraft(user.id, chatId, "");
+    if (!isThread) db.setDraft(user.id, chatId, "");
     if (taRef.current) taRef.current.style.height = "auto";
   };
   /* Стикеры для пикера в чате: встроенные наборы эмодзи (src/lib/stickers.ts). */
@@ -785,7 +841,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, pickerTab, emojiOpen]);
   const sendSticker = (emoji: string) => {
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "sticker", text: emoji || "✨", replyTo: replyTo?.id ?? null });
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "sticker", text: emoji || "✨", replyTo: replyTo?.id ?? null, threadPostId: threadPostId ?? null });
     stickers.addRecentSticker(emoji || "✨");
     setEmojiOpen(false);
     setReplyTo(null);
@@ -889,7 +945,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
   const doForward = (targetChatId: string) => {
     if (!forwardMsg) return;
-    const fromName = memberById.get(forwardMsg.sender_id)?.name ?? "…";
+    const fromName = memberLabel(forwardMsg.sender_id);
     const tmeta = db.getChatMeta(targetChatId, user.id);
     /* extra при пересылке копируется выборочно: poll — целиком; для фото
        переносим thumbFileId (+size), чтобы у пересланного фото миниатюра
@@ -925,6 +981,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       fileData: forwardMsg.file_data ?? undefined, fileRef: forwardMsg.file_ref ?? undefined,
       forwardedFrom: db.isSavedChat(tmeta) ? null : fromName,
       extra: forwardedExtra,
+      threadPostId: targetChatId === chatId && isThread ? threadPostId : null,
     });
     pushToast("success", db.isSavedChat(tmeta) ? "Сохранено в «Избранное»" : "Сообщение переслано");
     setForwardMsg(null);
@@ -943,7 +1000,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     } else {
       all = db.listMessages(chatId, 1000000);
     }
-    const lines = all.map((m) => `[${new Date(m.created_at).toLocaleString("ru-RU")}] ${memberById.get(m.sender_id)?.name ?? m.sender_id}: ${m.text || `[${m.kind}]`}`);
+    const lines = all.map((m) => `[${new Date(m.created_at).toLocaleString("ru-RU")}] ${memberById.get(m.sender_id) ? memberLabel(m.sender_id) : m.sender_id}: ${m.text || `[${m.kind}]`}`);
     const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/plain;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -1002,9 +1059,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
   };
   const sendVoice = () => {
     if (!pendingVoice) return;
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "voice", fileMime: pendingVoice.mime, fileData: pendingVoice.src, extra: JSON.stringify({ dur: pendingVoice.dur }) });
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "voice", fileMime: pendingVoice.mime, fileData: pendingVoice.src, extra: JSON.stringify({ dur: pendingVoice.dur }), threadPostId: threadPostId ?? null });
     setPendingVoice(null);
-    db.setDraft(user.id, chatId, "");
+    if (!isThread) db.setDraft(user.id, chatId, "");
   };
 
   /* ---------- видеосообщения (только с микрофоном) ---------- */
@@ -1104,9 +1161,10 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       chatId, senderId: user.id, senderName: user.name, kind: "video",
       fileMime: videoMimeRef.current || "video/mp4", fileData: pendingVideo.src,
       extra: JSON.stringify({ dur: pendingVideo.dur, poster: pendingVideo.poster }),
+      threadPostId: threadPostId ?? null,
     });
     setPendingVideo(null);
-    db.setDraft(user.id, chatId, "");
+    if (!isThread) db.setDraft(user.id, chatId, "");
   };
 
   /* ---------- файлы / фото ---------- */
@@ -1183,17 +1241,17 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     /* В extra — только id миниатюры отдельным файлом (thumbFileId), без base64 */
     const extraObj: { thumbFileId?: string; size: number } = { size: Math.round((pendingImage.b64.length * 3) / 4) };
     if (pendingImage.thumbFileId) extraObj.thumbFileId = pendingImage.thumbFileId;
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: pendingImage.mime || "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null, extra: JSON.stringify(extraObj) });
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: pendingImage.mime || "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null, extra: JSON.stringify(extraObj), threadPostId: threadPostId ?? null });
     setPendingImage(null); setCaption(""); clearComposer();
-    db.setDraft(user.id, chatId, "");
+    if (!isThread) db.setDraft(user.id, chatId, "");
   };
   const sendFile = () => {
     if (!pendingFile) return;
     /* размер сохраняем в extra — он останется виден и после того, как
        тяжёлый file_data будет заменён ссылкой file_ref на сервере */
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "file", fileName: pendingFile.name, fileMime: pendingFile.mime, fileData: pendingFile.b64, fileBlob: pendingFile.file, replyTo: replyTo?.id ?? null, extra: JSON.stringify({ size: pendingFile.size }) });
+    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "file", fileName: pendingFile.name, fileMime: pendingFile.mime, fileData: pendingFile.b64, fileBlob: pendingFile.file, replyTo: replyTo?.id ?? null, extra: JSON.stringify({ size: pendingFile.size }), threadPostId: threadPostId ?? null });
     setPendingFile(null);
-    db.setDraft(user.id, chatId, "");
+    if (!isThread) db.setDraft(user.id, chatId, "");
   };
 
   /* ---------- лента ---------- */
@@ -1226,14 +1284,14 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           m={item.m}
           mine={item.m.sender_id === user.id}
           showSender={!isDirect && item.m.sender_id !== user.id}
-          senderName={memberById.get(item.m.sender_id)?.name ?? "…"}
+          senderName={memberLabel(item.m.sender_id)}
           read={readSet.has(item.m.id)}
           delivered={readSet.has(item.m.id) || deliveredSet.has(item.m.id)}
           reactions={reactionArr(item.m.id)}
           meId={user.id}
           highlighted={highlightId === item.m.id}
           replyToMsg={item.m.reply_to ? msgById.get(item.m.reply_to) ?? replyCache.get(item.m.reply_to) ?? null : null}
-          replyToSender={item.m.reply_to && msgById.get(item.m.reply_to) ? (msgById.get(item.m.reply_to)!.sender_id === user.id ? "Вы" : memberById.get(msgById.get(item.m.reply_to)!.sender_id)?.name ?? "…") : null}
+          replyToSender={item.m.reply_to && msgById.get(item.m.reply_to) ? (msgById.get(item.m.reply_to)!.sender_id === user.id ? "Вы" : memberLabel(msgById.get(item.m.reply_to)!.sender_id)) : null}
           votes={votesFor(item.m.id)}
           onVote={(optId) => db.vote(item.m.id, user.id, optId)}
           pinned={pinnedIds.has(item.m.id)}
@@ -1242,7 +1300,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           pickerOpen={pickerFor === item.m.id || hoveredMsg === item.m.id}
           onTogglePicker={() => setPickerFor((p) => (p === item.m.id ? null : item.m.id))}
           onReact={(e) => db.toggleReaction(item.m.id, user.id, e)}
-          onImage={() => { void db.getAttachmentUrl(item.m).then((u) => { if (u) setLightbox(u); }); }}
+          onImage={() => { void db.getAttachmentUrl(item.m).then((u) => { if (u) { globalPlayer.pause(); setLightbox(u); } }); }}
           onReplyClick={item.m.reply_to ? () => scrollToMessage(item.m.reply_to!) : undefined}
           onSwipeReply={() => { setReplyTo(item.m); setEditing(null); window.setTimeout(() => taRef.current?.focus(), 50); }}
           onContextMenu={(e) => {
@@ -1252,10 +1310,22 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           }}
           onDelete={() => setConfirmDel(item.m)}
           onSenderClick={openUserProfile}
-          onOpenVideoModal={(src, name, poster) => setVideoModal({ src, name, poster })}
+          onOpenVideoModal={(src, name, poster) => { globalPlayer.pause(); setVideoModal({ src, name, poster }); }}
           autoLoadMedia={isMediaAutoLoadAllowed(settings.prefs.autoDownloadMedia)}
           vibration={settings.prefs.vibration !== false}
         />
+        {!isThread && !isDirect && (() => {
+          const cc = db.getCommentCount(item.m.id);
+          return (
+            <div className="px-2 mt-1">
+              <button type="button" onClick={(e) => { e.stopPropagation(); setThreadPost(item.m.id); }}
+                data-comment-btn={item.m.id}
+                className="inline-flex items-center gap-1.5 rounded-full glass-soft px-3 py-1 text-[11.5px] font-bold text-[var(--acc)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+                <IconChats size={13} /> Комментарии{cc > 0 ? ` · ${cc}` : ""}
+              </button>
+            </div>
+          );
+        })()}
       </div>
     );
 
@@ -1272,7 +1342,19 @@ function ChatViewInner({ chatId }: { chatId: string }) {
     <div className="relative flex flex-col h-full min-h-0 chat-root" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
       <span className="screen-veil" aria-hidden="true" />
       {/* ======= Шапка ======= */}
+      {isThread && (
+        <div className="relative z-40 glass-panel glass-panel--top px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
+          <button onClick={() => onCloseThread?.()} className="p-1 -ml-1 rounded-xl text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer" aria-label="Назад к чату" title="Назад">
+            <IconBack size={22} />
+          </button>
+          <div className="min-w-0 flex-1">
+            <div className="font-bold text-[15.5px] text-[var(--tx)] truncate">Комментарии</div>
+            <div className="text-[12px] text-[var(--tx-faint)] truncate">{title} · {messages.length}</div>
+          </div>
+        </div>
+      )}
       {/* relative+z-40: шапка (и её меню «…» z-30 внутри) рисуется ПОВЕРХ закреплённой панели — раньше glass/backdrop-filter шапки создавал свой stacking-context, и закреп позже в DOM перекрывал меню */}
+      {!isThread && (
       <div className="relative z-40 glass-panel glass-panel--top px-3 sm:px-5 py-3 flex items-center gap-3 shrink-0">
         <button onClick={closeChat} className="md:hidden text-[var(--tx-dim)] hover:text-[var(--tx)] p-1 cursor-pointer" aria-label="Назад">
           <IconBack size={22} />
@@ -1415,7 +1497,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                       }} />
                     </>
                   )}
-                  {((isDirect && !saved) || (meta.type === "group" && isManager)) && (
+                  {((isDirect && !saved) || ((meta.type === "group" || meta.type === "channel") && isManager)) && (
                     <MenuRow icon={<IconImage size={16} />} label="Обои чата"
                       onClick={() => { setHeadMenu(false); setWallpaperOpen(true); }} />
                   )}
@@ -1431,6 +1513,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           </div>
         </div>
       </div>
+      )}
 
       {/* поиск по чату */}
       <AnimatePresence>
@@ -1481,7 +1564,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
 
       {/* ======= Закреплённые ======= */}
       <AnimatePresence>
-        {pinnedCur && (
+        {!isThread && pinnedCur && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="relative z-10 overflow-hidden shrink-0">
             <div className="pinned-bar mx-3 sm:mx-6 mb-1.5 glass-flat rounded-xl pr-3 flex items-stretch gap-1 overflow-hidden border-l-[3px] border-l-[var(--acc)]">
               <button className="flex-1 min-w-0 text-left cursor-pointer flex items-center gap-2.5 py-1.5 pl-3" onClick={() => scrollToMessage(pinnedCur.message_id, { unpinIfMissing: true })}>
@@ -1510,6 +1593,20 @@ function ChatViewInner({ chatId }: { chatId: string }) {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Активный прямой эфир чата */}
+      {!isThread && !isDirect && liveInfo && (
+        <div className="shrink-0 mx-3 sm:mx-6 mt-2 relative z-10 glass rounded-2xl px-3.5 py-2.5 flex items-center gap-3" data-live-banner={liveInfo.id}>
+          <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10.5px] font-bold text-white shrink-0" style={{ background: "var(--danger-solid)" }}>
+            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" /> LIVE
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-bold text-[13.5px] text-[var(--tx)] truncate">{liveInfo.title || "Прямой эфир"}</div>
+            <div className="text-[11.5px] text-[var(--tx-faint)] truncate">{liveInfo.host_name || "Ведущий"}</div>
+          </div>
+          <GlassButton variant="primary" size="sm" onClick={() => { setLiveViewLive(liveInfo); setLiveViewOpen(true); }} data-live-watch>Смотреть</GlassButton>
+        </div>
+      )}
 
       {/* ======= Лента ======= */}
       <div ref={scrollRef} onScroll={handleFeedScroll}
@@ -1602,7 +1699,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             <div className="glass rounded-2xl px-3.5 py-2.5 flex items-center gap-3">
               <span className="text-[var(--acc)]">{editing ? <IconEdit size={17} /> : <IconReply size={17} />}</span>
               <div className="flex-1 min-w-0">
-                <div className="text-[12px] font-bold text-[var(--acc)]">{editing ? "Редактирование" : `Ответ: ${memberById.get(replyTo!.sender_id)?.name ?? "…"}`}</div>
+                <div className="text-[12px] font-bold text-[var(--acc)]">{editing ? "Редактирование" : `Ответ: ${memberLabel(replyTo!.sender_id)}`}</div>
                 <div className="text-[13px] text-[var(--tx-dim)] truncate">{(editing ?? replyTo)!.kind === "sticker" ? stickers.stickerPreviewText((editing ?? replyTo)!.text) : ((editing ?? replyTo)!.text || "[вложение]")}</div>
               </div>
               {editing && (editing.kind === "image" || editing.kind === "file") && (
@@ -1661,7 +1758,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         </div>
       ) : !canPost ? (
         <div className="shrink-0 text-center text-[13px] text-[var(--tx-faint)] font-semibold py-3.5 glass-soft border-x-0 border-b-0">
-          Писать могут только администраторы
+          {mutedHere ? "Вы заглушены в этом чате и не можете писать" : isThread ? "Подпишитесь на канал, чтобы комментировать" : "Писать могут только администраторы"}
         </div>
       ) : (
         <div className="shrink-0 px-3 sm:px-6 pb-3 pt-1 relative z-20" style={{ paddingBottom: "calc(12px + env(safe-area-inset-bottom))" }} onClick={(e) => e.stopPropagation()}>
@@ -1759,13 +1856,13 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                   className={`p-2.5 rounded-xl control-motion cursor-pointer ${emojiOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
                   <IconSmile size={21} />
                 </button>
-                <textarea ref={taRef} rows={1} value={text} placeholder="Сообщение…"
+                <textarea ref={taRef} rows={1} value={text} placeholder={isThread ? "Комментарий…" : "Сообщение…"}
                   className="flex-1 min-w-0 bg-transparent outline-none resize-none text-[15px] text-[var(--tx)] placeholder-[var(--tx-faint)] px-1 py-2.5 max-h-[130px] scroll-slim"
                   onChange={(e) => {
                     const value = e.target.value;
                     setText(value);
                     sendTyping(chatId);
-                    db.setDraft(user.id, chatId, value);
+                    if (!isThread) db.setDraft(user.id, chatId, value);
                     const el = e.target;
                     el.style.height = "auto";
                     el.style.height = Math.min(el.scrollHeight, 130) + "px";
@@ -1870,9 +1967,9 @@ function ChatViewInner({ chatId }: { chatId: string }) {
                     }}
                     className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-[var(--g-hover)] cursor-pointer"
                   >
-                    <Avatar name={m.name} avatar={m.avatar} video={m.video_avatar} size={30} />
+                    <Avatar name={db.getContactName(m.id) ?? m.name} avatar={m.avatar} video={m.video_avatar} size={30} />
                     <span className="flex-1 min-w-0">
-                      <span className="font-semibold text-[13.5px] text-[var(--tx)] truncate block">{m.name}</span>
+                      <span className="font-semibold text-[13.5px] text-[var(--tx)] truncate block">{db.getContactName(m.id) ?? m.name}</span>
                       <span className="text-[11.5px] text-[var(--tx-faint)] truncate block">@{m.username}</span>
                     </span>
                   </button>
@@ -1960,17 +2057,24 @@ function ChatViewInner({ chatId }: { chatId: string }) {
       <AnimatePresence>{forwardMsg && <ForwardModal meId={user.id} onClose={() => setForwardMsg(null)} onPick={doForward} />}</AnimatePresence>
       <AnimatePresence>{groupOpen && (meta.type === "group" || meta.type === "channel") && (
         <GroupModal chatId={chatId} meId={user.id} type={meta.type} onClose={() => setGroupOpen(false)}
+          onStartLive={() => { setGroupOpen(false); setLiveHostOpen(true); }}
           onLeave={meta.myRole && meta.myRole !== "owner" ? () => { db.leaveChat(chatId, user.id); setGroupOpen(false); closeChat(); pushToast("info", meta.type === "channel" ? "Вы отписались" : "Вы покинули группу"); } : undefined} />
       )}</AnimatePresence>
+      {liveHostOpen && <LiveModal chatId={chatId} chatTitle={title} hostMode onClose={() => setLiveHostOpen(false)} />}
+      {liveViewOpen && (liveViewLive ?? liveInfo) && (
+        <LiveModal chatId={chatId} chatTitle={title} live={liveViewLive ?? liveInfo}
+          onClose={() => { setLiveViewOpen(false); setLiveViewLive(null); }} />
+      )}
       <AnimatePresence>{wallpaperOpen && <ChatWallpaperModal chatId={chatId} current={meta.wallpaper} onClose={() => setWallpaperOpen(false)} />}</AnimatePresence>
       <AnimatePresence>{infoMsg && <InfoModal m={infoMsg} meId={user.id} members={memberById} onClose={() => setInfoMsg(null)} />}</AnimatePresence>
       <AnimatePresence>{pollOpen && <PollModal onClose={() => setPollOpen(false)} onSend={(q, opts) => {
         db.sendMessage({
           chatId, senderId: user.id, senderName: user.name, kind: "poll",
           extra: JSON.stringify({ poll: { question: q, options: opts.map((t, i) => ({ id: "o" + i, text: t })) } }),
+          threadPostId: threadPostId ?? null,
         });
         setPollOpen(false);
-        db.setDraft(user.id, chatId, "");
+        if (!isThread) db.setDraft(user.id, chatId, "");
       }} />}</AnimatePresence>
       <AnimatePresence>{scheduleText !== null && (
         <ScheduleModal text={scheduleText} onClose={() => setScheduleText(null)} onSchedule={(ts) => {
@@ -2103,6 +2207,18 @@ function ChatViewInner({ chatId }: { chatId: string }) {
         )}
       </AnimatePresence>
 
+      {/* ветка комментариев к посту (канал/группа) */}
+      {!isThread && threadPost && (
+        <ModalPortal>
+          <div className="fixed inset-0 z-[76] flex items-end sm:items-center sm:justify-center p-0 sm:p-4" style={MODAL_BACKDROP} onClick={() => setThreadPost(null)}>
+            <div className="w-full sm:max-w-[480px] h-[92dvh] sm:h-[82dvh] glass-panel rounded-t-[24px] sm:rounded-[24px] overflow-hidden flex flex-col"
+              onClick={(e) => e.stopPropagation()}>
+              <ChatViewInner chatId={chatId} threadPostId={threadPost} onCloseThread={() => setThreadPost(null)} />
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+
       {/* лайтбокс */}
       <AnimatePresence>
         {lightbox && (
@@ -2111,7 +2227,7 @@ function ChatViewInner({ chatId }: { chatId: string }) {
             className="fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"
             style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
             <motion.img initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 26 }} src={lightbox} alt="" className="max-w-full max-h-full rounded-2xl" />
+              transition={{ type: "spring", stiffness: 300, damping: 26 }} src={lightbox} alt="" onClick={(e) => e.stopPropagation()} className="max-w-full max-h-full rounded-2xl" />
           </motion.div>
         )}
       </AnimatePresence>
@@ -2171,7 +2287,7 @@ function groupLinkPath(meta: { type: string; privacy: string; inviteLink: string
   if (meta?.privacy === "public") return (meta.type === "channel" ? "/channel/" : "/group/") + s;
   return "/+" + s;
 }
-function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; meId: string; type: "group" | "channel"; onClose: () => void; onLeave?: () => void }) {
+function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { chatId: string; meId: string; type: "group" | "channel"; onClose: () => void; onLeave?: () => void; onStartLive?: () => void }) {
   const { tick, pushToast } = useApp();
   const meta = useMemo(() => db.getChatMeta(chatId, meId), [chatId, meId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const [name, setName] = useState(meta?.title ?? "");
@@ -2182,8 +2298,13 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
   const [savingVideo, setSavingVideo] = useState(false);
   const photoRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLInputElement>(null);
-  const [ctab, setCtab] = useState<"info" | "subs" | "media" | "members" | "invite">(type === "channel" ? "info" : "members");
+  const [ctab, setCtab] = useState<"info" | "subs" | "media" | "members" | "invite" | "stats">(type === "channel" ? "info" : "members");
   const [shareOpen, setShareOpen] = useState(false);
+  const [storyOpen, setStoryOpen] = useState(false);
+  const [chatStoryView, setChatStoryView] = useState(false);
+  const [stats, setStats] = useState<net.ChatStats | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsReload, setStatsReload] = useState(0);
   const [link, setLink] = useState(meta?.inviteLink ?? "");
   const [linkState, setLinkState] = useState<"idle" | "checking" | "free" | "busy" | "invalid">("idle");
   const [lightboxSrc, setLightboxSrc] = useState<{ src: string; kind: string; name: string | null } | null>(null);
@@ -2212,6 +2333,16 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
   const isOwner = meta?.myRole === "owner";
   const isManager = meta?.myRole === "owner" || meta?.myRole === "admin";
   const media = useMemo(() => db.chatMedia(chatId), [chatId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (ctab !== "stats" || !isManager || !net.isServer()) return;
+    let alive = true;
+    setStatsLoading(true);
+    void net.apiChatStats(chatId)
+      .then((s) => { if (alive) setStats(s); })
+      .catch(() => { if (alive) pushToast("error", "Не удалось загрузить статистику"); })
+      .finally(() => { if (alive) setStatsLoading(false); });
+    return () => { alive = false; };
+  }, [ctab, isManager, chatId, statsReload, pushToast]);
   const linkValid = /^[a-z0-9_]{4,24}$/.test(link);
   const checkLink = async (value: string) => {
     setLink(value);
@@ -2288,6 +2419,25 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
     db.setMuted(meId, chatId, !mutedNow);
     pushToast("info", !mutedNow ? "Уведомления чата выключены" : "Уведомления чата включены");
   };
+  const mutedMap = new Map(db.listChatMutes(chatId).map((r) => [r.user_id, r.muted_until]));
+  const bans = db.listChatBans(chatId);
+  const canModerateTarget = (m: { id: string; role: string }) =>
+    isManager && m.id !== meId && m.role !== "owner" && (m.role !== "admin" || isOwner);
+  const toggleMuteMember = (m: { id: string; name: string }) => {
+    if (mutedMap.has(m.id)) {
+      db.unmuteChatMember(chatId, m.id);
+      pushToast("info", "Мьют снят", db.getContactName(m.id) ?? m.name);
+    } else {
+      db.muteChatMember(chatId, m.id, 0);
+      pushToast("info", "Участник заглушён", db.getContactName(m.id) ?? m.name);
+    }
+    setStatsReload((v) => v + 1);
+  };
+  const banMember = (m: { id: string; name: string }) => {
+    db.banChatMember(chatId, m.id);
+    pushToast("info", "Пользователь заблокирован в чате", db.getContactName(m.id) ?? m.name);
+    setStatsReload((v) => v + 1);
+  };
   const pickPhoto = async (f: File | undefined) => {
     if (!f || !f.type.startsWith("image/")) { if (f) pushToast("error", "Это не изображение"); return; }
     setSavingPhoto(true);
@@ -2313,6 +2463,32 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
       pushToast("error", "Не удалось загрузить видеоаватар", e instanceof Error ? e.message : undefined);
     } finally { setSavingVideo(false); }
   };
+  const statsContent = (
+    <motion.div key="stats" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.34 }}>
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-[12px] font-bold text-[var(--tx-dim)]">Статистика {type === "channel" ? "канала" : "группы"}</span>
+        <button type="button" onClick={() => setStatsReload((v) => v + 1)} className="text-[11.5px] font-bold text-[var(--acc)] cursor-pointer">Обновить</button>
+      </div>
+      {statsLoading && !stats ? (
+        <div className="py-6 flex justify-center"><Spinner size={20} /></div>
+      ) : stats ? (
+        <div className="grid grid-cols-2 gap-2">
+          {([
+            ["Участники", stats.members], ["+7 дней", stats.joined7d], ["+30 дней", stats.joined30d], ["Посты", stats.posts],
+            ["Комментарии", stats.comments], ["Реакции", stats.reactions], ["Истории", stats.stories], ["Эфиры сейчас / всего", `${stats.liveNow} / ${stats.livesTotal}`],
+            ["Заглушены", stats.muted], ["Заблокированы", stats.banned],
+          ] as const).map(([label, val]) => (
+            <div key={label} className="glass-soft rounded-xl px-3 py-2">
+              <div className="text-[11px] font-bold text-[var(--tx-faint)]">{label}</div>
+              <div className="text-[16px] font-bold text-[var(--tx)]">{val}</div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[12.5px] text-[var(--tx-faint)] text-center py-6">Статистика недоступна</p>
+      )}
+    </motion.div>
+  );
   return (
     <ModalShell onClose={onClose} width={460}>
       {/* Верхняя панель как в Telegram: заголовок, редактирование, закрытие */}
@@ -2357,20 +2533,41 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
       </div>
 
       {/* Экшен-плитки как в Telegram */}
-      <div className={`grid ${onLeave ? "grid-cols-3" : "grid-cols-2"} gap-2 mt-4`}>
+      <div className="flex flex-wrap gap-2 mt-4">
         <button type="button" onClick={onClose}
-          className="glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+          className="flex-1 min-w-[72px] glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
           <IconChats size={20} />
           <span className="text-[11px] font-bold">Чат</span>
         </button>
         <button type="button" onClick={toggleMuteChat}
-          className={`glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 control-motion cursor-pointer hover:border-[var(--g-border-hi)] ${mutedNow ? "text-[var(--tx-faint)]" : "text-[var(--tx)]"}`}>
+          className={`flex-1 min-w-[72px] glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 control-motion cursor-pointer hover:border-[var(--g-border-hi)] ${mutedNow ? "text-[var(--tx-faint)]" : "text-[var(--tx)]"}`}>
           {mutedNow ? <IconBellOff size={20} /> : <IconBell size={20} />}
           <span className="text-[11px] font-bold">{mutedNow ? "Звук выкл." : "Звук"}</span>
         </button>
+        {isManager && (
+          <button type="button" onClick={() => setStoryOpen(true)} data-chat-story-btn
+            className="flex-1 min-w-[72px] glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+            <IconCamera size={20} />
+            <span className="text-[11px] font-bold">История</span>
+          </button>
+        )}
+        {db.chatStories(chatId).length > 0 && (
+          <button type="button" onClick={() => setChatStoryView(true)}
+            className="flex-1 min-w-[72px] glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--acc)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+            <IconChats size={20} />
+            <span className="text-[11px] font-bold">Истории · {db.chatStories(chatId).length}</span>
+          </button>
+        )}
+        {isManager && onStartLive && net.isServer() && (
+          <button type="button" onClick={onStartLive} data-live-start
+            className="flex-1 min-w-[72px] glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+            <IconVideo size={20} />
+            <span className="text-[11px] font-bold">Эфир</span>
+          </button>
+        )}
         {onLeave && (
           <button type="button" onClick={onLeave}
-            className="glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--danger)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+            className="flex-1 min-w-[72px] glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--danger)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
             <IconLogout size={20} />
             <span className="text-[11px] font-bold">{type === "channel" ? "Отписаться" : "Покинуть"}</span>
           </button>
@@ -2429,10 +2626,16 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
               </button>
             ))}
             {isManager && (
-              <button onClick={() => setCtab("invite")}
-                className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ctab === "invite" ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                <span className="relative z-10">Приглашение</span>
-              </button>
+              <>
+                <button onClick={() => setCtab("invite")}
+                  className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ctab === "invite" ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                  <span className="relative z-10">Приглашение</span>
+                </button>
+                <button onClick={() => setCtab("stats")} data-group-stats-tab
+                  className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ctab === "stats" ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                  <span className="relative z-10">Статистика</span>
+                </button>
+              </>
             )}
           </div>
 
@@ -2446,7 +2649,7 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
                       <Avatar name={m.name} avatar={m.avatar} video={m.video_avatar} size={36} />
                       <span className="flex-1 min-w-0">
                         <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">
-                          {m.name}{m.id === meId && " (вы)"}
+                          {db.displayName(m)}{m.id === meId && " (вы)"}{mutedMap.has(m.id) ? " · заглушён" : ""}
                         </span>
                         <span className="block text-[11.5px] text-[var(--tx-faint)]">
                           @{m.username}
@@ -2455,39 +2658,71 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
                       </span>
                       {isOwner && m.id !== meId && (
                         <button
-                          onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", m.name); }}
+                          onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", db.displayName(m)); setStatsReload((v) => v + 1); }}
                           className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
                           title={m.role === "admin" ? "Снять админа" : "Назначить админом"}>
                           {m.role === "admin" ? "админ ✓" : "в админы"}
                         </button>
                       )}
-                      {/* Удалять участников могут менеджеры (сервер это разрешает),
-                          а не только владелец */}
-                      {isManager && m.id !== meId && m.role !== "owner" && (
-                        <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Участник удалён", m.name); }}
-                          aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer p-1"><IconTrash size={16} /></button>
+                      {canModerateTarget(m) && (
+                        <>
+                          <button onClick={() => toggleMuteMember(m)} data-mute-btn={m.id}
+                            title={mutedMap.has(m.id) ? "Снять мьют" : "Заглушить (не сможет писать)"}
+                            className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${mutedMap.has(m.id) ? "text-[var(--warning)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}>
+                            {mutedMap.has(m.id) ? "размьют" : "мьют"}
+                          </button>
+                          <button onClick={() => banMember(m)} data-ban-btn={m.id}
+                            title="Заблокировать в чате" aria-label="Заблокировать"
+                            className="text-[11px] font-bold px-1.5 py-1 rounded-lg text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer control-motion">бан</button>
+                          <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Участник удалён", db.displayName(m)); setStatsReload((v) => v + 1); }}
+                            aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer p-1"><IconTrash size={16} /></button>
+                        </>
                       )}
                     </div>
                   ))}
                 </div>
+                {isManager && bans.length > 0 && (
+                  <div className="mb-4">
+                    <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Заблокированные · {bans.length}</label>
+                    <div className="space-y-1 max-h-[140px] overflow-y-auto scroll-slim">
+                      {bans.map((b) => {
+                        const u = db.getUser(b.user_id);
+                        const nm = u ? db.displayName(u) : b.user_id;
+                        return (
+                          <div key={b.user_id} className="flex items-center gap-2.5 rounded-xl px-3 py-2 glass-soft">
+                            <Avatar name={nm} avatar={u?.avatar ?? null} size={30} />
+                            <span className="flex-1 min-w-0 text-[13px] font-bold text-[var(--tx)] truncate">{nm}</span>
+                            <button onClick={() => { db.unbanChatMember(chatId, b.user_id); pushToast("success", "Пользователь разблокирован", nm); setStatsReload((v) => v + 1); }}
+                              className="text-[11.5px] font-bold text-[var(--acc)] cursor-pointer">Разблокировать</button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 {isManager && (
                   <>
                     <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Добавить</label>
                     <input className="field mb-2" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
                     <div className="space-y-1 max-h-[160px] overflow-y-auto scroll-slim">
-                      {candidates.map((u) => (
-                        <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Участник добавлен", u.name); }}
+                      {candidates.map((u) => {
+                        const nm = db.getContactName(u.id) ?? u.name;
+                        return (
+                        <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Участник добавлен", nm); }}
                           className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
-                          <Avatar name={u.name} avatar={u.avatar} video={u.video_avatar} size={36} />
-                          <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{u.name}</span>
+                          <Avatar name={nm} avatar={u.avatar} video={u.video_avatar} size={36} />
+                          <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{nm}</span>
                           <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
                         </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   </>
                 )}
               </motion.div>
             )}
+
+            {ctab === "stats" && isManager && statsContent}
 
             {ctab === "media" && (
               <motion.div key="gmedia" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.34 }}>
@@ -2563,6 +2798,12 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
                 <span className="relative z-10">{label}</span>
               </button>
             ))}
+            {isManager && (
+              <button onClick={() => setCtab("stats")} data-channel-stats-tab
+                className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ctab === "stats" ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                <span className="relative z-10">Статистика</span>
+              </button>
+            )}
           </div>
 
           <AnimatePresence initial={false}>
@@ -2642,41 +2883,73 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
                 <div className="space-y-1 mb-4 max-h-[240px] overflow-y-auto scroll-slim">
                   {meta.members.map((m) => (
                     <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
-                      <Avatar name={m.name} avatar={m.avatar} video={m.video_avatar} size={36} />
+                      <Avatar name={db.displayName(m)} avatar={m.avatar} video={m.video_avatar} size={36} />
                       <span className="flex-1 min-w-0">
-                        <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">{m.name}{m.id === meId && " (вы)"}</span>
+                        <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">{db.displayName(m)}{m.id === meId && " (вы)"}{mutedMap.has(m.id) ? " · заглушён" : ""}</span>
                         <span className="block text-[11.5px] text-[var(--tx-faint)]">
                           @{m.username}
                           {m.role === "owner" ? " · владелец" : m.role === "admin" ? " · админ" : " · подписчик"}
                         </span>
                       </span>
                       {isOwner && m.id !== meId && (
-                        <button onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", m.name); }}
+                        <button onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", db.displayName(m)); setStatsReload((v) => v + 1); }}
                           className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
                           title={m.role === "admin" ? "Снять админа" : "Назначить админом (сможет публиковать)"}>
                           {m.role === "admin" ? "админ ✓" : "в админы"}
                         </button>
                       )}
-                      {isManager && m.id !== meId && m.role !== "owner" && (
-                        <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Подписчик удалён", m.name); }}
-                          aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer p-1"><IconTrash size={16} /></button>
+                      {canModerateTarget(m) && (
+                        <>
+                          <button onClick={() => toggleMuteMember(m)} data-mute-btn={m.id}
+                            title={mutedMap.has(m.id) ? "Снять мьют" : "Заглушить (сможет читать, но не писать комментарии)"}
+                            className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${mutedMap.has(m.id) ? "text-[var(--warning)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}>
+                            {mutedMap.has(m.id) ? "размьют" : "мьют"}
+                          </button>
+                          <button onClick={() => banMember(m)} data-ban-btn={m.id}
+                            title="Заблокировать в канале" aria-label="Заблокировать"
+                            className="text-[11px] font-bold px-1.5 py-1 rounded-lg text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer control-motion">бан</button>
+                          <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Подписчик удалён", db.displayName(m)); setStatsReload((v) => v + 1); }}
+                            aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer p-1"><IconTrash size={16} /></button>
+                        </>
                       )}
                     </div>
                   ))}
                 </div>
+                {isManager && bans.length > 0 && (
+                  <div className="mb-4">
+                    <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Заблокированные · {bans.length}</label>
+                    <div className="space-y-1 max-h-[140px] overflow-y-auto scroll-slim">
+                      {bans.map((b) => {
+                        const u = db.getUser(b.user_id);
+                        const nm = u ? db.displayName(u) : b.user_id;
+                        return (
+                          <div key={b.user_id} className="flex items-center gap-2.5 rounded-xl px-3 py-2 glass-soft">
+                            <Avatar name={nm} avatar={u?.avatar ?? null} size={30} />
+                            <span className="flex-1 min-w-0 text-[13px] font-bold text-[var(--tx)] truncate">{nm}</span>
+                            <button onClick={() => { db.unbanChatMember(chatId, b.user_id); pushToast("success", "Пользователь разблокирован", nm); setStatsReload((v) => v + 1); }}
+                              className="text-[11.5px] font-bold text-[var(--acc)] cursor-pointer">Разблокировать</button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
                 {isManager && (
                   <>
                     <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Добавить подписчика</label>
                     <input className="field mb-2" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
                     <div className="space-y-1 max-h-[140px] overflow-y-auto scroll-slim">
-                      {candidates.map((u) => (
-                        <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Подписчик добавлен", u.name); }}
+                      {candidates.map((u) => {
+                        const nm = db.getContactName(u.id) ?? u.name;
+                        return (
+                        <button key={u.id} onClick={() => { db.addMembers(chatId, [u.id]); pushToast("success", "Подписчик добавлен", nm); }}
                           className="w-full flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
-                          <Avatar name={u.name} avatar={u.avatar} video={u.video_avatar} size={36} />
-                          <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{u.name}</span>
+                          <Avatar name={nm} avatar={u.avatar} video={u.video_avatar} size={36} />
+                          <span className="font-bold text-[13.5px] text-[var(--tx)] truncate flex-1 min-w-0">{nm}</span>
                           <span className="text-[11.5px] font-bold text-[var(--acc)]">добавить</span>
                         </button>
-                      ))}
+                        );
+                      })}
                       {query.trim() && candidates.length === 0 && (
                         <p className="text-[12px] text-[var(--tx-faint)] text-center py-3">Никого не нашли</p>
                       )}
@@ -2685,6 +2958,8 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
                 )}
               </motion.div>
             )}
+
+            {ctab === "stats" && isManager && statsContent}
 
             {ctab === "media" && (
               <motion.div key="media" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.34 }}>
@@ -2705,9 +2980,9 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
             className="fixed inset-0 z-[80] flex items-center justify-center p-6 cursor-zoom-out"
             style={MODAL_BACKDROP} onClick={() => setLightboxSrc(null)}>
             {lightboxSrc.kind === "video" ? (
-              <video src={lightboxSrc.src} controls autoPlay playsInline className="max-w-full max-h-[80dvh] rounded-2xl" />
+              <video src={lightboxSrc.src} controls autoPlay playsInline onClick={(e) => e.stopPropagation()} className="max-w-full max-h-[80dvh] rounded-2xl" />
             ) : lightboxSrc.kind === "image" ? (
-              <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightboxSrc.src} alt="" className="max-w-full max-h-[85dvh] rounded-2xl" />
+              <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightboxSrc.src} alt="" onClick={(e) => e.stopPropagation()} className="max-w-full max-h-[85dvh] rounded-2xl" />
             ) : (
               <div className="glass-panel rounded-[var(--radius-panel)] p-6 max-w-[min(420px,90vw)] text-center" onClick={(e) => e.stopPropagation()}>
                 <div className="font-display font-bold text-[15px] text-[var(--tx)] truncate mb-1">{lightboxSrc.name || "Файл"}</div>
@@ -2723,6 +2998,8 @@ function GroupModal({ chatId, meId, type, onClose, onLeave }: { chatId: string; 
       <AnimatePresence>
         {shareOpen && <ShareChatPicker meId={meId} excludeChatId={chatId} onClose={() => setShareOpen(false)} onPick={sendLinkToChat} />}
       </AnimatePresence>
+      {storyOpen && <StoryPublisher chatId={chatId} chatTitle={meta.title || (type === "channel" ? "Канал" : "Группа")} onClose={() => setStoryOpen(false)} />}
+      {chatStoryView && <StoryViewer userId={meId} chatId={chatId} onClose={() => setChatStoryView(false)} />}
     </ModalShell>
   );
 }
@@ -2795,13 +3072,11 @@ function MediaGrid({ items, onOpen, emptyText }: {
     <div className="grid grid-cols-3 gap-1.5 max-h-[300px] overflow-y-auto scroll-slim">
       {items.map((m) => (
         <button type="button" key={m.id}
-          onClick={() => { const s = db.attachmentUrl(m); if (s) onOpen({ src: s, kind: m.kind, name: m.file_name }); }}
+          onClick={() => { void (async () => { const s = db.attachmentUrl(m) || (await db.getAttachmentUrl(m)) || ""; if (s) { globalPlayer.pause(); onOpen({ src: s, kind: m.kind, name: m.file_name }); } })(); }}
           className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] cursor-pointer group">
           {m.kind === "video" ? (
             <>
-              {db.parseExtra(m).poster
-                ? <img src={db.parseExtra(m).poster ?? ""} alt="" loading="lazy" className="w-full h-full object-cover" />
-                : <div className="w-full h-full bg-[var(--bg-1)]" />}
+              {(() => { const raw = db.parseExtra(m).poster; return typeof raw === "string" && /^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(raw) ? <img src={raw} alt="" loading="lazy" className="w-full h-full object-cover" /> : <div className="w-full h-full bg-[var(--bg-1)]" />; })()}
               <span className="absolute inset-0 flex items-center justify-center">
                 <span className="w-8 h-8 rounded-full flex items-center justify-center text-white" style={{ background: "rgba(4,10,19,0.55)", border: "1px solid rgba(255,255,255,0.3)" }}>
                   <IconVideo size={15} />
@@ -2914,8 +3189,8 @@ function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: stri
             <div className="space-y-1 mb-3 max-h-[160px] overflow-y-auto scroll-slim">
               {reads.map((r) => (
                 <div key={r.user_id} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5">
-                  <Avatar name={r.name} avatar={r.avatar} size={30} />
-                  <span className="flex-1 min-w-0 font-bold text-[13px] text-[var(--tx)] truncate">{r.name}</span>
+                  <Avatar name={db.getContactName(r.user_id) ?? r.name} avatar={r.avatar} size={30} />
+                  <span className="flex-1 min-w-0 font-bold text-[13px] text-[var(--tx)] truncate">{db.getContactName(r.user_id) ?? r.name}</span>
                   <span className="text-[11px] text-[var(--tx-faint)]">{formatTime(r.read_at)}</span>
                 </div>
               ))}
@@ -2929,8 +3204,8 @@ function InfoModal({ m, meId, members, onClose }: { m: db.MessageRow; meId: stri
           <div className="space-y-1">
             {reactions.map((r) => (
               <div key={r.user_id + r.emoji} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5">
-                <Avatar name={members.get(r.user_id)?.name ?? "?"} avatar={members.get(r.user_id)?.avatar} size={30} />
-                <span className="flex-1 min-w-0 font-bold text-[13px] text-[var(--tx)] truncate">{members.get(r.user_id)?.name ?? "…"}</span>
+                <Avatar name={(() => { const mm = members.get(r.user_id); return mm ? db.displayName(mm) : "?"; })()} avatar={members.get(r.user_id)?.avatar} size={30} />
+                <span className="flex-1 min-w-0 font-bold text-[13px] text-[var(--tx)] truncate">{(() => { const mm = members.get(r.user_id); return mm ? db.displayName(mm) : "…"; })()}</span>
                 <span className="text-[16px]">{r.emoji}</span>
               </div>
             ))}
@@ -2957,7 +3232,7 @@ function isMediaAutoLoadAllowed(mode: string | undefined): boolean {
   return true;
 }
 
-export default function ChatView({ chatId }: { chatId: string }) {
+export default function ChatView({ chatId, threadPostId, onCloseThread }: { chatId: string; threadPostId?: string | null; onCloseThread?: () => void }) {
   const { user, tick, closeChat } = useApp();
   void tick;
   const meta = user ? db.getChatMeta(chatId, user.id) : null;
@@ -3007,7 +3282,7 @@ export default function ChatView({ chatId }: { chatId: string }) {
         </div>
       </div>
     }>
-      <ChatViewInner chatId={chatId} />
+      <ChatViewInner chatId={chatId} threadPostId={threadPostId ?? null} onCloseThread={onCloseThread} />
     </ErrorBoundary>
   );
 }

@@ -167,13 +167,16 @@ function armAudioUnlockOnFirstGesture(): void {
 /** Звук уведомления из public/notification-sound.mp3 (wav и синтез как запасные варианты). */
 export function playNotificationSound(): void {
   armAudioUnlockOnFirstGesture();
-  const fallback = () => {
+  let synthUsed = false;
+  const synthOnce = () => { if (!synthUsed) { synthUsed = true; playSynthDing(); } };
+  const fallbackWav = () => {
     try {
       const wav = new Audio('/notification-sound.wav');
       wav.volume = 0.7;
       const p = wav.play();
-      if (p) void p.catch(() => playSynthDing());
-    } catch { playSynthDing(); }
+      if (p) void p.catch(synthOnce);
+      else synthOnce();
+    } catch { synthOnce(); }
   };
   try {
     if (!notificationAudio) {
@@ -184,8 +187,32 @@ export function playNotificationSound(): void {
     audio.volume = 0.7;
     audio.currentTime = 0;
     const p = audio.play();
-    if (p) void p.catch(() => { fallback(); playSynthDing(); });
-  } catch { fallback(); playSynthDing(); }
+    if (p) void p.catch(fallbackWav);
+    else fallbackWav();
+  } catch { fallbackWav(); }
+}
+
+/** Короткий нисходящий звук удаления сообщения (синтез WebAudio — без внешних файлов). */
+export function playDeleteSound(): void {
+  armAudioUnlockOnFirstGesture();
+  try {
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [[520, 0, 0.09], [340, 0.09, 0.13]].forEach(([freq, offset, dur]) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "triangle";
+      o.frequency.setValueAtTime(freq, t + offset);
+      o.frequency.exponentialRampToValueAtTime(Math.max(80, freq * 0.55), t + offset + dur);
+      g.gain.setValueAtTime(0.0001, t + offset);
+      g.gain.exponentialRampToValueAtTime(0.09, t + offset + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + offset + dur);
+      o.connect(g).connect(ctx.destination);
+      o.start(t + offset);
+      o.stop(t + offset + dur + 0.02);
+    });
+  } catch { /* без звука */ }
 }
 
 /* ---------- санитизация отображаемого имени ---------- */

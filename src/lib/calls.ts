@@ -27,6 +27,7 @@ import * as callNotifs from "./callNotifications";
 import * as db from "./db";
 import { startNativeScreenShare, stopNativeScreenShare, supportsNativeScreenShare } from "./screenCapture";
 import { recordCallState } from "./callLog";
+import { globalPlayer } from "./globalPlayer";
 
 /** Публичные ICE-серверы — без ключей, без своего сервера, без оплаты. */
 const ICE_SERVERS: RTCIceServer[] = [
@@ -615,6 +616,7 @@ export function dismissEnded(): void {
 /** Инициировать исходящий звонок. */
 export async function startCall(myId: string, peerId: string, callType: CallType = "video"): Promise<void> {
   console.log(`[call] Starting call: me=${myId}, peer=${peerId}, type=${callType}`);
+  globalPlayer.pause();
   
   // Защита от двойного вызова
   if (currentState === "ended") dismissEnded();
@@ -718,6 +720,7 @@ export async function startAudioCall(myId: string, peerId: string): Promise<void
 
 /** Принять входящий звонок. */
 export async function acceptCall(): Promise<void> {
+  globalPlayer.pause();
   if (currentState !== "incoming" || !currentPeerId || !currentCallId) return;
   if (callTimeout) { window.clearTimeout(callTimeout); callTimeout = null; }
   void callNotifs.cancelCallNotification(currentCallId);
