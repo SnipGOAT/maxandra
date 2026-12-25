@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1440" viewBox="0 -25 64 90" aria-hidden="true">
+  <defs>
+    <linearGradient id="max-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.03" />
+      <stop offset="1" stop-color="#000000" stop-opacity="0.18" />
+    </linearGradient>
+    <linearGradient id="max-mark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#38D1B9" />
+      <stop offset="1" stop-color="#39B4D3" />
+    </linearGradient>
+    <linearGradient id="hat-string" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9bf7a" />
+      <stop offset="1" stop-color="#b8965a" />
+    </linearGradient>
+    <linearGradient id="hat-main" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d42a2a" />
+      <stop offset="0.3" stop-color="#c82020" />
+      <stop offset="0.7" stop-color="#b01818" />
+      <stop offset="1" stop-color="#8a1010" />
+    </linearGradient>
+    <linearGradient id="hat-side" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e83a3a" />
+      <stop offset="0.5" stop-color="#c82020" />
+      <stop offset="1" stop-color="#901414" />
+    </linearGradient>
+    <linearGradient id="hat-highlight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="rgba(255,255,255,0.45)" />
+      <stop offset="0.3" stop-color="rgba(255,255,255,0.2)" />
+      <stop offset="1" stop-color="rgba(255,255,255,0)" />
+    </linearGradient>
+    <linearGradient id="hat-shadow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="rgba(0,0,0,0)" />
+      <stop offset="0.6" stop-color="rgba(0,0,0,0.15)" />
+      <stop offset="1" stop-color="rgba(0,0,0,0.35)" />
+    </linearGradient>
+    <radialGradient id="fur-base" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#fffdf5" />
+      <stop offset="0.5" stop-color="#f5f0e8" />
+      <stop offset="1" stop-color="#e8e0d0" />
+    </radialGradient>
+    <radialGradient id="fur-highlight" cx="30%" cy="30%" r="70%">
+      <stop offset="0" stop-color="rgba(255,255,255,0.6)" />
+      <stop offset="1" stop-color="rgba(255,255,255,0)" />
+    </radialGradient>
+    <pattern id="fur-pattern" x="0" y="0" width="8" height="8" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#fffdf5" fill-opacity="0.6" />
+      <circle cx="6" cy="6" r="1" fill="#fffdf5" fill-opacity="0.4" />
+      <circle cx="4" cy="7" r="0.8" fill="#f5f0e8" fill-opacity="0.5" />
+      <circle cx="7" cy="3" r="0.7" fill="#fffdf5" fill-opacity="0.3" />
+    </pattern>
+  </defs>
+
+  <!-- Эталон LogoMark (src/components/ui.tsx), festive-шапка без анимации покачивания -->
+  <rect x="2" y="2" width="60" height="60" rx="17" fill="#0D1927" />
+  <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#max-tile)" />
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="16.25" fill="none" stroke="rgba(214,244,255,0.34)" stroke-width="1.4" />
+  <path d="M17 12.5H47" stroke="#EEF5F7" stroke-opacity="0.14" stroke-width="1" stroke-linecap="round" />
+  <path d="M15 44V24l9 10 8-12 8 12 9-10v20" fill="none" stroke="url(#max-mark)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+
+  <g>
+    <!-- String -->
+    <path d="M32 -6 L32 2" stroke="url(#hat-string)" stroke-width="1.2" stroke-linecap="round" filter="drop-shadow(0 1px 2px rgba(0,0,0,0.3))" />
+    <!-- Hat main body -->
+    <path d="M8 2 Q8 -8 16 -14 Q24 -18 32 -14 Q40 -14 48 -8 Q48 2 48 2 L32 10 Z" fill="url(#hat-main)" filter="drop-shadow(0 3px 6px rgba(0,0,0,0.4))" />
+    <!-- Hat side highlight -->
+    <path d="M16 -14 Q20 -16 24 -15 Q28 -14 32 -12 Q36 -14 40 -15 Q44 -16 48 -10 Q44 -6 36 -4 Q32 -2 24 -4 Q16 -6 16 -14" fill="url(#hat-side)" opacity="0.5" />
+    <!-- Hat top highlight -->
+    <path d="M18 -12 Q22 -14 26 -13 Q30 -12 34 -13 Q38 -14 42 -12 Q38 -8 30 -6 Q24 -4 18 -8 Q16 -10 18 -12" fill="url(#hat-highlight)" />
+    <!-- Hat shadow -->
+    <path d="M32 -14 Q40 -12 46 -8 Q46 2 42 10 Q32 10 22 10 Q18 2 18 -8 Q24 -12 32 -14" fill="url(#hat-shadow)" />
+    <!-- Fur trim base -->
+    <path d="M6 6 Q6 2 12 0 Q20 -4 32 0 Q44 -4 52 0 Q58 2 58 6 Q58 14 50 14 Q32 14 14 14 Q6 14 6 6" fill="url(#fur-base)" filter="drop-shadow(0 2px 4px rgba(0,0,0,0.2))" />
+    <!-- Fur trim texture -->
+    <g fill="url(#fur-pattern)" opacity="0.8">
+      <path d="M8 4 Q12 0 20 0 Q28 -2 32 0 Q40 -2 48 0 Q52 4 56 4 Q56 8 50 8 Q42 8 34 8 Q26 8 18 8 Q10 8 8 4 Z" />
+    </g>
+    <!-- Fur trim highlight edge -->
+    <path d="M8 4 Q14 0 22 0 Q30 -2 32 0 Q38 -2 46 0 Q52 4 56 4 Q56 10 50 10 Q42 10 34 10 Q26 10 18 10 Q12 10 8 4" fill="none" stroke="url(#fur-highlight)" stroke-width="1.2" stroke-linecap="round" opacity="0.6" />
+  </g>
+</svg>
