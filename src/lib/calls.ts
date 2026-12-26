@@ -28,6 +28,7 @@ import * as db from "./db";
 import { startNativeScreenShare, stopNativeScreenShare, supportsNativeScreenShare } from "./screenCapture";
 import { recordCallState } from "./callLog";
 import { globalPlayer } from "./globalPlayer";
+import { globalVideoPlayer } from "./globalVideoPlayer";
 
 /** Публичные ICE-серверы — без ключей, без своего сервера, без оплаты. */
 const ICE_SERVERS: RTCIceServer[] = [
@@ -332,9 +333,13 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
   data = deserializeSDPData(data) as Record<string, unknown>;
   console.log(`[call] Processing signal: type=${data.type}, from=${from}, callId=${callId}`);
   
-  // Защита от обработки сигналов от текущего пользователя
+  // Защита от обработки сигналов от текущего пользователя и заблокированных
   if (from === db.getCurrentUser()) {
     console.log(`[call] Ignoring signal from self: ${from}`);
+    return;
+  }
+  if (db.isBlocked(String(db.getCurrentUser() || ""), from)) {
+    console.log(`[call] Ignoring signal from blocked user: ${from}`);
     return;
   }
 
@@ -647,6 +652,7 @@ export function dismissEnded(): void {
 export async function startCall(myId: string, peerId: string, callType: CallType = "video"): Promise<void> {
   console.log(`[call] Starting call: me=${myId}, peer=${peerId}, type=${callType}`);
   globalPlayer.pause();
+  globalVideoPlayer.close();
   
   // Защита от двойного вызова
   if (currentState === "ended") dismissEnded();
@@ -768,6 +774,7 @@ export async function acceptCall(): Promise<void> {
 }
 async function acceptCallInner(): Promise<void> {
   globalPlayer.pause();
+  globalVideoPlayer.close();
   if (currentState !== "incoming" || !currentPeerId || !currentCallId) return;
   if (callTimeout) { window.clearTimeout(callTimeout); callTimeout = null; }
   void callNotifs.cancelCallNotification(currentCallId);

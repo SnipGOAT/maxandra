@@ -936,6 +936,16 @@ export function apiSearchUsers(q: string): Promise<Array<Record<string, unknown>
     .catch(() => []);
 }
 
+/** Пользователи из моей телефонной книги (номера привязаны к аккаунтам MAXandra).
+ *  При ошибке сети/авторизации возвращаем null — вызывающий код не должен стирать
+ *  уже показанный список контактов. */
+export function apiContactSuggestions(): Promise<Array<Record<string, unknown>> | null> {
+  if (mode !== "server" || !token) return Promise.resolve(null);
+  return apiJson<{ users?: Array<Record<string, unknown>> }>("/api/contacts/suggestions")
+    .then((r) => r.users ?? [])
+    .catch(() => null);
+}
+
 /* ---------- каналы ---------- */
 export function apiCheckChannelLink(link: string): Promise<{ free: boolean }> {
   if (mode !== "server" || !token) return Promise.resolve({ free: false });
@@ -1213,6 +1223,11 @@ export function authVerifyTOTP(userId: string, code: string, totpToken?: string)
 export function apiDeleteAccount(password: string): Promise<{ ok: boolean }> {
   return apiJson("/api/auth/delete-account", { method: "POST", body: JSON.stringify({ password }) });
 }
+/** Открыт ли WebSocket реалтайма (нужен как fallback-проверка для foreground-пушей). */
+export function isRealtimeOpen(): boolean {
+  try { return !!ws && ws.readyState === WebSocket.OPEN; } catch { return false; }
+}
+
 export function rtPresence(userId: string) { if (mode === "server") wsSend({ t: "presence", userId }); }
 export function rtTyping(chatId: string, userId: string, name: string) { if (mode === "server") wsSend({ t: "typing", chatId, userId, name }); }
 

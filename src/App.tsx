@@ -321,7 +321,26 @@ function Root() {
         console.error('[App] Push initialization error:', err);
       });
     }
-  }, [booted, user]);
+  }, [booted, user?.id]);
+
+  /* Повторная попытка регистрации push при возврате в приложение: если первый
+     запрос разрешений пересекся с системным диалогом камеры/микрофона или
+     пользователь включил уведомления в настройках ОС — токен зарегистрируется. */
+  useEffect(() => {
+    if (!booted || !user || typeof window === "undefined") return;
+    let disposed = false;
+    let handle: { remove?: () => Promise<void> } | null = null;
+    void import("@capacitor/app").then(async ({ App }) => {
+      if (disposed) return;
+      handle = await App.addListener("appStateChange", ({ isActive }) => {
+        if (isActive && user?.id) void initPushNotifications(user.id).catch(() => undefined);
+      });
+    }).catch(() => { /* web/desktop: плагин недоступен */ });
+    return () => {
+      disposed = true;
+      try { void handle?.remove?.(); } catch { /* noop */ }
+    };
+  }, [booted, user?.id]);
   
   return (
     <>

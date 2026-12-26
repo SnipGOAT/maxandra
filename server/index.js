@@ -749,6 +749,12 @@ for (const sql of [
 ]) {
   try { db.exec(sql); } catch { /* колонка уже есть */ }
 }
+/* Старые/восстановленные строки настроек без sound/notifications должны
+   вести себя как включённые по умолчанию, а не как выключенные (NULL → 0 в JS). */
+try {
+  db.exec("UPDATE settings SET sound=1 WHERE sound IS NULL");
+  db.exec("UPDATE settings SET notifications=1 WHERE notifications IS NULL");
+} catch { /* noop */ }
 /* Старые сессии без id нельзя было отозвать через DELETE /api/session/:id. */
 try { db.exec("UPDATE sessions SET id = lower(hex(randomblob(16))) WHERE id IS NULL OR id=''"); } catch { /* noop */ }
 
@@ -1186,8 +1192,9 @@ const pub = (u, self = false) => {
     status: u.status ?? "", created_at: u.created_at, last_seen: u.last_seen ?? 0,
     terms_accepted: u.terms_accepted ?? 0, privacy_accepted: u.privacy_accepted ?? 0,
     legal_version: u.legal_version ?? "", legal_accepted_at: u.legal_accepted_at ?? 0,
-    is_admin: u.is_admin ?? 0,
-    ...(self ? { phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 } : {}),
+    /* is_admin раскрывается только владельцу своего профиля: иначе любой
+       пользователь (снапшот/поиск/контакты) видел бы, кто админ. */
+    ...(self ? { is_admin: u.is_admin ?? 0, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 } : {}),
   };
 };
 /* Асинхронный PBKDF2 (B7): crypto.pbkdf2 не блокирует event loop на 600k итерациях,
@@ -1693,6 +1700,16 @@ function isBlockedBetween(a, b) {
       "SELECT 1 FROM blocked_users WHERE (user_id=? AND blocked_user_id=?) OR (user_id=? AND blocked_user_id=?) LIMIT 1"
     ).get(a, b, b, a);
   } catch { return false; }
+}
+/** Все пользователи, с которыми есть блокировка в любую сторону (для фильтрации чтения). */
+function blockedRelationIds(userId) {
+  const out = new Set();
+  try {
+    for (const r of db.prepare("SELECT blocked_user_id AS id FROM blocked_users WHERE user_id=? UNION SELECT user_id AS id FROM blocked_users WHERE blocked_user_id=?").all(userId, userId)) {
+      out.add(String(r.id));
+    }
+  } catch { /* optional table */ }
+  return out;
 }
 /** Взаимные друзья (в friends две строки — заявка и принятие). */
 function mutualFriendIds(userId) {
@@ -3265,8 +3282,10 @@ async function sendPushNotification(userId, payload) {
   const recipientSoundOn = soundOn && Number(recipientSettings?.sound ?? 1) !== 0;
   const vibrationOn = parseJsonObject(recipientSettings?.prefs).vibration !== false;
   const pushChannelId = isCallPush
-    ? (vibrationOn ? "calls_v2" : "calls_v2_no_vib")
+    ? (!recipientSoundOn ? "silent" : (vibrationOn ? "calls_v2" : "calls_v2_no_vib"))
     : (!recipientSoundOn ? "silent" : (vibrationOn ? "messages" : "messages_no_vib"));
+  /* Web Push (sw-push.js) смотрит на silent; для звонков он раньше не пробрасывался. */
+  const webPayload = isCallPush ? { ...payload, silent: !recipientSoundOn } : payload;
   
   for (const sub of subs) {
     try {
@@ -3284,7 +3303,7 @@ async function sendPushNotification(userId, payload) {
               auth: sub.auth
             }
           },
-          JSON.stringify(payload),
+          JSON.stringify(webPayload),
           { agent: pushHttpsAgent }
         );
         console.log(`🔔 Web Push отправлен пользователю ${userId}`);
@@ -3311,14 +3330,14 @@ async function sendPushNotification(userId, payload) {
               android: {
                 priority: 'high',
                 notification: {
-                  sound: isCallPush ? 'notification_sound' : (recipientSoundOn ? 'notification_sound' : undefined),
+                  sound: recipientSoundOn ? 'notification_sound' : undefined,
                   channelId: pushChannelId
                 }
               },
               apns: {
                 payload: {
                   aps: {
-                    sound: soundOn ? (isCallPush ? 'default' : 'notification-sound.mp3') : undefined
+                    sound: recipientSoundOn ? (isCallPush ? 'default' : 'notification-sound.mp3') : undefined
                   }
                 }
               }
@@ -3375,8 +3394,8 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
     try {
       const st = prep("SELECT notifications, prefs, sound FROM settings WHERE user_id = ?").get(recipientId);
       if (st) {
-        notifOn = Number(st.notifications) !== 0;
-        soundOn = Number(st.sound) !== 0;
+        notifOn = st.notifications == null ? true : Number(st.notifications) !== 0;
+        soundOn = st.sound == null ? true : Number(st.sound) !== 0;
         if (st.prefs) {
           const sp = parseJsonObject(st.prefs);
           previewOn = sp.notifPreview !== false;
@@ -3526,7 +3545,7 @@ async function createNotification(userId, type, title, body, payload = {}) {
     try {
       if (db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(userId, notifChatId)) return null;
       const st = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(userId);
-      if (st && Number(st.notifications) === 0) return null;
+      if (st && st.notifications != null && Number(st.notifications) === 0) return null;
     } catch { /* optional tables */ }
   }
   const id = crypto.randomUUID();
@@ -3627,7 +3646,7 @@ function dispatchNewMessageNotifications(row, { includeInfo = true } = {}) {
     const muted = db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(recipientId, chatId);
     if (muted) continue;
     const st = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(recipientId);
-    if (st && Number(st.notifications) === 0) continue;
+    if (st && st.notifications != null && Number(st.notifications) === 0) continue;
     /* Контактное имя получателя для уведомления (синхронизируется из телефонной книги). */
     const displaySender = contactAliasOf(recipientId, senderId) || String(sender.name || "MAXandra");
     if (mentionedIds.has(recipientId)) {
@@ -4871,7 +4890,7 @@ app.post("/api/call-notify", async (req, res) => {
     const chatId = directChat ? String(directChat.id) : "";
     /* Уважаем настройки получателя: выключенные уведомления и заглушённый чат. */
     const recSettings = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(userId);
-    if (recSettings && Number(recSettings.notifications) === 0) return res.json({ ok: true, skipped: true });
+    if (recSettings && recSettings.notifications != null && Number(recSettings.notifications) === 0) return res.json({ ok: true, skipped: true });
     if (chatId && db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(userId, chatId)) {
       return res.json({ ok: true, skipped: true });
     }
@@ -5693,11 +5712,11 @@ app.post("/api/upload/cleanup", (req, res) => {
   const metaPath = path.join(UPLOADS_TMP, id + ".meta");
   const part = path.join(UPLOADS_TMP, id + ".part");
   try {
-    if (fs.existsSync(metaPath)) {
-      const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
-      if (meta.owner !== me) return res.status(403).json({ error: "forbidden" });
-      fs.rm(metaPath, { force: true }, () => {});
-    }
+    /* Без .meta владелец неизвестен — чужой частичный файл удалять нельзя. */
+    if (!fs.existsSync(metaPath)) return res.status(404).json({ error: "upload not found" });
+    const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    if (meta.owner !== me) return res.status(403).json({ error: "forbidden" });
+    fs.rm(metaPath, { force: true }, () => {});
     if (fs.existsSync(part)) {
       fs.rm(part, { force: true }, () => {});
     }
@@ -5977,10 +5996,17 @@ app.get("/api/users/search", (req, res) => {
   /* Поиск контактов также по привязанному номеру телефона (точное совпадение
      цифр, без утечки самого номера в ответе — проекция publicUser его не отдаёт). */
   const digits = needle.replace(/\D/g, "");
+  const tail = (v) => {
+    const d = String(v || "").replace(/\D/g, "");
+    if (!d) return "";
+    return d.length >= 10 ? d.slice(-10) : d;
+  };
   const phoneHit = (u) => {
     if (digits.length < 10 || !u.phone) return false;
     const pd = String(u.phone).replace(/\D/g, "");
-    return pd === digits || pd.endsWith(digits) || digits.endsWith(pd);
+    if (pd === digits || pd.endsWith(digits) || digits.endsWith(pd)) return true;
+    /* 8XXXXXXXXXX и +7XXXXXXXXXX — один и тот же номер. */
+    return tail(pd).length === 10 && tail(digits) === tail(pd);
   };
   const aliasMap = buildContactAliases(me);
   const matched = needle
@@ -5991,6 +6017,51 @@ app.get("/api/users/search", (req, res) => {
     if (!allowedSeen.has(String(u.id))) row.last_seen = 0;
     return { ...row, contact_name: aliasMap.get(String(u.id))?.name || null };
   }));
+});
+
+/* Пользователи из телефонной книги текущего пользователя: контакты, чьи номера
+   привязаны к аккаунтам MAXandra. Возвращаем публичные профили (без чужих
+   номеров/почты) с контактным именем — для списка «из контактов» и кнопок
+   «В друзья» / «Написать» без добавления в друзья. */
+function phoneDigitsTail(value) {
+  const d = String(value || "").replace(/\D/g, "");
+  if (d.length < 7) return "";
+  return d.length >= 10 ? d.slice(-10) : d;
+}
+app.get("/api/contacts/suggestions", (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  try {
+    const phones = db.prepare("SELECT phone, name FROM phone_contacts WHERE owner_id=?").all(me);
+    const byTail = new Map();
+    for (const r of phones) {
+      const key = phoneDigitsTail(r.phone);
+      const nm = String(r.name || "").trim();
+      if (key && nm) byTail.set(key, nm);
+    }
+    if (!byTail.size) return res.json({ users: [] });
+    const hiddenSeen = new Set(hiddenLastSeenSet());
+    const blocked = new Set();
+    for (const r of db.prepare("SELECT blocked_user_id AS id FROM blocked_users WHERE user_id=? UNION SELECT user_id AS id FROM blocked_users WHERE blocked_user_id=?").all(me, me)) {
+      blocked.add(String(r.id));
+    }
+    const out = [];
+    for (const u of db.prepare("SELECT * FROM users WHERE id<>? AND phone IS NOT NULL AND phone<>''").all(me)) {
+      const id = String(u.id);
+      if (blocked.has(id)) continue;
+      const key = phoneDigitsTail(u.phone);
+      const cname = key ? byTail.get(key) : null;
+      if (!cname) continue;
+      const row = publicUser(u, hiddenSeen);
+      row.last_seen = 0;
+      out.push({ ...row, contact_name: cname });
+    }
+    out.sort((a, b) => String(a.contact_name).localeCompare(String(b.contact_name), "ru"));
+    res.json({ users: out.slice(0, 500) });
+  } catch (e) {
+    console.error("contact suggestions error:", e.message);
+    res.json({ users: [] });
+  }
 });
 
 app.get("/api/stats", requireAdmin, (req, res) => {
@@ -6260,6 +6331,9 @@ app.post("/api/support/message", (req, res) => {
     const r = ensureSupportChatId(me);
     if (r.error) return res.status(r.status).json({ error: r.error });
     try { ensureSupportTicket(r.chatId); } catch { /* не критично */ }
+    /* Замороженный админом чат поддержки не принимает сообщения. */
+    const frozen = db.prepare("SELECT frozen FROM chat_flags WHERE chat_id=?").get(r.chatId);
+    if (frozen && frozen.frozen === 1) return res.status(423).json({ error: "Чат заморожен администратором: отправка сообщений запрещена" });
     const id = crypto.randomUUID();
     const ts = now();
     const op = { kind: "msg.upsert", row: { id, chat_id: r.chatId, sender_id: me, kind: "text", text, created_at: ts } };
@@ -7439,6 +7513,13 @@ app.get("/api/snapshot", (req, res) => {
     reactions = snapshotQuery.loadRowsForMessageIds(db, "reactions", fullIds);
     votes = snapshotQuery.loadRowsForMessageIds(db, "poll_votes", fullIds);
   }
+  /* Заблокированные не видят чужих сообщений/реакций/прочтений/голосов даже
+     после перезагрузки и полного снапшота (не только через WS). */
+  messages = messages.filter((m) => !blockedIds.has(String(m.sender_id)));
+  const visibleSnapshotMsgIds = new Set(messages.map((m) => String(m.id)));
+  reads = reads.filter((r) => visibleSnapshotMsgIds.has(String(r.message_id)) && (String(r.user_id) === String(me) || !blockedIds.has(String(r.user_id))));
+  reactions = reactions.filter((r) => visibleSnapshotMsgIds.has(String(r.message_id)) && (String(r.user_id) === String(me) || !blockedIds.has(String(r.user_id))));
+  votes = votes.filter((v) => visibleSnapshotMsgIds.has(String(v.message_id)) && (String(v.user_id) === String(me) || !blockedIds.has(String(v.user_id))));
 
   res.json({
     users: db.prepare(`SELECT u.* FROM users u WHERE u.id IN (${visibleIds.map(() => "?").join(",")})${incUsers}`)
@@ -7512,8 +7593,9 @@ app.get("/api/snapshot", (req, res) => {
            JOIN chats c ON c.id=m.chat_id AND c.type='channel'
            WHERE m.thread_post_id IS NOT NULL
              AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
+             AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=m.sender_id) OR (b.blocked_user_id=? AND b.user_id=m.sender_id))
            GROUP BY m.thread_post_id ORDER BY MAX(m.created_at) DESC LIMIT 2000`
-        ).all(me, me);
+        ).all(me, me, me, me);
       } catch { return []; }
     })(),
     banned: (() => {
@@ -7543,8 +7625,9 @@ app.get("/api/message/:id", (req, res) => {
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const m = db.prepare(
     `SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-     WHERE m.id=? AND cm.user_id=? AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)`
-  ).get(req.params.id, me, me);
+     WHERE m.id=? AND cm.user_id=? AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
+       AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=m.sender_id) OR (b.blocked_user_id=? AND b.user_id=m.sender_id))`
+  ).get(req.params.id, me, me, me, me);
   if (!m) return res.status(404).json({ error: "not found" });
   if (String(m.sender_id) !== me && isFutureScheduledRow(m)) return res.status(404).json({ error: "not found" });
   res.json({ message: m });
@@ -7562,9 +7645,10 @@ app.get("/api/message/:id/replies", (req, res) => {
        JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
        WHERE m.reply_to=? AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
          AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
+         AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=m.sender_id) OR (b.blocked_user_id=? AND b.user_id=m.sender_id))
        ORDER BY m.created_at ASC, m.rowid ASC
        LIMIT ? OFFSET ?`
-    ).all(me, req.params.id, me, now(), me, limit, offset);
+    ).all(me, req.params.id, me, now(), me, me, me, limit, offset);
     res.json({ replies, limit, offset });
   } catch (e) {
     res.status(500).json({ error: "internal error" });
@@ -7589,16 +7673,18 @@ app.get("/api/chats/:id/messages/search", (req, res) => {
            WHERE m.chat_id=? AND m.kind IN ('text','image')
              AND (m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
              AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
+             AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=m.sender_id) OR (b.blocked_user_id=? AND b.user_id=m.sender_id))
              AND messages_fts MATCH ?
            ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?`
-        ).all(chatId, now(), me, phrase, limit)
+        ).all(chatId, now(), me, me, me, phrase, limit)
       : db.prepare(
           `SELECT * FROM messages WHERE chat_id=? AND kind IN ('text','image')
              AND (scheduled_ts IS NULL OR scheduled_ts<=?)
              AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)
+             AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=messages.sender_id) OR (b.blocked_user_id=? AND b.user_id=messages.sender_id))
              AND instr(ulower(COALESCE(text,'')), ?) > 0
            ORDER BY created_at DESC, rowid DESC LIMIT ?`
-        ).all(chatId, now(), me, q, limit);
+        ).all(chatId, now(), me, me, me, q, limit);
     res.json({ messages });
   } catch (e) {
     console.error("Chat search error:", e);
@@ -7631,9 +7717,10 @@ app.get("/api/messages/search", (req, res) => {
       WHERE cm.user_id=? AND m.kind IN ('text','image')
         AND (m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
         AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
+        AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=m.sender_id) OR (b.blocked_user_id=? AND b.user_id=m.sender_id))
         AND ${matchClause}
       ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?
-    `).all(me, me, now(), me, matchArg, limit);
+    `).all(me, me, now(), me, me, me, matchArg, limit);
     res.json({ messages });
   } catch (e) {
     console.error("Global message search error:", e);
@@ -7655,8 +7742,9 @@ app.get("/api/chats/:id/messages/export", (req, res) => {
               edited, forwarded_from, extra, scheduled_ts, thread_post_id, send_at, ttl, updated_at
          FROM messages WHERE chat_id=? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
          AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)
+         AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=messages.sender_id) OR (b.blocked_user_id=? AND b.user_id=messages.sender_id))
        ORDER BY created_at ASC, rowid ASC LIMIT 100000`
-    ).all(chatId, me, now(), me);
+    ).all(chatId, me, now(), me, me, me);
     res.json({ messages, truncated: messages.length >= 100000 });
   } catch (e) {
     console.error("Chat export error:", e);
@@ -7678,20 +7766,20 @@ app.get("/api/chats/:id/messages", (req, res) => {
     const beforeTs = Number(req.query.before_ts || 0) || 0;
     const beforeId = String(req.query.before_id || "");
     const t = now();
-    const notFuture = "(sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?) AND (thread_post_id IS NULL OR thread_post_id='') AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)";
+    const notFuture = "(sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?) AND (thread_post_id IS NULL OR thread_post_id='') AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?) AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=messages.sender_id) OR (b.blocked_user_id=? AND b.user_id=messages.sender_id))";
     let rows;
     if (beforeTs > 0) {
       const br = beforeId ? db.prepare("SELECT rowid FROM messages WHERE id=? AND chat_id=?").get(beforeId, chatId) : null;
       if (br) {
         rows = db.prepare(`SELECT * FROM messages WHERE chat_id=? AND ${notFuture} AND (created_at < ? OR (created_at = ? AND rowid < ?)) ORDER BY created_at DESC, rowid DESC LIMIT ?`)
-          .all(chatId, me, t, me, beforeTs, beforeTs, br.rowid, limit + 1);
+          .all(chatId, me, t, me, me, me, beforeTs, beforeTs, br.rowid, limit + 1);
       } else {
         rows = db.prepare(`SELECT * FROM messages WHERE chat_id=? AND ${notFuture} AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?`)
-          .all(chatId, me, t, me, beforeTs, limit + 1);
+          .all(chatId, me, t, me, me, me, beforeTs, limit + 1);
       }
     } else {
       rows = db.prepare(`SELECT * FROM messages WHERE chat_id=? AND ${notFuture} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
-        .all(chatId, me, t, me, limit + 1);
+        .all(chatId, me, t, me, me, me, limit + 1);
     }
     const hasMore = rows.length > limit;
     const messages = rows.slice(0, limit).reverse();
@@ -7699,11 +7787,13 @@ app.get("/api/chats/:id/messages", (req, res) => {
     let reactions = [], votes = [], reads = [];
     if (ids.length) {
       const ph = ids.map(() => "?").join(",");
-      reactions = db.prepare(`SELECT * FROM reactions WHERE message_id IN (${ph})`).all(...ids);
-      votes = db.prepare(`SELECT * FROM poll_votes WHERE message_id IN (${ph})`).all(...ids);
+      const blocked = blockedRelationIds(me);
+      const visible = (x) => String(x.user_id) === String(me) || !blocked.has(String(x.user_id));
+      reactions = db.prepare(`SELECT * FROM reactions WHERE message_id IN (${ph})`).all(...ids).filter(visible);
+      votes = db.prepare(`SELECT * FROM poll_votes WHERE message_id IN (${ph})`).all(...ids).filter(visible);
       const receiptOff = readReceiptsOffSet();
       reads = db.prepare(`SELECT * FROM message_reads WHERE message_id IN (${ph})`).all(...ids)
-        .filter((r) => r.user_id === me || !receiptOff.has(r.user_id));
+        .filter((r) => visible(r) && (r.user_id === me || !receiptOff.has(r.user_id)));
     }
     res.json({ messages, reactions, votes, reads, hasMore });
   } catch (e) {
@@ -7728,16 +7818,18 @@ app.get("/api/message/:id/comments", (req, res) => {
     const limit = Math.min(500, Math.max(1, parseInt(req.query.limit) || 200));
     const beforeTs = Number(req.query.before_ts || 0) || 0;
     const t = now();
-    const baseArgs = [me, t, me];
+    const baseArgs = [me, t, me, me, me];
     const rows = beforeTs > 0
       ? db.prepare(
           `SELECT * FROM messages WHERE thread_post_id=? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
              AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)
+             AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=messages.sender_id) OR (b.blocked_user_id=? AND b.user_id=messages.sender_id))
              AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?`
         ).all(postId, ...baseArgs, beforeTs, limit + 1)
       : db.prepare(
           `SELECT * FROM messages WHERE thread_post_id=? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
              AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)
+             AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=messages.sender_id) OR (b.blocked_user_id=? AND b.user_id=messages.sender_id))
              ORDER BY created_at DESC, rowid DESC LIMIT ?`
         ).all(postId, ...baseArgs, limit + 1);
     const hasMore = rows.length > limit;
@@ -7746,11 +7838,13 @@ app.get("/api/message/:id/comments", (req, res) => {
     let reactions = [], votes = [], reads = [];
     if (ids.length) {
       const ph = ids.map(() => "?").join(",");
-      reactions = db.prepare(`SELECT * FROM reactions WHERE message_id IN (${ph})`).all(...ids);
-      votes = db.prepare(`SELECT * FROM poll_votes WHERE message_id IN (${ph})`).all(...ids);
+      const blocked = blockedRelationIds(me);
+      const visible = (x) => String(x.user_id) === String(me) || !blocked.has(String(x.user_id));
+      reactions = db.prepare(`SELECT * FROM reactions WHERE message_id IN (${ph})`).all(...ids).filter(visible);
+      votes = db.prepare(`SELECT * FROM poll_votes WHERE message_id IN (${ph})`).all(...ids).filter(visible);
       const receiptOff = readReceiptsOffSet();
       reads = db.prepare(`SELECT * FROM message_reads WHERE message_id IN (${ph})`).all(...ids)
-        .filter((r) => r.user_id === me || !receiptOff.has(r.user_id));
+        .filter((r) => visible(r) && (r.user_id === me || !receiptOff.has(r.user_id)));
     }
     res.json({ postId, comments, reactions, votes, reads, hasMore });
   } catch (e) {
@@ -7801,8 +7895,12 @@ function activeLiveOf(chatId) {
     return db.prepare("SELECT * FROM chat_lives WHERE chat_id=? AND status='live' ORDER BY started_at DESC LIMIT 1").get(chatId) || null;
   } catch { return null; }
 }
-function broadcastLive(chatId, payload) {
-  try { broadcastAudience(chatMembersOf(chatId), payload); } catch { /* noop */ }
+function broadcastLive(chatId, payload, actorId = "") {
+  try {
+    const actor = String(actorId || payload?.comment?.user_id || payload?.userId || payload?.live?.host_id || payload?.host_id || "");
+    const members = chatMembersOf(chatId).filter((uid) => !actor || String(uid) === actor || !isBlockedBetween(actor, uid));
+    broadcastAudience(members, payload);
+  } catch { /* noop */ }
 }
 /** Убирает пользователя из счётчиков зрителей всех эфиров чата (бан/исключение). */
 function removeUserFromChatLives(chatId, userId) {
@@ -7812,11 +7910,11 @@ function removeUserFromChatLives(chatId, userId) {
       if (!set) continue;
       if (userId === "*") {
         liveViewers.delete(String(live.id));
-        broadcastLive(chatId, { t: "live", kind: "viewers", liveId: live.id, chatId, count: 0 });
+        broadcastLive(chatId, { t: "live", kind: "viewers", liveId: live.id, chatId, count: 0 }, live.host_id);
         continue;
       }
       if (set.delete(String(userId))) {
-        broadcastLive(chatId, { t: "live", kind: "viewers", liveId: live.id, chatId, count: set.size });
+        broadcastLive(chatId, { t: "live", kind: "viewers", liveId: live.id, chatId, count: set.size }, live.host_id);
       }
     }
   } catch { /* noop */ }
@@ -7828,8 +7926,10 @@ app.get("/api/chats/:id/live", (req, res) => {
     const chatId = String(req.params.id || "");
     if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(chatId, me)) return res.status(403).json({ error: "not a member" });
     const live = activeLiveOf(chatId);
-    if (!live) return res.json({ live: null, comments: [], viewers: 0 });
-    const comments = db.prepare("SELECT * FROM live_comments WHERE live_id=? ORDER BY created_at DESC LIMIT 100").all(live.id).reverse();
+    if (!live || isBlockedBetween(me, live.host_id)) return res.json({ live: null, comments: [], viewers: 0 });
+    const blocked = blockedRelationIds(me);
+    const comments = db.prepare("SELECT * FROM live_comments WHERE live_id=? ORDER BY created_at DESC LIMIT 100").all(live.id).reverse()
+      .filter((c) => String(c.user_id) === String(me) || !blocked.has(String(c.user_id)));
     const host = db.prepare("SELECT id, name, avatar FROM users WHERE id=?").get(live.host_id);
     res.json({ live: { ...live, host_name: host?.name || "", host_avatar: host?.avatar || null }, comments, viewers: liveViewerCount(live.id) });
   } catch (e) { res.status(500).json({ error: "internal error" }); }
@@ -7847,7 +7947,7 @@ app.post("/api/chats/:id/live/start", (req, res) => {
     for (const old of db.prepare("SELECT id FROM chat_lives WHERE chat_id=? AND status='live'").all(chatId)) {
       db.prepare("UPDATE chat_lives SET status='ended', ended_at=? WHERE id=?").run(now(), old.id);
       liveViewers.delete(String(old.id));
-      broadcastLive(chatId, { t: "live", kind: "ended", liveId: old.id, chatId });
+      broadcastLive(chatId, { t: "live", kind: "ended", liveId: old.id, chatId }, me);
     }
     const id = crypto.randomUUID();
     const startedAt = now();
@@ -7855,12 +7955,14 @@ app.post("/api/chats/:id/live/start", (req, res) => {
       .run(id, chatId, me, title, startedAt);
     const host = db.prepare("SELECT id, name, avatar FROM users WHERE id=?").get(me);
     const live = { id, chat_id: chatId, host_id: me, title, status: "live", started_at: startedAt, ended_at: 0, peak_viewers: 0, host_name: host?.name || "", host_avatar: host?.avatar || null };
-    broadcastLive(chatId, { t: "live", kind: "started", chatId, live });
+    broadcastLive(chatId, { t: "live", kind: "started", chatId, live }, me);
     /* Уведомляем всех подписчиков/участников чата о начале эфира (кроме ведущего). */
     try {
       const recipients = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?").all(chatId, me)
         .map((r) => String(r.user_id))
-        .filter((uid) => uid && !isBlockedBetween(uid, me));
+        .filter((uid) => uid && !isBlockedBetween(uid, me)
+          && !db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(uid, chatId)
+          && !(Number(db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(uid)?.notifications ?? 1) === 0));
       if (recipients.length) {
         const hostName = String(host?.name || "Ведущий");
         const preview = `Прямой эфир: ${title || "Прямой эфир"}`;
@@ -7883,7 +7985,7 @@ app.post("/api/live/:id/end", (req, res) => {
     if (String(live.host_id) !== me && role !== "owner" && role !== "admin") return res.status(403).json({ error: "forbidden" });
     db.prepare("UPDATE chat_lives SET status='ended', ended_at=?, peak_viewers=MAX(peak_viewers, ?) WHERE id=?").run(now(), liveViewerCount(live.id), live.id);
     liveViewers.delete(String(live.id));
-    broadcastLive(live.chat_id, { t: "live", kind: "ended", liveId: live.id, chatId: live.chat_id });
+    broadcastLive(live.chat_id, { t: "live", kind: "ended", liveId: live.id, chatId: live.chat_id }, live.host_id);
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: "internal error" }); }
 });
@@ -7893,13 +7995,14 @@ app.post("/api/live/:id/join", (req, res) => {
   const live = db.prepare("SELECT * FROM chat_lives WHERE id=?").get(req.params.id);
   if (!live || live.status !== "live") return res.status(404).json({ error: "live not found" });
   if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(live.chat_id, me)) return res.status(403).json({ error: "not a member" });
+  if (isBlockedBetween(me, live.host_id)) return res.status(403).json({ error: "blocked" });
   const leaving = !!(req.body || {}).leave;
   let set = liveViewers.get(String(live.id));
   if (!set) { set = new Set(); liveViewers.set(String(live.id), set); }
   if (leaving) set.delete(me); else if (String(live.host_id) !== me) set.add(me);
   const count = set.size;
   if (count > Number(live.peak_viewers || 0)) db.prepare("UPDATE chat_lives SET peak_viewers=? WHERE id=?").run(count, live.id);
-  broadcastLive(live.chat_id, { t: "live", kind: "viewers", liveId: live.id, chatId: live.chat_id, count });
+  broadcastLive(live.chat_id, { t: "live", kind: "viewers", liveId: live.id, chatId: live.chat_id, count }, live.host_id);
   res.json({ ok: true, viewers: count });
 });
 app.post("/api/live/:id/comment", (req, res) => {
@@ -7908,6 +8011,7 @@ app.post("/api/live/:id/comment", (req, res) => {
   const live = db.prepare("SELECT * FROM chat_lives WHERE id=?").get(req.params.id);
   if (!live || live.status !== "live") return res.status(404).json({ error: "live not found" });
   if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(live.chat_id, me)) return res.status(403).json({ error: "not a member" });
+  if (isBlockedBetween(me, live.host_id)) return res.status(403).json({ error: "blocked" });
   if (isChatFrozen(live.chat_id)) return res.status(423).json({ error: "Чат заморожен администратором" });
   if (isChatMuted(live.chat_id, me)) return res.status(403).json({ error: "Вы заглушены в этом чате" });
   const text = String((req.body || {}).text || "").trim().slice(0, 500);
@@ -7917,7 +8021,7 @@ app.post("/api/live/:id/comment", (req, res) => {
   db.prepare("INSERT INTO live_comments(id,live_id,user_id,text,created_at) VALUES(?,?,?,?,?)").run(id, live.id, me, text, createdAt);
   const u = db.prepare("SELECT name, avatar FROM users WHERE id=?").get(me);
   const comment = { id, live_id: live.id, user_id: me, text, created_at: createdAt, name: u?.name || "", avatar: u?.avatar || null };
-  broadcastLive(live.chat_id, { t: "live", kind: "comment", liveId: live.id, chatId: live.chat_id, comment });
+  broadcastLive(live.chat_id, { t: "live", kind: "comment", liveId: live.id, chatId: live.chat_id, comment }, me);
   res.json({ comment });
 });
 app.post("/api/live/:id/react", (req, res) => {
@@ -7926,12 +8030,13 @@ app.post("/api/live/:id/react", (req, res) => {
   const live = db.prepare("SELECT * FROM chat_lives WHERE id=?").get(req.params.id);
   if (!live || live.status !== "live") return res.status(404).json({ error: "live not found" });
   if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(live.chat_id, me)) return res.status(403).json({ error: "not a member" });
+  if (isBlockedBetween(me, live.host_id)) return res.status(403).json({ error: "blocked" });
   if (isChatFrozen(live.chat_id)) return res.status(423).json({ error: "Чат заморожен администратором" });
   if (isChatMuted(live.chat_id, me)) return res.status(403).json({ error: "Вы заглушены в этом чате" });
   const emoji = String((req.body || {}).emoji || "").trim();
   if (!emoji || emoji.length > 32) return res.status(400).json({ error: "bad emoji" });
   const u = db.prepare("SELECT name FROM users WHERE id=?").get(me);
-  broadcastLive(live.chat_id, { t: "live", kind: "react", liveId: live.id, chatId: live.chat_id, userId: me, name: u?.name || "", emoji });
+  broadcastLive(live.chat_id, { t: "live", kind: "react", liveId: live.id, chatId: live.chat_id, userId: me, name: u?.name || "", emoji }, me);
   res.json({ ok: true });
 });
 
@@ -7947,8 +8052,9 @@ app.post("/api/message/:id/translate", async (req, res) => {
   try {
     const m = db.prepare(
       `SELECT m.* FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-       WHERE m.id=? AND cm.user_id=? AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)`
-    ).get(req.params.id, me, me);
+       WHERE m.id=? AND cm.user_id=? AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
+         AND NOT EXISTS (SELECT 1 FROM blocked_users b WHERE (b.user_id=? AND b.blocked_user_id=m.sender_id) OR (b.blocked_user_id=? AND b.user_id=m.sender_id))`
+    ).get(req.params.id, me, me, me, me);
     if (!m) return res.status(404).json({ error: "сообщение не найдено" });
     if (String(m.sender_id) !== me && isFutureScheduledRow(m)) return res.status(404).json({ error: "сообщение не найдено" });
     if (!m.text) return res.status(400).json({ error: "сообщение не содержит текста" });
@@ -9031,6 +9137,25 @@ app.post("/api/sync", async (req, res) => {
        ни галочку, ни факт прочтения. */
     if (op.kind === "read.add" && !readReceiptsEnabledFor(me)) audience = [me];
     if (op.kind === "msg.hide") audience = [me];
+    /* Заблокированные не получают операции (сообщения, прочтения, реакции) через
+       WebSocket: иначе они видят историю и отчёты тех, кто их заблокировал. */
+    if (Array.isArray(audience)) {
+      let opSender = me;
+      if (op.kind === "msg.update" || op.kind === "msg.delete") {
+        /* Автор — всегда из БД, а не из клиентского row.sender_id: иначе
+           подделка sender_id обходила бы фильтр заблокированных. */
+        const mid = String(op.id ?? opRow.id ?? "");
+        const m = mid ? db.prepare("SELECT sender_id FROM messages WHERE id=?").get(mid) : null;
+        opSender = String(m?.sender_id || me);
+      } else if (op.kind === "msg.upsert") {
+        opSender = me; /* валидация уже перезаписала sender_id на me */
+      } else if (op.kind === "react.set" || op.kind === "react.del") {
+        opSender = me;
+      } else if (op.kind === "read.add") {
+        opSender = me;
+      }
+      audience = audience.filter((uid) => uid === opSender || !isBlockedBetween(opSender, uid));
+    }
     /* Контактные имена приватны для владельца — синхронизируем только его устройства. */
     if (op.kind === "contact.set" || op.kind === "phonecontact.set" || op.kind === "phonecontacts.sync") audience = [me];
     let opKindPrevReactionEmoji = null;
@@ -9072,7 +9197,7 @@ app.post("/api/sync", async (req, res) => {
       if (msg && opKindPrevReactionEmoji !== String(emoji) && msg.sender_id !== reactorId) {
         const muted = db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(msg.sender_id, msg.chat_id);
         const stRow = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(msg.sender_id);
-        if (!muted && !(stRow && Number(stRow.notifications) === 0) && !isBlockedBetween(msg.sender_id, reactorId)) {
+        if (!muted && !(stRow && stRow.notifications != null && Number(stRow.notifications) === 0) && !isBlockedBetween(msg.sender_id, reactorId)) {
           const reactor = db.prepare("SELECT name FROM users WHERE id = ?").get(reactorId);
           if (reactor) {
             createNotification(msg.sender_id, 'reaction', reactor.name, `реагировал ${emoji} на ваше сообщение`, {
@@ -9641,7 +9766,21 @@ wss.on("connection", (ws, req) => {
       const lTarget = String(d.to || "");
       if (!lTarget || lTarget === userId) return;
       if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(lChat, lTarget)) return;
-      const lPayload = JSON.stringify({ t: "live", from: userId, to: lTarget, chatId: lChat, liveId: String(d.liveId || ""), kind: String(d.kind || "signal"), data: d.data ?? null });
+      if (isBlockedBetween(userId, lTarget)) return;
+      const lKind = String(d.kind || "signal");
+      const lLiveId = String(d.liveId || "");
+      if (!lLiveId || !["signal", "join", "leave"].includes(lKind)) return;
+      const liveRow = db.prepare("SELECT chat_id, host_id, status FROM chat_lives WHERE id=?").get(lLiveId);
+      if (!liveRow || String(liveRow.chat_id) !== lChat || liveRow.status !== "live") return;
+      const lHost = String(liveRow.host_id);
+      if (lKind === "signal") {
+        const hostToViewer = userId === lHost && lTarget !== lHost;
+        const viewerToHost = userId !== lHost && lTarget === lHost;
+        if (!hostToViewer && !viewerToHost) return;
+      } else if (lTarget !== lHost || userId === lHost) {
+        return;
+      }
+      const lPayload = JSON.stringify({ t: "live", from: userId, to: lTarget, chatId: lChat, liveId: lLiveId, kind: lKind, data: d.data ?? null });
       for (const c of getLocalSockets(lTarget)) {
         if (c !== ws && c.readyState === 1) c.send(lPayload);
       }
@@ -9668,8 +9807,7 @@ wss.on("connection", (ws, req) => {
         try {
           const ok = db.prepare("SELECT COUNT(*) n FROM chat_members WHERE chat_id=? AND user_id IN (?,?)").get(callChatId, userId, target);
           if (!ok || Number(ok.n) < 2 || userId === target) return;
-          const ctype = db.prepare("SELECT type FROM chats WHERE id=?").get(callChatId)?.type;
-          if ((ctype === "direct" || !ctype) && isBlockedBetween(userId, target)) return;
+          if (isBlockedBetween(userId, target)) return;
         } catch { return; }
       } else if (!hasCallRelation(userId, target)) return;
       /* шлём только конкретному получателю (не всем).

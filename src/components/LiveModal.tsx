@@ -4,6 +4,8 @@ import * as net from "../lib/net";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { startNativeScreenShare, stopNativeScreenShare, supportsNativeScreenShare } from "../lib/screenCapture";
+import { globalPlayer } from "../lib/globalPlayer";
+import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import { GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconRefreshCw, IconSend, IconUsers, IconVideo, IconVideoOff, IconVolume, IconVolumeOff, Spinner, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 
 /* Прямая трансляция в канале/группе: ведущий (владелец/админ) раздаёт видео
@@ -31,6 +33,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   chatId: string; chatTitle: string; hostMode?: boolean; live?: net.LiveInfo | null; onClose: () => void;
 }) {
   const { user, pushToast } = useApp();
+  useEffect(() => { globalPlayer.pause(); globalVideoPlayer.close(); }, []);
   const [live, setLive] = useState<net.LiveInfo | null>(initialLive);
   const [starting, setStarting] = useState(false);
   const [title, setTitle] = useState("Прямой эфир");

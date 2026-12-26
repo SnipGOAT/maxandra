@@ -32,6 +32,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="maxandra" android:host="auth" />
                 <data android:scheme="maxandra" android:host="login" />
+                <data android:scheme="maxandra" android:host="chat" />
             </intent-filter>
         </activity>
 
@@ -69,6 +70,8 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- Чтение телефонной книги для автопоиска друзей (запрашивается при импорте контактов) -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Отправка уведомлений (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Запуск фоновых служб (Foreground Service для Android 9+) -->

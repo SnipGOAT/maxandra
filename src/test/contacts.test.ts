@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { phoneDigits, rememberPhoneContactName, rememberedPhoneContactName } from "../lib/contacts";
+import {
+  phoneDigits, rememberPhoneContactName, rememberedPhoneContactName,
+  importPhoneContactsToServer, filterContactSuggestions,
+} from "../lib/contacts";
 
 describe("contacts", () => {
   beforeEach(() => { localStorage.clear(); });
@@ -23,5 +26,35 @@ describe("contacts", () => {
     rememberPhoneContactName("+79437942570", "   ");
     expect(rememberedPhoneContactName("+712345")).toBeNull();
     expect(rememberedPhoneContactName("+79437942570")).toBeNull();
+  });
+
+  it("импортирует телефонную книгу без дублей 8/+7 и сохраняет имя для поиска", async () => {
+    const n = await importPhoneContactsToServer([
+      { name: "Анна", phone: "+7 (999) 111-22-33", digits: "79991112233" },
+      { name: "Анна дубль", phone: "8 999 111-22-33", digits: "89991112233" },
+      { name: "", phone: "+79992223344", digits: "79992223344" },
+      { name: "Короткий", phone: "123", digits: "123" },
+    ]);
+    expect(n).toBe(1);
+    expect(rememberedPhoneContactName("+7 999 111-22-33")).toBe("Анна");
+    expect(rememberedPhoneContactName("8 999 111-22-33")).toBe("Анна");
+  });
+
+  it("фильтрует подсказки контактов: без себя, друзей, заблокированных и дублей", () => {
+    const rows = [
+      { id: "me", name: "Я", username: "me_user", contact_name: "Я" },
+      { id: "friend", name: "Друг", username: "friend_user", contact_name: "Друг" },
+      { id: "blocked", name: "Блок", username: "blocked_user", contact_name: "Блок" },
+      { id: "u1", name: "Иван", username: "ivan", contact_name: "Ваня" },
+      { id: "u1", name: "Иван", username: "ivan", contact_name: "Ваня" },
+      { id: "u2", name: "Пётр", username: "petr", contact_name: "" },
+    ];
+    const out = filterContactSuggestions(rows, {
+      meId: "me", friendIds: ["friend"], blockedIds: ["blocked"],
+    });
+    expect(out.map((x) => x.id)).toEqual(["u1", "u2"]);
+    expect(out[0].contact_name).toBe("Ваня");
+    expect(out[1].contact_name).toBeNull();
+    expect(out[0].name).toBe("Иван");
   });
 });

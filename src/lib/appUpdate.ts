@@ -249,6 +249,9 @@ export async function downloadAndInstallAppUpdate(
       if (err?.code === "INSTALL_PERMISSION") {
         throw new Error("Разрешите установку из неизвестных источников для MAXandra в настройках Android и нажмите «Установить» ещё раз.");
       }
+      /* Любая другая ошибка установки (кэш очищен, установщик не открылся) —
+         сбрасываем кэш URL, чтобы повторный тап заново скачал APK. */
+      downloadedApkFor = null;
       throw e;
     }
     return true;

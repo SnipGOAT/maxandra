@@ -609,7 +609,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
       return typeof raw === "string" && /^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(raw) ? raw : null;
     } catch { return null; }
   }, [m]);
-  const openModal = () => { globalPlayer.pause(); onOpenModal(src, m.file_name ?? "video.mp4", poster); };
+  const openModal = () => { globalPlayer.pause(); globalVideoPlayer.close(); onOpenModal(src, m.file_name ?? "video.mp4", poster); };
 
   if (failed) {
     return (
@@ -1149,7 +1149,11 @@ export function VoicePreviewPanel({ src, dur, onSend, onCancel, onRerecord }: {
     const a = audioRef.current;
     if (!a || error) return;
     if (playing) { a.pause(); setPlaying(false); }
-    else { void a.play().then(() => setPlaying(true)).catch(() => { a.load(); void a.play().then(() => setPlaying(true)).catch(() => setError(true)); }); }
+    else {
+      globalPlayer.pause();
+      globalVideoPlayer.close();
+      void a.play().then(() => setPlaying(true)).catch(() => { a.load(); void a.play().then(() => setPlaying(true)).catch(() => setError(true)); });
+    }
   };
   return (
     <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}

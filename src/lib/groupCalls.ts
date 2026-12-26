@@ -9,6 +9,7 @@ import * as net from "./net";
 import * as db from "./db";
 import { startNativeScreenShare, stopNativeScreenShare, supportsNativeScreenShare } from "./screenCapture";
 import { globalPlayer } from "./globalPlayer";
+import { globalVideoPlayer } from "./globalVideoPlayer";
 
 export type GroupCallType = "audio" | "video";
 export type GroupCallStatus = "idle" | "incoming" | "connected";
@@ -313,6 +314,7 @@ function handleSignal(msg: Record<string, unknown>): void {
   const data = (msg.data && typeof msg.data === "object" ? msg.data : {}) as Record<string, unknown>;
   const type = String(data.type || "");
   if (!type.startsWith("gcall-") || !from || from === meId()) return;
+  if (db.isBlocked(meId(), from)) return;
 
   if (type === "gcall-invite") {
     if (snapshot.status !== "idle") return;
@@ -423,6 +425,7 @@ async function acquireMedia(callType: GroupCallType): Promise<MediaStream> {
 export async function startGroupCall(chatId: string, callType: GroupCallType): Promise<void> {
   initGroupCalls();
   globalPlayer.pause();
+  globalVideoPlayer.close();
   if (mediaPending || snapshot.status !== "idle") throw new Error("Уже идёт звонок");
   if (!net.isServer()) throw new Error("Групповые звонки доступны при подключении к серверу");
   const me = meId();
@@ -454,6 +457,7 @@ export async function startGroupCall(chatId: string, callType: GroupCallType): P
 export async function acceptGroupCall(): Promise<void> {
   initGroupCalls();
   globalPlayer.pause();
+  globalVideoPlayer.close();
   if (mediaPending || snapshot.status !== "incoming" || !snapshot.chatId || !snapshot.callId) return;
   clearIncomingTimer();
   const { chatId, callId, incomingCallType, incomingFrom: from } = snapshot;

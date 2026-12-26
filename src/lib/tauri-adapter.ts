@@ -4,6 +4,8 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { getCurrentUser, getSettings } from "./db";
+import { isRealtimeOpen } from "./net";
 
 // ============================================================================
 // Types
@@ -116,6 +118,17 @@ let capacitorPushListenersBound = false;
    иначе каждый init добавляет ещё один набор и уведомления дублируются. */
 let capacitorPushHandles: Array<{ remove?: () => Promise<void> }> = [];
 let capacitorPushInitInFlight: Promise<boolean> | null = null;
+let capacitorPushRetryTimer: number | null = null;
+let capacitorPushRetryCount = 0;
+function scheduleCapacitorPushRetry(userId?: string) {
+  if (typeof window === "undefined" || capacitorPushRetryCount >= 4) return;
+  capacitorPushRetryCount++;
+  if (capacitorPushRetryTimer !== null) window.clearTimeout(capacitorPushRetryTimer);
+  capacitorPushRetryTimer = window.setTimeout(() => {
+    capacitorPushRetryTimer = null;
+    void initPushNotifications(userId).catch(() => undefined);
+  }, 2000 * capacitorPushRetryCount);
+}
 export async function initCapacitorPush(): Promise<boolean> {
   if (capacitorPushInitInFlight) return capacitorPushInitInFlight;
   capacitorPushInitInFlight = (async () => {
@@ -133,11 +146,20 @@ export async function initCapacitorPush(): Promise<boolean> {
         console.error("[Capacitor Push] registration error:", e);
       }));
       hs.push(await PushNotifications.addListener("pushNotificationReceived", (n: any) => {
-        if (!document.hidden) return;
-        let soundOn = true, notifOn = true;
+        /* В фоне показываем всегда; на переднем плане — только если WebSocket
+           реалтайма не открыт (иначе сообщение уже показал in-app обработчик). */
+        if (!document.hidden && isRealtimeOpen()) return;
+        /* Настройки читаем из локальной БД (свежие после снапшота/другого устройства),
+           а не из кэша, который писался только при ручном сохранении в настройках. */
+        let soundOn = true, notifOn = true, vibration = true;
         try {
-          const c = JSON.parse(localStorage.getItem("maxandra.settings.cache") || "null");
-          if (c) { soundOn = c.sound !== false; notifOn = c.notifications !== false; }
+          const uid = getCurrentUser();
+          const s = uid ? getSettings(uid) : null;
+          if (s) {
+            soundOn = s.sound !== false;
+            notifOn = s.notifications !== false;
+            vibration = s.prefs.vibration !== false;
+          }
         } catch { /* настройки не прочитаны — как включено */ }
         if (!notifOn) return;
         void showLocalNotification({
@@ -145,6 +167,7 @@ export async function initCapacitorPush(): Promise<boolean> {
           body: n.body || "Новое сообщение",
           channel_id: soundOn ? "messages" : "silent",
           sound: soundOn ? "notification_sound" : undefined,
+          vibration,
           extra: n.data,
         });
       }));
@@ -182,7 +205,12 @@ export async function initPushNotifications(userId?: string): Promise<PushSubscr
     if (isCapacitorPlatform()) ready = await initCapacitorPush();
     else if ('serviceWorker' in navigator && 'PushManager' in window) await initWebPush();
     else return null;
-    if (!ready) return null;
+    if (!ready) {
+      if (isCapacitorPlatform()) scheduleCapacitorPushRetry(userId);
+      return null;
+    }
+    if (capacitorPushRetryTimer !== null) { window.clearTimeout(capacitorPushRetryTimer); capacitorPushRetryTimer = null; }
+    capacitorPushRetryCount = 0;
     isPushInitialized = true; initializedForUserId = userId ?? null;
     return getPushSubscriptionInfo();
   } catch (e) { console.error('[Push] Init error:', e); return null; }
@@ -271,6 +299,11 @@ export function resetPushInitialization(): void {
   capacitorPushListenersBound = false; // повторный вход в сессии должен переподписать push-события
   for (const h of capacitorPushHandles) { try { void h.remove?.().catch(() => {}); } catch { /* noop */ } }
   capacitorPushHandles = [];
+  if (capacitorPushRetryTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(capacitorPushRetryTimer);
+    capacitorPushRetryTimer = null;
+  }
+  capacitorPushRetryCount = 0;
 }
 
 // ============================================================================
@@ -336,7 +369,9 @@ export async function showLocalNotification(data: { title: string; body: string;
     const { plugin: LocalNotifications } = await loadCapacitorLocal();
     const id = data.notification_id ?? (Math.floor(Math.random() * 2000000000) + 1);
     const channelId = capacitorPlatform() === "android" ? androidChannelFor(data.channel_id, data.vibration) : data.channel_id;
-    await LocalNotifications.schedule({ notifications: [{ id, title: data.title, body: data.body, channelId, sound: data.sound, extra: data.extra ?? undefined, ongoing: !!data.ongoing }] });
+    /* На iOS файл звука называется с дефисом, на Android — ресурс raw/notification_sound. */
+    const sound = data.sound === "notification_sound" && capacitorPlatform() === "ios" ? "notification-sound.mp3" : data.sound;
+    await LocalNotifications.schedule({ notifications: [{ id, title: data.title, body: data.body, channelId, sound, extra: data.extra ?? undefined, ongoing: !!data.ongoing }] });
     return id;
   }
   /* Tauri v2 передаёт аргументы Rust-команд в camelCase (notificationId). */

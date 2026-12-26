@@ -139,6 +139,17 @@ class GlobalPlayer {
     return Promise.resolve(track.src);
   }
 
+  /** Отзывает blob-URL, которые выпали из очереди/трека и не удерживаются пузырями. */
+  private revokeDroppedBlobs(previous: PlayerTrack[], next: PlayerTrack[]): void {
+    const keep = new Set(next.map((t) => t?.src).filter(Boolean) as string[]);
+    for (const t of previous) {
+      const src = t?.src;
+      if (!src || !src.startsWith("blob:") || keep.has(src)) continue;
+      if (this.blobHolders.get(src)) continue;
+      try { URL.revokeObjectURL(src); } catch { /* noop */ }
+    }
+  }
+
   private startAt(queueIndex: number, startFrac?: number, forcePlay = true) {
     if (queueIndex < 0 || queueIndex >= this.state.queue.length) return;
     const initial = this.state.queue[queueIndex];
@@ -173,7 +184,9 @@ class GlobalPlayer {
     const wanted = Number.isFinite(index) ? Math.trunc(index) : 0;
     const mapped = indexed.findIndex(({ i }) => i === wanted);
     const qIndex = mapped >= 0 ? mapped : Math.min(queue.length - 1, Math.max(0, wanted));
+    const previous = [...(this.state.track ? [this.state.track] : []), ...this.state.queue];
     this.emit({ queue, playlistSource: source !== undefined ? source : this.state.playlistSource });
+    this.revokeDroppedBlobs(previous, queue);
     this.startAt(qIndex, startFrac, true);
   }
 
@@ -188,7 +201,9 @@ class GlobalPlayer {
     if (inQueue >= 0) {
       this.startAt(inQueue, startFrac, true);
     } else {
+      const previous = [...(this.state.track ? [this.state.track] : []), ...this.state.queue];
       this.emit({ queue: [track], queueIndex: 0 });
+      this.revokeDroppedBlobs(previous, [track]);
       this.startAt(0, startFrac, true);
     }
   }
@@ -313,8 +328,10 @@ class GlobalPlayer {
       this.close();
       return;
     }
+    const previous = [...(this.state.track ? [this.state.track] : []), ...this.state.queue];
     const newIndex = Math.max(0, this.state.queue.slice(0, this.state.queueIndex).filter((t) => t.fileRef !== fileRef).length);
     this.emit({ queue, queueIndex: Math.min(newIndex, Math.max(0, queue.length - 1)) });
+    this.revokeDroppedBlobs(previous, queue);
   }
 
   close(): void {

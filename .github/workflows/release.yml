@@ -150,7 +150,8 @@ jobs:
             echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > android/app/google-services.json
             echo "google-services.json replaced from secret"
           else
-            echo "::warning::GOOGLE_SERVICES_JSON_B64 not set - Android FCM push will NOT work in this build"
+            echo "::error::GOOGLE_SERVICES_JSON_B64 is not set - Android FCM push would not work in this release"
+            exit 1
           fi
 
       - name: Optional release signing from secrets
@@ -169,26 +170,26 @@ jobs:
             echo "signed=true" >> "$GITHUB_OUTPUT"
             echo "Release signing enabled (keystore from secrets)"
           else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::ANDROID_KEYSTORE_BASE64 not set — building debug-signed APK (installable, not store-publishable)"
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set - a debug-signed APK cannot be published as an official auto-update"
+            exit 1
           fi
 
       - name: Build Android
         working-directory: android
-        run: |
-          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
-            ./gradlew :app:assembleRelease :app:bundleRelease
-          else
-            ./gradlew :app:assembleDebug
-          fi
+        run: ./gradlew :app:assembleRelease :app:bundleRelease
 
       - name: Collect artifacts
         run: |
           mkdir -p release-assets
           V="${{ steps.ver.outputs.version }}"
-          for f in android/app/build/outputs/apk/release/*.apk android/app/build/outputs/apk/debug/*.apk; do
-            [ -f "$f" ] && cp "$f" "release-assets/maxandra-android-$V.apk"
+          apk_count=0
+          for f in android/app/build/outputs/apk/release/*.apk; do
+            if [ -f "$f" ]; then cp "$f" "release-assets/maxandra-android-$V.apk"; apk_count=$((apk_count + 1)); fi
           done
+          if [ "$apk_count" -eq 0 ]; then
+            echo "::error::Release APK was not produced"
+            exit 1
+          fi
           for f in android/app/build/outputs/bundle/release/*.aab; do
             [ -f "$f" ] && cp "$f" "release-assets/maxandra-android-$V.aab"
           done
@@ -244,7 +245,8 @@ jobs:
           if [ -n "$GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
             echo "$GOOGLE_SERVICE_INFO_PLIST_B64" | base64 -d > ios/App/App/GoogleService-Info.plist
           else
-            echo "::warning::GOOGLE_SERVICE_INFO_PLIST_B64 not set - iOS FCM push will NOT work in this build"
+            echo "::error::GOOGLE_SERVICE_INFO_PLIST_B64 is not set - iOS FCM/APNs push would not work in this release"
+            exit 1
           fi
 
       - name: Add FirebaseMessaging SPM (+ fix Windows paths) when plist present
@@ -567,7 +569,8 @@ jobs:
               console.log("latest.json platforms OK:", Object.keys(j.platforms).join(", "));
             '
           else
-            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set — latest.json is not required"
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set - latest.json is required for desktop auto-updates"
+            exit 1
           fi
           ls -lh release-assets
 

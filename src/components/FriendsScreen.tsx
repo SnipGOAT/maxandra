@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
@@ -11,7 +11,11 @@ import {
   IconClose, IconEdit, IconMoreVertical, IconPhone, IconPhoneIncoming, IconPhoneMissed, IconPhoneOutgoing,
   IconSearch, IconTrash, IconUserPlus, IconUsers, IconVideo, MODAL_BACKDROP, ModalPortal, useEscapeClose,
 } from "./ui";
-import { isContactPickerSupported, pickPhoneContact, rememberPhoneContactName } from "../lib/contacts";
+import {
+  filterContactSuggestions, importPhoneContactsToServer, isContactPickerSupported,
+  listPhoneContacts, pickPhoneContact, rememberPhoneContactName,
+} from "../lib/contacts";
+import { isCapacitorPlatform } from "../lib/tauri-adapter";
 import { formatDuration, formatLastSeen, formatListTime } from "../lib/utils";
 
 interface SearchedPerson {
@@ -21,6 +25,17 @@ interface SearchedPerson {
 
 type SortKey = "online" | "name" | "new";
 const SORT_KEY = "maxandra.contactsSort";
+const PHONE_SYNC_KEY = "maxandra.phoneSyncAt.";
+const PHONE_SYNC_TTL = 24 * 60 * 60 * 1000;
+function phoneSyncDue(uid: string): boolean {
+  try {
+    const t = Number(localStorage.getItem(PHONE_SYNC_KEY + uid) || 0);
+    return !t || Date.now() - t > PHONE_SYNC_TTL;
+  } catch { return true; }
+}
+function markPhoneSynced(uid: string): void {
+  try { localStorage.setItem(PHONE_SYNC_KEY + uid, String(Date.now())); } catch { /* noop */ }
+}
 const SORT_LABEL: Record<SortKey, string> = {
   online: "По времени захода",
   name: "По имени",
@@ -56,6 +71,9 @@ export default function FriendsScreen() {
   const [searching, setSearching] = useState(false);
   const [pickedContact, setPickedContact] = useState<{ name: string; digits: string } | null>(null);
   const [callLog, setCallLog] = useState<CallLogEntry[]>(() => (user ? listCallLog(user.id) : []));
+  const [contactRows, setContactRows] = useState<Array<Record<string, unknown>>>([]);
+  const [contactsSyncing, setContactsSyncing] = useState(false);
+  const contactsSyncingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const searchSeqRef = useRef(0);
   const contactPickerSupported = useMemo(() => isContactPickerSupported(), []);
@@ -67,6 +85,62 @@ export default function FriendsScreen() {
   const friends = useMemo(() => (user ? db.listFriends(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const incoming = useMemo(() => (user ? db.listIncomingFriends(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const localPeople = useMemo(() => (user && query.trim() ? db.searchUsers(query, user.id) : []), [user, query, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Пользователи из телефонной книги: подтягиваем подсказки с сервера и (на
+     нативном приложении) один раз автоматически синхронизируем книгу. */
+  const refreshContactSuggestions = useCallback(async (uid: string) => {
+    const rows = await net.apiContactSuggestions();
+    if (rows == null || db.getCurrentUser() !== uid) return;
+    try {
+      db.cachePublicUsers(rows);
+      db.applyServerContactNames(rows);
+    } catch { /* noop */ }
+    setContactRows(rows);
+  }, []);
+
+  const syncPhoneBook = useCallback(async (uid: string, manual = false) => {
+    if (contactsSyncingRef.current) return;
+    contactsSyncingRef.current = true;
+    setContactsSyncing(true);
+    try {
+      const contacts = await listPhoneContacts();
+      if (contacts == null) {
+        if (!manual) markPhoneSynced(uid);
+        if (manual) pushToast("error", "Не удалось прочитать контакты", "Разрешите доступ к телефонной книге в настройках");
+        return;
+      }
+      markPhoneSynced(uid);
+      if (contacts.length) {
+        const n = await importPhoneContactsToServer(contacts);
+        await refreshContactSuggestions(uid);
+        if (manual) pushToast("success", "Контакты синхронизированы", `Записей: ${n}`);
+      } else if (manual) {
+        pushToast("info", "Нет доступных контактов", "В телефонной книге нет номеров для поиска");
+      }
+    } catch {
+      if (!manual) markPhoneSynced(uid);
+      if (manual) pushToast("error", "Не удалось прочитать контакты");
+    } finally {
+      contactsSyncingRef.current = false;
+      setContactsSyncing(false);
+    }
+  }, [pushToast, refreshContactSuggestions]);
+
+  useEffect(() => {
+    if (!user) { setContactRows([]); return; }
+    const uid = user.id;
+    void refreshContactSuggestions(uid);
+    if (isCapacitorPlatform() && phoneSyncDue(uid)) void syncPhoneBook(uid, false);
+  }, [user, refreshContactSuggestions, syncPhoneBook]);
+
+  const contactSuggestions = useMemo(() => {
+    if (!user) return [];
+    return filterContactSuggestions(contactRows, {
+      meId: user.id,
+      friendIds: friends.map((f) => f.id),
+      blockedIds: db.listBlockedUsers(user.id).map((b) => b.blocked_user_id),
+    });
+  }, [contactRows, friends, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Серверный поиск: профили вне моих чатов в локальный снапшот не попадают,
      а поиск по номеру телефона локально вообще не матчится (номера чужих
@@ -371,6 +445,53 @@ export default function FriendsScreen() {
                 </div>
               </div>
 
+              {/* Найдены в телефонной книге: можно сразу написать или добавить в друзья */}
+              {(contactPickerSupported || contactSuggestions.length > 0 || contactsSyncing) && (
+                <div className="mb-3">
+                  <div className="flex items-center justify-between px-3 pt-1 pb-1">
+                    <span className="text-[11.5px] font-bold text-[var(--tx-faint)]">Из телефонной книги</span>
+                    <button type="button" disabled={contactsSyncing}
+                      onClick={() => void syncPhoneBook(user.id, true)}
+                      className="text-[11px] font-semibold text-[var(--tx-faint)] hover:text-[var(--tx)] disabled:opacity-50 cursor-pointer control-motion">
+                      {contactsSyncing ? "Синхронизация…" : "Обновить"}
+                    </button>
+                  </div>
+                  {contactSuggestions.length === 0 ? (
+                    <div className="mx-1 rounded-2xl glass-flat px-3 py-2.5 text-[12.5px] text-[var(--tx-dim)] flex items-center gap-2.5">
+                      <IconUsers size={16} className="text-[var(--tx-faint)] shrink-0" />
+                      {contactsSyncing ? "Читаем телефонную книгу…" : "Синхронизируйте контакты, чтобы найти друзей в MAXandra."}
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {contactSuggestions.map((s) => {
+                        const display = s.contact_name || s.name || `@${s.username}`;
+                        return (
+                          <div key={s.id} className="w-full flex items-center gap-2 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion">
+                            <button onClick={() => openUserProfile(s.id)} className="cursor-pointer shrink-0">
+                              <Avatar name={display} avatar={s.avatar ?? null} video={s.video_avatar ?? null} size={44} />
+                            </button>
+                            <button onClick={() => openUserProfile(s.id)} className="flex-1 min-w-0 text-left cursor-pointer">
+                              <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{display}</span>
+                              <span className="block text-[12.5px] text-[var(--tx-faint)] truncate">
+                                {s.contact_name && s.contact_name !== s.name ? `${s.name} · ` : ""}@{s.username}
+                              </span>
+                            </button>
+                            <button type="button" onClick={() => write(s.id)}
+                              aria-label={`Написать: ${display}`} title="Написать"
+                              className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
+                              <IconChats size={18} />
+                            </button>
+                            <GlassButton variant="primary" size="sm" onClick={() => doAddFriend(s.id, s.name, s.contact_name ?? undefined)}>
+                              <IconUserPlus size={14} /> В друзья
+                            </GlassButton>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {incoming.length > 0 && (
                 <div className="space-y-1 mb-3">
                   <div className="px-3 pt-1 pb-1 text-[11.5px] font-bold text-[var(--tx-faint)]">Входящие заявки</div>
@@ -562,14 +683,24 @@ export default function FriendsScreen() {
                   </span>
                 </button>
                 {contactPickerSupported && (
-                  <button type="button" onClick={() => { setAddOpen(false); void pickFromContacts(); }}
-                    className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer">
-                    <span className="w-10 h-10 rounded-full glass-soft flex items-center justify-center text-[var(--acc)] shrink-0"><IconUsers size={18} /></span>
-                    <span className="min-w-0">
-                      <span className="block font-bold text-[14px] text-[var(--tx)]">Из телефонной книги</span>
-                      <span className="block text-[12px] text-[var(--tx-faint)]">Выбрать контакт и найти его в MAXandra</span>
-                    </span>
-                  </button>
+                  <>
+                    <button type="button" onClick={() => { setAddOpen(false); void pickFromContacts(); }}
+                      className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer">
+                      <span className="w-10 h-10 rounded-full glass-soft flex items-center justify-center text-[var(--acc)] shrink-0"><IconUsers size={18} /></span>
+                      <span className="min-w-0">
+                        <span className="block font-bold text-[14px] text-[var(--tx)]">Из телефонной книги</span>
+                        <span className="block text-[12px] text-[var(--tx-faint)]">Выбрать контакт и найти его в MAXandra</span>
+                      </span>
+                    </button>
+                    <button type="button" onClick={() => { setAddOpen(false); void syncPhoneBook(user.id, true); }}
+                      className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer">
+                      <span className="w-10 h-10 rounded-full glass-soft flex items-center justify-center text-[var(--acc)] shrink-0"><IconUsers size={18} /></span>
+                      <span className="min-w-0">
+                        <span className="block font-bold text-[14px] text-[var(--tx)]">Синхронизировать все контакты</span>
+                        <span className="block text-[12px] text-[var(--tx-faint)]">Найти всех друзей из телефонной книги сразу</span>
+                      </span>
+                    </button>
+                  </>
                 )}
                 <button type="button" onClick={() => { setAddOpen(false); void shareInvite(); }}
                   className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer">

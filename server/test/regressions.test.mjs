@@ -79,19 +79,20 @@ async function api(pathname, { method = "POST", body, token } = {}) {
 async function register() {
   const n = ++userSeq;
   const username = `reg_${Date.now().toString(36)}_${n}`.slice(0, 24);
+  const phone = `+7999${String(Date.now()).slice(-6)}${String(n).padStart(2, "0")}`;
   const r = await api("/api/auth/register", {
     body: {
       name: `Regression ${n}`,
       username,
       password: "StrongPass!123",
       email: "",
-      phone: `+7999${String(Date.now()).slice(-6)}${String(n).padStart(2, "0")}`,
+      phone,
       termsAccepted: true,
       privacyAccepted: true,
     },
   });
   assert.equal(r.status, 200, r.text);
-  return { token: r.json.token, id: r.json.user.id, username, password: "StrongPass!123" };
+  return { token: r.json.token, id: r.json.user.id, username, phone, password: "StrongPass!123" };
 }
 
 async function createDirect(a, b) {
@@ -1429,4 +1430,123 @@ test("push subscriptions are bound to session and cleaned on revoke-others and l
   rows = raw.prepare("SELECT token FROM push_subscriptions WHERE user_id=?").all(a.id);
   raw.close();
   assert.equal(rows.length, 0, "logout must remove push subscriptions of that session");
+});
+
+test("contacts suggestions match 8/+7 phones, hide private fields, and allow messaging without friendship", async () => {
+  const a = await register();
+  const b = await register();
+  const localPhone = "8" + b.phone.replace(/\D/g, "").slice(-10);
+  let r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "phonecontacts.sync", contacts: [{ phone: localPhone, name: "Друг из книги" }] } },
+  });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/contacts/suggestions", { method: "GET", token: a.token });
+  assert.equal(r.status, 200, r.text);
+  const hit = (r.json.users || []).find((u) => u.id === b.id);
+  assert.ok(hit, "contact from phone book must be returned");
+  assert.equal(hit.contact_name, "Друг из книги");
+  assert.equal(hit.phone, undefined, "foreign phone must not leak");
+  assert.equal(hit.is_admin, undefined, "is_admin must not leak");
+  assert.equal(hit.email, undefined, "foreign email must not leak");
+
+  r = await api("/api/blocked-users/" + b.id, { token: a.token, body: {} });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/contacts/suggestions", { method: "GET", token: a.token });
+  assert.equal((r.json.users || []).some((u) => u.id === b.id), false, "blocked user must be filtered");
+  r = await api("/api/blocked-users/" + b.id, { method: "DELETE", token: a.token });
+  assert.equal(r.status, 200, r.text);
+
+  const chatId = await createDirect(a, b);
+  r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "msg.upsert", row: { id: "nf-" + crypto.randomUUID(), chat_id: chatId, sender_id: a.id, kind: "text", text: "Привет без дружбы", created_at: Date.now() } } },
+  });
+  assert.equal(r.status, 200, r.text);
+});
+
+test("NULL notification settings do not suppress in-app notifications", async () => {
+  const a = await register();
+  const b = await register();
+  const dbPath = path.join(dataDir, "maxandra.db");
+  const raw = new Database(dbPath);
+  raw.pragma("busy_timeout = 5000");
+  raw.prepare("UPDATE settings SET notifications=NULL, sound=NULL WHERE user_id=?").run(b.id);
+  raw.close();
+  const chatId = await createDirect(a, b);
+  const r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "msg.upsert", row: { id: "notif-" + crypto.randomUUID(), chat_id: chatId, sender_id: a.id, kind: "text", text: "Проверка уведомления", created_at: Date.now() } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  const list = await api("/api/notifications", { method: "GET", token: b.token });
+  assert.equal(list.status, 200, list.text);
+  assert.ok((list.json.notifications || []).some((n) => n.type === "message"), "message notification must be created for NULL defaults");
+});
+
+test("blocked users cannot see each other's group messages in snapshot/history/search or forged WS edits", async () => {
+  const a = await register();
+  const b = await register();
+  const c = await register();
+  const chatId = `group-block-${crypto.randomUUID().slice(0, 12)}`;
+  const nowTs = Date.now();
+  let r = await api("/api/sync", {
+    token: a.token,
+    body: {
+      op: {
+        kind: "chat.upsert",
+        row: { id: chatId, type: "group", title: "Blocked group", created_by: a.id, created_at: nowTs },
+        members: [
+          { chat_id: chatId, user_id: a.id, role: "owner", joined_at: nowTs },
+          { chat_id: chatId, user_id: b.id, role: "member", joined_at: nowTs },
+          { chat_id: chatId, user_id: c.id, role: "member", joined_at: nowTs },
+        ],
+      },
+    },
+  });
+  assert.equal(r.status, 200, r.text);
+  const secretId = `blk-secret-${crypto.randomUUID()}`;
+  r = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "msg.upsert", row: { id: secretId, chat_id: chatId, sender_id: b.id, kind: "text", text: "blocked group secret", created_at: Date.now() } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  const blockerMsgId = `blk-own-${crypto.randomUUID()}`;
+  r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "msg.upsert", row: { id: blockerMsgId, chat_id: chatId, sender_id: a.id, kind: "text", text: "blocker own message", created_at: Date.now() } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  r = await api(`/api/blocked-users/${b.id}`, { token: a.token, body: {} });
+  assert.equal(r.status, 200, r.text);
+
+  const sockA = await wsConnect(a.token);
+  await sleep(200);
+  sockA.inbox.length = 0;
+
+  const forged = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "msg.update", row: { id: secretId, sender_id: c.id, text: "blocked group secret edited" } } },
+  });
+  assert.equal(forged.status, 200, forged.text);
+  await sleep(300);
+  const leakedEdit = sockA.inbox.find((m) => m.t === "db" && m.op?.kind === "msg.update" && (m.op?.id === secretId || m.op?.row?.id === secretId));
+  sockA.ws.close();
+  assert.equal(leakedEdit, undefined, "forged sender_id must not bypass blocked WS filtering");
+
+  const snapA = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(snapA.status, 200, snapA.text);
+  assert.equal((snapA.json.messages || []).some((m) => m.id === secretId), false, "blocked user's message must not appear in snapshot");
+  const snapB = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.equal((snapB.json.messages || []).some((m) => m.id === blockerMsgId), false, "blocker's message must not appear for blocked user");
+
+  const histA = await api(`/api/chats/${chatId}/messages?limit=100`, { method: "GET", token: a.token });
+  assert.equal(histA.status, 200, histA.text);
+  assert.equal((histA.json.messages || []).some((m) => m.id === secretId), false, "blocked message must not appear in history");
+  const searchA = await api(`/api/chats/${chatId}/messages/search?q=secret`, { method: "GET", token: a.token });
+  assert.equal(searchA.status, 200, searchA.text);
+  assert.equal((searchA.json.messages || []).some((m) => m.id === secretId), false, "blocked message must not appear in chat search");
+  const globalA = await api("/api/messages/search?q=secret", { method: "GET", token: a.token });
+  assert.equal(globalA.status, 200, globalA.text);
+  assert.equal((globalA.json.messages || []).some((m) => m.id === secretId), false, "blocked message must not appear in global search");
 });

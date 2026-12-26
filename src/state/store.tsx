@@ -107,7 +107,7 @@ function settingsWithAppearance(base: Settings, app: Appearance): Settings {
     ...base,
     theme: app.theme ?? base.theme,
     glass: app.glass ?? base.glass,
-    prefs: { ...base.prefs, bgMotion: "lively", reducedMotion: false },
+    prefs: { ...base.prefs, ...(app.bgMotion ? { bgMotion: app.bgMotion } : {}) },
   };
 }
 
@@ -428,12 +428,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   /* Звуки прямо в открытом чате: приход нового сообщения и удаление сообщения.
-     Не зависят от переключателя «Уведомления» (тосты/пуши), но уважают «Звук». */
+     Уважают переключатели «Уведомления»/«Звук» и мьют чата — как и тосты/пуши. */
   const handleSoundEvent = useCallback((ev: db.SoundEvent) => {
     const me = userRef.current;
     if (!me) return;
-    if (settingsRef.current.sound === false) return;
+    const s = settingsRef.current;
+    if (!s.notifications || s.sound === false) return;
     if (!ev.chatId || ev.chatId !== chatIdRef.current) return;
+    if (db.isMuted(ev.chatId, me.id)) return;
     if (ev.kind === "message" && ev.senderId === me.id) return;
     if (typeof document !== "undefined" && document.hidden) return;
     try {
@@ -607,6 +609,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // на миг «выключать» присутствие пользователя.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  /* Настройки могли измениться на другом устройстве (settings.upsert в SQLite):
+     подтягиваем их в React-состояние, иначе следующий локальный тумблер перезапишет
+     свежие prefs/приватность старым снимком. */
+  useEffect(() => {
+    if (!user?.id) return;
+    const fresh = db.getSettings(user.id);
+    const cur = settingsRef.current;
+    if (JSON.stringify(cur) !== JSON.stringify(fresh)) {
+      settingsRef.current = fresh;
+      setSettings(fresh);
+    }
+  }, [tick, user?.id]);
 
   /* ---------- тема и оформление ---------- */
   useEffect(() => {

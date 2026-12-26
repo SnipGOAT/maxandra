@@ -3,9 +3,14 @@ package com.maxandra.app;
 import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.ContentResolver;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import java.util.ArrayList;
+import java.util.List;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
@@ -23,32 +28,58 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ScreenCapturePlugin.class);
         registerPlugin(CacheManagerPlugin.class);
         super.onCreate(savedInstanceState);
-        ensureSilentChannel();
+        ensureNotificationChannels();
         requestRuntimePermissions();
     }
 
     /**
-     * Capacitor LocalNotifications.createChannel без sound оставляет у канала
-     * системный звук по умолчанию, поэтому тихий канал для уведомлений при
-     * выключенном звуке создаём нативно с setSound(null, null).
+     * Каналы уведомлений создаём нативно ещё до загрузки WebView: FCM в фоне и
+     * при полностью закрытом приложении использует именно их (звук messages/
+     * calls_v2, importance HIGH для heads-up, silent без звука и вибрации).
      */
-    private void ensureSilentChannel() {
+    private void ensureNotificationChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm == null) return;
-        NotificationChannel existing = nm.getNotificationChannel("silent");
-        if (existing != null && existing.getSound() != null) {
-            // старый канал с дефолтным звуком пересоздаём без звука
-            nm.deleteNotificationChannel("silent");
+
+        ensureChannel(nm, "messages", "Сообщения", "Уведомления о новых сообщениях", true, true);
+        ensureChannel(nm, "messages_no_vib", "Сообщения без вибрации", "Уведомления о новых сообщениях без вибрации", false, true);
+        ensureChannel(nm, "calls_v2", "Звонки", "Входящие звонки", true, true);
+        ensureChannel(nm, "calls_v2_no_vib", "Звонки без вибрации", "Входящие звонки без вибрации", false, true);
+        ensureChannel(nm, "silent", "Без звука", "Тихие уведомления", false, false);
+    }
+
+    private void ensureChannel(NotificationManager nm, String id, String name, String description, boolean vibrate, boolean withSound) {
+        NotificationChannel existing = nm.getNotificationChannel(id);
+        boolean needsRecreate = false;
+        if (existing != null) {
+            if (withSound && existing.getSound() == null) needsRecreate = true;
+            if (!withSound && existing.getSound() != null) needsRecreate = true;
+            if (!vibrate && existing.shouldVibrate()) needsRecreate = true;
+        }
+        if (needsRecreate) {
+            nm.deleteNotificationChannel(id);
             existing = null;
         }
-        if (existing == null) {
-            NotificationChannel ch = new NotificationChannel("silent", "Без звука", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Тихие уведомления");
+        if (existing != null) return;
+
+        int importance = withSound ? NotificationManager.IMPORTANCE_HIGH : NotificationManager.IMPORTANCE_LOW;
+        NotificationChannel ch = new NotificationChannel(id, name, importance);
+        ch.setDescription(description);
+        ch.enableVibration(vibrate);
+        ch.enableLights(false);
+        if (withSound) {
+            Uri soundUri = Uri.parse(ContentResolver.SCHEME_ANDROID_RESOURCE + "://" + getPackageName() + "/raw/notification_sound");
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .build();
+            ch.setSound(soundUri, attrs);
+            ch.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+        } else {
             ch.setSound(null, null);
-            ch.enableVibration(false);
-            nm.createNotificationChannel(ch);
         }
+        nm.createNotificationChannel(ch);
     }
 
     /**
@@ -59,13 +90,24 @@ public class MainActivity extends BridgeActivity {
      */
     private void requestRuntimePermissions() {
         /* Спрашиваем один раз за установку (флаг в SharedPreferences): иначе при
-           каждом холодном старте пользователю показывался диалог разрешений. */
+           каждом холодном старте пользователю показывался диалог разрешений.
+           POST_NOTIFICATIONS запрашиваем в том же системном запросе, что и камеру/микрофон,
+           иначе PushNotifications.requestPermissions() во время входа получал ошибку
+           «Can request only one set of permissions at a time» и push-токен не регистрировался. */
         android.content.SharedPreferences prefs = getSharedPreferences("maxandra", MODE_PRIVATE);
-        if (prefs.getBoolean("perms_asked", false)) return;
-        String[] perms = {
-            Manifest.permission.CAMERA,
-            Manifest.permission.RECORD_AUDIO,
-        };
+        List<String> perms = new ArrayList<>();
+        if (!prefs.getBoolean("perms_asked", false)) {
+            perms.add(Manifest.permission.CAMERA);
+            perms.add(Manifest.permission.RECORD_AUDIO);
+            prefs.edit().putBoolean("perms_asked", true).apply();
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !prefs.getBoolean("notif_perm_asked", false)) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS);
+            prefs.edit().putBoolean("notif_perm_asked", true).apply();
+        }
+        if (perms.isEmpty()) return;
         boolean needRequest = false;
         for (String p : perms) {
             if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
@@ -73,9 +115,8 @@ public class MainActivity extends BridgeActivity {
                 break;
             }
         }
-        prefs.edit().putBoolean("perms_asked", true).apply();
         if (needRequest) {
-            ActivityCompat.requestPermissions(this, perms, REQ_PERMS);
+            ActivityCompat.requestPermissions(this, perms.toArray(new String[0]), REQ_PERMS);
         }
     }
 }

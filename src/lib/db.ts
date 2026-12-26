@@ -75,14 +75,13 @@ export const DEFAULT_PREFS: Prefs = {
   energySaving: { ...DEFAULT_ENERGY_SAVING },
 };
 /** Мягкое слияние prefs из БД/кэша: вложенные объекты не теряют дефолтные ключи. */
-function mergePrefs(base: Prefs, patch?: Partial<Prefs> | null): Prefs {
+export function mergePrefs(base: Prefs, patch?: Partial<Prefs> | null): Prefs {
   const p = patch ?? {};
   return {
     ...base,
     ...p,
-    /* Настройка «Скорость анимации» удалена: старые сохранённые off/calm не должны застревать. */
-    bgMotion: "lively",
-    reducedMotion: false,
+    /* Уважаем сохранённые bgMotion/reducedMotion: патч перекрывает базу, база — запасной вариант.
+       (Раньше эти два поля жёстко сбрасывались в дефолты — тумблер «Уменьшить движение» не сохранялся.) */
     hotkeys: { ...base.hotkeys, ...(p.hotkeys ?? {}) },
     energySaving: normalizeEnergySaving(p.energySaving ?? base.energySaving),
   };
@@ -983,6 +982,29 @@ export function setPhoneContactName(phone: string, name: string | null): void {
   }
   emit();
 }
+/** Сохраняет всю телефонную книгу одним пакетом (без N отдельных WS-операций)
+ *  и синхронизирует её на сервер для автопоиска контактов в MAXandra. */
+export async function syncPhoneContacts(contacts: Array<{ phone: string; name: string }>): Promise<number> {
+  const map: Record<string, string> = {};
+  for (const c of contacts || []) {
+    const digits = String(c?.phone || "").replace(/\D/g, "");
+    const name = String(c?.name || "").trim().slice(0, 100);
+    if (digits.length < 7 || !name) continue;
+    /* 8XXXXXXXXXX и +7XXXXXXXXXX — один номер: храним и шлём 10-значный хвост. */
+    const key = digits.length >= 10 ? digits.slice(-10) : digits;
+    if (!map[key]) map[key] = name;
+    if (Object.keys(map).length >= 2000) break;
+  }
+  saveMapByKey(scopedKey(PHONE_CONTACTS_PREFIX), map);
+  emit();
+  if (serverMode) {
+    await net.push({
+      kind: "phonecontacts.sync",
+      contacts: Object.entries(map).map(([phone, name]) => ({ phone, name })),
+    });
+  }
+  return Object.keys(map).length;
+}
 /** Имя из контактов по номеру (локально), для отображения в поиске. */
 export function rememberedPhoneContactName(phone: string): string | null {
   return getPhoneContactName(phone);
@@ -1051,21 +1073,31 @@ export function getSettings(userId: string): SettingsRow {
   // glass: 0-100 (0 = no glass, 100 = max glass). Default 100 for backward compat.
   const rawGlass = r ? Number(r.glass) : (cached?.glass ?? 100);
   const glass = isNaN(rawGlass) ? 100 : Math.max(0, Math.min(100, rawGlass));
-  return {
+  const result: SettingsRow = {
     theme,
-    sound: r ? Number(r.sound) === 1 : true,
-    notifications: r ? Number(r.notifications) === 1 : true,
+    sound: r && r.sound != null ? Number(r.sound) !== 0 : true,
+    notifications: r && r.notifications != null ? Number(r.notifications) !== 0 : true,
     glass,
     calls_seen: r ? Number(r.calls_seen) || 0 : 0,
     prefs: { ...prefs, themeMode: theme },
   };
+  /* Держим кэш настроек текущего пользователя в актуальном состоянии и после
+     снапшота/синка с другого устройства (его читают вибрация/хоткеи/пуши). */
+  if (currentUser && userId === currentUser) writeSettingsCache(result);
+  return result;
+}
+function writeSettingsCache(s: SettingsRow): void {
+  try {
+    const prefs = mergePrefs(DEFAULT_PREFS, { ...s.prefs, themeMode: s.theme });
+    const json = JSON.stringify({ theme: s.theme, glass: Math.max(0, Math.min(100, Math.round(s.glass))), sound: !!s.sound, notifications: !!s.notifications, prefs });
+    if (localStorage.getItem(SETTINGS_CACHE) !== json) localStorage.setItem(SETTINGS_CACHE, json);
+  } catch { /* игнорируем */ }
 }
 export function saveSettings(userId: string, s: SettingsRow): void {
   const prefs: Prefs = mergePrefs(DEFAULT_PREFS, { ...s.prefs, themeMode: s.theme });
   const prefsJson = JSON.stringify(prefs);
   const glassValue = Math.max(0, Math.min(100, Math.round(s.glass)));
-  /* sound/notifications тоже в кэш: их читают обработчики push вне стора */
-  try { localStorage.setItem(SETTINGS_CACHE, JSON.stringify({ theme: s.theme, glass: glassValue, sound: !!s.sound, notifications: !!s.notifications, prefs })); } catch { /* игнорируем */ }
+  writeSettingsCache({ ...s, prefs });
   mutate((d) =>
     d.run(
       `INSERT INTO settings(user_id,theme,sound,notifications,glass,calls_seen,prefs) VALUES(?,?,?,?,?,?,?)
@@ -3094,7 +3126,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     for (const r of s.reads) ins.read.run([str(r.message_id), str(r.user_id), num(r.read_at)]);
     for (const r of s.deliveries ?? []) ins.delivery.run([str(r.message_id), str(r.user_id), num(r.delivered_at)]);
     for (const r of s.reactions) ins.react.run([str(r.message_id), str(r.user_id), str(r.emoji), num(r.created_at)]);
-    for (const st of s.settings) ins.set.run([str(st.user_id), str(st.theme) ?? "midnight", num(st.sound), num(st.notifications), num(st.glass), num(st.calls_seen), str(st.prefs) ?? "{}"]);
+    for (const st of s.settings) ins.set.run([str(st.user_id), str(st.theme) ?? "midnight", st.sound == null ? 1 : num(st.sound), st.notifications == null ? 1 : num(st.notifications), num(st.glass), num(st.calls_seen), str(st.prefs) ?? "{}"]);
     for (const p of s.pinned) ins.pin.run([str(p.user_id), str(p.chat_id), num(p.pinned_at)]);
     for (const dr of s.drafts) ins.draft.run([str(dr.user_id), str(dr.chat_id), str(dr.text), num(dr.updated_at)]);
     for (const v of s.votes ?? []) ins.vote.run([str(v.message_id), str(v.user_id), str(v.option_id), num(v.created_at)]);

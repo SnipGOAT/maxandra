@@ -7,6 +7,7 @@ import * as router from "../lib/router";
 import * as stickers from "../lib/stickers";
 import * as groupCalls from "../lib/groupCalls";
 import { globalPlayer } from "../lib/globalPlayer";
+import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import { WALLPAPER_PRESETS } from "../lib/wallpapers";
 import { useApp } from "../state/store";
 import { compressImage, fileToDataURL, formatDayLabel, formatDuration, formatTime, plural } from "../lib/utils";
@@ -1389,7 +1390,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
           pickerOpen={pickerFor === item.m.id || hoveredMsg === item.m.id}
           onTogglePicker={() => setPickerFor((p) => (p === item.m.id ? null : item.m.id))}
           onReact={(e) => db.toggleReaction(item.m.id, user.id, e)}
-          onImage={() => { void db.getAttachmentUrl(item.m).then((u) => { if (u) { globalPlayer.pause(); setLightbox(u); } }); }}
+          onImage={() => { void db.getAttachmentUrl(item.m).then((u) => { if (u) { globalPlayer.pause(); globalVideoPlayer.close(); setLightbox(u); } }); }}
           onReplyClick={item.m.reply_to ? () => scrollToMessage(item.m.reply_to!) : undefined}
           onSwipeReply={() => { setReplyTo(item.m); setEditing(null); window.setTimeout(() => taRef.current?.focus(), 50); }}
           onContextMenu={(e) => {
@@ -1399,7 +1400,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
           }}
           onDelete={() => setConfirmDel(item.m)}
           onSenderClick={openUserProfile}
-          onOpenVideoModal={(src, name, poster) => { globalPlayer.pause(); setVideoModal({ src, name, poster }); }}
+          onOpenVideoModal={(src, name, poster) => { globalPlayer.pause(); globalVideoPlayer.close(); setVideoModal({ src, name, poster }); }}
           autoLoadMedia={isMediaAutoLoadAllowed(settings.prefs.autoDownloadMedia)}
           vibration={settings.prefs.vibration !== false}
         />
