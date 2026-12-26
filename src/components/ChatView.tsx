@@ -143,6 +143,9 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
   const [pendingFile, setPendingFile] = useState<{ b64?: string; file?: File; name: string; mime: string; size: number } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [searchListOpen, setSearchListOpen] = useState(false);
+  const [searchNavigated, setSearchNavigated] = useState(false);
   const [serverSearchState, setServerSearchState] = useState<{ q: string; rows: db.MessageRow[] } | null>(null);
   const [scrollTargetId, setScrollTargetId] = useState<string | null>(null);
   const heightCacheRef = useRef<Map<string, number>>(new Map());
@@ -153,6 +156,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
   const [confirmDel, setConfirmDel] = useState<db.MessageRow | null>(null);
   const [pinnedIndex, setPinnedIndex] = useState(0);
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const [dividerId, setDividerId] = useState<string | null>(() => (user ? db.firstUnreadId(chatId, user.id) : null));
   const [infoMsg, setInfoMsg] = useState<db.MessageRow | null>(null);
   const [replyCache, setReplyCache] = useState<Map<string, db.MessageRow>>(() => new Map());
@@ -388,6 +392,9 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
     for (const r of [...serverSearchRows, ...localSearchResults]) if (!map.has(String(r.id))) map.set(String(r.id), r);
     return [...map.values()].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0)).slice(0, 50);
   }, [serverSearchRows, localSearchResults]);
+  const searchActive = searchOpen && !!searchQ.trim() && searchResults.length > 0;
+  const safeSearchIndex = Math.min(searchIndex, Math.max(0, searchResults.length - 1));
+  useEffect(() => { setSearchIndex(0); setSearchListOpen(false); setSearchNavigated(false); }, [searchQ, chatId]);
 
   const msgById = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const reactionArr = useCallback((msgId: string) => reactionsByMsg.get(msgId) ?? [], [reactionsByMsg]);
@@ -432,6 +439,16 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
         : `${meta.members.length} ${plural(meta.members.length, "участник", "участника", "участников")}${meta.description ? " · " + meta.description : ""}`;
   const memberById = new Map(meta.members.map((m) => [m.id, m]));
   const memberLabel = (id: string) => { const m = memberById.get(id); return m ? db.displayName(m) : "…"; };
+  const memberTagOf = (id: string): string | null => {
+    const m = memberById.get(id);
+    if (!m) return null;
+    if (m.role === "owner") return "Владелец";
+    const custom = String(m.tag || "").trim();
+    if (custom) return custom;
+    if (m.role === "admin") return "Админ";
+    if (m.role === "moderator") return "Модератор";
+    return null;
+  };
   const isManager = myRole === "owner" || myRole === "admin";
   /* Писать могут: личные чаты — всегда; группы — все участники; каналы — только
      owner/админы (комментарии в ветке под постом — все подписчики, кроме заглушённых). */
@@ -690,16 +707,18 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
     if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current);
     if (longPressRef.current) window.clearTimeout(longPressRef.current);
     if (growTimerRef.current) window.clearTimeout(growTimerRef.current);
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- действия ---------- */
-  const scrollToMessage = (id: string, opts?: { unpinIfMissing?: boolean }) => {
+  const scrollToMessage = (id: string, opts?: { unpinIfMissing?: boolean; keepSearch?: boolean }) => {
     cancelScrollNavigation();
     const run = scrollNavRunRef.current;
     stickBottomRef.current = false;
     scrollIntentRef.current = "up";
     programmaticScrollRef.current = true;
-    setMenu(null); setSearchOpen(false);
+    setMenu(null); setPickerFor(null);
+    if (!opts?.keepSearch) setSearchOpen(false);
     const center = (smooth: boolean) => {
       if (scrollNavRunRef.current !== run) return false;
       const el = msgEls.current.get(id);
@@ -726,7 +745,8 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
     const doScroll = () => {
       if (!center(true)) return false;
       setHighlightId(id);
-      window.setTimeout(() => setHighlightId(null), 1600);
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = window.setTimeout(() => { highlightTimerRef.current = null; setHighlightId(null); }, 1600);
       finishNavigation();
       return true;
     };
@@ -792,6 +812,17 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
         if (missingConfirmed && !db.getMessageById(chatId, id)) removeBrokenPin();
       }
     }, 180);
+  };
+  /* Навигация по результатам поиска в чате (как в Telegram): «1 из N», стрелки
+     вверх/вниз и режим «Списком». Переход не закрывает поиск. */
+  const jumpSearchResult = (idx: number) => {
+    if (!searchResults.length) return;
+    const n = searchResults.length;
+    const i = ((idx % n) + n) % n;
+    setSearchIndex(i);
+    setSearchNavigated(true);
+    setSearchListOpen(false);
+    scrollToMessage(searchResults[i].id, { keepSearch: true });
   };
   const launchGroupCall = async (kind: "audio" | "video") => {
     try { await groupCalls.startGroupCall(chatId, kind); }
@@ -1285,6 +1316,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
           mine={item.m.sender_id === user.id}
           showSender={!isDirect && item.m.sender_id !== user.id}
           senderName={memberLabel(item.m.sender_id)}
+          senderTag={memberTagOf(item.m.sender_id)}
           read={readSet.has(item.m.id)}
           delivered={readSet.has(item.m.id) || deliveredSet.has(item.m.id)}
           reactions={reactionArr(item.m.id)}
@@ -1306,7 +1338,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            setMenu({ msg: item.m, x: Math.min(e.clientX, window.innerWidth - 220), y: Math.min(e.clientY, window.innerHeight - 360) });
+            setMenu({ msg: item.m, x: Math.max(8, Math.min(e.clientX, window.innerWidth - 220)), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 360)) });
           }}
           onDelete={() => setConfirmDel(item.m)}
           onSenderClick={openUserProfile}
@@ -1314,15 +1346,24 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
           autoLoadMedia={isMediaAutoLoadAllowed(settings.prefs.autoDownloadMedia)}
           vibration={settings.prefs.vibration !== false}
         />
-        {!isThread && !isDirect && (() => {
+        {!isThread && meta.type === "channel" && (() => {
           const cc = db.getCommentCount(item.m.id);
           return (
-            <div className="px-2 mt-1">
-              <button type="button" onClick={(e) => { e.stopPropagation(); setThreadPost(item.m.id); }}
-                data-comment-btn={item.m.id}
-                className="inline-flex items-center gap-1.5 rounded-full glass-soft px-3 py-1 text-[11.5px] font-bold text-[var(--acc)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
-                <IconChats size={13} /> Комментарии{cc > 0 ? ` · ${cc}` : ""}
-              </button>
+            <div className={`px-2 mt-1 flex ${item.m.sender_id === user.id ? "justify-end" : "justify-start"}`}>
+              <div className="w-full max-w-[82%] sm:max-w-[68%] flex items-center gap-2">
+                <button type="button" onClick={(e) => { e.stopPropagation(); setThreadPost(item.m.id); }}
+                  data-comment-btn={item.m.id}
+                  className="flex-1 min-w-0 flex items-center gap-2 rounded-2xl glass-soft px-3 py-2 text-[13px] font-bold text-[var(--acc)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+                  <IconChats size={17} />
+                  <span className="truncate">{cc > 0 ? `Комментарии · ${cc}` : "Прокомментировать"}</span>
+                  <IconChevronDown size={16} className="-rotate-90 ml-auto shrink-0" />
+                </button>
+                <button type="button" onClick={(e) => { e.stopPropagation(); void shareMessage(item.m); }}
+                  aria-label="Поделиться постом" title="Поделиться"
+                  className="w-9 h-9 rounded-full glass-soft flex items-center justify-center text-[var(--tx-dim)] hover:text-[var(--acc)] shrink-0 control-motion cursor-pointer">
+                  <IconForward size={17} />
+                </button>
+              </div>
             </div>
           );
         })()}
@@ -1388,15 +1429,15 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             </span>
           </button>
         ) : (
-          <div className="flex items-center gap-3 min-w-0">
+          <button type="button" onClick={() => setGroupOpen(true)} className="flex items-center gap-3 min-w-0 cursor-pointer group text-left">
             <Avatar name={title} avatar={meta.avatar} video={meta.videoAvatar} size={42} />
             <span className="min-w-0">
               <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] control-motion">{title}</span>
-              <span className={`text-[12.5px] truncate block ${presence[meta.members[0]?.id] !== undefined ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-faint)]"}`}>
-                {meta.members.length} {plural(meta.members.length, "участник", "участника", "участников")}
+              <span className="text-[12.5px] truncate block text-[var(--tx-faint)]">
+                {meta.members.length} {plural(meta.members.length, "подписчик", "подписчика", "подписчиков")}
               </span>
             </span>
-          </div>
+          </button>
         )}
 
         {/* кнопки звонков — только для личных чатов; на узких экранах уезжают
@@ -1525,8 +1566,17 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
               <input autoFocus className="field pl-9 pr-9 !py-2" placeholder="Поиск по сообщениям" aria-label="Поиск по сообщениям" value={searchQ}
                 onChange={(e) => setSearchQ(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") { e.preventDefault(); setSearchOpen(false); }
-                  if (e.key === "Enter" && searchResults.length > 0) { e.preventDefault(); scrollToMessage(searchResults[0].id); }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    if (searchListOpen) setSearchListOpen(false);
+                    else setSearchOpen(false);
+                  }
+                  if (e.key === "Enter" && searchResults.length > 0) {
+                    e.preventDefault();
+                    if (e.shiftKey) jumpSearchResult(safeSearchIndex - 1);
+                    else if (!searchNavigated) jumpSearchResult(0);
+                    else jumpSearchResult(safeSearchIndex + 1);
+                  }
                 }} />
               {searchQ && (
                 <button type="button" onClick={() => setSearchQ("")} aria-label="Очистить поиск" title="Очистить"
@@ -1536,18 +1586,18 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
               )}
             </div>
             </div>
-              {searchQ.trim() && (
-                <div className="absolute left-3 right-3 sm:left-6 sm:right-6 top-full mt-1 z-30 glass-deep rounded-2xl p-1.5 max-h-[240px] overflow-y-auto scroll-slim">
+              {searchQ.trim() && searchListOpen && (
+                <div data-search-list className="absolute left-3 right-3 sm:left-6 sm:right-6 top-full mt-1 z-30 glass-deep rounded-2xl p-1.5 max-h-[240px] overflow-y-auto scroll-slim">
                   {searchResults.length === 0 ? (
                     <div className="px-3 py-2 text-[12.5px] text-[var(--tx-faint)]">
                       {net.isServer() && !serverSearchState ? "Поиск…" : "Ничего не найдено"}
                     </div>
                   ) : (
-                    searchResults.map((r) => {
+                    searchResults.map((r, i) => {
                       const preview = r.kind === "sticker" ? stickers.stickerPreviewText(r.text) : (r.text || r.file_name || "[вложение]");
                       return (
-                        <button key={r.id} onClick={() => scrollToMessage(r.id)}
-                          className="w-full text-left rounded-xl px-3 py-2 hover:bg-[var(--g-hover)] cursor-pointer">
+                        <button key={r.id} onClick={() => jumpSearchResult(i)}
+                          className={`w-full text-left rounded-xl px-3 py-2 cursor-pointer ${i === safeSearchIndex ? "bg-[var(--g-hover)]" : "hover:bg-[var(--g-hover)]"}`}>
                           <span className="block text-[12.5px] text-[var(--tx)] truncate">
                             <HighlightText text={snippetAroundMatch(preview, searchQ.trim(), 120, 40)} query={searchQ.trim()} />
                           </span>
@@ -1726,8 +1776,39 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
         )}
       </AnimatePresence>
 
-      {/* ======= Стрелки быстрой навигации в начало/конец чата ======= */}
-      {(showJumpTop || showJumpBottom) && (
+      {/* ======= Навигация по результатам поиска в чате ======= */}
+      {searchOpen && !!searchQ.trim() && (
+        <div data-search-nav className="shrink-0 px-3 sm:px-6 pb-1.5 relative z-20">
+          <div className="max-w-[860px] mx-auto glass rounded-2xl px-3.5 py-2 flex items-center gap-3">
+            <span className="text-[var(--acc)] shrink-0"><IconSearch size={18} /></span>
+            <span className="text-[13px] font-bold text-[var(--tx)]">
+              {searchResults.length > 0
+                ? `${safeSearchIndex + 1} из ${searchResults.length}`
+                : (net.isServer() && !serverSearchState ? "Поиск…" : "Ничего не найдено")}
+            </span>
+            {searchResults.length > 0 && (
+              <button type="button" onClick={() => setSearchListOpen((v) => !v)}
+                className="ml-auto text-[13px] font-bold text-[var(--acc)] hover:underline cursor-pointer">
+                {searchListOpen ? "Скрыть список" : "Списком"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ======= Стрелки навигации: поиск по чату или в начало/конец ======= */}
+      {searchActive ? (
+        <div className="absolute right-3 sm:right-5 bottom-[calc(152px+env(safe-area-inset-bottom))] z-30 flex flex-col gap-2">
+          <button onClick={() => jumpSearchResult(safeSearchIndex - 1)} aria-label="Предыдущее совпадение" title="Предыдущее"
+            className="w-11 h-11 rounded-full glass-deep flex items-center justify-center text-[var(--acc)] cursor-pointer control-motion">
+            <IconChevronUp size={19} sw={2.4} />
+          </button>
+          <button onClick={() => jumpSearchResult(safeSearchIndex + 1)} aria-label="Следующее совпадение" title="Следующее"
+            className="w-11 h-11 rounded-full glass-deep flex items-center justify-center text-[var(--acc)] cursor-pointer control-motion">
+            <IconChevronDown size={19} sw={2.4} />
+          </button>
+        </div>
+      ) : (showJumpTop || showJumpBottom) && (
         <div className="absolute right-3 sm:right-5 bottom-[calc(96px+env(safe-area-inset-bottom))] z-30 flex flex-col gap-2">
           {showJumpTop && (
             <button onClick={jumpToTop} aria-label="В начало чата" title="В начало чата"
@@ -1985,12 +2066,12 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
       <AnimatePresence>
         {menu && (
           <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.92 }} transition={{ duration: 0.13 }}
-            className="fixed z-50 glass-deep rounded-2xl p-1.5 w-52 max-h-[calc(100dvh-16px)] overflow-y-auto scroll-slim" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
-            <div className="flex justify-between gap-0.5 px-1 pt-1 pb-1.5 mb-1 border-b border-[var(--g-border)]">
+            className="fixed z-50 glass-deep rounded-2xl p-1.5 w-52 overflow-y-auto scroll-slim" style={{ left: menu.x, top: menu.y, maxHeight: `calc(100dvh - ${menu.y}px - 10px)` }} onClick={(e) => e.stopPropagation()}>
+            <div className="grid grid-cols-6 gap-0.5 px-1 pt-1 pb-1.5 mb-1 border-b border-[var(--g-border)]">
               {REACTION_EMOJIS.map((e) => (
                 <button type="button" key={e}
                   onClick={() => { db.toggleReaction(menu.msg.id, user.id, e); setMenu(null); }}
-                  className="text-[17px] px-0.5 rounded-lg cursor-pointer hover:bg-[var(--g-hover)]">{e}</button>
+                  aria-label={`Реакция ${e}`} className="text-[18px] w-7 h-7 flex items-center justify-center rounded-lg cursor-pointer hover:bg-[var(--g-hover)]">{e}</button>
               ))}
             </div>
             <MenuRow icon={<IconReply size={16} />} label="Ответить" onClick={() => { setReplyTo(menu.msg); setEditing(null); setMenu(null); window.setTimeout(() => taRef.current?.focus(), 50); }} />
@@ -2018,7 +2099,15 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
               <MenuRow icon={<IconInfo size={16} />} label="Отложить…" onClick={() => { setScheduleText(menu.msg.text); setMenu(null); }} />
             )}
             <MenuRow icon={<IconInfo size={16} />} label="Подробнее" onClick={() => { setInfoMsg(menu.msg); setMenu(null); }} />
-            {!saved && (
+            {saved ? (
+              <MenuRow danger icon={<IconTrash size={16} />} label="Удалить у меня" onClick={() => {
+                const id = menu.msg.id;
+                setMenu(null);
+                db.deleteMessage(id);
+                clearDeletedRefs(id);
+                pushToast("info", "Сообщение удалено");
+              }} />
+            ) : (
               <MenuRow danger icon={<IconTrash size={16} />} label="Удалить" onClick={() => { setConfirmDel(menu.msg); setMenu(null); }} />
             )}
           </motion.div>
@@ -2027,7 +2116,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
 
       {/* ======= Модалки ======= */}
       <AnimatePresence>{confirmDel && (() => {
-        const canDeleteForAll = confirmDel.sender_id === user.id || (isManager && (meta.type === "group" || meta.type === "channel"));
+        const canDeleteForAll = confirmDel.sender_id === user.id || ((isManager || myRole === "moderator") && (meta.type === "group" || meta.type === "channel"));
         return (
         <ModalShell onClose={() => setConfirmDel(null)} width={380}>
           <div className="font-display font-bold text-[18px] text-[var(--tx)]">Удалить сообщение?</div>
@@ -2288,7 +2377,7 @@ function groupLinkPath(meta: { type: string; privacy: string; inviteLink: string
   return "/+" + s;
 }
 function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { chatId: string; meId: string; type: "group" | "channel"; onClose: () => void; onLeave?: () => void; onStartLive?: () => void }) {
-  const { tick, pushToast } = useApp();
+  const { tick, pushToast, openUserProfile } = useApp();
   const meta = useMemo(() => db.getChatMeta(chatId, meId), [chatId, meId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const [name, setName] = useState(meta?.title ?? "");
   const [desc, setDesc] = useState(meta?.description ?? "");
@@ -2305,6 +2394,8 @@ function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { cha
   const [stats, setStats] = useState<net.ChatStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsReload, setStatsReload] = useState(0);
+  const [tagEditId, setTagEditId] = useState<string | null>(null);
+  const [tagDraft, setTagDraft] = useState("");
   const [link, setLink] = useState(meta?.inviteLink ?? "");
   const [linkState, setLinkState] = useState<"idle" | "checking" | "free" | "busy" | "invalid">("idle");
   const [lightboxSrc, setLightboxSrc] = useState<{ src: string; kind: string; name: string | null } | null>(null);
@@ -2423,6 +2514,89 @@ function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { cha
   const bans = db.listChatBans(chatId);
   const canModerateTarget = (m: { id: string; role: string }) =>
     isManager && m.id !== meId && m.role !== "owner" && (m.role !== "admin" || isOwner);
+  const memberBadge = (m: { role: string; tag?: string | null }) => {
+    const custom = String(m.tag || "").trim();
+    if (m.role === "owner") return "Владелец";
+    if (custom) return custom;
+    if (m.role === "admin") return "Админ";
+    if (m.role === "moderator") return "Модератор";
+    return "";
+  };
+  const saveMemberTag = (m: { id: string; name: string; tag?: string | null }) => {
+    db.setMemberTag(chatId, m.id, tagDraft);
+    setTagEditId(null);
+    setTagDraft("");
+    pushToast("info", "Тег обновлён", db.getContactName(m.id) ?? m.name);
+  };
+  const changeMemberRole = (m: { id: string; name: string; role: string }, role: "admin" | "moderator" | "member") => {
+    db.setMemberRole(chatId, m.id, role);
+    pushToast("info", role === "admin" ? "Назначен админом" : role === "moderator" ? "Назначен модератором" : "Роль снята", db.getContactName(m.id) ?? m.name);
+    setStatsReload((v) => v + 1);
+  };
+  const renderMemberTag = (m: { id: string; name: string; username: string; role: string; tag?: string | null }) => {
+    const badge = memberBadge(m);
+    return (
+      <>
+        <span className="flex items-center gap-1.5 min-w-0">
+          <button type="button" onClick={() => { if (m.id !== meId) openUserProfile(m.id); }}
+            className="block font-bold text-[13.5px] text-[var(--tx)] truncate text-left hover:underline cursor-pointer">
+            {db.displayName(m)}{m.id === meId && " (вы)"}{mutedMap.has(m.id) ? " · заглушён" : ""}
+          </button>
+          {badge && (
+            <span data-member-tag={m.role} className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none text-[var(--acc)] border border-[color-mix(in_srgb,var(--acc)_45%,transparent)]">
+              {badge}
+            </span>
+          )}
+        </span>
+        <span className="block text-[11.5px] text-[var(--tx-faint)] truncate">@{m.username}</span>
+        {tagEditId === m.id && (
+          <span className="flex items-center gap-1.5 mt-1.5" onClick={(e) => e.stopPropagation()}>
+            <input className="field !py-1 !px-2 text-[12px] min-w-0 flex-1" placeholder="Тег (до 24 символов)" maxLength={24}
+              autoFocus value={tagDraft} onChange={(e) => setTagDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveMemberTag(m); } if (e.key === "Escape") { setTagEditId(null); setTagDraft(""); } }} />
+            <button type="button" onClick={() => saveMemberTag(m)} aria-label="Сохранить тег" title="Сохранить"
+              className="glass-soft rounded-lg p-1.5 text-[var(--acc)] cursor-pointer"><IconCheck size={15} /></button>
+            <button type="button" onClick={() => { setTagEditId(null); setTagDraft(""); }} aria-label="Отмена" title="Отмена"
+              className="glass-soft rounded-lg p-1.5 text-[var(--tx-dim)] cursor-pointer"><IconClose size={15} /></button>
+          </span>
+        )}
+      </>
+    );
+  };
+  const renderMemberControls = (m: { id: string; name: string; role: string; tag?: string | null }, kind: "group" | "channel") => (
+    <div className="flex flex-wrap items-center gap-1 mt-1.5">
+      {isOwner && m.id !== meId && m.role !== "owner" && (
+        <select value={m.role === "owner" ? "member" : m.role} onChange={(e) => changeMemberRole(m, e.target.value as "admin" | "moderator" | "member")}
+          aria-label={`Роль ${db.displayName(m)}`} title="Роль участника"
+          className="glass-soft rounded-lg px-1.5 py-1 text-[11px] font-bold text-[var(--tx-dim)] outline-none cursor-pointer">
+          <option value="member">{kind === "channel" ? "Подписчик" : "Участник"}</option>
+          <option value="moderator">Модератор</option>
+          <option value="admin">Админ</option>
+        </select>
+      )}
+      {isManager && m.role !== "owner" && m.id !== meId && (
+        <button type="button" onClick={() => { setTagEditId(m.id); setTagDraft(String(m.tag || "")); }}
+          aria-label={`Изменить тег ${db.displayName(m)}`} title="Изменить тег"
+          className="text-[11px] font-bold px-2 py-1 rounded-lg glass-soft text-[var(--tx-dim)] hover:text-[var(--acc)] cursor-pointer control-motion inline-flex items-center gap-1">
+          <IconEdit size={12} /> тег
+        </button>
+      )}
+      {canModerateTarget(m) && (
+        <>
+          <button onClick={() => toggleMuteMember(m)} data-mute-btn={m.id}
+            title={mutedMap.has(m.id) ? "Снять мьют" : "Заглушить (не сможет писать)"}
+            className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${mutedMap.has(m.id) ? "text-[var(--warning)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}>
+            {mutedMap.has(m.id) ? "размьют" : "мьют"}
+          </button>
+          <button onClick={() => banMember(m)} data-ban-btn={m.id}
+            title={kind === "channel" ? "Заблокировать в канале" : "Заблокировать в чате"} aria-label="Заблокировать"
+            className="text-[11px] font-bold px-1.5 py-1 rounded-lg text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer control-motion">бан</button>
+          <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", kind === "channel" ? "Подписчик удалён" : "Участник удалён", db.displayName(m)); setStatsReload((v) => v + 1); }}
+            aria-label="Удалить" title="Удалить" className="text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer p-1"><IconTrash size={16} /></button>
+        </>
+      )}
+    </div>
+  );
   const toggleMuteMember = (m: { id: string; name: string }) => {
     if (mutedMap.has(m.id)) {
       db.unmuteChatMember(chatId, m.id);
@@ -2645,39 +2819,16 @@ function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { cha
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Участники · {meta.members.length}</label>
                 <div className="space-y-1 mb-4 max-h-[220px] overflow-y-auto scroll-slim">
                   {meta.members.map((m) => (
-                    <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
-                      <Avatar name={m.name} avatar={m.avatar} video={m.video_avatar} size={36} />
-                      <span className="flex-1 min-w-0">
-                        <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">
-                          {db.displayName(m)}{m.id === meId && " (вы)"}{mutedMap.has(m.id) ? " · заглушён" : ""}
-                        </span>
-                        <span className="block text-[11.5px] text-[var(--tx-faint)]">
-                          @{m.username}
-                          {m.role === "owner" ? " · владелец" : m.role === "admin" ? " · админ" : ""}
-                        </span>
-                      </span>
-                      {isOwner && m.id !== meId && (
-                        <button
-                          onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", db.displayName(m)); setStatsReload((v) => v + 1); }}
-                          className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
-                          title={m.role === "admin" ? "Снять админа" : "Назначить админом"}>
-                          {m.role === "admin" ? "админ ✓" : "в админы"}
+                    <div key={m.id} className="rounded-xl px-3 py-2 glass-soft">
+                      <div className="flex items-center gap-3">
+                        <button type="button" onClick={() => { if (m.id !== meId) openUserProfile(m.id); }} aria-label={`Профиль ${db.displayName(m)}`} className="shrink-0 cursor-pointer">
+                          <Avatar name={m.name} avatar={m.avatar} video={m.video_avatar} size={36} />
                         </button>
-                      )}
-                      {canModerateTarget(m) && (
-                        <>
-                          <button onClick={() => toggleMuteMember(m)} data-mute-btn={m.id}
-                            title={mutedMap.has(m.id) ? "Снять мьют" : "Заглушить (не сможет писать)"}
-                            className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${mutedMap.has(m.id) ? "text-[var(--warning)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}>
-                            {mutedMap.has(m.id) ? "размьют" : "мьют"}
-                          </button>
-                          <button onClick={() => banMember(m)} data-ban-btn={m.id}
-                            title="Заблокировать в чате" aria-label="Заблокировать"
-                            className="text-[11px] font-bold px-1.5 py-1 rounded-lg text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer control-motion">бан</button>
-                          <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Участник удалён", db.displayName(m)); setStatsReload((v) => v + 1); }}
-                            aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer p-1"><IconTrash size={16} /></button>
-                        </>
-                      )}
+                        <span className="flex-1 min-w-0">
+                          {renderMemberTag(m)}
+                        </span>
+                      </div>
+                      {renderMemberControls(m, "group")}
                     </div>
                   ))}
                 </div>
@@ -2811,31 +2962,43 @@ function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { cha
               <motion.div key="info" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
                 {/* Приватность */}
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Тип канала</label>
-                <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-3">
-                  {([["public", "Публичный"], ["private", "Частный"]] as const).map(([v, label]) => (
-                    <button key={v} onClick={() => {
-                      db.updateChatMeta(chatId, { privacy: v });
-                      /* Меняем маршрут вместе с приватностью: публичный /channel/<slug>, частный /+<slug>. */
-                      const next = router.chatInvitePath("channel", v, meta.inviteLink);
-                      if (next) { try { router.navigate(next, true); } catch { /* noop */ } }
-                      pushToast("info", v === "public" ? "Канал стал публичным" : "Канал стал частным", v === "public" ? "Виден в каталоге каналов" : "Вход только по ссылке-приглашению");
-                    }}
-                      className={`rounded-[var(--radius-control)] py-2 text-[12.5px] font-bold control-motion cursor-pointer ${meta.privacy === v ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
-                      <span className="relative z-10">{label}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[12px] text-[var(--tx-faint)] leading-relaxed mb-4">
-                  {meta.privacy === "public"
-                    ? "Публичный канал виден в каталоге, на него можно подписаться без приглашения. Ссылку можно задать свою."
-                    : "Частный канал не виден в каталоге — подписаться можно только по ссылке-приглашению."}
-                </p>
+                {isManager ? (
+                  <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-3">
+                    {([["public", "Публичный"], ["private", "Частный"]] as const).map(([v, label]) => (
+                      <button key={v} onClick={() => {
+                        db.updateChatMeta(chatId, { privacy: v });
+                        /* Меняем маршрут вместе с приватностью: публичный /channel/<slug>, частный /+<slug>. */
+                        const next = router.chatInvitePath("channel", v, meta.inviteLink);
+                        if (next) { try { router.navigate(next, true); } catch { /* noop */ } }
+                        pushToast("info", v === "public" ? "Канал стал публичным" : "Канал стал частным", v === "public" ? "Виден в каталоге каналов" : "Вход только по ссылке-приглашению");
+                      }}
+                        className={`rounded-[var(--radius-control)] py-2 text-[12.5px] font-bold control-motion cursor-pointer ${meta.privacy === v ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
+                        <span className="relative z-10">{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="glass-soft rounded-2xl px-3.5 py-2.5 mb-3 text-[13px] font-bold text-[var(--tx)]">
+                    {meta.privacy === "public" ? "Публичный канал" : "Частный канал"}
+                  </div>
+                )}
+                {isManager && (
+                  <p className="text-[12px] text-[var(--tx-faint)] leading-relaxed mb-4">
+                    {meta.privacy === "public"
+                      ? "Публичный канал виден в каталоге, на него можно подписаться без приглашения. Ссылку можно задать свою."
+                      : "Частный канал не виден в каталоге — подписаться можно только по ссылке-приглашению."}
+                  </p>
+                )}
 
                 {/* Ссылка */}
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">
                   {meta.privacy === "public" ? "Ссылка на канал" : "Ссылка-приглашение"}
                 </label>
-                {meta.privacy === "public" ? (
+                {!isManager ? (
+                  <div className="field !py-2.5 text-[14px] text-[var(--acc)] font-bold truncate select-all mb-3">
+                    {publicOrigin + groupLinkPath(meta)}
+                  </div>
+                ) : meta.privacy === "public" ? (
                   <>
                     <div className="flex gap-2 mb-1.5">
                       <div className="field flex items-center gap-1 !py-2.5">
@@ -2882,36 +3045,16 @@ function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { cha
                 <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Подписчики · {meta.members.length}</label>
                 <div className="space-y-1 mb-4 max-h-[240px] overflow-y-auto scroll-slim">
                   {meta.members.map((m) => (
-                    <div key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2 glass-soft">
-                      <Avatar name={db.displayName(m)} avatar={m.avatar} video={m.video_avatar} size={36} />
-                      <span className="flex-1 min-w-0">
-                        <span className="block font-bold text-[13.5px] text-[var(--tx)] truncate">{db.displayName(m)}{m.id === meId && " (вы)"}{mutedMap.has(m.id) ? " · заглушён" : ""}</span>
-                        <span className="block text-[11.5px] text-[var(--tx-faint)]">
-                          @{m.username}
-                          {m.role === "owner" ? " · владелец" : m.role === "admin" ? " · админ" : " · подписчик"}
-                        </span>
-                      </span>
-                      {isOwner && m.id !== meId && (
-                        <button onClick={() => { db.setMemberRole(chatId, m.id, m.role === "admin" ? "member" : "admin"); pushToast("info", m.role === "admin" ? "Права админа сняты" : "Назначен админом", db.displayName(m)); setStatsReload((v) => v + 1); }}
-                          className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${m.role === "admin" ? "text-[var(--acc)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}
-                          title={m.role === "admin" ? "Снять админа" : "Назначить админом (сможет публиковать)"}>
-                          {m.role === "admin" ? "админ ✓" : "в админы"}
+                    <div key={m.id} className="rounded-xl px-3 py-2 glass-soft">
+                      <div className="flex items-center gap-3">
+                        <button type="button" onClick={() => { if (m.id !== meId) openUserProfile(m.id); }} aria-label={`Профиль ${db.displayName(m)}`} className="shrink-0 cursor-pointer">
+                          <Avatar name={db.displayName(m)} avatar={m.avatar} video={m.video_avatar} size={36} />
                         </button>
-                      )}
-                      {canModerateTarget(m) && (
-                        <>
-                          <button onClick={() => toggleMuteMember(m)} data-mute-btn={m.id}
-                            title={mutedMap.has(m.id) ? "Снять мьют" : "Заглушить (сможет читать, но не писать комментарии)"}
-                            className={`text-[11px] font-bold px-2 py-1 rounded-lg cursor-pointer control-motion ${mutedMap.has(m.id) ? "text-[var(--warning)]" : "text-[var(--tx-faint)] hover:text-[var(--acc)]"}`}>
-                            {mutedMap.has(m.id) ? "размьют" : "мьют"}
-                          </button>
-                          <button onClick={() => banMember(m)} data-ban-btn={m.id}
-                            title="Заблокировать в канале" aria-label="Заблокировать"
-                            className="text-[11px] font-bold px-1.5 py-1 rounded-lg text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer control-motion">бан</button>
-                          <button onClick={() => { db.removeMember(chatId, m.id); pushToast("info", "Подписчик удалён", db.displayName(m)); setStatsReload((v) => v + 1); }}
-                            aria-label="Удалить" className="text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer p-1"><IconTrash size={16} /></button>
-                        </>
-                      )}
+                        <span className="flex-1 min-w-0">
+                          {renderMemberTag(m)}
+                        </span>
+                      </div>
+                      {renderMemberControls(m, "channel")}
                     </div>
                   ))}
                 </div>

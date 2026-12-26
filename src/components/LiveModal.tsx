@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as net from "../lib/net";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
-import { GlassButton, IconClose, IconSend, IconUsers, Spinner, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
+import { GlassButton, IconClose, IconMic, IconMicOff, IconRefreshCw, IconSend, IconUsers, IconVideo, IconVideoOff, IconVolume, IconVolumeOff, Spinner, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 
 /* Прямая трансляция в канале/группе: ведущий (владелец/админ) раздаёт видео
    каждому зрителю напрямую по WebRTC (P2P), сигналинг — через WS-ретранслятор
@@ -41,6 +41,10 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   const [sending, setSending] = useState(false);
   const [floaters, setFloaters] = useState<FloatingReaction[]>([]);
   const [connected, setConnected] = useState(false);
+  const [micOn, setMicOn] = useState(true);
+  const [camOn, setCamOn] = useState(true);
+  const [facing, setFacing] = useState<"user" | "environment">("user");
+  const [viewerMuted, setViewerMuted] = useState(false);
   useEscapeClose(true, onClose);
 
   const liveRef = useRef<net.LiveInfo | null>(live);
@@ -113,7 +117,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     setStarting(true);
     try {
       let stream: MediaStream | null = null;
-      try { stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true }); } catch { /* пробуем аудио */ }
+      try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true }); } catch { /* пробуем аудио */ }
       if (!stream) {
         try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { /* нет доступа */ }
       }
@@ -285,6 +289,39 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     addFloater(emoji, user?.name || "");
     void net.apiLiveReact(info.id, emoji).catch(() => undefined);
   };
+  const toggleMic = () => {
+    const next = !micOn;
+    localRef.current?.getAudioTracks().forEach((t) => { t.enabled = next; });
+    setMicOn(next);
+  };
+  const toggleCam = () => {
+    const next = !camOn;
+    localRef.current?.getVideoTracks().forEach((t) => { t.enabled = next; });
+    setCamOn(next);
+  };
+  const switchCamera = async () => {
+    const stream = localRef.current;
+    if (!stream) return;
+    const nextFacing = facing === "user" ? "environment" : "user";
+    try {
+      const picked = await navigator.mediaDevices.getUserMedia({ video: { facingMode: nextFacing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      const newTrack = picked.getVideoTracks()[0];
+      if (!newTrack) return;
+      newTrack.enabled = camOn;
+      const oldTrack = stream.getVideoTracks()[0];
+      if (oldTrack) { stream.removeTrack(oldTrack); oldTrack.stop(); }
+      stream.addTrack(newTrack);
+      for (const { pc } of hostPcsRef.current.values()) {
+        const sender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
+        if (sender) await sender.replaceTrack(newTrack).catch(() => undefined);
+      }
+      setLocalStream(new MediaStream(stream.getTracks()));
+      setFacing(nextFacing);
+      pushToast("info", nextFacing === "user" ? "Фронтальная камера" : "Задняя камера");
+    } catch {
+      pushToast("error", "Не удалось переключить камеру");
+    }
+  };
 
   if (hostMode && !live) {
     return (
@@ -313,11 +350,20 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
       <div className="fixed inset-0 z-[85] bg-black flex flex-col sm:flex-row" role="dialog" aria-modal="true" aria-label="Прямой эфир">
         <div className="relative flex-1 min-h-0 bg-black overflow-hidden">
           {hostMode ? (
-            localStream ? <LiveVideo stream={localStream} muted mirrored /> : (
+            localStream ? (
+              <div className="relative w-full h-full">
+                <LiveVideo stream={localStream} muted mirrored />
+                {!camOn && (
+                  <div className="absolute inset-0 flex items-center justify-center text-[13px] font-semibold text-white/75" style={{ background: "rgba(2,6,12,0.72)" }}>
+                    Камера выключена
+                  </div>
+                )}
+              </div>
+            ) : (
               <div className="w-full h-full flex items-center justify-center text-white/70 text-[13px]">Камера недоступна — только звук</div>
             )
           ) : remoteStream ? (
-            <LiveVideo stream={remoteStream} muted={false} />
+            <LiveVideo stream={remoteStream} muted={viewerMuted} />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-white/80">
               {ended ? null : <Spinner size={28} />}
@@ -362,6 +408,45 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
               ))}
             </AnimatePresence>
           </div>
+
+          {/* Нижняя панель управления как в звонках */}
+          <div className="absolute bottom-4 inset-x-0 z-10 flex justify-center items-center gap-2.5 px-3">
+            {hostMode ? (
+              <>
+                <button type="button" onClick={toggleMic} data-live-mic aria-pressed={!micOn}
+                  aria-label={micOn ? "Выключить микрофон" : "Включить микрофон"} title={micOn ? "Выключить микрофон" : "Включить микрофон"}
+                  className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
+                  style={{ background: micOn ? "rgba(2,6,12,0.62)" : "rgba(220,38,38,0.82)" }}>
+                  {micOn ? <IconMic size={20} /> : <IconMicOff size={20} />}
+                </button>
+                <button type="button" onClick={toggleCam} data-live-cam aria-pressed={!camOn}
+                  aria-label={camOn ? "Выключить камеру" : "Включить камеру"} title={camOn ? "Выключить камеру" : "Включить камеру"}
+                  className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
+                  style={{ background: camOn ? "rgba(2,6,12,0.62)" : "rgba(220,38,38,0.82)" }}>
+                  {camOn ? <IconVideo size={20} /> : <IconVideoOff size={20} />}
+                </button>
+                <button type="button" onClick={() => void switchCamera()} data-live-switch
+                  aria-label="Переключить камеру" title="Переключить камеру"
+                  className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
+                  style={{ background: "rgba(2,6,12,0.62)" }}>
+                  <IconRefreshCw size={19} />
+                </button>
+                <button type="button" onClick={() => void endHosting(true)} data-live-end-bottom
+                  aria-label="Завершить эфир" title="Завершить эфир"
+                  className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
+                  style={{ background: "var(--danger-solid)" }}>
+                  <IconClose size={21} />
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => setViewerMuted((v) => !v)} data-live-viewer-mute aria-pressed={viewerMuted}
+                aria-label={viewerMuted ? "Включить звук" : "Выключить звук"} title={viewerMuted ? "Включить звук" : "Выключить звук"}
+                className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
+                style={{ background: viewerMuted ? "rgba(220,38,38,0.82)" : "rgba(2,6,12,0.62)" }}>
+                {viewerMuted ? <IconVolumeOff size={20} /> : <IconVolume size={20} />}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Панель комментариев и реакций */}
@@ -377,10 +462,10 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
             <div ref={commentEndRef} />
           </div>
           <div className="shrink-0 px-3 pt-2 pb-3 border-t border-white/10 flex flex-col gap-2">
-            <div className="flex items-center gap-1.5">
-              {["❤️", "🔥", "👍", "😮", "😂"].map((e) => (
+            <div className="flex flex-wrap items-center gap-1">
+              {["❤️", "🔥", "👍", "😮", "😂", "👏", "🎉", "😍", "🥰", "🤩", "😱", "💯"].map((e) => (
                 <button key={e} type="button" onClick={() => sendReaction(e)} aria-label={`Реакция ${e}`}
-                  className="text-[20px] rounded-full px-2 py-1 hover:bg-white/10 control-motion cursor-pointer disabled:opacity-40" disabled={ended || !live}>
+                  className="text-[19px] rounded-full px-1.5 py-0.5 hover:bg-white/10 control-motion cursor-pointer disabled:opacity-40" disabled={ended || !live}>
                   {e}
                 </button>
               ))}

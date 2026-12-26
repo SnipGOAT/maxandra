@@ -546,7 +546,7 @@ db.exec(`
     title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
     created_by TEXT, created_at INTEGER NOT NULL, auto_delete_timer INTEGER DEFAULT 0, video_avatar TEXT, wallpaper TEXT);
   CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
-    joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
+    tag TEXT DEFAULT '', joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
   /* Мьют (muted_until=0 — навсегда) и бан подписчиков/участников канала/группы. */
   CREATE TABLE IF NOT EXISTS chat_mutes(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, muted_until INTEGER DEFAULT 0,
     muted_by TEXT, muted_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
@@ -722,6 +722,7 @@ for (const sql of [
   "ALTER TABLE messages ADD COLUMN scheduled_ts INTEGER",
   "ALTER TABLE link_previews ADD COLUMN video INTEGER DEFAULT 0",
   "ALTER TABLE messages ADD COLUMN thread_post_id TEXT",
+  "ALTER TABLE chat_members ADD COLUMN tag TEXT DEFAULT ''",
   "ALTER TABLE stories ADD COLUMN chat_id TEXT",
 ]) {
   try { db.exec(sql); } catch { /* колонка уже есть */ }
@@ -1803,7 +1804,7 @@ function normalizeSyncOp(op) {
       put(["chat_id", "id"], cid.v);
       break;
     }
-    case "member.add": case "member.role": case "member.remove": {
+    case "member.add": case "member.role": case "member.tag": case "member.remove": {
       const cid = resolve(["chat_id"]); if (cid.err) return cid.err;
       const uid = resolve(["user_id"]); if (uid.err) return uid.err;
       put(["chat_id"], cid.v); put(["user_id"], uid.v);
@@ -2111,6 +2112,10 @@ function applyOp(op) {
       db.prepare("UPDATE chat_members SET role=? WHERE chat_id=? AND user_id=?")
         .run(g(op, "role"), g(op, "chat_id"), g(op, "user_id"));
       break;
+    case "member.tag":
+      db.prepare("UPDATE chat_members SET tag=? WHERE chat_id=? AND user_id=?")
+        .run(String(g(op, "tag") || ""), g(op, "chat_id"), g(op, "user_id"));
+      break;
     case "chat.delete": {
       const cid = g(op, "chat_id");
       const msgs = db.prepare("SELECT id, file_ref, extra FROM messages WHERE chat_id=?").all(cid);
@@ -2395,6 +2400,7 @@ function initializeDatabase() {
     "ALTER TABLE messages ADD COLUMN scheduled_ts INTEGER",
     "ALTER TABLE link_previews ADD COLUMN video INTEGER DEFAULT 0",
     "ALTER TABLE messages ADD COLUMN thread_post_id TEXT",
+    "ALTER TABLE chat_members ADD COLUMN tag TEXT DEFAULT ''",
     "ALTER TABLE stories ADD COLUMN chat_id TEXT",
   ];
   for (const sql of migrations) {
@@ -2613,7 +2619,7 @@ initShardSchemas();
         title TEXT, avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
         created_by TEXT, created_at INTEGER NOT NULL, video_avatar TEXT, wallpaper TEXT);
       CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
-        joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
+        tag TEXT DEFAULT '', joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
       CREATE TABLE IF NOT EXISTS chat_mutes(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, muted_until INTEGER DEFAULT 0, muted_by TEXT, muted_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
       CREATE TABLE IF NOT EXISTS chat_bans(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, banned_by TEXT, banned_at INTEGER NOT NULL, reason TEXT DEFAULT '', PRIMARY KEY(chat_id, user_id));
       CREATE TABLE IF NOT EXISTS chat_lives(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, host_id TEXT NOT NULL, title TEXT DEFAULT '', status TEXT DEFAULT 'live', started_at INTEGER NOT NULL, ended_at INTEGER DEFAULT 0, peak_viewers INTEGER DEFAULT 0);
@@ -5622,7 +5628,7 @@ app.get("/api/channels/public", (req, res) => {
      FROM chats c WHERE c.type='channel' AND c.privacy='public' ORDER BY c.created_at DESC LIMIT 500`
   ).all(me);
   /* SQLite LOWER()/LIKE не сворачивают кириллицу — фильтр в JS. */
-  if (q) rows = rows.filter((r) => String(r.title || "").toLowerCase().includes(q) || String(r.description || "").toLowerCase().includes(q)).slice(0, 100);
+  if (q) rows = rows.filter((r) => [r.title, r.description, r.invite_link].some((v) => String(v || "").toLowerCase().includes(q))).slice(0, 100);
   res.json({ channels: rows });
 });
 
@@ -5636,7 +5642,7 @@ app.get("/api/groups/public", (req, res) => {
             (SELECT 1 FROM chat_members m2 WHERE m2.chat_id=c.id AND m2.user_id=?) AS joined
      FROM chats c WHERE c.type='group' AND c.privacy='public' ORDER BY c.created_at DESC LIMIT 500`
   ).all(me);
-  if (q) rows = rows.filter((r) => String(r.title || "").toLowerCase().includes(q) || String(r.description || "").toLowerCase().includes(q)).slice(0, 100);
+  if (q) rows = rows.filter((r) => [r.title, r.description, r.invite_link].some((v) => String(v || "").toLowerCase().includes(q))).slice(0, 100);
   res.json({ groups: rows });
 });
 
@@ -6459,7 +6465,7 @@ app.post("/api/admin/chats/:id/publish", requireAdmin, (req, res) => {
 app.post("/api/admin/chats/:id/members/:userId/role", requireAdmin, (req, res) => {
   try {
     const role = String((req.body && req.body.role) || "member");
-    if (!["owner", "admin", "member"].includes(role)) return res.status(400).json({ error: "invalid role" });
+    if (!["owner", "admin", "moderator", "member"].includes(role)) return res.status(400).json({ error: "invalid role" });
     const changed = db.prepare("UPDATE chat_members SET role=? WHERE chat_id=? AND user_id=?").run(role, req.params.id, req.params.userId).changes;
     if (!changed) return res.status(404).json({ error: "member not found" });
     logAdminAction(req.adminId, "chat_member_role", "chat", req.params.id, { user_id: req.params.userId, role }, req);
@@ -6962,7 +6968,7 @@ app.get("/api/snapshot", (req, res) => {
   const friendsArgs = isIncremental ? [me, me, sinceTs] : [me, me];
   const storiesArgs = isIncremental ? [me, me, now(), me, me, now(), sinceTs] : [me, me, now(), me, me, now()];
   const storyViewsArgs = isIncremental ? [me, me, sinceTs] : [me, me];
-  const storyLikesArgs = isIncremental ? [me, me, me, me, now(), sinceTs] : [me, me, me, me, now()];
+  const storyLikesArgs = isIncremental ? [me, me, sinceTs] : [me, me];
   const deliveriesArgs = isIncremental ? [me, sinceTs] : [me];
   const snapNow = now();
   const chatRows = db.prepare(`SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=?${incChats}`)
@@ -7036,18 +7042,15 @@ app.get("/api/snapshot", (req, res) => {
             AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)
           )${incStories}`
     ).all(...storiesArgs).filter((s) => (s.user_id === me || !!s.chat_id) || Number(s.saved) !== 1 || ownerAllowsSavedStories(s.user_id, me)),
+    /* Просмотры и лайки чужих историй отдаём только собственные (для кольца и
+       сердечка); полная статистика историй доступна лишь их автору. */
     storyViews: db.prepare(
       `SELECT sv.* FROM story_views sv JOIN stories s ON s.id=sv.story_id
-       WHERE (s.user_id=? OR (s.chat_id IS NOT NULL AND s.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id=?)))${incStoryViews}`
+       WHERE (s.user_id=? OR sv.user_id=?)${incStoryViews}`
     ).all(...storyViewsArgs),
     storyLikes: db.prepare(
       `SELECT sl.* FROM story_likes sl JOIN stories s ON s.id=sl.story_id
-       WHERE (s.user_id=?
-         OR (s.chat_id IS NOT NULL AND s.chat_id IN (SELECT chat_id FROM chat_members WHERE user_id=?))
-         OR (s.chat_id IS NULL AND ((s.privacy='all' OR (s.privacy='friends' AND EXISTS(
-           SELECT 1 FROM friends f WHERE f.user_id=s.user_id AND f.friend_id=?
-             AND EXISTS(SELECT 1 FROM friends f2 WHERE f2.user_id=? AND f2.friend_id=s.user_id)
-         ))) AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?))))${isIncremental ? " AND sl.liked_at > ?" : ""}`
+       WHERE (s.user_id=? OR sl.user_id=?)${isIncremental ? " AND sl.liked_at > ?" : ""}`
     ).all(...storyLikesArgs),
     deliveries: db.prepare(
       `SELECT d.* FROM message_deliveries d JOIN messages m ON m.id=d.message_id WHERE m.sender_id=?${incDeliveries}`
@@ -7061,6 +7064,7 @@ app.get("/api/snapshot", (req, res) => {
         return db.prepare(
           `SELECT m.thread_post_id AS post_id, COUNT(*) AS count FROM messages m
            JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
+           JOIN chats c ON c.id=m.chat_id AND c.type='channel'
            WHERE m.thread_post_id IS NOT NULL
              AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
            GROUP BY m.thread_post_id ORDER BY MAX(m.created_at) DESC LIMIT 2000`
@@ -7267,7 +7271,9 @@ app.get("/api/message/:id/comments", (req, res) => {
     if (!me) return res.status(401).json({ error: "unauthorized" });
     const postId = String(req.params.id || "");
     const post = db.prepare(
-      `SELECT m.id, m.chat_id FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=? WHERE m.id=? AND (m.thread_post_id IS NULL OR m.thread_post_id='')`
+      `SELECT m.id, m.chat_id FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.user_id=?
+       JOIN chats c ON c.id=m.chat_id
+       WHERE m.id=? AND c.type='channel' AND (m.thread_post_id IS NULL OR m.thread_post_id='')`
     ).get(me, postId);
     if (!post) return res.status(404).json({ error: "post not found" });
     const limit = Math.min(500, Math.max(1, parseInt(req.query.limit) || 200));
@@ -7382,6 +7388,18 @@ app.post("/api/chats/:id/live/start", (req, res) => {
     const host = db.prepare("SELECT id, name, avatar FROM users WHERE id=?").get(me);
     const live = { id, chat_id: chatId, host_id: me, title, status: "live", started_at: startedAt, ended_at: 0, peak_viewers: 0, host_name: host?.name || "", host_avatar: host?.avatar || null };
     broadcastLive(chatId, { t: "live", kind: "started", chatId, live });
+    /* Уведомляем всех подписчиков/участников чата о начале эфира (кроме ведущего). */
+    try {
+      const recipients = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?").all(chatId, me).map((r) => String(r.user_id));
+      if (recipients.length) {
+        const hostName = String(host?.name || "Ведущий");
+        const preview = `Прямой эфир: ${title || "Прямой эфир"}`;
+        const chat = db.prepare("SELECT title FROM chats WHERE id=?").get(chatId);
+        notifyNewMessage(chatId, "live-" + id, recipients, hostName, preview, me).catch((err) => console.error("[live notify] error:", err));
+        createNotifications(recipients, "live", String(chat?.title || hostName), preview, { chatId, liveId: id, senderId: me, senderName: hostName }).catch((err) => console.error("[live notification] error:", err));
+        broadcastAudience(recipients, { t: "info", info: { chatId, senderId: me, senderName: hostName, preview, kind: "live", liveId: id }, src: null });
+      }
+    } catch (e) { console.error("[live notify] error:", e); }
     res.json({ live });
   } catch (e) { res.status(500).json({ error: "internal error" }); }
 });
@@ -7437,7 +7455,7 @@ app.post("/api/live/:id/react", (req, res) => {
   if (!live || live.status !== "live") return res.status(404).json({ error: "live not found" });
   if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(live.chat_id, me)) return res.status(403).json({ error: "not a member" });
   const emoji = String((req.body || {}).emoji || "").trim();
-  if (!emoji || emoji.length > 16) return res.status(400).json({ error: "bad emoji" });
+  if (!emoji || emoji.length > 32) return res.status(400).json({ error: "bad emoji" });
   const u = db.prepare("SELECT name FROM users WHERE id=?").get(me);
   broadcastLive(live.chat_id, { t: "live", kind: "react", liveId: live.id, chatId: live.chat_id, userId: me, name: u?.name || "", emoji });
   res.json({ ok: true });
@@ -7786,7 +7804,8 @@ app.post("/api/sync", async (req, res) => {
             return res.status(403).json({ error: "only channel admins can post" });
           }
           if (threadPostId) {
-            if (cht && cht.type === "direct") return res.status(400).json({ error: "comments are not available in direct chats" });
+            /* Комментарии есть только у постов каналов: в группах и личных чатах ветка не нужна. */
+            if (!cht || cht.type !== "channel") return res.status(400).json({ error: "comments are only available in channels" });
             const parent = db.prepare("SELECT id, chat_id, thread_post_id FROM messages WHERE id=?").get(threadPostId);
             if (!parent || String(parent.chat_id) !== String(opRow.chat_id)) return res.status(404).json({ error: "post not found" });
             if (parent.thread_post_id) return res.status(400).json({ error: "nested comments are not allowed" });
@@ -7869,7 +7888,8 @@ app.post("/api/sync", async (req, res) => {
         }
         if (String(prev.sender_id) !== me) {
           const mType = chatTypeOf(mChat)?.type;
-          const canModerate = op.kind === "msg.delete" && (mType === "group" || mType === "channel") && isManagerOf(mChat);
+          const mRole = roleOf(mChat);
+          const canModerate = op.kind === "msg.delete" && (mType === "group" || mType === "channel") && (mRole === "owner" || mRole === "admin" || mRole === "moderator");
           if (!canModerate) return res.status(403).json({ error: "not your message" });
         }
         if (op.kind === "msg.update") {
@@ -8009,9 +8029,24 @@ app.post("/api/sync", async (req, res) => {
         if (roleOf(cid) !== "owner") return res.status(403).json({ error: "only owner can change roles" });
         const newRole = String(opRow.role ?? op.role ?? "");
         if (newRole === "owner") return res.status(403).json({ error: "cannot assign owner role" });
-        if (newRole !== "admin" && newRole !== "member") return res.status(400).json({ error: "bad role" });
+        if (newRole !== "admin" && newRole !== "moderator" && newRole !== "member") return res.status(400).json({ error: "bad role" });
         const targetRole = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(cid, targetId)?.role;
         if (targetRole === "owner") return res.status(403).json({ error: "cannot change owner role" });
+        break;
+      }
+      case "member.tag": {
+        const cid = opRow.chat_id ?? op.chat_id;
+        const targetId = opRow.user_id ?? op.user_id;
+        if (!cid || !targetId) return res.status(400).json({ error: "bad member.tag" });
+        if (chatTypeOf(cid)?.type === "direct") return res.status(403).json({ error: "direct chat membership is fixed" });
+        if (!isManagerOf(cid)) return res.status(403).json({ error: "only chat managers can change tags" });
+        const targetRole = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(cid, targetId)?.role;
+        if (!targetRole) return res.status(404).json({ error: "member not found" });
+        if (targetRole === "owner" && roleOf(cid) !== "owner") return res.status(403).json({ error: "cannot change owner tag" });
+        if (targetRole === "owner") return res.status(403).json({ error: "cannot change owner tag" });
+        const tag = String(opRow.tag ?? op.tag ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 24);
+        op.tag = tag;
+        if (opRow) opRow.tag = tag;
         break;
       }
       case "member.remove": {
@@ -8366,7 +8401,7 @@ app.post("/api/sync", async (req, res) => {
 
     /* Неизвестный kind отклоняем: раньше такая операция молча применялась
        (no-op) и могла рассылать info-кадры всем клиентам. */
-    const KNOWN_OPS = new Set(["user.upsert", "user.patch", "msg.upsert", "msg.delete", "msg.update", "react.set", "react.del", "read.add", "chat.upsert", "chat.rename", "chat.meta", "chat.auto_delete", "member.role", "chat.delete", "member.add", "member.remove", "chat.mute", "chat.unmute", "chat.ban", "chat.unban", "pin.set", "pin.del", "draft.set", "draft.del", "vote.set", "vote.del", "pinmsg.add", "pinmsg.del", "archive.set", "archive.del", "mute.set", "mute.del", "friend.add", "friend.del", "contact.set", "phonecontact.set", "phonecontacts.sync", "story.add", "story.update", "story.del", "storyview.add", "storylike.set", "msg.hide", "settings.upsert", "delivery.add"]);
+    const KNOWN_OPS = new Set(["user.upsert", "user.patch", "msg.upsert", "msg.delete", "msg.update", "react.set", "react.del", "read.add", "chat.upsert", "chat.rename", "chat.meta", "chat.auto_delete", "member.role", "member.tag", "chat.delete", "member.add", "member.remove", "chat.mute", "chat.unmute", "chat.ban", "chat.unban", "pin.set", "pin.del", "draft.set", "draft.del", "vote.set", "vote.del", "pinmsg.add", "pinmsg.del", "archive.set", "archive.del", "mute.set", "mute.del", "friend.add", "friend.del", "contact.set", "phonecontact.set", "phonecontacts.sync", "story.add", "story.update", "story.del", "storyview.add", "storylike.set", "msg.hide", "settings.upsert", "delivery.add"]);
     if (!KNOWN_OPS.has(op.kind)) return res.status(400).json({ error: "unknown op" });
 
     /* Новое ли сообщение и не отложено ли оно на будущее — считаем ДО applyOp:
@@ -8484,6 +8519,114 @@ app.post("/api/sync", async (req, res) => {
     if (serverInfo) broadcastAudience(audience, { t: "info", info: serverInfo, src }, req.wsExcept);
   }
   res.json({ ok: true });
+});
+
+/* --- публичные ссылки-приглашения и автоскачивание приложения по ОС --- */
+const INVITE_OS_LIST = ["android", "ios", "windows", "macos", "linux"];
+let releaseAssetsCache = { at: 0, assets: [] };
+async function resolveReleaseAssets() {
+  if (Date.now() - releaseAssetsCache.at < 10 * 60 * 1000 && releaseAssetsCache.assets.length) return releaseAssetsCache.assets;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const r = await fetch("https://api.github.com/repos/SnipGOAT/maxandra/releases/latest", {
+        headers: { "User-Agent": "maxandra-server", Accept: "application/vnd.github+json" }, signal: ctrl.signal,
+      });
+      if (r.ok) {
+        const j = await r.json();
+        const assets = (Array.isArray(j.assets) ? j.assets : []).map((a) => ({ name: String(a.name || ""), url: String(a.browser_download_url || "") })).filter((a) => a.name && a.url);
+        if (assets.length) releaseAssetsCache = { at: Date.now(), assets };
+        return assets;
+      }
+    } finally { clearTimeout(timer); }
+  } catch { /* сеть недоступна — используем статический fallback */ }
+  return releaseAssetsCache.assets || [];
+}
+function releaseAssetForOs(os, assets) {
+  const pickFirst = (...regexes) => {
+    for (const re of regexes) {
+      const hit = assets.find((a) => re.test(a.name));
+      if (hit) return hit.url;
+    }
+    return "";
+  };
+  let url = "";
+  if (os === "android") url = pickFirst(/android.*\.apk$/i);
+  else if (os === "ios") url = pickFirst(/ios.*\.ipa$/i);
+  else if (os === "windows") url = pickFirst(/x64-setup\.exe$/i, /x64_en-us\.msi$/i);
+  else if (os === "macos") url = pickFirst(/universal\.dmg$/i, /\.dmg$/i, /\.app\.tar\.gz$/i);
+  else if (os === "linux") url = pickFirst(/amd64\.appimage$/i, /amd64\.deb$/i);
+  if (url) return url;
+  const v = process.env.APP_VERSION || "1.0.0";
+  const fallback = os === "android" ? `maxandra-android-${v}.apk`
+    : os === "ios" ? `maxandra-ios-${v}-unsigned.ipa`
+    : os === "windows" ? `MAXandra_${v}_x64-setup.exe`
+    : os === "macos" ? `MAXandra_${v}_universal.dmg`
+    : os === "linux" ? `MAXandra_${v}_amd64.AppImage` : "";
+  return fallback ? `https://github.com/SnipGOAT/maxandra/releases/latest/download/${fallback}` : "";
+}
+function detectOsFromUserAgent(ua) {
+  const s = String(ua || "");
+  if (/Android/i.test(s)) return "android";
+  if (/iPhone|iPad|iPod/i.test(s)) return "ios";
+  if (/Windows/i.test(s)) return "windows";
+  if (/Mac OS X|Macintosh/i.test(s)) return "macos";
+  if (/Linux/i.test(s)) return "linux";
+  return "";
+}
+function publicAppOrigin(req) {
+  const envOrigin = String(process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  if (envOrigin) return envOrigin;
+  const cors = String(process.env.CORS_ORIGIN || "").split(",").map((x) => x.trim()).find((x) => /^https?:\/\//i.test(x) && !/localhost|127\.0\.0\.1/i.test(x));
+  if (cors) return cors.replace(/\/+$/, "");
+  return `${req.protocol || "https"}://${req.get("host")}`;
+}
+app.get("/download/:os", async (req, res) => {
+  try {
+    const os = String(req.params.os || "").toLowerCase();
+    if (!INVITE_OS_LIST.includes(os)) return res.status(404).send("Unknown platform");
+    const assets = await resolveReleaseAssets();
+    const url = releaseAssetForOs(os, assets);
+    if (!url) return res.status(404).send("No build for platform");
+    res.redirect(302, url);
+  } catch { res.status(500).send("download unavailable"); }
+});
+app.get("/invite/:username", (req, res) => {
+  const username = String(req.params.username || "").trim().slice(0, 64);
+  const inviter = db.prepare("SELECT name, username FROM users WHERE LOWER(username)=LOWER(?)").get(username);
+  const appOrigin = publicAppOrigin(req);
+  const webUrl = `${appOrigin}/?ref=${encodeURIComponent(username)}`;
+  const inviterName = inviter ? String(inviter.name || username) : username;
+  const hintOs = detectOsFromUserAgent(req.get("user-agent"));
+  const osLabel = { android: "Android", ios: "iOS", windows: "Windows", macos: "macOS", linux: "Linux" };
+  const esc = (v) => escapeHtml(String(v || ""));
+  const jsonUser = JSON.stringify(username).replace(/</g, "\\u003c");
+  const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Приглашение в MAXandra</title>
+<style>body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#0d1927;color:#eef5f7;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:20px;box-sizing:border-box}.card{width:100%;max-width:440px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:24px;padding:26px 22px;box-shadow:0 18px 50px rgba(0,0,0,.35)}h1{font-size:24px;margin:0 0 6px;line-height:1.2}.sub{color:#b0c0c9;font-size:14px;margin:0 0 18px}.btns{display:grid;gap:10px}a.btn{display:flex;align-items:center;justify-content:center;gap:8px;padding:13px 16px;border-radius:14px;text-decoration:none;font-weight:700;font-size:14.5px;cursor:pointer}a.primary{background:#38d1b9;color:#06231d}a.secondary{background:rgba(255,255,255,.09);color:#eef5f7;border:1px solid rgba(255,255,255,.14)}.note{margin:16px 0 0;color:#8c9da6;font-size:12px;line-height:1.5}.status{margin:0 0 12px;font-size:13px;color:#38d1b9;font-weight:700;min-height:18px}.os-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.os-grid a{display:block;text-align:center;padding:10px;border-radius:12px;background:rgba(255,255,255,.07);color:#eef5f7;text-decoration:none;font-size:13px;font-weight:700}a.web{color:#38d1b9}</style></head><body><main class="card">
+<h1>${esc(inviterName)} приглашает вас в MAXandra</h1>
+<p class="sub">Мессенджер с личными и групповыми чатами, каналами, историями и звонками.</p>
+<p id="status" class="status">${hintOs ? `Определяем устройство: ${esc(osLabel[hintOs])}…` : "Выберите устройство для скачивания"}</p>
+<div class="btns">
+<a id="auto-dl" class="btn primary" href="/download/${hintOs || "android"}?ref=${encodeURIComponent(username)}">Скачать приложение для ${hintOs ? esc(osLabel[hintOs]) : "телефона или ПК"}</a>
+<a class="btn secondary" href="${esc(webUrl)}">Зарегистрироваться в веб-версии</a>
+</div>
+<div class="os-grid">
+${INVITE_OS_LIST.map((o) => `<a href="/download/${o}?ref=${encodeURIComponent(username)}">${esc(osLabel[o])}</a>`).join("")}
+</div>
+<p class="note">Ссылка автоматически подберёт версию приложения для вашей ОС и начнёт скачивание. Если установить приложение сейчас нельзя — откройте <a class="web" href="${esc(webUrl)}">веб-версию</a> и зарегистрируйтесь в браузере. Для iOS доступен файл IPA для ручной установки.</p>
+</main><script>
+(function(){var username=${jsonUser};var serverHint=${JSON.stringify(hintOs)};var os=serverHint;
+try{var ua=navigator.userAgent||"";var p=(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||"";if(/Android/i.test(ua))os="android";else if(/iPhone|iPad|iPod/i.test(ua)||(/Mac/i.test(p)&&"maxTouchPoints" in navigator&&navigator.maxTouchPoints>1))os="ios";else if(/Windows/i.test(ua+" "+p))os="windows";else if(/Mac/i.test(ua+" "+p))os="macos";else if(/Linux/i.test(ua+" "+p))os="linux";}catch(e){}
+var label={android:"Android",ios:"iOS",windows:"Windows",macos:"macOS",linux:"Linux"};
+var st=document.getElementById("status"),dl=document.getElementById("auto-dl");
+if(os&&label[os]){var href="/download/"+os+"?ref="+encodeURIComponent(username);dl.href=href;dl.textContent="Скачать приложение для "+label[os];st.textContent="Ваша ОС: "+label[os]+" — скачивание начнётся автоматически…";setTimeout(function(){try{window.location.href=href;}catch(e){}},350);}
+})();
+</script></body></html>`;
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'");
+  res.send(html);
 });
 
 /* --- раздача фронтенда --- */

@@ -9,11 +9,13 @@ export interface FloatingVideoState {
   src: string | null;
   title: string;
   poster: string | null;
+  startTime: number;
+  shape: "video" | "circle";
 }
 
 type Listener = () => void;
 
-const INITIAL: FloatingVideoState = { visible: false, src: null, title: "Видео", poster: null };
+const INITIAL: FloatingVideoState = { visible: false, src: null, title: "Видео", poster: null, startTime: 0, shape: "video" };
 
 /* data:-URL превращаем в собственный blob-URL: он не зависит от жизни компонента-источника
    (VideoCircle отзывает свои blob-URL при размонтировании) и легче для <video>. */
@@ -56,7 +58,7 @@ class GlobalVideoPlayer {
 
   getState = (): FloatingVideoState => this.state;
 
-  open(opts: { src: string; title?: string; poster?: string | null }): void {
+  open(opts: { src: string; title?: string; poster?: string | null; startTime?: number; shape?: "video" | "circle" }): void {
     if (!opts?.src) return;
     const next = toPlayableSrc(opts.src);
     this.revokeOwned();
@@ -67,13 +69,15 @@ class GlobalVideoPlayer {
       src: next.url,
       title: opts.title || "Видео",
       poster: opts.poster ?? null,
+      startTime: Math.max(0, Number(opts.startTime) || 0),
+      shape: opts.shape === "circle" ? "circle" : "video",
     });
   }
 
   close(): void {
     this.revokeOwned();
     if (!this.state.visible && !this.state.src) return;
-    this.emit({ visible: false, src: null, poster: null });
+    this.emit({ visible: false, src: null, poster: null, startTime: 0, shape: "video" });
   }
 }
 

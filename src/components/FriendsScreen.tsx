@@ -7,7 +7,7 @@ import { startCall, type CallType } from "../lib/calls";
 import { clearCallLog, listCallLog, type CallLogEntry } from "../lib/callLog";
 import { useApp } from "../state/store";
 import {
-  Avatar, ConfirmModal, EmptyState, GlassButton, IconArrowUpDown, IconBack, IconBan, IconChats, IconCheck,
+  Avatar, ConfirmModal, EmptyState, GlassButton, IconArrowUpDown, IconBan, IconChats, IconCheck,
   IconClose, IconEdit, IconMoreVertical, IconPhone, IconPhoneIncoming, IconPhoneMissed, IconPhoneOutgoing,
   IconSearch, IconTrash, IconUserPlus, IconUsers, IconVideo, MODAL_BACKDROP, ModalPortal, useEscapeClose,
 } from "./ui";
@@ -118,8 +118,11 @@ export default function FriendsScreen() {
   const isPhoneQuery = /^[+()\d][+()\d\s.-]*$/.test(qTrim) && qDigits.length >= 10;
 
   const publicOrigin = net.getApiBase() || window.location.origin;
-  const inviteLink = user ? `${publicOrigin}/?ref=${encodeURIComponent(user.username)}` : publicOrigin;
-  const inviteText = `Присоединяйся ко мне в MAXandra: чаты, звонки и истории. ${inviteLink}`;
+  /* Универсальная ссылка-приглашение: откроет страницу с предложением скачать
+     нативное приложение под ОС устройства или зарегистрироваться в веб-версии. */
+  const inviteLink = user ? `${publicOrigin}/invite/${encodeURIComponent(user.username)}` : publicOrigin;
+  const webInviteLink = user ? `${publicOrigin}/?ref=${encodeURIComponent(user.username)}` : publicOrigin;
+  const inviteText = `Присоединяйся ко мне в MAXandra: чаты, звонки и истории. Скачай приложение для своего устройства или зарегистрируйся: ${inviteLink} (веб-версия: ${webInviteLink})`;
   const copyInvite = async () => {
     let ok = false;
     try {
@@ -249,12 +252,8 @@ export default function FriendsScreen() {
 
   return (
     <div className="relative flex flex-col h-full min-h-0">
-      {/* Шапка: назад, «Контакты», поиск, сортировка */}
+      {/* Шапка: «Контакты», поиск, сортировка */}
       <div className="px-4 pt-5 pb-2 flex items-center gap-1.5">
-        <button type="button" onClick={() => setTab("chats")} aria-label="Назад к чатам" title="Назад"
-          className="p-2 -ml-1.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
-          <IconBack size={22} />
-        </button>
         <h2 className="font-display font-bold text-[21px] text-[var(--tx)] flex-1 min-w-0 truncate">Контакты</h2>
         <button type="button" onClick={() => inputRef.current?.focus()} aria-label="Поиск по контактам" title="Поиск"
           className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">

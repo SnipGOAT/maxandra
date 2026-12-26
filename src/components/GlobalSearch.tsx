@@ -93,11 +93,6 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
   }, [user, debounced]);
 
   useEffect(() => {
-    if (!debounced) {
-      setPublicGroups([]);
-      setPublicChannels([]);
-      return;
-    }
     const seq = ++seqRef.current;
     let alive = true;
     void Promise.all([
@@ -272,6 +267,42 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
             {myChats.length === 0 && (
               <p className="text-[13px] text-[var(--tx-dim)] px-1 py-2">Введите имя, логин, телефон или текст сообщения, чтобы искать по всем чатам.</p>
             )}
+            {publicGroups.length > 0 && (
+              <div className="mt-3">
+                <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-1.5 px-1">Публичные группы</div>
+                {publicGroups.slice(0, 20).map((g) => (
+                  <button key={g.id} onClick={() => void joinAndOpen(g)} data-public-group={g.id}
+                    className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
+                    <Avatar name={g.title} avatar={g.avatar} size={42} />
+                    <span className="flex-1 min-w-0">
+                      <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{g.title}</span>
+                      <span className="block text-[12px] text-[var(--tx-dim)] truncate">
+                        {g.joined ? "Вы участник · " : ""}{g.members} участников{g.description ? ` · ${g.description}` : ""}
+                      </span>
+                    </span>
+                    <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">{joiningId === g.id ? "Вход…" : g.joined ? "Открыть" : "Вступить"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {publicChannels.length > 0 && (
+              <div className="mt-3">
+                <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-1.5 px-1">Публичные каналы</div>
+                {publicChannels.slice(0, 20).map((ch) => (
+                  <button key={ch.id} onClick={() => void joinAndOpen(ch)} data-public-channel={ch.id}
+                    className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
+                    <Avatar name={ch.title} avatar={ch.avatar} size={42} />
+                    <span className="flex-1 min-w-0">
+                      <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{ch.title}</span>
+                      <span className="block text-[12px] text-[var(--tx-dim)] truncate">
+                        {ch.joined ? "Вы подписаны · " : ""}{ch.members} подписчиков{ch.description ? ` · ${ch.description}` : ""}
+                      </span>
+                    </span>
+                    <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">{joiningId === ch.id ? "Вход…" : ch.joined ? "Открыть" : "Подписаться"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {myChats.length > 0 && (
               <p className="text-[12px] text-[var(--tx-faint)] px-1 pt-3">Начните вводить запрос — поиск идёт по людям, чатам, группам, каналам и сообщениям.</p>
             )}
@@ -330,7 +361,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
                   <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChat(c.id)} />
                 ))}
                 {publicGroups.filter((g) => !myGroups.some((c) => c.id === g.id)).map((g) => (
-                  <button key={g.id} onClick={() => void joinAndOpen(g)}
+                  <button key={g.id} onClick={() => void joinAndOpen(g)} data-public-group={g.id}
                     className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
                     <Avatar name={g.title} avatar={g.avatar} size={42} />
                     <span className="flex-1 min-w-0">
@@ -357,7 +388,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
                   <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChat(c.id)} />
                 ))}
                 {publicChannels.filter((ch) => !myChannels.some((c) => c.id === ch.id)).map((ch) => (
-                  <button key={ch.id} onClick={() => void joinAndOpen(ch)}
+                  <button key={ch.id} onClick={() => void joinAndOpen(ch)} data-public-channel={ch.id}
                     className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
                     <Avatar name={ch.title} avatar={ch.avatar} size={42} />
                     <span className="flex-1 min-w-0">

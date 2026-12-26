@@ -48,7 +48,8 @@ export default function FloatingVideoPlayer() {
 
   if (!st.visible || !st.src) return null;
 
-  const winW = getWinW();
+  const isCircle = st.shape === "circle";
+  const winW = isCircle ? Math.min(200, getWinW()) : getWinW();
 
   const onHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -107,7 +108,12 @@ export default function FloatingVideoPlayer() {
           autoPlay
           playsInline
           preload="auto"
-          className="w-full max-h-[240px] bg-black block"
+          onLoadedMetadata={(e) => {
+            if (st.startTime > 0 && Number.isFinite(e.currentTarget.duration) && st.startTime < e.currentTarget.duration) {
+              try { e.currentTarget.currentTime = st.startTime; } catch { /* noop */ }
+            }
+          }}
+          className={`w-full bg-black block ${isCircle ? "aspect-square object-cover" : "max-h-[240px]"}`}
         />
       </div>
     </ModalPortal>

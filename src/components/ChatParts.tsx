@@ -16,7 +16,7 @@ import {
   IconMicOff, IconPin, IconPictureInPicture, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, IconVolumeOff, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner,
 } from "./ui";
 
-const REACTION_EMOJIS = ["❤️", "👍", "🔥", "😂", "😮", "😢"];
+const REACTION_EMOJIS = ["❤️", "👍", "🔥", "😂", "😮", "😢", "😍", "🥰", "😁", "🤔", "🤯", "😡", "🥳", "🤩", "👏", "🙏", "💯", "🎉"];
 export { REACTION_EMOJIS };
 
 /* ---------- превью ссылок (Open Graph с сервера, SSRF-защищённый /api/link-preview) ---------- */
@@ -313,6 +313,11 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
   const [muted, setMuted] = useState(false); // по умолчанию со звуком при клике
   const [hovered, setHovered] = useState(false);
   const [buffered, setBuffered] = useState(0);
+  const playingRef = useRef(false);
+  const endedRef = useRef(false);
+  const timeRef = useRef(0);
+  const srcRef = useRef({ src, dur, poster: safePoster });
+  srcRef.current = { src, dur, poster: safePoster };
 
   /* blob-URL создаётся синхронно — к первому нажатию источник уже готов */
   const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
@@ -323,19 +328,35 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
   useEffect(() => {
     /* Смена источника (обновление file_token/переход): сбрасываем состояние и висящие слушатели. */
     clearRetry(); clearCan();
+    playingRef.current = false; endedRef.current = false; timeRef.current = 0;
     setPlaying(false); setProg(0); setFailed(false); setBuffered(0);
   }, [url]);
   useEffect(() => () => {
     clearRetry(); clearCan();
     if (url.startsWith("blob:")) URL.revokeObjectURL(url);
   }, [url]);
+  /* Уход из чата во время воспроизведения: продолжаем в глобальном PiP. */
+  useEffect(() => () => {
+    if (!playingRef.current || endedRef.current) return;
+    const info = srcRef.current;
+    if (!info?.src) return;
+    globalVideoPlayer.open({
+      src: info.src,
+      title: "Видеосообщение",
+      poster: info.poster || undefined,
+      startTime: timeRef.current,
+      shape: "circle",
+    });
+  }, []);
 
   const toggle = () => {
     const v = ref.current;
     if (!v) return;
     clearRetry();
-    if (playing) { v.pause(); setPlaying(false); return; }
+    if (playing) { v.pause(); playingRef.current = false; setPlaying(false); return; }
     globalPlayer.pause();
+    globalVideoPlayer.close();
+    endedRef.current = false;
     /* После ошибки повторное нажатие пробует снова (раньше failed навсегда
        блокировал плеер); play() ждёт готовности данных (canplay). */
     if (failed) setFailed(false);
@@ -344,7 +365,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
     v.muted = false;
     const doPlay = () => {
       clearRetry(); clearCan();
-      v.play().then(() => setPlaying(true)).catch(() => setFailed(true));
+      v.play().then(() => { setPlaying(true); playingRef.current = true; endedRef.current = false; }).catch(() => { playingRef.current = false; setFailed(true); });
     };
     if (v.readyState >= 2) { doPlay(); return; }
     clearCan();
@@ -412,10 +433,10 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
         {safePoster && <img src={safePoster} alt="" className={`absolute inset-0 w-full h-full object-cover ${playing ? "opacity-0" : "opacity-100"} transition-opacity`} />}
         <video ref={ref} src={url} playsInline preload="metadata" muted={muted}
           className="w-full h-full object-cover"
-          onTimeUpdate={(e) => { if (!dragRef.current) setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }}
-          onEnded={() => { clearRetry(); setPlaying(false); setProg(0); }}
+          onTimeUpdate={(e) => { timeRef.current = e.currentTarget.currentTime || 0; if (!dragRef.current) setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0); }}
+          onEnded={() => { clearRetry(); playingRef.current = false; endedRef.current = true; setPlaying(false); setProg(0); }}
           onPlay={() => clearRetry()}
-          onError={() => { clearRetry(); setFailed(true); }}
+          onError={() => { clearRetry(); playingRef.current = false; setFailed(true); }}
           onProgress={(e) => { const v = e.currentTarget; if (v.buffered.length && v.duration) setBuffered(v.buffered.end(v.buffered.length - 1) / v.duration); }} />
         {!playing && !failed && (
           <span className="absolute inset-0 flex items-center justify-center" style={{ background: "rgba(2,6,12,0.32)" }}>
@@ -472,10 +493,13 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
           e.stopPropagation();
           clearRetry();
           const v = ref.current;
+          const at = v?.currentTime || 0;
           if (v) v.pause();
+          playingRef.current = false;
+          endedRef.current = true;
           setPlaying(false);
           /* исходный src для data:, а не локальный blob-url: VideoCircle отзывает url при размонтировании */
-          globalVideoPlayer.open({ src: src.startsWith("data:") ? src : url, title: "Видеосообщение", poster: safePoster || undefined });
+          globalVideoPlayer.open({ src: src.startsWith("data:") ? src : url, title: "Видеосообщение", poster: safePoster || undefined, startTime: at, shape: "circle" });
         }}
         className="absolute top-1.5 left-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer control-motion z-10"
         style={{ background: "rgba(2,6,12,0.74)", border: "1px solid rgba(255,255,255,0.2)" }}
@@ -546,7 +570,7 @@ export function PollBubble({ m, meId, votes, onVote }: { m: db.MessageRow; meId:
 
 /* ---------- пузырь сообщения ---------- */
 export interface BubbleProps {
-  m: db.MessageRow; mine: boolean; showSender: boolean; senderName: string; read: boolean; delivered: boolean;
+  m: db.MessageRow; mine: boolean; showSender: boolean; senderName: string; senderTag?: string | null; read: boolean; delivered: boolean;
   reactions: db.ReactionRow[]; meId: string; highlighted: boolean;
   replyToMsg: db.MessageRow | null; replyToSender: string | null;
   /** Свайп по сообщению = ответить именно на него (не на его родителя). */
@@ -760,7 +784,7 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
 }
 
 function BubbleInner(p: BubbleProps) {
-  const { m, mine, showSender, senderName, read, delivered, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onSwipeReply, onContextMenu, onDelete, onSenderClick, onOpenVideoModal, autoLoadMedia, vibration } = p;
+  const { m, mine, showSender, senderName, senderTag, read, delivered, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onSwipeReply, onContextMenu, onDelete, onSenderClick, onOpenVideoModal, autoLoadMedia, vibration } = p;
   /* Ручная загрузка фото по касанию (когда автоскачивание выключено настройкой/сетью) */
   const [mediaUnlocked, setMediaUnlocked] = useState(false);
   /* Миниатюра фото: приоритет — thumbFileId (отдельный файл на сервере),
@@ -806,10 +830,8 @@ function BubbleInner(p: BubbleProps) {
   const threshold = 60; // порог для ответа
 
   const handlePointerDown = (e: React.PointerEvent) => {
-    // Только для тач-устройств (мобильные)
+    // Только для тач-устройств (мобильные/нативные приложения)
     if (e.pointerType !== "touch") return;
-    // Только для чужих сообщений, не для своих
-    if (mine) return;
     // Не начинать свайп, если клик по вложению/кнопке
     const target = e.target as HTMLElement;
     if (target.closest('button, a, video, audio, img')) return;
@@ -819,7 +841,7 @@ function BubbleInner(p: BubbleProps) {
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (e.pointerType !== "touch" || mine) return;
+    if (e.pointerType !== "touch") return;
     const dx = startX.current - e.clientX; // положительное = свайп влево
     const dy = e.clientY - startY.current;
     if (!isDragging.current) {
@@ -836,7 +858,7 @@ function BubbleInner(p: BubbleProps) {
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    if (e.pointerType !== "touch" || mine) return;
+    if (e.pointerType !== "touch") return;
     if (!isDragging.current) return;
     isDragging.current = false;
     const dx = startX.current - e.clientX;
@@ -884,24 +906,22 @@ function BubbleInner(p: BubbleProps) {
           const suppress = (ev: MouseEvent) => { ev.preventDefault(); ev.stopPropagation(); window.removeEventListener("click", suppress, true); };
           window.addEventListener("click", suppress, true);
           window.setTimeout(() => window.removeEventListener("click", suppress, true), 400);
-          onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.left + 40, clientY: Math.min(r.top, window.innerHeight - 360) } as unknown as React.MouseEvent);
+          onContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.left + 40, clientY: Math.max(8, Math.min(r.top, window.innerHeight - 360)) } as unknown as React.MouseEvent);
           if (vibration) { try { navigator.vibrate?.(30); } catch { /* нет вибрации */ } }
         }, 460);
-        // Swipe-to-reply: только для чужих сообщений
-        if (!mine) {
-          handlePointerDown(e);
-        }
+        // Swipe-to-reply по свайпу сообщения влево
+        handlePointerDown(e);
       }}
       onPointerMove={(e) => {
         if (e.pointerType !== "touch") return;
         const dx = e.clientX - pressStart.current.x;
         const dy = e.clientY - pressStart.current.y;
         if (longPress.current && dx * dx + dy * dy > 64) { window.clearTimeout(longPress.current); longPress.current = null; }
-        if (!mine) handlePointerMove(e);
+        handlePointerMove(e);
       }}
       onPointerUp={(e) => {
         if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
-        if (!mine) handlePointerUp(e);
+        handlePointerUp(e);
       }}
       onPointerCancel={(e) => {
         if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
@@ -915,7 +935,7 @@ function BubbleInner(p: BubbleProps) {
     >
       <div className={`relative flex flex-col min-w-0 max-w-[82%] sm:max-w-[68%] ${mine ? "items-end" : "items-start"}`} style={swipeStyle}>
         {/* Подсказка «Ответить» при свайпе */}
-        {!mine && swipeX > 0 && (
+        {swipeX > 0 && (
           <div className="absolute left-1 top-1/2 -translate-y-1/2 flex items-center gap-1.5 text-[var(--acc-ink)] text-[11px] font-bold whitespace-nowrap pointer-events-none glass-deep rounded-full px-2 py-1"
             style={replyHintStyle}>
             <IconReply size={14} /> Ответить
@@ -930,11 +950,15 @@ function BubbleInner(p: BubbleProps) {
           {showSender && !m.forwarded_from && (
             onSenderClick ? (
               <button onClick={(e) => { e.stopPropagation(); onSenderClick(m.sender_id); }}
-                className="block max-w-full truncate text-left text-[12px] font-bold mb-0.5 hover:underline cursor-pointer" style={{ color: c1 }}>
-                {senderName}
+                className="inline-flex items-center gap-1.5 max-w-full text-left text-[12px] font-bold mb-0.5 hover:underline cursor-pointer" style={{ color: c1 }}>
+                <span className="truncate min-w-0">{senderName}</span>
+                {senderTag && <span className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] leading-none font-bold text-[var(--acc)] border border-[color-mix(in_srgb,var(--acc)_45%,transparent)]">{senderTag}</span>}
               </button>
             ) : (
-              <div className="max-w-full truncate text-[12px] font-bold mb-0.5" style={{ color: c1 }}>{senderName}</div>
+              <div className="inline-flex items-center gap-1.5 max-w-full text-[12px] font-bold mb-0.5" style={{ color: c1 }}>
+                <span className="truncate min-w-0">{senderName}</span>
+                {senderTag && <span className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] leading-none font-bold text-[var(--acc)] border border-[color-mix(in_srgb,var(--acc)_45%,transparent)]">{senderTag}</span>}
+              </div>
             )
           )}
           {replyToMsg && (
@@ -1079,12 +1103,12 @@ function BubbleInner(p: BubbleProps) {
         {/* быстрый выбор реакции */}
         {pickerOpen && (
           <div
-            className={`screen-fade absolute z-20 -top-11 ${mine ? "right-0" : "left-0"} glass-deep rounded-full px-2 py-1.5 flex gap-0.5`}
+            className={`screen-fade absolute z-20 bottom-full mb-1 ${mine ? "right-0" : "left-0"} glass-deep rounded-2xl px-1.5 py-1.5 grid grid-cols-9 gap-0.5`}
             onClick={(e) => e.stopPropagation()}>
             {REACTION_EMOJIS.map((e) => (
               <button key={e} type="button"
                 onClick={() => { onReact(e); onTogglePicker(); }}
-                className={`text-[19px] px-1 rounded-lg cursor-pointer ${myReaction === e ? "bg-[var(--g-hover)]" : ""}`}>
+                className={`w-7 h-7 flex items-center justify-center text-[19px] rounded-lg cursor-pointer ${myReaction === e ? "bg-[var(--g-hover)]" : ""}`}>
                 <span className="emoji-anim energy-emoji-reaction inline-block">{e}</span>
               </button>
             ))}
@@ -1103,7 +1127,7 @@ function bubbleEqual(a: BubbleProps, b: BubbleProps): boolean {
     a.mine === b.mine && a.read === b.read && a.delivered === b.delivered && a.highlighted === b.highlighted && a.pinned === b.pinned &&
     a.autoLoadMedia === b.autoLoadMedia && a.vibration === b.vibration &&
     a.sendState === b.sendState &&
-    a.senderName === b.senderName && a.showSender === b.showSender && a.meId === b.meId &&
+    a.senderName === b.senderName && a.senderTag === b.senderTag && a.showSender === b.showSender && a.meId === b.meId &&
     a.replyToSender === b.replyToSender &&
     a.replyToMsg?.id === b.replyToMsg?.id && a.replyToMsg?.text === b.replyToMsg?.text && a.replyToMsg?.kind === b.replyToMsg?.kind && a.replyToMsg?.edited === b.replyToMsg?.edited &&
     a.pickerOpen === b.pickerOpen && a.reactions.length === b.reactions.length &&

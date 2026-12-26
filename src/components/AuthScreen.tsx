@@ -131,12 +131,10 @@ export default function AuthScreen() {
                   />
                 </div>
               )}
-              <button
-                type="button"
-                onClick={() => i < step && go(i)}
+              <div
                 aria-label={`Шаг ${i + 1}: ${label}`}
                 aria-current={step === i ? "step" : undefined}
-                className={`flex flex-col items-center gap-1.5 ${i < step ? "cursor-pointer" : "cursor-default"}`}
+                className="flex flex-col items-center gap-1.5 cursor-default"
               >
                 <span
                   className={`step-digit control-motion font-display text-[17px] font-bold leading-none ${
@@ -152,7 +150,7 @@ export default function AuthScreen() {
                 <span className={`text-[10.5px] font-bold control-motion hidden sm:block ${step === i ? "text-[var(--tx)]" : "text-[var(--tx-faint)]"}`}>
                   {label}
                 </span>
-              </button>
+              </div>
             </div>
           ))}
         </div>

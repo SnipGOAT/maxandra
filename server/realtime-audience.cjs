@@ -86,6 +86,7 @@ function opAudience(op, lookup) {
     case "chat.meta":
     case "chat.delete":
     case "member.role":
+    case "member.tag":
     case "member.remove":
       addChats(row.chat_id ?? op.chat_id ?? op.id);
       addUsers(row.user_id ?? op.user_id);

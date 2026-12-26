@@ -117,8 +117,8 @@ export interface ChatMeta {
   /** Видеоаватар группы/канала (file_ref) и общие обои чата (file_ref или preset:*). */
   videoAvatar: string | null; wallpaper: string | null;
   description: string; privacy: "public" | "private"; inviteLink: string | null;
-  myRole: "owner" | "admin" | "member" | null;
-  other: UserRow | null; members: Array<UserRow & { role: string }>;
+  myRole: "owner" | "admin" | "moderator" | "member" | null;
+  other: UserRow | null; members: Array<UserRow & { role: string; tag?: string }>;
   /** Таймер автоудаления сообщений в чате (сек, 0 = выключено). Только для владельца/админа. */
   autoDeleteTimer: number;
 }
@@ -287,7 +287,7 @@ const SCHEMA = `
     title TEXT, avatar TEXT, video_avatar TEXT, description TEXT DEFAULT '', privacy TEXT DEFAULT 'public', invite_link TEXT,
     created_by TEXT, created_at INTEGER NOT NULL, auto_delete_timer INTEGER DEFAULT 0, wallpaper TEXT);
   CREATE TABLE IF NOT EXISTS chat_members(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT DEFAULT 'member',
-    joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
+    tag TEXT DEFAULT '', joined_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
   CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender_id TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'text', text TEXT, file_name TEXT, file_mime TEXT, file_data TEXT, file_ref TEXT, created_at INTEGER NOT NULL,
     reply_to TEXT, edited INTEGER DEFAULT 0, forwarded_from TEXT, extra TEXT, thread_post_id TEXT);
@@ -376,6 +376,7 @@ function schema(d: Database) {
     "ALTER TABLE chats ADD COLUMN privacy TEXT DEFAULT 'public'",
     "ALTER TABLE chats ADD COLUMN invite_link TEXT",
     "ALTER TABLE chats ADD COLUMN auto_delete_timer INTEGER DEFAULT 0",
+    "ALTER TABLE chat_members ADD COLUMN tag TEXT DEFAULT ''",
     "ALTER TABLE users ADD COLUMN video_avatar TEXT",
     "ALTER TABLE users ADD COLUMN birth_date TEXT",
     "ALTER TABLE users ADD COLUMN birth_date_display TEXT DEFAULT 'full'",
@@ -1292,9 +1293,9 @@ export function getChatMeta(chatId: string, meId: string): ChatMeta | null {
   const c = get<{ id: string; type: "direct" | "group" | "channel"; title: unknown; avatar: unknown; video_avatar: unknown; description: unknown; privacy: unknown; invite_link: unknown; auto_delete_timer: unknown; wallpaper: unknown }>(
     "SELECT id,type,title,avatar,video_avatar,description,privacy,invite_link,auto_delete_timer,wallpaper FROM chats WHERE id=?", [chatId]);
   if (!c) return null;
-  const members = all<RawUser & { role: string }>(
-    "SELECT u.*, m.role AS role FROM users u JOIN chat_members m ON m.user_id=u.id WHERE m.chat_id=?", [chatId]
-  ).map((r) => ({ ...toUser(r), role: String(r.role ?? "member") }));
+  const members = all<RawUser & { role: string; tag: string | null }>(
+    "SELECT u.*, m.role AS role, m.tag AS tag FROM users u JOIN chat_members m ON m.user_id=u.id WHERE m.chat_id=?", [chatId]
+  ).map((r) => ({ ...toUser(r), role: String(r.role ?? "member"), tag: String(r.tag ?? "") }));
   const other = c.type === "direct" ? members.find((m) => m.id !== meId) ?? null : null;
   const my = members.find((m) => m.id === meId);
   return {
@@ -1307,7 +1308,7 @@ export function getChatMeta(chatId: string, meId: string): ChatMeta | null {
     privacy: c.privacy === "private" ? "private" : "public",
     inviteLink: typeof c.invite_link === "string" ? c.invite_link : null,
     autoDeleteTimer: Number(c.auto_delete_timer) || 0,
-    myRole: my ? (my.role === "owner" ? "owner" : my.role === "admin" ? "admin" : "member") : null,
+    myRole: my ? (my.role === "owner" ? "owner" : my.role === "admin" ? "admin" : my.role === "moderator" ? "moderator" : "member") : null,
     other, members,
   };
 }
@@ -1518,10 +1519,10 @@ export function listChannels(meId: string): Array<{ id: string; title: string; s
     id: c.id, title: c.title, subscribed: mine.has(c.id),
   }));
 }
-export function myRole(chatId: string, meId: string): "owner" | "admin" | "member" | null {
+export function myRole(chatId: string, meId: string): "owner" | "admin" | "moderator" | "member" | null {
   const r = get<{ role: string }>("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?", [chatId, meId]);
   if (!r) return null;
-  return r.role === "owner" ? "owner" : r.role === "admin" ? "admin" : "member";
+  return r.role === "owner" ? "owner" : r.role === "admin" ? "admin" : r.role === "moderator" ? "moderator" : "member";
 }
 export function renameChat(chatId: string, title: string): void {
   mutate((d) => d.run("UPDATE chats SET title=? WHERE id=?", [title.trim(), chatId]));
@@ -1555,10 +1556,16 @@ export function updateChatMeta(chatId: string, patch: {
     ...(patch.autoDeleteTimer !== undefined ? { autoDeleteTimer: patch.autoDeleteTimer } : {}),
   });
 }
-/** Смена роли участника (owner/admin/member). */
-export function setMemberRole(chatId: string, userId: string, role: "admin" | "member"): void {
+/** Смена роли участника (owner/admin/moderator/member). */
+export function setMemberRole(chatId: string, userId: string, role: "admin" | "moderator" | "member"): void {
   mutate((d) => d.run("UPDATE chat_members SET role=? WHERE chat_id=? AND user_id=?", [role, chatId, userId]));
   net.push({ kind: "member.role", chat_id: chatId, user_id: userId, role });
+}
+/** Пользовательский тег/подпись участника (например, «Админ», «Модератор», «Пресс-служба»). */
+export function setMemberTag(chatId: string, userId: string, tag: string): void {
+  const clean = tag.replace(/[\r\n\t]+/g, " ").trim().slice(0, 24);
+  mutate((d) => d.run("UPDATE chat_members SET tag=? WHERE chat_id=? AND user_id=?", [clean, chatId, userId]));
+  net.push({ kind: "member.tag", chat_id: chatId, user_id: userId, tag: clean });
 }
 export function addMembers(chatId: string, memberIds: string[]): void {
   const nowTs = Date.now();
@@ -2679,7 +2686,7 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       d.run("INSERT OR IGNORE INTO chats(id,type,title,avatar,description,privacy,invite_link,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
         [str(r.id), str(r.type), str(r.title), str(r.avatar), str(r.description) ?? "", str(r.privacy) ?? "public", str(r.invite_link), str(r.created_by), num(r.created_at)]);
       const members = (o.members as Array<Record<string, unknown>>) ?? [];
-      members.forEach((m) => d.run("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [str(m.chat_id), str(m.user_id), str(m.role) ?? "member", num(m.joined_at)]));
+      members.forEach((m) => d.run("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role,tag,joined_at) VALUES(?,?,?,?,?)", [str(m.chat_id), str(m.user_id), str(m.role) ?? "member", str(m.tag) || "", num(m.joined_at)]));
       break;
     }
     case "chat.rename":
@@ -2708,6 +2715,9 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
     case "member.role":
       d.run("UPDATE chat_members SET role=? WHERE chat_id=? AND user_id=?", [str(g(o, "role")), str(g(o, "chat_id")), str(g(o, "user_id"))]);
       break;
+    case "member.tag":
+      d.run("UPDATE chat_members SET tag=? WHERE chat_id=? AND user_id=?", [str(g(o, "tag")), str(g(o, "chat_id")), str(g(o, "user_id"))]);
+      break;
     case "chat.delete": {
       const cid = str(g(o, "chat_id"));
       d.run("DELETE FROM message_deliveries WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)", [cid]);
@@ -2722,7 +2732,7 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       break;
     }
     case "member.add":
-      d.run("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [str(g(o, "chat_id")), str(g(o, "user_id")), str(g(o, "role")) ?? "member", num(g(o, "joined_at"))]);
+      d.run("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role,tag,joined_at) VALUES(?,?,?,?,?)", [str(g(o, "chat_id")), str(g(o, "user_id")), str(g(o, "role")) ?? "member", str(g(o, "tag")) || "", num(g(o, "joined_at"))]);
       d.run("DELETE FROM chat_bans WHERE chat_id=? AND user_id=?", [str(g(o, "chat_id")), str(g(o, "user_id"))]);
       break;
     case "member.remove":
@@ -3038,7 +3048,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     const ins = {
       user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,video_avatar,wallpaper,description,privacy,invite_link,created_by,created_at,auto_delete_timer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"),
-      member: db.prepare("INSERT OR REPLACE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)"),
+      member: db.prepare("INSERT OR REPLACE INTO chat_members(chat_id,user_id,role,tag,joined_at) VALUES(?,?,?,?,?)"),
       msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl,thread_post_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       read: db.prepare("INSERT OR REPLACE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)"),
       delivery: db.prepare("INSERT OR REPLACE INTO message_deliveries(message_id,user_id,delivered_at) VALUES(?,?,?)"),
@@ -3073,7 +3083,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
       if (i + 200 < s.users.length) await yieldToMain();
     }
     for (const c of s.chats) ins.chat.run([str(c.id), str(c.type), str(c.title), str(c.avatar), str(c.video_avatar), str(c.wallpaper), str(c.description) ?? "", str(c.privacy) ?? "public", str(c.invite_link), str(c.created_by), num(c.created_at), num(c.auto_delete_timer)]);
-    for (const m of s.members) ins.member.run([str(m.chat_id), str(m.user_id), str(m.role) ?? "member", num(m.joined_at)]);
+    for (const m of s.members) ins.member.run([str(m.chat_id), str(m.user_id), str(m.role) ?? "member", str((m as Record<string, unknown>).tag) || "", num(m.joined_at)]);
     for (let i = 0; i < s.messages.length; i += 150) {
       for (let j = i; j < Math.min(i + 150, s.messages.length); j++) {
         const m = s.messages[j];

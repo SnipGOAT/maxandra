@@ -280,7 +280,7 @@ export function StoryPublisher({ onClose, chatId, chatTitle }: { onClose: () => 
 
 /* ================= ПРОСМОТРЩИК ================= */
 export function StoryViewer({ userId, authorIds, chatId, onClose, initialStoryId, storiesOverride }: { userId: string; authorIds?: string[]; chatId?: string | null; onClose: () => void; initialStoryId?: string | null; storiesOverride?: db.StoryRow[] }) {
-  const { user, tick, pushToast } = useApp();
+  const { user, tick, pushToast, openChat, setTab } = useApp();
   const [authorId, setAuthorId] = useState(userId);
   const [idx, setIdx] = useState(0);
   const [startReady, setStartReady] = useState(false);
@@ -308,8 +308,11 @@ export function StoryViewer({ userId, authorIds, chatId, onClose, initialStoryId
     }) : []);
   }, [user, authorId, chatId, tick, storiesOverride]); // eslint-disable-line react-hooks/exhaustive-deps
   const authorIdx = authorIds ? authorIds.indexOf(authorId) : -1;
-  const mine = user?.id === authorId;
   const cur = startReady ? list[idx] : undefined;
+  /* Автор истории — тот, кто её опубликовал (в т.ч. от имени канала/группы).
+     Раньше для историй чата authorId был равен viewer id, и статистика/удаление
+     показывались всем зрителям. */
+  const mine = !!user && !!cur && cur.user_id === user.id;
 
   const authorStories = (id: string) => sortStoriesAsc(user ? db.userProfileStories(id, user.id).filter((s) => {
     const active = s.created_at + s.duration_h * 3600000 > Date.now();
@@ -494,21 +497,36 @@ export function StoryViewer({ userId, authorIds, chatId, onClose, initialStoryId
 
         {/* шапка */}
         <div className="absolute top-6 left-3 right-3 z-30 flex items-center gap-2.5">
-          <span className="rounded-full p-[2px]" style={{ background: "var(--acc)" }}>
-            <span className="block rounded-full p-[1.5px]" style={{ background: "rgba(2,6,12,0.7)" }}>
-              {chatMeta
-                ? <Avatar name={chatMeta.title || "Чат"} avatar={chatMeta.avatar} video={chatMeta.videoAvatar} size={34} />
-                : <Avatar name={author ? db.displayName(author) : "?"} avatar={author?.avatar} size={34} />}
+          <button
+            type="button"
+            onClick={() => {
+              if (chatId) { onClose(); openChat(chatId); return; }
+              if (!user || !author) return;
+              if (cur.user_id === user.id) { onClose(); setTab("profile"); return; }
+              const cid = db.openDirectChat(user.id, cur.user_id);
+              onClose();
+              openChat(cid);
+            }}
+            aria-label={chatId ? "Открыть чат" : mine ? "Открыть профиль" : `Написать ${author ? db.displayName(author) : ""}`}
+            title={chatId ? "Открыть чат" : mine ? "Мой профиль" : "Написать в личные сообщения"}
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+          >
+            <span className="rounded-full p-[2px] shrink-0" style={{ background: "var(--acc)" }}>
+              <span className="block rounded-full p-[1.5px]" style={{ background: "rgba(2,6,12,0.7)" }}>
+                {chatMeta
+                  ? <Avatar name={chatMeta.title || "Чат"} avatar={chatMeta.avatar} video={chatMeta.videoAvatar} size={34} />
+                  : <Avatar name={author ? db.displayName(author) : "?"} avatar={author?.avatar} video={author?.video_avatar} size={34} />}
+              </span>
             </span>
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="font-bold text-[13.5px] text-white truncate drop-shadow-sm">
-              {chatMeta ? (chatMeta.title || "Чат") : mine ? "Моя история" : (author ? db.displayName(author) : "История")}
-            </div>
-            <div className="text-[11px] text-[rgba(255,255,255,0.72)] truncate">
-              {mine ? `${formatDayLabel(cur.created_at)}, ${formatTime(cur.created_at)} · ${cur.duration_h} ч` : `${formatDayLabel(cur.created_at)}, ${formatTime(cur.created_at)}`}
-            </div>
-          </div>
+            <span className="min-w-0 flex-1">
+              <span className="font-bold text-[13.5px] text-white truncate drop-shadow-sm block group-hover:underline">
+                {chatMeta ? (chatMeta.title || "Чат") : mine ? "Моя история" : (author ? db.displayName(author) : "История")}
+              </span>
+              <span className="text-[11px] text-[rgba(255,255,255,0.72)] truncate block">
+                {mine ? `${formatDayLabel(cur.created_at)}, ${formatTime(cur.created_at)} · ${cur.duration_h} ч` : `${formatDayLabel(cur.created_at)}, ${formatTime(cur.created_at)}`}
+              </span>
+            </span>
+          </button>
           <div className="flex items-center gap-0.5 shrink-0">
             {mine && (
               <>
@@ -595,7 +613,6 @@ export function StoryViewer({ userId, authorIds, chatId, onClose, initialStoryId
                       style={{ background: "rgba(2,6,12,0.34)" }}>
                       <HeartIcon size={23} filled={liked} />
                     </button>
-                    {likes.length > 0 && <span>{likes.length}</span>}
                   </span>
                   <button onClick={() => { setReplyOpen(true); }} aria-label="Ответить" className="w-10 h-10 rounded-full flex items-center justify-center text-white cursor-pointer control-motion" style={{ background: "rgba(2,6,12,0.34)" }}>
                     <SendIcon size={20} />
