@@ -153,7 +153,8 @@ function opAudience(op, lookup) {
     case "settings.upsert": {
       const owner = row.user_id ?? op.user_id;
       addUsers(owner);
-      if (lookup.chatPartnersOf) addUsers(...(lookup.chatPartnersOf(owner) || []));
+      if (lookup.directPartnersOf) addUsers(...(lookup.directPartnersOf(owner) || []));
+      else if (lookup.chatPartnersOf) addUsers(...(lookup.chatPartnersOf(owner) || []));
       if (lookup.friendsOf) addUsers(...(lookup.friendsOf(owner) || []));
       break;
     }

@@ -7,6 +7,7 @@ type Lookup = {
   story: (storyId: string) => { user_id: string; privacy?: string } | null;
   friendsOf?: (userId: string) => string[];
   chatPartnersOf?: (userId: string) => string[];
+  directPartnersOf?: (userId: string) => string[];
 };
 let audience: {
   ALL: null;
@@ -33,6 +34,7 @@ const lookup: Lookup = {
   story: (id) => ({ s1: { user_id: "u1", privacy: "private" }, s2: { user_id: "u1", privacy: "friends" }, s3: { user_id: "u1", privacy: "all" } }[id] ?? null),
   friendsOf: () => ["u4"],
   chatPartnersOf: () => ["u2", "u3"],
+  directPartnersOf: () => ["u2"],
 };
 
 describe("real-time: аудитория операций", () => {
@@ -58,8 +60,8 @@ describe("real-time: аудитория операций", () => {
     expect(audience.opAudience({ kind: "pin.set", user_id: "u1", chat_id: "c1" }, lookup)).toEqual(["u1"]);
   });
 
-  it("настройки получают владелец, собеседники и друзья — но не весь сервер", () => {
-    expect(audience.opAudience({ kind: "settings.upsert", row: { user_id: "u1" } }, lookup)).toEqual(["u1", "u2", "u3", "u4"]);
+  it("настройки получают владелец, собеседники по личным чатам и друзья — но не участники групп/каналов", () => {
+    expect(audience.opAudience({ kind: "settings.upsert", row: { user_id: "u1" } }, lookup)).toEqual(["u1", "u2", "u4"]);
   });
 
   it("истории: личная — только автору, для друзей — друзьям, публичная — всем", () => {

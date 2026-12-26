@@ -3339,6 +3339,16 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
  * @param {object} payload - Дополнительные данные (chatId, messageId, etc.)
  */
 async function createNotification(userId, type, title, body, payload = {}) {
+  /* Уважаем настройки получателя: заглушённый чат и выключенные уведомления
+     не должны добавлять запись в колокольчик и WS-тост. */
+  const notifChatId = payload && payload.chatId ? String(payload.chatId) : "";
+  if (notifChatId) {
+    try {
+      if (db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(userId, notifChatId)) return null;
+      const st = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(userId);
+      if (st && Number(st.notifications) === 0) return null;
+    } catch { /* optional tables */ }
+  }
   const id = crypto.randomUUID();
   const createdAt = now();
   
@@ -6971,7 +6981,9 @@ app.get("/api/snapshot", (req, res) => {
   }
   const receiptOff = readReceiptsOffSet();
 
-  const peerIds = [...new Set([...directPartnersOf(me), ...friendRows.flatMap((f) => [f.user_id, f.friend_id])])]
+  /* Приватные переключатели (hideLastSeen/readReceipts) отдаём только собеседникам
+     по личным чатам и взаимным друзьям — как и в полном снапшоте. */
+  const peerIds = [...new Set([...directPartnersOf(me), ...mutualFriendIds(me)])]
     .filter((id) => id && id !== me);
   const ownSettings = db.prepare("SELECT * FROM settings WHERE user_id=?").get(me);
   const peerSettings = peerIds.length
@@ -7620,6 +7632,7 @@ function audienceFor(op) {
   return realtimeAudience.opAudience(op, {
     chatMembers: chatMembersOf,
     chatPartnersOf,
+    directPartnersOf,
     messageChat: messageChatOf,
     story: storyOf,
     friendsOf,

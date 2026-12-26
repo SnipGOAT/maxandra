@@ -589,6 +589,26 @@ test("channel: admins post, subscribers comment, mute/ban/unban, stats, stories,
   assert.equal(commentsAfter.status, 404);
 });
 
+test("live start notifications respect muted chats and disabled notifications", async () => {
+  const [a, b, c, d] = await Promise.all([register(), register(), register(), register()]);
+  const chatId = await createChat(a, "group", "Live Notify Group", [b, c, d]);
+  let r = await api("/api/sync", { token: b.token, body: { op: { kind: "mute.set", row: { user_id: b.id, chat_id: chatId } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", {
+    token: c.token,
+    body: { op: { kind: "settings.upsert", row: { user_id: c.id, theme: "midnight", sound: 1, notifications: 0, glass: 1, calls_seen: 0, prefs: "{}" } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  r = await api(`/api/chats/${chatId}/live/start`, { token: a.token, body: { title: "Notify check" } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(150);
+  const notified = async (u) => (await api("/api/notifications?limit=50", { method: "GET", token: u.token })).json.notifications.filter((n) => n.type === "live");
+  assert.equal((await notified(b)).length, 0, "muted member must not get live notification");
+  assert.equal((await notified(c)).length, 0, "notifications disabled must not get live notification");
+  assert.equal((await notified(d)).length, 1, "ordinary member gets live notification");
+  await api(`/api/live/${r.json.live.id}/end`, { token: a.token, body: {} });
+});
+
 test("blocked user cannot edit old messages or react in direct chat", async () => {
   const [a, b] = await Promise.all([register(), register()]);
   const chatId = await createDirect(a, b);
