@@ -210,7 +210,7 @@ export default function ChatsList() {
         <div className="flex items-center gap-1.5">
           <NotificationBell
             count={unreadNotificationsCount}
-            notifications={notifications.slice(0, 50)}
+            notifications={notifications}
             onMarkRead={markNotificationRead}
             onMarkAllRead={markAllNotificationsRead}
             onDelete={deleteNotification}

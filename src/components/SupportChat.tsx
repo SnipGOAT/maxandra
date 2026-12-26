@@ -5,20 +5,36 @@ import { useApp } from "../state/store";
 import { GlassButton, IconClose, IconSend, IconShield } from "./ui";
 import { ModalShell } from "./ChatParts";
 
+type SupportMessage = { id: string; message: string; created_at: number; sender_id: string };
+const sameSupportMessages = (a: SupportMessage[], b: SupportMessage[]) =>
+  a.length === b.length && a.every((m, i) => m.id === b[i].id && m.message === b[i].message && m.sender_id === b[i].sender_id);
+
 export default function SupportChat({ onClose }: { onClose: () => void }) {
   const { user, pushToast } = useApp();
-  const [messages, setMessages] = useState<Array<{ id: string; message: string; created_at: number; sender_id: string }>>([]);
+  const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const nearBottomRef = useRef(true);
+  const pendingIdsRef = useRef<Set<string>>(new Set());
 
   const load = useCallback(async (silent = false) => {
     if (!user) return;
     if (!silent) setLoading(true);
     try {
       const data = await net.apiSupportList();
-      if (data?.messages) setMessages(data.messages);
+      if (data?.messages) {
+        const incoming = data.messages as SupportMessage[];
+        for (const id of [...pendingIdsRef.current]) {
+          if (incoming.some((m) => m.id === id)) pendingIdsRef.current.delete(id);
+        }
+        setMessages((prev) => {
+          const pending = prev.filter((m) => pendingIdsRef.current.has(m.id) && !incoming.some((x) => x.id === m.id));
+          const merged = [...incoming, ...pending];
+          return sameSupportMessages(prev, merged) ? prev : merged;
+        });
+      }
     } catch { /* ignored */ } finally {
       if (!silent) setLoading(false);
     }
@@ -36,7 +52,7 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   };
 
-  useEffect(() => { scrollBottom(); }, [messages]);
+  useEffect(() => { if (nearBottomRef.current) scrollBottom(); }, [messages]);
 
   const send = async () => {
     if (!input.trim() || sending) return;
@@ -46,7 +62,9 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
       const res = await net.apiSupportSend(text);
       if (res) {
         setInput("");
-        setMessages((prev) => [...prev, { id: res.id, message: text, created_at: res.created_at, sender_id: user?.id ?? "" }]);
+        pendingIdsRef.current.add(res.id);
+        nearBottomRef.current = true;
+        setMessages((prev) => [...prev.filter((m) => m.id !== res.id), { id: res.id, message: text, created_at: res.created_at, sender_id: user?.id ?? "" }]);
         scrollBottom();
       } else {
         pushToast("error", "Ошибка", "Не удалось отправить сообщение");
@@ -72,7 +90,14 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
           Напишите ваше сообщение в поддержку. Администратор ответит в этом чате.
         </p>
 
-        <div className="flex-1 min-h-0 overflow-y-auto pr-2 scroll-slim" ref={scrollRef}>
+        <div
+          className="flex-1 min-h-0 overflow-y-auto pr-2 scroll-slim"
+          ref={scrollRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          }}
+        >
           {loading ? (
             <div className="py-4 text-center text-[var(--tx-faint)]">Загрузка…</div>
           ) : messages.length === 0 ? (

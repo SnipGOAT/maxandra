@@ -972,3 +972,268 @@ test("chat delete and account purge clean related rows", async () => {
   assert.equal(count("SELECT COUNT(*) n FROM chat_mutes WHERE chat_id=? AND muted_by=?", chat2, c.id), 0);
   raw.close();
 });
+
+test("removing an admin requires the owner", async () => {
+  const [owner, adm1, adm2] = await Promise.all([register(), register(), register()]);
+  const chatId = await createChat(owner, "group", "Admin removal", [adm1, adm2]);
+  for (const u of [adm1, adm2]) {
+    const r = await api("/api/sync", {
+      token: owner.token,
+      body: { op: { kind: "member.role", row: { chat_id: chatId, user_id: u.id, role: "admin" } } },
+    });
+    assert.equal(r.status, 200, r.text);
+  }
+  let r = await api("/api/sync", {
+    token: adm1.token,
+    body: { op: { kind: "member.remove", row: { chat_id: chatId, user_id: adm2.id } } },
+  });
+  assert.equal(r.status, 403, "admin must not remove another admin");
+  r = await api("/api/sync", {
+    token: owner.token,
+    body: { op: { kind: "member.remove", row: { chat_id: chatId, user_id: adm1.id } } },
+  });
+  assert.equal(r.status, 200, r.text);
+});
+
+test("account deletion transfers ownership of groups and channels", async () => {
+  const [a, b, c, d, e] = await Promise.all([register(), register(), register(), register(), register()]);
+  const transferGroup = await createChat(a, "group", "Transfer ownership", [b]);
+  const soloGroup = await createChat(a, "group", "Solo owner", []);
+  let r = await api("/api/auth/delete-account", { token: a.token, body: { password: "StrongPass!123" } });
+  assert.equal(r.status, 200, r.text);
+
+  let raw = new Database(path.join(dataDir, "maxandra.db"));
+  raw.pragma("busy_timeout = 5000");
+  const ownerRow = raw.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(transferGroup, b.id);
+  assert.equal(ownerRow?.role, "owner", "remaining member should become owner");
+  assert.equal(Number(raw.prepare("SELECT COUNT(*) n FROM chats WHERE id=?").get(soloGroup).n), 0, "empty group should be removed with its owner");
+  raw.close();
+
+  const adminLogin = await api("/api/auth/login", { body: { username: "testadmin", password: "AdminTestPass!123" } });
+  assert.equal(adminLogin.status, 200, adminLogin.text);
+  const channelId = await createChat(c, "channel", "Admin delete owner", [d, e]);
+  r = await api(`/api/admin/users/${c.id}/delete`, { token: adminLogin.json.token, body: {} });
+  assert.equal(r.status, 200, r.text);
+
+  raw = new Database(path.join(dataDir, "maxandra.db"));
+  raw.pragma("busy_timeout = 5000");
+  const newOwner = raw.prepare("SELECT user_id, role FROM chat_members WHERE chat_id=? AND role='owner'").all(channelId);
+  assert.equal(newOwner.length, 1, "channel must still have exactly one owner");
+  assert.ok([d.id, e.id].includes(newOwner[0].user_id), "ownership should pass to a remaining member");
+  raw.close();
+});
+
+test("admin deletion of a channel post also removes its thread comments", async () => {
+  const [owner, subscriber] = await Promise.all([register(), register()]);
+  const chatId = await createChat(owner, "channel", "Comment cascade", [subscriber]);
+  const postId = `post-${crypto.randomUUID()}`;
+  let r = await api("/api/sync", {
+    token: owner.token,
+    body: { op: { kind: "msg.upsert", row: { id: postId, chat_id: chatId, sender_id: owner.id, kind: "text", text: "post", created_at: Date.now() } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  const commentId = `comment-${crypto.randomUUID()}`;
+  r = await api("/api/sync", {
+    token: subscriber.token,
+    body: { op: { kind: "msg.upsert", row: { id: commentId, chat_id: chatId, sender_id: subscriber.id, kind: "text", text: "comment", created_at: Date.now(), thread_post_id: postId } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", {
+    token: subscriber.token,
+    body: { op: { kind: "react.set", message_id: commentId, emoji: "👍", created_at: Date.now() } },
+  });
+  assert.equal(r.status, 200, r.text);
+  const adminLogin = await api("/api/auth/login", { body: { username: "testadmin", password: "AdminTestPass!123" } });
+  assert.equal(adminLogin.status, 200, adminLogin.text);
+  r = await api(`/api/admin/messages/${postId}/delete`, { token: adminLogin.json.token, body: {} });
+  assert.equal(r.status, 200, r.text);
+
+  const raw = new Database(path.join(dataDir, "maxandra.db"));
+  raw.pragma("busy_timeout = 5000");
+  const count = (sql, ...args) => Number(raw.prepare(sql).get(...args)?.n || 0);
+  assert.equal(count("SELECT COUNT(*) n FROM messages WHERE id IN (?,?)", postId, commentId), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM reactions WHERE message_id=?", commentId), 0);
+  raw.close();
+});
+
+test("public channel link preview does not expose thread comments as posts", async () => {
+  const [owner, subscriber, stranger] = await Promise.all([register(), register(), register()]);
+  const chatId = `channel-${crypto.randomUUID().slice(0, 18)}`;
+  const slug = `slug_${crypto.randomUUID().slice(0, 8)}`;
+  let r = await api("/api/sync", {
+    token: owner.token,
+    body: {
+      op: {
+        kind: "chat.upsert",
+        row: { id: chatId, type: "channel", title: "Public preview", avatar: null, created_by: owner.id, created_at: Date.now(), privacy: "public", invite_link: slug },
+        members: [
+          { chat_id: chatId, user_id: owner.id, role: "owner", joined_at: Date.now() },
+          { chat_id: chatId, user_id: subscriber.id, role: "member", joined_at: Date.now() },
+        ],
+      },
+    },
+  });
+  assert.equal(r.status, 200, r.text);
+  const postId = `post-${crypto.randomUUID()}`;
+  r = await api("/api/sync", {
+    token: owner.token,
+    body: { op: { kind: "msg.upsert", row: { id: postId, chat_id: chatId, sender_id: owner.id, kind: "text", text: "public post", created_at: Date.now() } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  await sleep(10);
+  r = await api("/api/sync", {
+    token: subscriber.token,
+    body: { op: { kind: "msg.upsert", row: { id: `comment-${crypto.randomUUID()}`, chat_id: chatId, sender_id: subscriber.id, kind: "text", text: "SECRET-COMMENT", created_at: Date.now(), thread_post_id: postId } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  const preview = await api(`/api/channels/by-link?link=${encodeURIComponent(slug)}`, { method: "GET", token: stranger.token });
+  assert.equal(preview.status, 200, preview.text);
+  const texts = (preview.json.channel.posts || []).map((p) => p.text);
+  assert.ok(texts.includes("public post"), "top-level post should stay in preview");
+  assert.ok(!texts.some((t) => String(t).includes("SECRET-COMMENT")), "thread comment must not leak into link preview");
+});
+
+test("TOTP secret is encrypted at rest and still verifies", async () => {
+  const a = await register();
+  const setup = await api("/api/auth/totp/setup", { token: a.token, body: {} });
+  assert.equal(setup.status, 200, setup.text);
+  const secret = setup.json.secret;
+  assert.ok(secret && secret.length >= 16);
+  const b32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const key = [];
+  let bits = 0, value = 0;
+  for (const ch of secret.toUpperCase()) {
+    const idx = b32.indexOf(ch);
+    if (idx < 0) continue;
+    value = (value << 5) | idx; bits += 5;
+    if (bits >= 8) { key.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  const totp = (counter) => {
+    const buf = Buffer.alloc(8); buf.writeBigUInt64BE(BigInt(counter), 0);
+    const h = crypto.createHmac("sha1", Buffer.from(key)).update(buf).digest();
+    const off = h[h.length - 1] & 15;
+    return String((((h[off] & 127) << 24) | (h[off + 1] << 16) | (h[off + 2] << 8) | h[off + 3]) % 1000000).padStart(6, "0");
+  };
+  const counter = Math.floor(Date.now() / 30000);
+  let r = await api("/api/auth/totp/enable", { token: a.token, body: { secret, code: totp(counter), password: "StrongPass!123" } });
+  assert.equal(r.status, 200, r.text);
+  let raw = new Database(path.join(dataDir, "maxandra.db"));
+  raw.pragma("busy_timeout = 5000");
+  const stored = raw.prepare("SELECT totp_secret FROM users WHERE id=?").get(a.id)?.totp_secret || "";
+  raw.close();
+  assert.ok(stored.startsWith("enc:v1:"), "TOTP secret must be encrypted at rest: " + stored);
+  assert.ok(!stored.includes(secret), "plaintext TOTP secret must not be stored");
+
+  const login = await api("/api/auth/login", { body: { username: (await api("/api/auth/me", { method: "GET", token: a.token })).json.username, password: "StrongPass!123" } });
+  assert.equal(login.status, 200, login.text);
+  assert.equal(login.json.totp_required, true, login.text);
+  r = await api("/api/auth/totp/verify", { body: { userId: a.id, totpToken: login.json.totp_token, code: totp(counter + 1) } });
+  assert.equal(r.status, 200, r.text);
+  assert.ok(r.json.token, "TOTP verification should issue session token");
+});
+
+test("email verification tokens are stored hashed", async () => {
+  const a = await register();
+  const me = await api("/api/auth/me", { method: "GET", token: a.token });
+  assert.equal(me.status, 200, me.text);
+  let raw = new Database(path.join(dataDir, "maxandra.db"));
+  raw.pragma("busy_timeout = 5000");
+  raw.prepare("UPDATE users SET email='hash-test@example.test', email_verified=0 WHERE id=?").run(a.id);
+  const r = await api("/api/auth/request-verification", { body: { username: me.json.username } });
+  assert.equal(r.status, 200, r.text);
+  const stored = raw.prepare("SELECT verification_token FROM users WHERE id=?").get(a.id)?.verification_token || "";
+  raw.close();
+  assert.match(stored, /^[0-9a-f]{64}$/, "verification token should be stored as SHA-256 hash");
+});
+
+test("invalid web push subscription is removed after permanent send failure", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const chatId = await createDirect(a, b);
+  const pr = await api("/api/push/register", {
+    token: b.token,
+    body: { endpoint: "https://example.com/maxandra-invalid-push", keys: { p256dh: "abc", auth: "def" }, platform: "web" },
+  });
+  assert.equal(pr.status, 200, pr.text);
+  const msgId = `msg-${crypto.randomUUID()}`;
+  const sent = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "msg.upsert", row: { id: msgId, chat_id: chatId, sender_id: a.id, kind: "text", text: "push cleanup", created_at: Date.now() } } },
+  });
+  assert.equal(sent.status, 200, sent.text);
+  await sleep(800);
+  const dbg = await api("/api/push/debug", { method: "GET", token: b.token });
+  assert.equal(dbg.status, 200, dbg.text);
+  assert.equal(dbg.json.count, 0, "invalid subscription should be pruned: " + dbg.text);
+});
+
+test("non-object prefs and extra are rejected and legacy poisoned rows do not break snapshots or deletion", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  let r = await api("/api/sync", { token: a.token, body: { op: { kind: "settings.upsert", row: { user_id: a.id, theme: "midnight", prefs: "null" } } } });
+  assert.equal(r.status, 400, r.text);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "settings.upsert", row: { user_id: a.id, prefs: "[1,2]" } } } });
+  assert.equal(r.status, 400, r.text);
+  const chatId = await createChat(a, "group", "Poison delete", [b]);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.upsert", row: { id: `m-${crypto.randomUUID()}`, chat_id: chatId, sender_id: a.id, kind: "text", text: "bad extra", created_at: Date.now(), extra: "null" } } } });
+  assert.equal(r.status, 400, r.text);
+  const msgId = `legacy-${crypto.randomUUID()}`;
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.upsert", row: { id: msgId, chat_id: chatId, sender_id: a.id, kind: "text", text: "legacy poison", created_at: Date.now() } } } });
+  assert.equal(r.status, 200, r.text);
+  const raw = new Database(path.join(dataDir, "maxandra.db"));
+  raw.pragma("busy_timeout = 5000");
+  raw.prepare("UPDATE settings SET prefs='null' WHERE user_id=?").run(a.id);
+  raw.prepare("UPDATE messages SET extra='null' WHERE id=?").run(msgId);
+  raw.close();
+  const snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.equal(snap.status, 200, snap.text);
+  const del = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.delete", row: { chat_id: chatId, id: chatId } } } });
+  assert.equal(del.status, 200, del.text);
+});
+
+test("reports ignore injected foreign chat_id and message_id", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const victimChat = await createChat(b, "group", "Victim report chat", []);
+  const victimMsg = `vm-${crypto.randomUUID()}`;
+  let r = await api("/api/sync", { token: b.token, body: { op: { kind: "msg.upsert", row: { id: victimMsg, chat_id: victimChat, sender_id: b.id, kind: "text", text: "victim message", created_at: Date.now() } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/reports", { token: a.token, body: { target_type: "user", target_id: b.id, reason: "spam", chat_id: victimChat, message_id: victimMsg } });
+  assert.equal(r.status, 200, r.text);
+  const raw = new Database(path.join(dataDir, "maxandra.db"));
+  raw.pragma("busy_timeout = 5000");
+  const row = raw.prepare("SELECT chat_id, message_id FROM spam_reports WHERE id=?").get(r.json.id);
+  raw.close();
+  assert.equal(row.chat_id, null);
+  assert.equal(row.message_id, null);
+});
+
+test("channel pinning requires a manager role", async () => {
+  const [owner, subscriber] = await Promise.all([register(), register()]);
+  const chatId = await createChat(owner, "channel", "Pin channel", [subscriber]);
+  const postId = `post-${crypto.randomUUID()}`;
+  let r = await api("/api/sync", { token: owner.token, body: { op: { kind: "msg.upsert", row: { id: postId, chat_id: chatId, sender_id: owner.id, kind: "text", text: "pin target", created_at: Date.now() } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: subscriber.token, body: { op: { kind: "pinmsg.add", row: { id: `pin-${crypto.randomUUID()}`, chat_id: chatId, message_id: postId } } } });
+  assert.equal(r.status, 403, r.text);
+  r = await api("/api/sync", { token: owner.token, body: { op: { kind: "pinmsg.add", row: { id: `pin-${crypto.randomUUID()}`, chat_id: chatId, message_id: postId } } } });
+  assert.equal(r.status, 200, r.text);
+});
+
+test("chat.auto_delete broadcasts to chat members and blocked friends do not get realtime stories", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const chatId = await createChat(a, "channel", "Audience channel", [b]);
+  const sockB = await wsConnect(b.token);
+  await sleep(250);
+  sockB.inbox.length = 0;
+  let r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.auto_delete", row: { chat_id: chatId, auto_delete_timer: 3600 } } } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(300);
+  assert.ok(sockB.inbox.some((m) => m.t === "db" && m.op?.kind === "chat.auto_delete"), "auto_delete op should reach members");
+  r = await api(`/api/blocked-users/${b.id}`, { token: a.token, body: {} });
+  assert.equal(r.status, 200, r.text);
+  sockB.inbox.length = 0;
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "story.add", row: { id: `story-${crypto.randomUUID()}`, data: "data:image/png;base64,iVBORw0KGgo=", created_at: Date.now(), duration_h: 24, privacy: "all" } } } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(300);
+  const leaked = sockB.inbox.find((m) => m.t === "db" && m.op?.kind === "story.add" && String(m.op?.row?.data || m.op?.data || "").includes("iVBORw0KGgo"));
+  sockB.ws.close();
+  assert.equal(leaked, undefined, "blocked user must not receive story data over WS");
+});

@@ -31,6 +31,13 @@ function edit(rel, fn) {
   }
 }
 
+// package.json — веб-версия и __APP_VERSION__ в Vite
+edit("package.json", (s) => {
+  const pkg = JSON.parse(s);
+  pkg.version = version;
+  return JSON.stringify(pkg, null, 2) + "\n";
+});
+
 // Tauri (desktop): tauri.conf.json + Cargo.toml
 edit("src-tauri/tauri.conf.json", (s) => {
   const cfg = JSON.parse(s);

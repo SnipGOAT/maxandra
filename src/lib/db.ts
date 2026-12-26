@@ -1995,16 +1995,16 @@ export function sendMessage(args: {
 export function scheduleMessage(args: { chatId: string; senderId: string; senderName: string; text: string; deliverAt: number }): MessageRow {
   return sendMessage({ chatId: args.chatId, senderId: args.senderId, senderName: args.senderName, kind: "text", text: args.text, extra: JSON.stringify({ scheduledAt: args.deliverAt }) });
 }
-export function updateMessage(id: string, patch: { text?: string; fileName?: string | null; fileMime?: string | null; fileData?: string | null; fileBlob?: Blob }): void {
+export function updateMessage(id: string, patch: { text?: string; fileName?: string | null; fileMime?: string | null; fileData?: string | null; fileBlob?: Blob; extra?: string | null }): void {
   const replaceFile = !!(patch.fileBlob || (patch.fileData !== undefined && patch.fileData !== null));
   if (patch.fileBlob) void idbPutBlob(id, patch.fileBlob);
   mutate((d) => {
     d.run(
-      "UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime), file_data=CASE WHEN ? THEN NULL ELSE COALESCE(?,file_data) END, file_ref=CASE WHEN ? THEN NULL ELSE file_ref END, edited=1 WHERE id=?",
-      [patch.text ?? null, patch.fileName ?? null, patch.fileMime ?? null, patch.fileBlob ? 1 : 0, patch.fileBlob ? null : (patch.fileData ?? null), replaceFile ? 1 : 0, id]
+      "UPDATE messages SET text=COALESCE(?,text), file_name=COALESCE(?,file_name), file_mime=COALESCE(?,file_mime), file_data=CASE WHEN ? THEN NULL ELSE COALESCE(?,file_data) END, file_ref=CASE WHEN ? THEN NULL ELSE file_ref END, extra=COALESCE(?,extra), edited=1 WHERE id=?",
+      [patch.text ?? null, patch.fileName ?? null, patch.fileMime ?? null, patch.fileBlob ? 1 : 0, patch.fileBlob ? null : (patch.fileData ?? null), replaceFile ? 1 : 0, patch.extra ?? null, id]
     );
   });
-  net.push({ kind: "msg.update", id, text: patch.text, fileName: patch.fileName, fileMime: patch.fileMime, fileData: patch.fileBlob ? undefined : patch.fileData },
+  net.push({ kind: "msg.update", id, text: patch.text, fileName: patch.fileName, fileMime: patch.fileMime, fileData: patch.fileBlob ? undefined : patch.fileData, extra: patch.extra },
     undefined, patch.fileBlob ? { blob: patch.fileBlob, size: patch.fileBlob.size } : null);
 }
 export function deleteMessage(id: string): void {

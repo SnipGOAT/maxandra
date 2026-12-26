@@ -18,8 +18,7 @@ on:
         default: ""
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -30,6 +29,9 @@ jobs:
   web:
     name: Web + Docker (GHCR)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -358,8 +360,8 @@ jobs:
             echo "TAURI_SIGNING_PRIVATE_KEY=$RUNNER_TEMP/tauri-updater.key" >> "$GITHUB_ENV"
             echo "Updater signing enabled"
           else
-            echo "::warning::TAURI_SIGNING_PRIVATE_KEY secret is not set — building without signed updater artifacts (auto-update unavailable in this build)"
-            node -e "const fs=require('fs');const p='src-tauri/tauri.conf.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.bundle.createUpdaterArtifacts=false;fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')"
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY secret is not set — cannot build signed updater artifacts"
+            exit 1
           fi
 
       # macOS: без сертификата Tauri подписывает .app ad-hoc (signingIdentity "-"
@@ -501,6 +503,9 @@ jobs:
     if: github.event_name == 'push'
     needs: [web, android, ios, tauri, updater-json]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     steps:
       # Скачиваем только артефакты-ассеты: docker/build-push-action оставляет
       # служебный *.dockerbuild, на котором download-artifact падает при распаковке.

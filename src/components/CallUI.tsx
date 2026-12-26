@@ -114,7 +114,7 @@ export function CallUI() {
         if (rs) void audio.play().catch(() => undefined);
       }
     }
-  }, [state, callType, screenLocal, screenRemote, streamsTick]);
+  }, [state, callType, screenLocal, screenRemote, streamsTick, videoOff, remoteVideoOff]);
 
   const isConnected = state === "connected";
   const isIncoming = state === "incoming";

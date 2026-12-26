@@ -852,9 +852,22 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
     if (editing) {
       const hasChange = t !== (editing.text ?? "") || !!editReplace;
       if (!hasChange) { setText(""); clearComposer(); return; }
+      let extraPatch: string | undefined;
+      if (editReplace) {
+        const nextExtra = { ...db.parseExtra(editing) } as Record<string, unknown>;
+        delete nextExtra.thumbFileId;
+        if (editReplace.kind === "image") {
+          nextExtra.size = Math.round(((editReplace.b64 || "").length * 3) / 4);
+        } else {
+          const size = editReplace.file?.size ?? (editReplace.b64 ? Math.round((editReplace.b64.length * 3) / 4) : undefined);
+          if (size != null) nextExtra.size = size;
+          else delete nextExtra.size;
+        }
+        extraPatch = JSON.stringify(nextExtra);
+      }
       db.updateMessage(editing.id, {
         text: t,
-        ...(editReplace ? { fileName: editReplace.name, fileMime: editReplace.mime, fileData: editReplace.file ? undefined : editReplace.b64, fileBlob: editReplace.file } : {}),
+        ...(editReplace ? { fileName: editReplace.name, fileMime: editReplace.mime, fileData: editReplace.file ? undefined : editReplace.b64, fileBlob: editReplace.file, extra: extraPatch } : {}),
       });
       pushToast("success", "Сообщение изменено");
     } else {
@@ -1485,7 +1498,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
           <span className="hidden sm:block">
           <NotificationBell
             count={unreadNotificationsCount}
-            notifications={notifications.slice(0, 50)}
+            notifications={notifications}
             onMarkRead={markNotificationRead}
             onMarkAllRead={markAllNotificationsRead}
             onDelete={deleteNotification}
@@ -2078,7 +2091,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             {menu.msg.sender_id === user.id && (menu.msg.kind === "text" || menu.msg.kind === "image" || menu.msg.kind === "file") && !db.isScheduledPending(menu.msg) && (
               <MenuRow icon={<IconEdit size={16} />} label="Изменить" onClick={() => startEdit(menu.msg)} />
             )}
-            {menu.msg.kind !== "poll" && (
+            {(isDirect || isManager) && menu.msg.kind !== "poll" && (
               pinnedIds.has(menu.msg.id)
                 ? <MenuRow icon={<IconPin size={16} />} label="Открепить" onClick={() => { db.unpinMessage(chatId, menu.msg.id); setMenu(null); }} />
                 : <MenuRow icon={<IconPin size={16} />} label="Закрепить" onClick={() => { db.pinMessage(chatId, menu.msg.id, user.id); setMenu(null); }} />

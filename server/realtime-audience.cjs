@@ -78,10 +78,10 @@ function opAudience(op, lookup) {
     /* ---------- чаты и участники ---------- */
     case "chat.upsert": {
       addChats(row.id);
-      addUsers(row.created_by);
       for (const m of op.members || []) addUsers(m && m.user_id);
       break;
     }
+    case "chat.auto_delete":
     case "chat.rename":
     case "chat.meta":
     case "chat.delete":

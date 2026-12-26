@@ -42,15 +42,17 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
     try {
       await net.apiCreateChatFolder({ id, title, emoji: "📁" });
       setNewFolderTitle("");
-      setFolders([...folders, { id, user_id: userId, title, emoji: "📁", created_at: Date.now(), chat_ids: [] }]);
+      setFolders((prev) => [...prev, { id, user_id: userId, title, emoji: "📁", created_at: Date.now(), chat_ids: [] }]);
       notifyChanged();
     } catch { /* ошибка сети — папка не создана */ }
   };
 
   const deleteFolder = async (id: string) => {
-    try { await net.apiDeleteChatFolder(id); } catch { /* noop */ }
-    setFolders(folders.filter((f) => f.id !== id));
-    notifyChanged();
+    try {
+      await net.apiDeleteChatFolder(id);
+      setFolders((prev) => prev.filter((f) => f.id !== id));
+      notifyChanged();
+    } catch { /* ошибка сети — оставляем папку в списке */ }
   };
 
   const addChat = async (folderId: string) => {
@@ -58,16 +60,20 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
     if (!chatId) return;
     try {
       await net.apiAddChatToFolder(folderId, chatId);
-      setFolders(folders.map((f) => f.id === folderId ? { ...f, chat_ids: [...(f.chat_ids || []), chatId] } : f));
-      setAddPick({ ...addPick, [folderId]: "" });
+      setFolders((prev) => prev.map((f) => f.id === folderId && !(f.chat_ids || []).includes(chatId)
+        ? { ...f, chat_ids: [...(f.chat_ids || []), chatId] } : f));
+      setAddPick((prev) => ({ ...prev, [folderId]: "" }));
       notifyChanged();
-    } catch { /* noop */ }
+    } catch { /* ошибка сети — не меняем локальный список */ }
   };
 
   const removeChat = async (folderId: string, chatId: string) => {
-    try { await net.apiRemoveChatFromFolder(folderId, chatId); } catch { /* noop */ }
-    setFolders(folders.map((f) => f.id === folderId ? { ...f, chat_ids: (f.chat_ids || []).filter((c) => c !== chatId) } : f));
-    notifyChanged();
+    try {
+      await net.apiRemoveChatFromFolder(folderId, chatId);
+      setFolders((prev) => prev.map((f) => f.id === folderId
+        ? { ...f, chat_ids: (f.chat_ids || []).filter((c) => c !== chatId) } : f));
+      notifyChanged();
+    } catch { /* ошибка сети — не меняем локальный список */ }
   };
 
   return (

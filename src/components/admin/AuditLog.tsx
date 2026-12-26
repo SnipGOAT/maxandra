@@ -96,27 +96,50 @@ export function AdminAudit() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page]);
 
-  const exportCsv = () => {
-    const head = ["Время", "Админ", "Действие", "Тип цели", "Цель", "IP", "Детали"];
-    const rows = logs.map((l) => [
-      new Date(l.created_at).toISOString(),
-      l.admin_username || l.admin_id,
-      ACTION_LABEL[l.action] || l.action,
-      l.target_type || "",
-      l.target_id || "",
-      l.ip || "",
-      (l.details || "").replace(/[\r\n;]+/g, " "),
-    ]);
-    const csv = [head, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\n");
-    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `maxandra-audit-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  const [exporting, setExporting] = useState(false);
+
+  const exportCsv = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const all: AuditEntry[] = [];
+      let total = Infinity;
+      for (let p = 1; p <= 500 && all.length < total; p++) {
+        const params = new URLSearchParams({ page: String(p), limit: "100" });
+        if (search.trim()) params.set("admin_id", search.trim());
+        if (action) params.set("action", action);
+        if (targetType) params.set("target_type", targetType);
+        const data = await net.adminGet<AuditResponse>(`/audit?${params}`);
+        total = Number(data.total || 0);
+        const chunk = data.logs || [];
+        all.push(...chunk);
+        if (!chunk.length) break;
+      }
+      const head = ["Время", "Админ", "Действие", "Тип цели", "Цель", "IP", "Детали"];
+      const rows = all.map((l) => [
+        new Date(l.created_at).toISOString(),
+        l.admin_username || l.admin_id,
+        ACTION_LABEL[l.action] || l.action,
+        l.target_type || "",
+        l.target_id || "",
+        l.ip || "",
+        (l.details || "").replace(/[\r\n;]+/g, " "),
+      ]);
+      const csv = [head, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\n");
+      const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `maxandra-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось экспортировать журнал");
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -126,7 +149,7 @@ export function AdminAudit() {
         description="Каждое действие администратора фиксируется: кто, что, когда, с какого IP."
         actions={
           <>
-            <AdminButton onClick={exportCsv} disabled={logs.length === 0}>
+            <AdminButton onClick={() => void exportCsv()} disabled={logs.length === 0 || exporting}>
               <IconDownload size={15} />
               Экспорт CSV
             </AdminButton>

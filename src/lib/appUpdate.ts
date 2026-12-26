@@ -106,7 +106,7 @@ let pendingTauriUpdate: { downloadAndInstall: (onEvent?: (event: unknown) => voi
  * Проверяет наличие обновления. Возвращает информацию только если установлена
  * версия старше последней. На вебе и при ошибках сети — null (тихо).
  */
-export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
+export async function checkForAppUpdate(options: { throwOnError?: boolean } = {}): Promise<AppUpdateInfo | null> {
   const platform = detectNativePlatform();
   if (!platform) return null;
   try {
@@ -130,9 +130,15 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
     const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
       headers: { Accept: "application/vnd.github+json" },
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (options.throwOnError) throw new Error(`Сервер обновлений ответил ${res.status}`);
+      return null;
+    }
     const parsed = parseGitHubRelease(await res.json());
-    if (!parsed) return null;
+    if (!parsed) {
+      if (options.throwOnError) throw new Error("Некорректный ответ сервера обновлений");
+      return null;
+    }
     if (compareVersions(parsed.version, current) <= 0) return null;
     return {
       platform,
@@ -142,7 +148,8 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
       downloadUrl: platform === "android" ? parsed.apkUrl : parsed.releaseUrl,
       releaseUrl: parsed.releaseUrl,
     };
-  } catch {
+  } catch (e) {
+    if (options.throwOnError) throw e;
     return null;
   }
 }
@@ -191,14 +198,19 @@ export async function downloadAndInstallAppUpdate(
     let total = 0;
     let downloaded = 0;
     await pendingTauriUpdate.downloadAndInstall((event: unknown) => {
-      const e = event as { type?: string; payload?: { contentLength?: number; chunkLength?: number } };
-      if (e.type === "Started" && e.payload?.contentLength) {
-        total = e.payload.contentLength;
+      const e = event as {
+        event?: string; data?: { contentLength?: number; chunkLength?: number };
+        type?: string; payload?: { contentLength?: number; chunkLength?: number };
+      };
+      const kind = e.event ?? e.type;
+      const data = e.data ?? e.payload;
+      if (kind === "Started" && data?.contentLength) {
+        total = data.contentLength;
         downloaded = 0;
-      } else if (e.type === "Progress" && e.payload?.chunkLength) {
-        downloaded += e.payload.chunkLength;
+      } else if (kind === "Progress" && data?.chunkLength) {
+        downloaded += data.chunkLength;
         if (total > 0) onProgress?.(Math.min(1, downloaded / total));
-      } else if (e.type === "Finished") {
+      } else if (kind === "Finished") {
         onProgress?.(1);
       }
     });

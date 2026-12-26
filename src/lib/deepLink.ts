@@ -34,34 +34,44 @@ export function deepLinkAppPath(rawUrl: string): string | null {
   }
 }
 
+const SEEN_AUTH_KEY = "maxandra.deeplink.auth.v1";
+const SEEN_AUTH_TTL_MS = 10 * 60 * 1000;
+
+/** Долговременная дедупликация нужна только одноразовым auth-ссылкам:
+    Capacitor может повторно отдать launch URL после перезагрузки WebView.
+    Обычные ссылки (chat/profile) должны открываться повторно. */
+function wasAuthLinkSeen(value: string): boolean {
+  if (!parseAutoLoginCode(value)) return false;
+  try {
+    const rec = JSON.parse(localStorage.getItem(SEEN_AUTH_KEY) || "null") as { url?: string; at?: number } | null;
+    return !!rec && rec.url === value && Date.now() - Number(rec.at || 0) < SEEN_AUTH_TTL_MS;
+  } catch { return false; }
+}
+function markAuthLinkSeen(value: string): void {
+  if (!parseAutoLoginCode(value)) return;
+  try { localStorage.setItem(SEEN_AUTH_KEY, JSON.stringify({ url: value, at: Date.now() })); } catch { /* noop */ }
+}
+
 /** Вызывается один раз при старте приложения (на web — no-op). */
 export async function initDeepLinkListener(): Promise<void> {
   if (listenerStarted || typeof window === "undefined" || !isCapacitorPlatform()) return;
   listenerStarted = true;
   try {
     const { App } = await import("@capacitor/app");
-    const SEEN_KEY = "maxandra.deeplink.last";
     let lastUrl = "";
     let lastAt = 0;
-    const markedSeen = (value: string): boolean => {
-      try { return localStorage.getItem(SEEN_KEY) === value; } catch { return false; }
-    };
-    const markSeen = (value: string) => {
-      try { localStorage.setItem(SEEN_KEY, value); } catch { /* noop */ }
-    };
     const deliver = (url: string | undefined | null) => {
       const value = String(url || "");
       if (!value) return;
       /* На холодном старте Capacitor может отдать один и тот же URL и через
-         appUrlOpen, и через getLaunchUrl, а после перезагрузки WebView —
-         снова вернуть исходный launch URL. Одноразовый код уже использован,
-         поэтому повторно тот же deep link не обрабатываем (иначе 401). */
+         appUrlOpen, и через getLaunchUrl; короткий in-memory дедуп гасит дубль.
+         Одноразовые auth-коды дополнительно не повторяем после reload WebView. */
       const now = Date.now();
       if (value === lastUrl && now - lastAt < 4000) return;
-      if (markedSeen(value)) return;
+      if (wasAuthLinkSeen(value)) return;
       lastUrl = value;
       lastAt = now;
-      if (handler) { markSeen(value); void handler(value); }
+      if (handler) { markAuthLinkSeen(value); void handler(value); }
       else pendingUrl = value;
     };
     await App.addListener("appUrlOpen", (ev) => deliver(ev?.url));
@@ -77,7 +87,7 @@ export function setDeepLinkHandler(fn: DeepLinkHandler | null): void {
   if (fn && pendingUrl) {
     const u = pendingUrl;
     pendingUrl = null;
-    try { localStorage.setItem("maxandra.deeplink.last", u); } catch { /* noop */ }
+    markAuthLinkSeen(u);
     void fn(u);
   }
 }

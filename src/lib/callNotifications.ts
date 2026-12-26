@@ -16,6 +16,7 @@ import {
   playNotificationSound,
   navigateToChat
 } from "./tauri-adapter";
+import { isVibrationEnabled } from "./utils";
 
 /* ================= WEB NOTIFICATIONS ================= */
 let webNotifPermission: NotificationPermission | null = null;
@@ -50,7 +51,6 @@ export function showWebCallNotification(title: string, body: string): void {
 }
 
 /* ================= TAURI LOCAL NOTIFICATIONS ================= */
-const CALL_CHANNEL_ID = "calls";
 let tauriNotifsReady = false;
 
 /* LocalNotifications принимает id только как 32-битное целое: Date.now() (13 цифр)
@@ -95,7 +95,7 @@ export async function showNativeCallNotification(
   if (!tauriNotifsReady) return;
 
   try {
-    await tauriShowCallNotification(fromName, callId, fromUserId);
+    await tauriShowCallNotification(fromName, callId, fromUserId, isVibrationEnabled());
   } catch (e) {
     console.warn("[notifications] Не удалось показать native notification:", e);
   }

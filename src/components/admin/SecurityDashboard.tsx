@@ -101,7 +101,8 @@ export function AdminSecurity() {
     try {
       const res = await net.adminPost<{ created?: number }>("/security/scan", {});
       pushToast("success", "Сканирование завершено", `Новых инцидентов: ${res.created ?? 0}`);
-      await load(1);
+      if (page !== 1) setPage(1);
+      else await load(1);
     } catch (err) {
       pushToast("error", "Ошибка сканирования", err instanceof Error ? err.message : "");
     } finally {

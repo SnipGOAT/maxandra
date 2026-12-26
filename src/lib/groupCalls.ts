@@ -71,6 +71,7 @@ let snapshot: GroupCallSnapshot = INITIAL;
 const listeners = new Set<() => void>();
 let initialized = false;
 let incomingTimer: number | null = null;
+let mediaPending = false;
 
 function emit(): void {
   const next: Record<string, GroupParticipant> = {};
@@ -422,12 +423,22 @@ async function acquireMedia(callType: GroupCallType): Promise<MediaStream> {
 export async function startGroupCall(chatId: string, callType: GroupCallType): Promise<void> {
   initGroupCalls();
   globalPlayer.pause();
-  if (snapshot.status !== "idle") throw new Error("Уже идёт звонок");
+  if (mediaPending || snapshot.status !== "idle") throw new Error("Уже идёт звонок");
   if (!net.isServer()) throw new Error("Групповые звонки доступны при подключении к серверу");
   const me = meId();
   const meta = db.getChatMeta(chatId, me);
   if (!meta || meta.type !== "group") throw new Error("Групповой звонок доступен только в группах");
-  const localStream = await acquireMedia(callType);
+  mediaPending = true;
+  let localStream: MediaStream;
+  try {
+    localStream = await acquireMedia(callType);
+    if (snapshot.status !== "idle") {
+      localStream.getTracks().forEach((t) => t.stop());
+      throw new Error("Уже идёт звонок");
+    }
+  } finally {
+    mediaPending = false;
+  }
   const callId = `${me}-${Date.now()}`;
   snapshot = {
     ...INITIAL, status: "connected", chatId, chatTitle: meta.title || "Группа",
@@ -443,10 +454,20 @@ export async function startGroupCall(chatId: string, callType: GroupCallType): P
 export async function acceptGroupCall(): Promise<void> {
   initGroupCalls();
   globalPlayer.pause();
-  if (snapshot.status !== "incoming" || !snapshot.chatId || !snapshot.callId) return;
+  if (mediaPending || snapshot.status !== "incoming" || !snapshot.chatId || !snapshot.callId) return;
   clearIncomingTimer();
   const { chatId, callId, incomingCallType, incomingFrom: from } = snapshot;
-  const localStream = await acquireMedia(incomingCallType);
+  mediaPending = true;
+  let localStream: MediaStream;
+  try {
+    localStream = await acquireMedia(incomingCallType);
+  } finally {
+    mediaPending = false;
+  }
+  if (snapshot.status !== "incoming" || snapshot.callId !== callId) {
+    localStream.getTracks().forEach((t) => t.stop());
+    return;
+  }
   snapshot = {
     ...snapshot, status: "connected", callType: incomingCallType, localStream,
     incomingFrom: null, videoOff: !localStream.getVideoTracks().length,

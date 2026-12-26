@@ -26,6 +26,7 @@ class ApiClient {
   String baseUrl;
   final http.Client _http;
   final String clientId = const Uuid().v4();
+  static const _requestTimeout = Duration(seconds: 15);
 
   String? token;
   String? csrfToken;
@@ -35,7 +36,7 @@ class ApiClient {
 
   Future<void> _ensureCsrf() async {
     if (csrfToken != null) return;
-    final res = await _http.get(_u('/api/csrf-token'));
+    final res = await _http.get(_u('/api/csrf-token')).timeout(_requestTimeout);
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     csrfToken = body['csrfToken']?.toString();
     final cookie = res.headers['set-cookie'];
@@ -54,7 +55,7 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> _getJson(String path) async {
-    final res = await _http.get(_u(path), headers: _headers());
+    final res = await _http.get(_u(path), headers: _headers()).timeout(_requestTimeout);
     if (res.statusCode == 401) token = null;
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode >= 400) {
@@ -66,11 +67,13 @@ class ApiClient {
   Future<Map<String, dynamic>> _postJson(
       String path, Map<String, dynamic> payload) async {
     await _ensureCsrf();
-    final res = await _http.post(
-      _u(path),
-      headers: {..._headers(post: true), 'Content-Type': 'application/json'},
-      body: jsonEncode(payload),
-    );
+    final res = await _http
+        .post(
+          _u(path),
+          headers: {..._headers(post: true), 'Content-Type': 'application/json'},
+          body: jsonEncode(payload),
+        )
+        .timeout(_requestTimeout);
     if (res.statusCode == 401) token = null;
     final body = res.body.isEmpty
         ? <String, dynamic>{}

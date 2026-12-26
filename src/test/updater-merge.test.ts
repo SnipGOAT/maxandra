@@ -57,10 +57,18 @@ describe("merge-updater-json", () => {
       "MAXandra_2.0.3_universal.app.tar.gz.sig": "sig-mac",
       "Maxandra_2.0.3_amd64.AppImage": "linux",
       "Maxandra_2.0.3_amd64.AppImage.sig": "sig-linux",
+      "MAXandra_2.0.3_x64_en-US.msi": "msi",
+      "MAXandra_2.0.3_x64_en-US.msi.sig": "sig-msi",
     });
     expect(res.status).toBe(0);
-    expect(Object.keys(res.json.platforms).sort()).toEqual(["darwin-aarch64", "darwin-x86_64", "linux-x86_64", "windows-x86_64"]);
+    expect(Object.keys(res.json.platforms).sort()).toEqual([
+      "darwin-aarch64", "darwin-x86_64", "linux-x86_64",
+      "windows-x86_64", "windows-x86_64-msi", "windows-x86_64-nsis",
+    ]);
     expect(res.json.platforms["darwin-aarch64"].url).toBe(res.json.platforms["darwin-x86_64"].url);
+    expect(res.json.platforms["windows-x86_64"].url).toMatch(/x64-setup\.exe$/);
+    expect(res.json.platforms["windows-x86_64-nsis"].url).toMatch(/x64-setup\.exe$/);
+    expect(res.json.platforms["windows-x86_64-msi"].url).toMatch(/x64_en-US\.msi$/);
     expect(res.json.version).toBe("2.0.3");
   });
 });

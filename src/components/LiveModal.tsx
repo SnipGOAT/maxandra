@@ -50,10 +50,10 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   const [remoteScreenStream, setRemoteScreenStream] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [screenBusy, setScreenBusy] = useState(false);
-  useEscapeClose(true, onClose);
 
   const liveRef = useRef<net.LiveInfo | null>(live);
   liveRef.current = live;
+  const mountedRef = useRef(true);
   const localRef = useRef<MediaStream | null>(null);
   localRef.current = localStream;
   const hostPcsRef = useRef<Map<string, HostPeerEntry>>(new Map());
@@ -143,7 +143,11 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     };
     pc.onconnectionstatechange = () => { if (pc.connectionState === "connected") setConnected(true); };
     viewerPendingIceRef.current = [];
-    await net.apiLiveJoin(info.id, false).then((r) => setViewers(r.viewers)).catch(() => {});
+    await net.apiLiveJoin(info.id, false).then((r) => { if (mountedRef.current && viewerPcRef.current === pc) setViewers(r.viewers); }).catch(() => {});
+    if (!mountedRef.current || viewerPcRef.current !== pc) {
+      void net.apiLiveJoin(info.id, true).catch(() => undefined);
+      return;
+    }
     net.rtLive({ chatId, liveId: info.id, kind: "join", to: info.host_id });
   };
 
@@ -151,20 +155,27 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   const startHosting = async () => {
     if (!user || starting) return;
     setStarting(true);
+    let stream: MediaStream | null = null;
     try {
-      let stream: MediaStream | null = null;
       try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true }); } catch { /* пробуем аудио */ }
       if (!stream) {
         try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { /* нет доступа */ }
       }
-      if (!stream) { pushToast("error", "Нет доступа к камере и микрофону", "Разрешите доступ, чтобы начать эфир"); setStarting(false); return; }
+      if (!stream) { pushToast("error", "Нет доступа к камере и микрофону", "Разрешите доступ, чтобы начать эфир"); return; }
+      if (!mountedRef.current) { stream.getTracks().forEach((t) => t.stop()); return; }
       const res = await net.apiStartLive(chatId, title.trim().slice(0, 120) || "Прямой эфир");
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        void net.apiEndLive(res.live.id).catch(() => undefined);
+        return;
+      }
       setLive(res.live);
       setLocalStream(stream);
     } catch (e) {
-      pushToast("error", "Не удалось начать эфир", e instanceof Error ? e.message : undefined);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (mountedRef.current) pushToast("error", "Не удалось начать эфир", e instanceof Error ? e.message : undefined);
     } finally {
-      setStarting(false);
+      if (mountedRef.current) setStarting(false);
     }
   };
 
@@ -174,6 +185,11 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     cleanupMedia();
     onClose();
   };
+
+  useEscapeClose(true, () => {
+    if (hostMode && liveRef.current) void endHosting(true);
+    else onClose();
+  });
 
   /* Пересогласование peer-соединения ведущего (например, при старте/остановке
      демонстрации экрана): оффер уходит зрителю, ответ приходит в signal-хендлере. */
@@ -284,7 +300,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
       const uid = user?.id || "";
       if (kind === "started") {
         const started = msg.live as net.LiveInfo;
-        if (!hostMode && !hostMode) { setLive((prev) => prev || started); setEnded(false); }
+        if (!hostMode) { setLive((prev) => prev || started); setEnded(false); }
         return;
       }
       if (kind === "ended") {
@@ -375,6 +391,9 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     viewerIdRef.current = live.id;
     void connectViewerRef.current(live);
     return () => {
+      const pc = viewerPcRef.current;
+      viewerPcRef.current = null;
+      if (pc) { try { pc.close(); } catch { /* noop */ } }
       const info = liveRef.current;
       if (info) {
         net.rtLive({ chatId, liveId: info.id, kind: "leave", to: info.host_id });
@@ -387,7 +406,10 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     if (comments.length) commentEndRef.current?.scrollIntoView({ block: "end" });
   }, [comments.length]);
 
-  useEffect(() => () => { cleanupRef.current(); }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; cleanupRef.current(); };
+  }, []);
 
   const sendComment = async () => {
     const t = text.trim();

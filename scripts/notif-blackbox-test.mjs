@@ -145,7 +145,7 @@ ok("ответ B: себе пуш не ушёл", !L.includes(`У пользов
 // 6. Снапшот: подписки на месте (не удалены из-за .invalid)
 const dbg = await api("/api/push/debug", undefined, regB.token);
 const summary = JSON.stringify(dbg.json);
-ok("push/debug: у B 2 подписки (web+ios)", /"platform":"(web|ios)"/g.test(summary) && (summary.match(/"platform"/g) || []).length >= 2, summary.slice(0, 300));
+ok("push/debug: web-подписка B на месте (невалидный iOS-токен вычищается после ошибки FCM)", /"platform":"web"/.test(summary) && (summary.match(/"platform"/g) || []).length >= 1, summary.slice(0, 300));
 
 // 7. /api/call-notify: доступ только для авторизованных, без «звонка самому себе»
 const anon = await fetch(`${BASE}/api/call-notify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: BID, callId: "c1" }) });

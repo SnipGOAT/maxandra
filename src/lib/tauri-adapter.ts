@@ -297,9 +297,17 @@ export async function initLocalNotifications(): Promise<void> {
         if (perm.display === "prompt" && capacitorPlatform() !== "android") {
           await LocalNotifications.requestPermissions();
         }
-        await LocalNotifications.createChannel({ id: "messages", name: "Сообщения", description: "Уведомления о новых сообщениях", importance: 5, sound: "notification_sound", vibration: true });
-        await LocalNotifications.createChannel({ id: "calls", name: "Звонки", description: "Входящие звонки", importance: 5, sound: "default", vibration: true, bypassDnd: true });
-        await LocalNotifications.createChannel({ id: "silent", name: "Без звука", description: "Тихие уведомления", importance: 3, vibration: false });
+        if (capacitorPlatform() === "android") {
+          /* createChannel есть только на Android: на iOS он reject-ит и раньше
+             ломал всю инициализацию (listener и флаг initialized). */
+          try {
+            await LocalNotifications.createChannel({ id: "messages", name: "Сообщения", description: "Уведомления о новых сообщениях", importance: 5, sound: "notification_sound", vibration: true });
+            await LocalNotifications.createChannel({ id: "messages_no_vib", name: "Сообщения без вибрации", description: "Уведомления о новых сообщениях без вибрации", importance: 5, sound: "notification_sound", vibration: false });
+            await LocalNotifications.createChannel({ id: "calls_v2", name: "Звонки", description: "Входящие звонки", importance: 5, sound: "notification_sound", vibration: true });
+            await LocalNotifications.createChannel({ id: "calls_v2_no_vib", name: "Звонки без вибрации", description: "Входящие звонки без вибрации", importance: 5, sound: "notification_sound", vibration: false });
+            await LocalNotifications.createChannel({ id: "silent", name: "Без звука", description: "Тихие уведомления", importance: 3, vibration: false });
+          } catch (e) { console.warn('[Local Notifications] Channel setup failed:', e); }
+        }
         if (!localNotifActionBound) {
           localNotifActionBound = true;
           void LocalNotifications.addListener("localNotificationActionPerformed", (a: any) => {
@@ -317,12 +325,22 @@ export async function initLocalNotifications(): Promise<void> {
   return localNotifInitInFlight;
 }
 
-export async function showLocalNotification(data: { title: string; body: string; notification_id?: number; channel_id?: string; sound?: string; extra?: any; ongoing?: boolean; auto_cancel?: boolean }): Promise<number> {
+function androidChannelFor(channelId: string | undefined, vibration = true): string {
+  const id = channelId || "messages";
+  if (id === "silent") return "silent";
+  const noVib = vibration === false;
+  if (id === "calls" || id === "calls_v2") return noVib ? "calls_v2_no_vib" : "calls_v2";
+  if (id === "messages") return noVib ? "messages_no_vib" : "messages";
+  return id;
+}
+
+export async function showLocalNotification(data: { title: string; body: string; notification_id?: number; channel_id?: string; sound?: string; extra?: any; ongoing?: boolean; auto_cancel?: boolean; vibration?: boolean }): Promise<number> {
   if (!localNotifsInitialized) await initLocalNotifications();
   if (isCapacitorPlatform()) {
     const { plugin: LocalNotifications } = await loadCapacitorLocal();
     const id = data.notification_id ?? (Math.floor(Math.random() * 2000000000) + 1);
-    await LocalNotifications.schedule({ notifications: [{ id, title: data.title, body: data.body, channelId: data.channel_id || "messages", sound: data.sound, extra: data.extra ?? undefined, ongoing: !!data.ongoing }] });
+    const channelId = capacitorPlatform() === "android" ? androidChannelFor(data.channel_id, data.vibration) : data.channel_id;
+    await LocalNotifications.schedule({ notifications: [{ id, title: data.title, body: data.body, channelId, sound: data.sound, extra: data.extra ?? undefined, ongoing: !!data.ongoing }] });
     return id;
   }
   /* Tauri v2 передаёт аргументы Rust-команд в camelCase (notificationId). */
@@ -331,7 +349,7 @@ export async function showLocalNotification(data: { title: string; body: string;
 
 export async function cancelNotification(id: number): Promise<void> {
   if (isCapacitorPlatform()) {
-    try { const { plugin: LocalNotifications } = await loadCapacitorLocal(); await LocalNotifications.cancel({ notifications: [{ id }] }); } catch { /* noop */ }
+    try { if (!localNotifsInitialized) await initLocalNotifications(); const { plugin: LocalNotifications } = await loadCapacitorLocal(); await LocalNotifications.cancel({ notifications: [{ id }] }); } catch { /* noop */ }
     return;
   }
   await invoke('cancel_notification', { notificationId: id });
@@ -401,12 +419,14 @@ function callNotifId(callId: string): number {
 
 export async function initCallNotifications(): Promise<void> { await initLocalNotifications(); }
 
-export async function showCallNotification(fromName: string, callId: string, fromUserId: string): Promise<void> {
+export async function showCallNotification(fromName: string, callId: string, fromUserId: string, vibration = true): Promise<void> {
   if (isCapacitorPlatform()) {
     try {
       if (!localNotifsInitialized) await initLocalNotifications();
       const { plugin: LocalNotifications } = await loadCapacitorLocal();
-      await LocalNotifications.schedule({ notifications: [{ id: callNotifId(callId), title: "📹 Входящий видеозвонок", body: `От ${fromName}. Нажмите, чтобы принять.`, channelId: "calls", sound: "default", ongoing: true, autoCancel: false, extra: { callId, fromUserId, type: "call" } }] });
+      const sound = capacitorPlatform() === "ios" ? "default" : "notification_sound";
+      const channelId = capacitorPlatform() === "android" ? androidChannelFor("calls", vibration) : "calls_v2";
+      await LocalNotifications.schedule({ notifications: [{ id: callNotifId(callId), title: "📹 Входящий видеозвонок", body: `От ${fromName}. Нажмите, чтобы принять.`, channelId, sound, ongoing: true, autoCancel: false, extra: { callId, fromUserId, type: "call" } }] });
     } catch (e) { console.warn("[Call Notifications] Capacitor show failed:", e); }
     return;
   }

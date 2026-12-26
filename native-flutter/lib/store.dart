@@ -70,7 +70,11 @@ class MessengerStore extends ChangeNotifier {
         await store.loadSnapshot();
         store._connectWs();
       } catch (_) {
-        /* офлайн: остаёмся на кэше; 401 сбросит сессию при следующем запросе */
+        /* 401/отозванный токен: api уже обнулил token — сбрасываем сессию,
+           а не показываем чаты без авторизации. При офлайне остаёмся на кэше. */
+        if (store.api.token == null) {
+          await store.logout();
+        }
       }
     }
     store.booted = true;

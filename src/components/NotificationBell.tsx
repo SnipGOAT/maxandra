@@ -90,17 +90,22 @@ export function NotificationBell({
     return undefined;
   }, [open]);
 
-  // Group notifications by date
+  // Pagination: show limited number of notifications, with "Load more"
+  const visibleNotifications = useMemo(() => notifications.slice(0, visibleCount), [notifications, visibleCount]);
+  const hasMore = notifications.length > visibleCount;
+  const loadMore = () => setVisibleCount((prev) => prev + 50);
+
+  // Group only the currently visible slice so "Load more" actually reveals older items.
   const grouped = useMemo(() => {
     const groups: Record<string, Notification[]> = {};
-    for (const n of notifications) {
+    for (const n of visibleNotifications) {
       const d = new Date(n.created_at);
       const key = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
       if (!groups[key]) groups[key] = [];
       groups[key].push(n);
     }
     return groups;
-  }, [notifications]);
+  }, [visibleNotifications]);
 
   const dateLabel = (key: string) => {
     const [y, m, d] = key.split('-').map(Number);
@@ -113,11 +118,6 @@ export function NotificationBell({
     if (date.toDateString() === yesterday.toDateString()) return 'Вчера';
     return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
   };
-
-  // Pagination: show limited number of notifications, with "Load more"
-  const visibleNotifications = useMemo(() => notifications.slice(0, visibleCount), [notifications, visibleCount]);
-  const hasMore = notifications.length > visibleCount;
-  const loadMore = () => setVisibleCount((prev) => prev + 50);
 
   if (!open && count === 0 && notifications.length === 0) {
     return (

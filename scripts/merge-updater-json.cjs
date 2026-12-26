@@ -55,7 +55,8 @@ if (fragmentFile) {
 function platformFor(file) {
   const name = path.basename(file).toLowerCase();
   /* Путь может быть выровнен (скачанные артефакты лежат плоско) — определяем платформу по расширению */
-  if (name.endsWith(".exe") || name.endsWith(".msi")) return ["windows-x86_64"];
+  if (name.endsWith(".exe")) return ["windows-x86_64", "windows-x86_64-nsis"];
+  if (name.endsWith(".msi")) return ["windows-x86_64-msi"];
   if (name.endsWith(".app.tar.gz")) {
     if (name.includes("x86_64") || name.includes("intel")) return ["darwin-x86_64"];
     if (name.includes("universal")) return ["darwin-aarch64", "darwin-x86_64"];

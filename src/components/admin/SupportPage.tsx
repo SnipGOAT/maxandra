@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as net from "../../lib/net";
 import { useApp } from "../../state/store";
 import { useRoute } from "../../lib/router";
@@ -81,11 +81,19 @@ export function AdminSupport() {
     void load();
   }, []);
 
-  /* Прямой переход /admin/support/:chatId открывает переписку из списка. */
+  const hydratedTicketRef = useRef<string | null>(null);
+
+  /* Прямой переход /admin/support/:chatId открывает переписку один раз для каждого URL;
+     последующие обновления списка/статуса не должны возвращать выбор на старый тикет. */
   useEffect(() => {
-    if (route.name !== "adminSupportTicket") return;
-    const ticket = tickets.find((t) => t.chat_id === route.ticketId);
-    if (ticket && selected?.chat_id !== ticket.chat_id) void openTicket(ticket);
+    if (route.name !== "adminSupportTicket") { hydratedTicketRef.current = null; return; }
+    const wanted = String(route.ticketId || "");
+    if (!wanted || hydratedTicketRef.current === wanted) return;
+    const ticket = tickets.find((t) => t.chat_id === wanted);
+    if (ticket) {
+      hydratedTicketRef.current = wanted;
+      if (selected?.chat_id !== ticket.chat_id) void openTicket(ticket);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route, tickets]);
 

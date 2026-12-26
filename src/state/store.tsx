@@ -321,6 +321,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           notification_id: 70000 + Math.floor(Math.random() * 9999),
           channel_id: s.sound ? "messages" : "silent",
           sound: s.sound ? "notification_sound" : undefined,
+          vibration: s.prefs.vibration,
         });
       }).catch(() => undefined);
     }
@@ -888,7 +889,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     /* Сервер отклонил (или не достучались) — откатываем локальное изменение. */
     await db.updateUserProfile(me.id, { ...before, ...(patch.birthDate !== undefined ? { birthDate: beforeBirth } : {}), ...(patch.birthDateDisplay !== undefined ? { birthDateDisplay: beforeBirthDisplay } : {}), ...(patch.profileStoriesAudience !== undefined ? { profileStoriesAudience: beforeAudience } : {}), ...(patch.profileSavedStories !== undefined ? { profileSavedStories: beforeSaved } : {}) });
     const back = db.getUser(me.id);
-    if (back) setUser({ id: back.id, name: back.name, username: back.username, avatar: back.avatar, status: back.status, is_admin: back.is_admin, phone: back.phone ?? null, phone_verified: back.phone_verified ?? 0 });
+    if (back) setUser({ id: back.id, name: back.name, username: back.username, avatar: back.avatar, video_avatar: back.video_avatar ?? null, status: back.status, is_admin: back.is_admin, phone: back.phone ?? null, phone_verified: back.phone_verified ?? 0 });
     pushToast("error", "Профиль не сохранён", "Проверьте данные или соединение");
   }, [pushToast]);
 

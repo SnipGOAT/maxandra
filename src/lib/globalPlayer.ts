@@ -4,6 +4,7 @@
  * сверху интерфейса, а шторка плейлиста управляет очередью (prev/next/repeat/shuffle).
  */
 import * as net from "./net";
+import { globalVideoPlayer } from "./globalVideoPlayer";
 export interface PlayerTrack {
   src: string;
   title: string;
@@ -142,6 +143,7 @@ class GlobalPlayer {
     if (queueIndex < 0 || queueIndex >= this.state.queue.length) return;
     const initial = this.state.queue[queueIndex];
     if (!initial?.src) return;
+    globalVideoPlayer.close();
     const run = ++this.startRun;
     const a = this.ensureAudio();
     this.clearFallback();
@@ -229,6 +231,7 @@ class GlobalPlayer {
     if (!a || !this.state.track) return;
     this.clearFallback();
     if (!a.paused) { a.pause(); return; }
+    globalVideoPlayer.close();
     if (this.state.error) this.emit({ error: false });
     const track = this.state.track;
     /* После ошибки (в т.ч. истёкшего file_token) пробуем свежий URL файла. */

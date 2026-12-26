@@ -428,25 +428,34 @@ function SettingsScreenInner() {
      (иначе каждый тик ползунка писал SQL + слал settings.upsert по WS — лаги). */
   const [fontDraft, setFontDraft] = useState<number | null>(null);
   const fontTimerRef = useRef<number | null>(null);
+  const fontDraftRef = useRef<number | null>(null);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const flushFontDraft = useCallback((v: number) => {
     if (fontTimerRef.current) { window.clearTimeout(fontTimerRef.current); fontTimerRef.current = null; }
+    fontDraftRef.current = null;
     setFontDraft(null);
     updateSettings({ ...settingsRef.current, prefs: { ...prefsRef.current, fontScale: v } });
   }, [updateSettings]);
   const onFontChange = (v: number) => {
     setFontDraft(v);
+    fontDraftRef.current = v;
     /* Предпросмотр: переменная живёт на .app-root (там её CSS-дефолт), не на html */
     ((document.querySelector(".app-root") as HTMLElement | null) ?? document.documentElement).style.setProperty("--font-scale", String(v));
     if (fontTimerRef.current) window.clearTimeout(fontTimerRef.current);
     fontTimerRef.current = window.setTimeout(() => flushFontDraft(v), 250);
   };
   useEffect(() => () => {
-    if (fontTimerRef.current) window.clearTimeout(fontTimerRef.current);
-  }, []);
+    if (fontTimerRef.current) {
+      window.clearTimeout(fontTimerRef.current);
+      fontTimerRef.current = null;
+      const pending = fontDraftRef.current;
+      fontDraftRef.current = null;
+      if (pending != null) updateSettings({ ...settingsRef.current, prefs: { ...prefsRef.current, fontScale: pending } });
+    }
+  }, [updateSettings]);
   useEffect(() => {
     if (!phoneModalOpen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPhoneModalOpen(false); };

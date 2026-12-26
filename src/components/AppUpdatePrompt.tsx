@@ -52,7 +52,13 @@ export default function AppUpdatePrompt() {
         return;
       }
       clearSkippedUpdateVersion();
-      const found = await checkForAppUpdate();
+      let found: Awaited<ReturnType<typeof checkForAppUpdate>> = null;
+      try {
+        found = await checkForAppUpdate({ throwOnError: true });
+      } catch (e) {
+        pushToast("error", "Не удалось проверить обновления", e instanceof Error ? e.message : "Проверьте соединение");
+        return;
+      }
       if (!found) {
         pushToast("success", "Обновлений нет", "Установлена последняя версия приложения");
         return;
@@ -88,6 +94,7 @@ export default function AppUpdatePrompt() {
         pushToast("success", "Загрузка завершена", "Подтвердите установку в системном окне Android");
       }
       setInfo(null);
+      setBusy("idle");
     } catch (e) {
       setBusy("idle");
       setError(e instanceof Error ? e.message : "Не удалось установить обновление. Попробуйте позже.");

@@ -1204,7 +1204,7 @@ html[data-energy-emoji-reactions="0"] .energy-emoji-reaction,
 html[data-energy-emoji-messages="0"] .energy-emoji-message,
 html[data-energy-emoji-statuses="0"] .energy-emoji-status { animation: none !important; }
 
-html[data-energy-chat-spoiler="0"] .typing-dot { animation: none !important; }
+html[data-energy-chat-spoiler="0"] .spoiler { animation: none !important; }
 html[data-energy-chat-wallpapers="1"] .chat-wallpaper-layer { animation: wallpaperDrift 28s ease-in-out infinite alternate; }
 @keyframes wallpaperDrift {
   from { transform: scale(1.04) rotate(-0.5deg); }
