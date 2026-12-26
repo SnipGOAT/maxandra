@@ -525,6 +525,8 @@ export function toggleGroupVideo(): boolean {
 
 export async function startGroupScreenShare(): Promise<void> {
   if (snapshot.status !== "connected" || snapshot.screenSharing) return;
+  const callIdAtStart = snapshot.callId;
+  const chatIdAtStart = snapshot.chatId;
   const md = navigator.mediaDevices as MediaDevices & { getDisplayMedia?: (c?: DisplayMediaStreamOptions) => Promise<MediaStream> };
   let stream: MediaStream;
   if (typeof md?.getDisplayMedia === "function") {
@@ -535,6 +537,12 @@ export async function startGroupScreenShare(): Promise<void> {
     stream = native;
   } else {
     throw new Error("Демонстрация экрана не поддерживается на этом устройстве");
+  }
+  /* Пока висел системный выбор экрана, звонок могли завершить или сменить. */
+  if (snapshot.status !== "connected" || snapshot.callId !== callIdAtStart || snapshot.chatId !== chatIdAtStart || snapshot.screenSharing) {
+    stream.getTracks().forEach((t) => t.stop());
+    void stopNativeScreenShare();
+    return;
   }
   const track = stream.getVideoTracks()[0];
   if (!track) { stream.getTracks().forEach((t) => t.stop()); throw new Error("Не удалось захватить экран"); }

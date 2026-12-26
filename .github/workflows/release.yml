@@ -54,6 +54,8 @@ jobs:
           echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
 
       - run: npm ci
+      - name: Set version from tag
+        run: node scripts/set-version.cjs "${{ steps.ver.outputs.version }}" "${{ github.run_number }}"
       - run: npm test
       - run: npm run typecheck
       - name: Build web (VITE_API_URL для клиентских вызовов API)
@@ -132,14 +134,13 @@ jobs:
           echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
 
       - run: npm ci
+      - name: Set version from tag
+        run: node scripts/set-version.cjs "${{ steps.ver.outputs.version }}" "${{ github.run_number }}"
       - name: Build web (VITE_API_URL для Capacitor WebView)
         env:
           VITE_API_URL: ${{ secrets.VITE_API_URL || 'https://maxandra-snipgoat.mia0.amvera.tech' }}
         run: npm run build
       - run: npx cap sync android
-
-      - name: Set version from tag
-        run: node scripts/set-version.cjs "${{ steps.ver.outputs.version }}" "${{ github.run_number }}"
 
       - name: Optional google-services.json from secret
         env:
@@ -228,14 +229,13 @@ jobs:
           echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
 
       - run: npm ci
+      - name: Set version from tag
+        run: node scripts/set-version.cjs "${{ steps.ver.outputs.version }}" "${{ github.run_number }}"
       - name: Build web (VITE_API_URL для Capacitor WebView)
         env:
           VITE_API_URL: ${{ secrets.VITE_API_URL || 'https://maxandra-snipgoat.mia0.amvera.tech' }}
         run: npm run build
       - run: npx cap sync ios
-
-      - name: Set version from tag
-        run: node scripts/set-version.cjs "${{ steps.ver.outputs.version }}" "${{ github.run_number }}"
 
       - name: Optional GoogleService-Info.plist from secret
         env:

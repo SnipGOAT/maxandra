@@ -34,7 +34,9 @@ const config: CapacitorConfig = {
       spinnerColor: "#45e0c0",
     },
     PushNotifications: {
-      presentationOptions: ["badge", "sound", "alert"],
+      /* В форграунде приложение само показывает in-app уведомление; системный
+         alert/sound поверх него давал дубль. */
+      presentationOptions: ["badge"],
     },
   },
 };

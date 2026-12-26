@@ -51,6 +51,7 @@ if (fragmentFile) {
     if (frag.pub_date) pubDate = String(frag.pub_date);
   } catch { /* фрагмент необязателен */ }
 }
+if (!notes.trim()) notes = `MAXandra ${tag}: исправления и улучшения.`;
 
 function platformFor(file) {
   const name = path.basename(file).toLowerCase();

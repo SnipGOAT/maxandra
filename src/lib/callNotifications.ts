@@ -19,22 +19,21 @@ import {
 import { isVibrationEnabled } from "./utils";
 
 /* ================= WEB NOTIFICATIONS ================= */
-let webNotifPermission: NotificationPermission | null = null;
-
 /** Запросить разрешение на web-уведомления. */
 export async function requestCallNotificationPermission(): Promise<boolean> {
   if (!("Notification" in window)) return false;
   try {
-    if (webNotifPermission) return webNotifPermission === "granted";
-    webNotifPermission = await Notification.requestPermission();
-    return webNotifPermission === "granted";
+    if (Notification.permission === "granted") return true;
+    if (Notification.permission === "denied") return false;
+    return (await Notification.requestPermission()) === "granted";
   } catch { return false; }
 }
 
 /** Показать web-уведомление о звонке. */
 export function showWebCallNotification(title: string, body: string): void {
   if (!("Notification" in window)) return;
-  if (webNotifPermission !== "granted") return;
+  /* Разрешение могло быть выдано/отозвано после загрузки страницы — проверяем живо. */
+  if (Notification.permission !== "granted") return;
   try {
     const n = new Notification(title, {
       body,
@@ -149,10 +148,6 @@ export async function initCallNotifications(): Promise<void> {
   await initCapacitorNotifications();
   await tauriInitCallNotifications();
   
-  // Запрос разрешения на web-уведомления (если уже было ранее)
-  if ("Notification" in window && Notification.permission === "granted") {
-    webNotifPermission = "granted";
-  }
 }
 
 // Re-export Tauri functions for direct use

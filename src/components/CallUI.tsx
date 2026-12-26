@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { useApp } from "../state/store";
 import * as calls from "../lib/calls";
 import * as db from "../lib/db";
-import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconPhone, IconRefreshCw, IconVideo, IconVideoOff, ModalPortal } from "./ui";
+import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconPhone, IconRefreshCw, IconVideo, IconVideoOff, ModalPortal, useEscapeClose } from "./ui";
 
 function fmtTime(sec: number) {
   const m = Math.floor(sec / 60), s = sec % 60;
@@ -24,6 +24,7 @@ export function CallUI() {
   const [screenLocal, setScreenLocal] = useState(false);
   const [screenRemote, setScreenRemote] = useState(false);
   const [screenBusy, setScreenBusy] = useState(false);
+  const [accepting, setAccepting] = useState(false);
   const [streamsTick, setStreamsTick] = useState(0);
   const localRef = useRef<HTMLVideoElement>(null);
   const remoteRef = useRef<HTMLVideoElement>(null);
@@ -50,6 +51,7 @@ export function CallUI() {
       if (ev.state === "incoming" || ev.state === "outgoing") {
         setMuted(false); setVideoOff(false); setRemoteVideoOff(false);
         setScreenLocal(false); setScreenRemote(false); setElapsed(0); connectedAtRef.current = null;
+        if (ev.state === "incoming") setAccepting(false);
       }
       if (ev.state === "connected") {
         if (!connectedAtRef.current) connectedAtRef.current = Date.now();
@@ -67,16 +69,23 @@ export function CallUI() {
 
   const closeEnded = () => { calls.dismissEnded(); setState("idle"); };
 
+  /* Тап по push «Входящий звонок» — принимаем именно этот вызов. */
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && state !== "idle") {
-        if (state === "ended") closeEnded();
-        else calls.endCall();
-      }
+    const onAction = (e: Event) => {
+      const d = (e as CustomEvent<{ group?: boolean; callId?: string }>).detail || {};
+      if (d.group || calls.getCallState() !== "incoming") return;
+      if (d.callId && calls.getCurrentCallId() !== d.callId) return;
+      setAccepting(true);
+      void calls.acceptCall().catch(() => undefined).finally(() => setAccepting(false));
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [state]);
+    window.addEventListener("maxandra:call-action", onAction);
+    return () => window.removeEventListener("maxandra:call-action", onAction);
+  }, []);
+
+  useEscapeClose(state !== "idle", () => {
+    if (state === "ended") closeEnded();
+    else calls.endCall();
+  });
 
   /* Таймер длительности разговора */
   useEffect(() => {
@@ -271,12 +280,13 @@ export function CallUI() {
               <span className="text-[11.5px] font-bold text-white/75">Отклонить</span>
             </div>
             <div className="flex flex-col items-center gap-2">
-              <GlassButton variant="primary" size="lg" onClick={() => calls.acceptCall()}
+              <GlassButton variant="primary" size="lg" disabled={accepting}
+                onClick={async () => { if (accepting) return; setAccepting(true); try { await calls.acceptCall(); } catch { /* ошибка media уже обработана в calls */ } finally { setAccepting(false); } }}
                 title="Принять звонок" aria-label="Принять звонок"
                 className="w-16 h-16 rounded-full flex items-center justify-center">
                 <IconPhone size={28} />
               </GlassButton>
-              <span className="text-[11.5px] font-bold text-white/75">Принять</span>
+              <span className="text-[11.5px] font-bold text-white/75">{accepting ? "Принятие…" : "Принять"}</span>
             </div>
           </div>
         ) : isConnected ? (

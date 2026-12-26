@@ -175,6 +175,9 @@ interface AppUpdateNativePlugin {
 }
 
 let androidPlugin: AppUpdateNativePlugin | null = null;
+/* APK уже скачан в кэш для этого URL: повторный тап после выдачи разрешения
+   «Установка неизвестных приложений» не должен качать файл заново. */
+let downloadedApkFor: string | null = null;
 async function getAndroidPlugin(): Promise<AppUpdateNativePlugin> {
   if (androidPlugin) return androidPlugin;
   const { registerPlugin } = await import("@capacitor/core");
@@ -225,17 +228,29 @@ export async function downloadAndInstallAppUpdate(
   if (info.platform === "android") {
     if (!info.downloadUrl) throw new Error("В релизе нет установочного APK. Загрузите приложение со страницы релиза на GitHub.");
     const plugin = await getAndroidPlugin();
-    let handle: { remove: () => Promise<void> } | null = null;
-    try {
-      handle = await plugin.addListener("progress", (e) => onProgress?.(Math.max(0, Math.min(1, e.percent / 100))));
-    } catch { /* noop */ }
-    try {
-      await plugin.downloadApk({ url: info.downloadUrl });
-    } finally {
-      try { await handle?.remove(); } catch { /* noop */ }
+    if (downloadedApkFor !== info.downloadUrl) {
+      let handle: { remove: () => Promise<void> } | null = null;
+      try {
+        handle = await plugin.addListener("progress", (e) => onProgress?.(Math.max(0, Math.min(1, e.percent / 100))));
+      } catch { /* noop */ }
+      try {
+        await plugin.downloadApk({ url: info.downloadUrl });
+        downloadedApkFor = info.downloadUrl;
+      } finally {
+        try { await handle?.remove(); } catch { /* noop */ }
+      }
     }
     onProgress?.(1);
-    await plugin.installApk();
+    try {
+      await plugin.installApk();
+    } catch (e) {
+      /* Разрешение ещё не выдано: файл в кэше, следующий тап сразу откроет установщик. */
+      const err = e as { code?: string; message?: string };
+      if (err?.code === "INSTALL_PERMISSION") {
+        throw new Error("Разрешите установку из неизвестных источников для MAXandra в настройках Android и нажмите «Установить» ещё раз.");
+      }
+      throw e;
+    }
     return true;
   }
   /* iOS: открыть страницу релиза — приложения вне App Store сами обновляться не могут */

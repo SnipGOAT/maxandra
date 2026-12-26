@@ -231,7 +231,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
           <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)}
             aria-label="Глобальный поиск"
             onKeyDown={(e) => {
-              if (e.key === "Escape") { e.preventDefault(); if (query) setQuery(""); else closePage(); }
+              if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (query) setQuery(""); else closePage(); }
             }}
             className="field pl-10 pr-10"
             placeholder="Люди, чаты, группы, каналы и сообщения…" autoComplete="off" />

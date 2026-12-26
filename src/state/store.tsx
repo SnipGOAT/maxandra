@@ -9,8 +9,8 @@ import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import type { TypingLike } from "../lib/realtime";
 import { mergeLastSeen, mergePresenceAll, prunePresenceMap } from "../lib/realtime";
 import { resetPushInitialization, unsubscribeFromPush, initPushNotifications } from "../lib/push";
-import { initCalls } from "../lib/calls";
-import { initGroupCalls } from "../lib/groupCalls";
+import { initCalls, cancelActiveCall } from "../lib/calls";
+import { initGroupCalls, leaveGroupCall } from "../lib/groupCalls";
 import { GroupCallUI } from "../components/GroupCallUI";
 import { shouldDowngradeGlass } from "../lib/perfTier";
 import { applyEnergySavingDom, normalizeEnergySaving } from "../lib/energySaving";
@@ -153,6 +153,7 @@ export interface AppState {
   notifications: Notification[];
   unreadNotificationsCount: number;
   notificationsLoaded: boolean;
+  notificationsHasMore: boolean;
 }
 
 export interface AppActions {
@@ -181,6 +182,7 @@ export interface AppActions {
   clearTyping: (chatId: string, userId: string) => void;
   // Notification actions
   loadNotifications: () => Promise<void>;
+  loadMoreNotifications: () => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   deleteNotification: (id: string) => Promise<void>;
@@ -246,7 +248,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const [notificationsLoaded, setNotificationsLoaded] = useState(false);
+  const [notificationsHasMore, setNotificationsHasMore] = useState(false);
   const notificationsLoadingRef = useRef(false);
+  const notificationsOffsetRef = useRef(0);
 
   const userRef = useRef(user);
   const settingsRef = useRef(settings);
@@ -255,6 +259,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const rtRef = useRef<BroadcastChannel | null>(null);
   const lastTypingSent = useRef(0);
   const seenNotificationIdsRef = useRef<Set<string>>(new Set());
+  /* Общий сброс звонков, медиа и эфемерного состояния при выходе/смене аккаунта. */
+  const teardownSession = useCallback(() => {
+    try { cancelActiveCall(); } catch { /* noop */ }
+    try { leaveGroupCall(); } catch { /* noop */ }
+    try { globalPlayer.close(); globalVideoPlayer.close(); } catch { /* noop */ }
+    setPresence({});
+    setLastSeen({});
+    setTyping({});
+    setInvitePreview(null);
+    setJoiningInvite(false);
+  }, []);
   userRef.current = user;
   settingsRef.current = settings;
   chatIdRef.current = chatId;
@@ -437,14 +452,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
         onSoundEvent: handleSoundEvent,
       });
       net.setSessionExpiredHandler(() => {
+        teardownSession();
+        unsubscribeFromPush().catch(console.error);
+        resetPushInitialization();
         db.logoutLocal();
-        try { globalPlayer.close(); globalVideoPlayer.close(); } catch { /* noop */ }
         setUser(null);
         net.setToken(null);
         setChatId(null);
         setNotifications([]);
         setUnreadNotificationsCount(0);
         setNotificationsLoaded(false);
+        setNotificationsHasMore(false);
+        notificationsOffsetRef.current = 0;
         pushToast("error", "Сессия истекла", "Войдите в аккаунт заново");
       });
       if (cancelled) return;
@@ -647,12 +666,43 @@ export function AppProvider({ children }: { children: ReactNode }) {
     notificationsLoadingRef.current = true;
     try {
       const res = await net.apiNotifications(50, 0, false);
-      setNotifications(res.notifications);
+      notificationsOffsetRef.current = res.notifications.length;
+      setNotificationsHasMore(res.notifications.length >= 50);
+      /* Сливаем с уже пришедшими по WS, чтобы не потерять уведомление,
+         прилетевшее во время запроса. */
+      setNotifications((prev) => {
+        const merged: Notification[] = res.notifications.map((n) => ({ ...n }));
+        const ids = new Set(merged.map((n) => n.id));
+        for (const n of prev) if (!ids.has(n.id)) merged.push(n);
+        merged.sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
+        return merged.slice(0, 500);
+      });
       setUnreadNotificationsCount(res.unreadCount);
       setNotificationsLoaded(true);
     } catch (e) {
       console.error("[notifications] load failed:", e);
       setNotificationsLoaded(false);
+    } finally {
+      notificationsLoadingRef.current = false;
+    }
+  }, []);
+
+  /* Догрузка следующей страницы уведомлений с сервера (offset по загруженным). */
+  const loadMoreNotifications = useCallback(async () => {
+    if (!userRef.current || notificationsLoadingRef.current) return;
+    notificationsLoadingRef.current = true;
+    try {
+      const res = await net.apiNotifications(50, notificationsOffsetRef.current, false);
+      notificationsOffsetRef.current += res.notifications.length;
+      setNotificationsHasMore(res.notifications.length >= 50);
+      setNotifications((prev) => {
+        const ids = new Set(prev.map((n) => n.id));
+        const extra = res.notifications.filter((n) => !ids.has(n.id));
+        if (!extra.length) return prev;
+        return [...prev, ...extra].slice(0, 500);
+      });
+    } catch (e) {
+      console.error("[notifications] load more failed:", e);
     } finally {
       notificationsLoadingRef.current = false;
     }
@@ -695,6 +745,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!user) return;
     const ok = await net.apiNotificationsClear();
     if (!ok) return;
+    notificationsOffsetRef.current = 0;
+    setNotificationsHasMore(false);
     setNotifications([]);
     setUnreadNotificationsCount(0);
   }, [user]);
@@ -715,7 +767,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
     const prevUid = db.getCurrentUser();
-    if (prevUid && prevUid !== u.id) db.logoutLocal();
+    if (prevUid && prevUid !== u.id) {
+      teardownSession();
+      unsubscribeFromPush().catch(console.error);
+      resetPushInitialization();
+      db.logoutLocal();
+      setNotifications([]);
+      setUnreadNotificationsCount(0);
+      setNotificationsLoaded(false);
+    }
     db.setCurrentUser(u.id);
     await db.resyncNow();
     const fresh = db.getUser(u.id) ?? u;
@@ -744,7 +804,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(SESSION_KEY, uid);
     } catch { /* noop */ }
     const prevUid = db.getCurrentUser();
-    if (prevUid && prevUid !== uid) db.logoutLocal();
+    if (prevUid && prevUid !== uid) {
+      teardownSession();
+      unsubscribeFromPush().catch(console.error);
+      resetPushInitialization();
+      db.logoutLocal();
+      setNotifications([]);
+      setUnreadNotificationsCount(0);
+      setNotificationsLoaded(false);
+    }
     db.setCurrentUser(uid);
     await db.resyncNow();
     const fresh = db.getUser(uid) ?? row;
@@ -780,7 +848,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
     const prevUid = db.getCurrentUser();
-    if (prevUid && prevUid !== u.id) db.logoutLocal();
+    if (prevUid && prevUid !== u.id) {
+      teardownSession();
+      unsubscribeFromPush().catch(console.error);
+      resetPushInitialization();
+      db.logoutLocal();
+      setNotifications([]);
+      setUnreadNotificationsCount(0);
+      setNotificationsLoaded(false);
+    }
     db.setCurrentUser(u.id);
     await db.resyncNow();
     const fresh = db.getUser(u.id) ?? u;
@@ -840,8 +916,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
        затем серверный логаут, и только потом сброс состояния. Раньше reset шёл первым
        и обнулял подписку — отписка становилась no-op, и push продолжали приходить
        уже залогиненному-никем браузеру. */
+    teardownSession();
     unsubscribeFromPush().catch(console.error);
-    try { globalPlayer.close(); globalVideoPlayer.close(); } catch { /* noop */ }
     try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* игнорируем */ }
     void net.apiLogout(); // завершаем сессию на сервере (до сброса токена)
     // Синхронно сбрасываем флаг инициализации push, чтобы при следующем входе
@@ -1252,11 +1328,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
       invitePreview, joiningInvite, isAdmin: user?.is_admin === 1,
-      notifications, unreadNotificationsCount, notificationsLoaded,
+      notifications, unreadNotificationsCount, notificationsLoaded, notificationsHasMore,
     }),
     [booted, cloud, user, pendingTotpUser, settings, effectiveTheme, tab, chatId, highlight, tick, toasts, presence, lastSeen, typing, profileUserId,
       invitePreview, joiningInvite,
-      notifications, unreadNotificationsCount, notificationsLoaded]
+      notifications, unreadNotificationsCount, notificationsLoaded, notificationsHasMore]
   );
 
   const actionsValue = useMemo<AppActions>(
@@ -1264,7 +1340,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       acceptInvite, closeInvitePreview,
       setTab: setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
       login, loginWithToken, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
-      loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
+      loadNotifications, loadMoreNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
     }),
     [acceptInvite, closeInvitePreview,
       setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,

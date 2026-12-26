@@ -91,7 +91,7 @@ async function register() {
     },
   });
   assert.equal(r.status, 200, r.text);
-  return { token: r.json.token, id: r.json.user.id };
+  return { token: r.json.token, id: r.json.user.id, username, password: "StrongPass!123" };
 }
 
 async function createDirect(a, b) {
@@ -145,6 +145,8 @@ before(async () => {
       FILE_ENCRYPTION_KEY: "c".repeat(64),
       USER_STORAGE_QUOTA_MB: "1",
       AV_SCAN_ENABLED: "0",
+      /* В тестах десятки регистраций с одного 127.0.0.1 — не упираемся в лимит. */
+      AUTH_RATE_LIMIT_MAX: "10000",
       ADMIN_USERNAME: "testadmin",
       ADMIN_PASSWORD: "AdminTestPass!123",
       ADMIN_EMAIL: "admin@test.local",
@@ -1236,4 +1238,195 @@ test("chat.auto_delete broadcasts to chat members and blocked friends do not get
   const leaked = sockB.inbox.find((m) => m.t === "db" && m.op?.kind === "story.add" && String(m.op?.row?.data || m.op?.data || "").includes("iVBORw0KGgo"));
   sockB.ws.close();
   assert.equal(leaked, undefined, "blocked user must not receive story data over WS");
+});
+
+test("partial settings.upsert preserves existing theme, sound and notification flags", async () => {
+  const a = await register();
+  let r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "settings.upsert", row: { user_id: a.id, theme: "emerald", sound: 0, notifications: 0, glass: 0, calls_seen: 7, prefs: JSON.stringify({ hideLastSeen: true, vibration: false }) } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "settings.upsert", row: { user_id: a.id, prefs: JSON.stringify({ hideLastSeen: true, vibration: false, notifPreview: false }) } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  const snap = await api("/api/snapshot", { method: "GET", token: a.token });
+  const row = snap.json.settings.find((s) => s.user_id === a.id);
+  assert.equal(row.theme, "emerald");
+  assert.equal(Number(row.sound), 0);
+  assert.equal(Number(row.notifications), 0);
+  assert.equal(Number(row.glass), 0);
+  assert.equal(Number(row.calls_seen), 7);
+  const prefs = JSON.parse(row.prefs);
+  assert.equal(prefs.hideLastSeen, true);
+  assert.equal(prefs.notifPreview, false);
+});
+
+test("uploaded temporary metadata is created with owner-only permissions", async () => {
+  const a = await register();
+  const r = await api("/api/upload/init", { token: a.token, body: { name: "perm.bin", mime: "application/octet-stream", size: 16 } });
+  assert.equal(r.status, 200, r.text);
+  const meta = path.join(dataDir, "uploads", "tmp", r.json.id + ".meta");
+  if (process.platform !== "win32") {
+    assert.equal(fs.statSync(meta).mode & 0o777, 0o600);
+  }
+  await api("/api/upload/cleanup", { token: a.token, body: { id: r.json.id } });
+});
+
+test("user.upsert WS broadcast hides last_seen from group-only members", async () => {
+  const a = await register();
+  const b = await register();
+  const c = await register();
+  await createDirect(a, c);
+  const groupId = `grp-${crypto.randomUUID().slice(0, 18)}`;
+  let r = await api("/api/sync", {
+    token: a.token,
+    body: {
+      op: {
+        kind: "chat.upsert",
+        row: { id: groupId, type: "group", title: "G", created_by: a.id, created_at: Date.now() },
+        members: [
+          { chat_id: groupId, user_id: a.id, role: "owner", joined_at: Date.now() },
+          { chat_id: groupId, user_id: b.id, role: "member", joined_at: Date.now() },
+        ],
+      },
+    },
+  });
+  assert.equal(r.status, 200, r.text);
+  const bSock = await wsConnect(b.token);
+  const cSock = await wsConnect(c.token);
+  try {
+    const snap = await api("/api/snapshot", { method: "GET", token: a.token });
+    const aRow = snap.json.users.find((u) => u.id === a.id);
+    assert.ok(aRow);
+    r = await api("/api/sync", {
+      token: a.token,
+      body: { op: { kind: "user.upsert", row: { ...aRow, name: "Renamed A" } } },
+    });
+    assert.equal(r.status, 200, r.text);
+    await sleep(250);
+    const pick = (sock) => sock.inbox.map((m) => m.op).find((op) => op && (op.kind === "user.upsert" || op.kind === "user.patch") && op.row?.id === a.id);
+    const bOp = pick(bSock);
+    const cOp = pick(cSock);
+    assert.ok(bOp, "group member must receive profile update");
+    assert.ok(cOp, "direct partner must receive profile update");
+    assert.equal(Number(bOp.row.last_seen || 0), 0, "group-only member must not learn last_seen");
+    assert.ok(Number(cOp.row.last_seen) > 0, "direct partner keeps last_seen");
+  } finally {
+    bSock.ws.close();
+    cSock.ws.close();
+  }
+});
+
+test("dangerous upload extensions with trailing dot or spaces are rejected", async () => {
+  const a = await register();
+  for (const name of ["payload.exe.", "payload.exe ", "PAYLOAD.EXE", "script.bat.."]) {
+    const r = await api("/api/upload/init", { token: a.token, body: { name, mime: "application/octet-stream", size: 16 } });
+    assert.equal(r.status, 400, `${name} must be rejected: ${r.text}`);
+  }
+  const ok = await api("/api/upload/init", { token: a.token, body: { name: "report.pdf", mime: "application/pdf", size: 16 } });
+  assert.equal(ok.status, 200, ok.text);
+  await api("/api/upload/cleanup", { token: a.token, body: { id: ok.json.id } });
+});
+
+test("account export never includes inline file_data but marks it", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const chatId = await createDirect(a, b);
+  const msgId = `img-${crypto.randomUUID()}`;
+  const payload = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "msg.upsert", row: { id: msgId, chat_id: chatId, sender_id: a.id, kind: "image", file_data: payload, file_mime: "image/png", created_at: Date.now() } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  const exp = await api("/api/auth/export", { method: "GET", token: a.token });
+  assert.equal(exp.status, 200, exp.text);
+  const m = exp.json.messages.find((x) => x.id === msgId);
+  assert.ok(m, "image message must be exported");
+  assert.equal(Number(m.has_inline_file), 1);
+  assert.ok(!Object.prototype.hasOwnProperty.call(m, "file_data"), "export must not carry file_data");
+  assert.ok(!exp.text.includes("iVBORw0KGgoAAAANSUhEUg"), "export payload must not contain inline base64");
+});
+
+test("login lockout resets after expiry and re-locks after five fresh failures", async () => {
+  const a = await register();
+  const login = (password) => api("/api/auth/login", { body: { username: a.username, password } });
+  const dbPath = path.join(dataDir, "maxandra.db");
+  const read = () => {
+    const raw = new Database(dbPath);
+    raw.pragma("busy_timeout = 5000");
+    const row = raw.prepare("SELECT failed_logins, locked_until FROM users WHERE id=?").get(a.id);
+    raw.close();
+    return row;
+  };
+  for (let i = 0; i < 5; i++) {
+    const r = await login("WrongPass!123");
+    assert.equal(r.status, 401, r.text);
+  }
+  let row = read();
+  assert.ok(row.locked_until > Date.now(), "account must be locked after 5 failures");
+  assert.equal(Number(row.failed_logins), 0);
+  const blocked = await login(a.password);
+  assert.equal(blocked.status, 423, blocked.text);
+
+  const raw = new Database(dbPath);
+  raw.pragma("busy_timeout = 5000");
+  raw.prepare("UPDATE users SET locked_until=? WHERE id=?").run(Date.now() - 1000, a.id);
+  raw.close();
+  let r = await login("WrongPass!123");
+  assert.equal(r.status, 401, r.text);
+  row = read();
+  assert.equal(Number(row.failed_logins), 1, "expired lock starts a fresh failure counter");
+  assert.equal(Number(row.locked_until), 0);
+  for (let i = 0; i < 4; i++) {
+    r = await login("WrongPass!123");
+    assert.equal(r.status, 401, r.text);
+  }
+  row = read();
+  assert.ok(row.locked_until > Date.now(), "five fresh failures must lock again");
+  assert.equal(Number(row.failed_logins), 0);
+});
+
+test("push subscriptions are bound to session and cleaned on revoke-others and logout", async () => {
+  const a = await register();
+  const login2 = await api("/api/auth/login", {
+    body: { username: a.username, password: a.password, deviceId: "push-test-device-2", platform: "web" },
+  });
+  assert.equal(login2.status, 200, login2.text);
+  const login3 = await api("/api/auth/login", {
+    body: { username: a.username, password: a.password, deviceId: "push-test-device-3", platform: "web" },
+  });
+  assert.equal(login3.status, 200, login3.text);
+  const token2 = login2.json.token;
+  const t1 = "f".repeat(30) + "1";
+  const t2 = "f".repeat(30) + "2";
+  let r = await api("/api/push/register", { token: token2, body: { token: t1, platform: "android" } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/push/register", { token: login3.json.token, body: { token: t2, platform: "android" } });
+  assert.equal(r.status, 200, r.text);
+  const dbPath = path.join(dataDir, "maxandra.db");
+  let raw = new Database(dbPath);
+  raw.pragma("busy_timeout = 5000");
+  let rows = raw.prepare("SELECT token, sid FROM push_subscriptions WHERE user_id=?").all(a.id);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((row) => typeof row.sid === "string" && row.sid.length > 8), "each push row must store its session sid");
+  raw.close();
+
+  r = await api("/api/sessions/revoke-others", { token: login3.json.token, body: {} });
+  assert.equal(r.status, 200, r.text);
+  raw = new Database(dbPath);
+  raw.pragma("busy_timeout = 5000");
+  rows = raw.prepare("SELECT token FROM push_subscriptions WHERE user_id=?").all(a.id);
+  raw.close();
+  assert.deepEqual(rows.map((x) => x.token), [t2], "revoke-others must drop subscriptions of revoked sessions");
+
+  r = await api("/api/auth/logout", { token: login3.json.token, body: {} });
+  assert.equal(r.status, 200, r.text);
+  raw = new Database(dbPath);
+  raw.pragma("busy_timeout = 5000");
+  rows = raw.prepare("SELECT token FROM push_subscriptions WHERE user_id=?").all(a.id);
+  raw.close();
+  assert.equal(rows.length, 0, "logout must remove push subscriptions of that session");
 });

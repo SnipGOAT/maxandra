@@ -22,8 +22,8 @@ type Folder = "all" | "direct" | "group" | "channel" | `custom:${string}`;
 interface CustomFolder { id: string; title: string; emoji: string; chat_ids: string[] }
 
 export default function ChatsList() {
-  const { user, tick, chatId, presence, typing, unreadNotificationsCount, notifications } = useAppState();
-  const { openChat, pushToast, setTab, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications } = useAppActions();
+  const { user, tick, chatId, presence, typing, unreadNotificationsCount, notifications, notificationsHasMore } = useAppState();
+  const { openChat, pushToast, setTab, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications, loadMoreNotifications } = useAppActions();
   const [query, setQuery] = useState("");
   const [serverPeople, setServerPeople] = useState<Array<{ id: string; name: string; username: string; avatar: string | null; video_avatar?: string | null; status?: string }>>([]);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -211,6 +211,8 @@ export default function ChatsList() {
           <NotificationBell
             count={unreadNotificationsCount}
             notifications={notifications}
+            hasMoreServer={notificationsHasMore}
+            onLoadMore={loadMoreNotifications}
             onMarkRead={markNotificationRead}
             onMarkAllRead={markAllNotificationsRead}
             onDelete={deleteNotification}

@@ -13,7 +13,7 @@ import { LottieSticker } from "./LottieSticker";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
 import {
   Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
-  IconMicOff, IconPin, IconPictureInPicture, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, IconVolumeOff, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner,
+  IconMicOff, IconPin, IconPictureInPicture, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, IconVolumeOff, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
 } from "./ui";
 
 const REACTION_EMOJIS = ["❤️", "👍", "🔥", "😂", "😮", "😢", "😍", "🥰", "😁", "🤔", "🤯", "😡", "🥳", "🤩", "👏", "🙏", "💯", "🎉"];
@@ -164,22 +164,8 @@ function highlightMentions(text: string): ReactNode {
 }
 
 /* ---------- оболочка модалок ---------- */
-/* Стек открытых ModalShell: Escape закрывает только верхнюю модалку */
-const modalStack: symbol[] = [];
 export function ModalShell({ children, onClose, width = 380 }: { children: ReactNode; onClose: () => void; width?: number }) {
-  useEffect(() => {
-    const token = Symbol("modal");
-    modalStack.push(token);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && modalStack[modalStack.length - 1] === token) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      const i = modalStack.indexOf(token);
-      if (i >= 0) modalStack.splice(i, 1);
-    };
-  }, [onClose]);
+  useEscapeClose(true, onClose);
   /* pointerEvents:"none" при выходе гарантирует, что даже если exit-анимация
      «подвиснет», подложка сразу перестанет перехватывать клики по интерфейсу. */
   return (
@@ -207,9 +193,12 @@ export function VoicePlayer({ src, dur, title }: { src: string; dur: number; tit
   const dragRef = useRef(false);
   /* blob-URL создаётся синхронно — к первому нажатию источник уже готов */
   const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
-  /* Blob-URL не отзываем, пока трек стоит в глобальном плеере/очереди — иначе
-     после закрытия чата воспроизведение оборвалось бы. */
-  useEffect(() => () => { if (url.startsWith("blob:") && !globalPlayer.referencesSrc(url)) URL.revokeObjectURL(url); }, [url]);
+  /* Blob-URL не отзываем, пока трек стоит в глобальном плеере/очереди или пузырь
+     смонтирован — иначе после закрытия чата/плеера воспроизведение оборвалось бы. */
+  useEffect(() => {
+    globalPlayer.holdBlob(url);
+    return () => { if (globalPlayer.releaseBlob(url)) URL.revokeObjectURL(url); };
+  }, [url]);
   const pstate = useSyncExternalStore(globalPlayer.subscribe, globalPlayer.getState);
   const isCurrent = pstate.track?.src === url;
   const playing = isCurrent && pstate.playing;
@@ -678,7 +667,10 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
   const waveRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef(false);
   const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
-  useEffect(() => () => { if (url.startsWith("blob:") && !globalPlayer.referencesSrc(url)) URL.revokeObjectURL(url); }, [url]);
+  useEffect(() => {
+    globalPlayer.holdBlob(url);
+    return () => { if (globalPlayer.releaseBlob(url)) URL.revokeObjectURL(url); };
+  }, [url]);
   const pstate = useSyncExternalStore(globalPlayer.subscribe, globalPlayer.getState);
   const isCurrent = pstate.track?.src === url || (!!m.file_data && pstate.track?.src === m.file_data) || (!!m.file_ref && !!pstate.track?.fileRef && pstate.track.fileRef === m.file_ref);
   const playing = isCurrent && pstate.playing;
@@ -811,7 +803,9 @@ function BubbleInner(p: BubbleProps) {
   const attUrl = db.attachmentUrl(m); // файл на сервере (file_ref) или инлайн (file_data)
   const thumbUrl = thumbFileId ? db.attachmentUrl({ file_ref: thumbFileId }) : null;
   const legacyThumb = typeof bubbleExtra.thumb === "string" && bubbleExtra.thumb.startsWith("data:") ? bubbleExtra.thumb : null;
-  const previewSrc = thumbFailed ? attUrl : (thumbUrl ?? legacyThumb ?? (thumbFileId ? null : attUrl));
+  /* Если отдельной миниатюры ещё нет/она недоступна — показываем основной файл,
+     а не бесконечное «Загрузка фото…». */
+  const previewSrc = thumbFailed ? attUrl : (thumbUrl ?? legacyThumb ?? attUrl);
   const hasAtt = !!(m.file_data || m.file_ref);
   const fileBytes = m.file_data ? Math.round(((m.file_data.length - m.file_data.indexOf(",") - 1) * 3) / 4) : 0;
   const fileSize = Number(db.parseExtra(m).size) || fileBytes;
@@ -1145,18 +1139,12 @@ export function VoicePreviewPanel({ src, dur, onSend, onCancel, onRerecord }: {
   src: string; dur: number; onSend: () => void; onCancel: () => void; onRerecord: () => void;
 }) {
   const audioRef = useRef<HTMLAudioElement>(null);
-  const urlRef = useRef<string | null>(null);
+  /* Blob-URL создаём синхронно до первого рендера, чтобы <audio src> сразу был валиден. */
+  const url = useMemo(() => { try { return blobUrl(src); } catch { return null; } }, [src]);
   const [playing, setPlaying] = useState(false);
   const [prog, setProg] = useState(0);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    try {
-      urlRef.current = blobUrl(src);
-    } catch {
-      setError(true);
-    }
-    return () => { if (urlRef.current) URL.revokeObjectURL(urlRef.current); };
-  }, [src]);
+  const [error, setError] = useState(!url);
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
   const toggle = () => {
     const a = audioRef.current;
     if (!a || error) return;
@@ -1166,7 +1154,7 @@ export function VoicePreviewPanel({ src, dur, onSend, onCancel, onRerecord }: {
   return (
     <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}
       className="glass rounded-[var(--radius-panel)] p-3 flex items-center gap-3">
-      <audio ref={audioRef} src={urlRef.current ?? src}
+      <audio ref={audioRef} src={url ?? src}
         onTimeUpdate={(e) => setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)}
         onEnded={() => { setPlaying(false); setProg(0); }}
         onError={() => setError(true)} />

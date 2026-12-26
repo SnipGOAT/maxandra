@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { GlassButton, IconAtSign, IconBell, IconCheck, IconClose, IconFileText, IconMessageCircle, IconPhone, IconUsers, IconSmile, IconShield, IconTrash } from "./ui";
+import { GlassButton, IconAtSign, IconBell, IconCheck, IconClose, IconFileText, IconMessageCircle, IconPhone, IconUsers, IconSmile, IconShield, IconTrash, useEscapeClose } from "./ui";
 
 interface Notification {
   id: string;
@@ -15,6 +15,8 @@ interface Notification {
 interface NotificationBellProps {
   count: number;
   notifications: Notification[];
+  hasMoreServer?: boolean;
+  onLoadMore?: () => Promise<void>;
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
   onDelete: (id: string) => void;
@@ -54,6 +56,8 @@ function parsePayload(payload: string | Record<string, unknown> | null) {
 export function NotificationBell({
   count,
   notifications,
+  hasMoreServer = false,
+  onLoadMore,
   onMarkRead,
   onMarkAllRead,
   onDelete,
@@ -79,21 +83,20 @@ export function NotificationBell({
   }, []);
 
   // Close on Escape
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setOpen(false);
-    }
-    if (open) {
-      document.addEventListener('keydown', handleKeyDown);
-      return () => document.removeEventListener('keydown', handleKeyDown);
-    }
-    return undefined;
-  }, [open]);
+  useEscapeClose(open, () => setOpen(false));
 
-  // Pagination: show limited number of notifications, with "Load more"
+  // Pagination: локально показываем по 50, при исчерпании — догружаем с сервера
+  const [loadingMore, setLoadingMore] = useState(false);
   const visibleNotifications = useMemo(() => notifications.slice(0, visibleCount), [notifications, visibleCount]);
-  const hasMore = notifications.length > visibleCount;
-  const loadMore = () => setVisibleCount((prev) => prev + 50);
+  const hasLocalMore = notifications.length > visibleCount;
+  const hasMore = hasLocalMore || hasMoreServer;
+  const loadMore = () => {
+    if (hasLocalMore) { setVisibleCount((prev) => prev + 50); return; }
+    if (!hasMoreServer || !onLoadMore || loadingMore) return;
+    setLoadingMore(true);
+    setVisibleCount((prev) => prev + 50);
+    void onLoadMore().finally(() => setLoadingMore(false));
+  };
 
   // Group only the currently visible slice so "Load more" actually reveals older items.
   const grouped = useMemo(() => {
@@ -256,8 +259,8 @@ export function NotificationBell({
                   ))}
                   {hasMore && (
                     <div className="pt-4 text-center">
-                      <GlassButton variant="ghost" size="sm" onClick={loadMore}>
-                        Загрузить ещё ({notifications.length - visibleCount} осталось)
+                      <GlassButton variant="ghost" size="sm" onClick={loadMore} disabled={loadingMore}>
+                        {loadingMore ? "Загрузка…" : hasLocalMore ? `Загрузить ещё (${notifications.length - visibleCount} осталось)` : "Загрузить ещё"}
                       </GlassButton>
                     </div>
                   )}

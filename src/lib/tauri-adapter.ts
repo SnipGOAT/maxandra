@@ -149,9 +149,7 @@ export async function initCapacitorPush(): Promise<boolean> {
         });
       }));
       hs.push(await PushNotifications.addListener("pushNotificationActionPerformed", (a: any) => {
-        const chatId = a?.notification?.data?.chatId;
-        const messageId = a?.notification?.data?.messageId;
-        if (chatId) navigateToChat(String(chatId), messageId ? String(messageId) : undefined);
+        handleNotificationActionData(a?.notification?.data);
       }));
       capacitorPushHandles = hs;
       capacitorPushListenersBound = true;
@@ -311,9 +309,7 @@ export async function initLocalNotifications(): Promise<void> {
         if (!localNotifActionBound) {
           localNotifActionBound = true;
           void LocalNotifications.addListener("localNotificationActionPerformed", (a: any) => {
-            const extra = a?.notification?.extra || {};
-            const chatId = extra.chatId ? String(extra.chatId) : "";
-            if (chatId) navigateToChat(chatId, extra.messageId ? String(extra.messageId) : undefined);
+            handleNotificationActionData(a?.notification?.extra || {});
           });
         }
         localNotifsInitialized = true;
@@ -403,6 +399,24 @@ export function navigateToChat(chatId: string, messageId?: string): void {
   /* Единый канал навигации из пушей (Capacitor-тап, локальные уведомления):
      App ловит событие и вызывает openChat. Старый hash-трюк не работал с history-роутером. */
   window.dispatchEvent(new CustomEvent("maxandra:navigate-chat", { detail: { chatId, messageId } }));
+}
+
+/* Тап по push/локальному уведомлению: звонок открывает экран вызова, а не только чат. */
+function handleNotificationActionData(raw: any): void {
+  const data = raw && typeof raw === "object" ? raw : {};
+  const chatId = data.chatId ? String(data.chatId) : "";
+  const messageId = data.messageId ? String(data.messageId) : "";
+  if (data.type === "call") {
+    window.dispatchEvent(new CustomEvent("maxandra:call-action", {
+      detail: {
+        callId: data.callId ? String(data.callId) : "",
+        fromUserId: data.fromUserId ? String(data.fromUserId) : "",
+        group: !!data.group,
+        chatId,
+      },
+    }));
+  }
+  if (chatId) navigateToChat(chatId, messageId || undefined);
 }
 
 // ============================================================================

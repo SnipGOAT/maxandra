@@ -109,7 +109,7 @@ function FeedChunk({
 
 function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId: string; threadPostId?: string | null; onCloseThread?: () => void }) {
   const isThread = !!threadPostId;
-  const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications } = useApp();
+  const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, notificationsHasMore, loadMoreNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications } = useApp();
   /* Слабому железу — без layout-анимации высоты (height 0<->auto заставляет браузер
      каждый кадр пересчитывать layout): блоки поиска/закрепа просто появляются (opacity). */
 
@@ -286,6 +286,9 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const recTimerRef = useRef<number | null>(null);
+  const mediaGenRef = useRef(0);
+  const recStartingRef = useRef(false);
+  const vidStartingRef = useRef(false);
   const videoRecRef = useRef<MediaRecorder | null>(null);
   const vidTimerRef = useRef<number | null>(null);
   const vidPreviewRef = useRef<HTMLVideoElement>(null);
@@ -701,14 +704,21 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, threadPostId]);
   useEffect(() => () => {
+    /* Смена чата/размонтирование инвалидирует незавершённый getUserMedia и
+       гарантированно освобождает микрофон/камеру. */
+    mediaGenRef.current += 1;
+    recStartingRef.current = false;
+    vidStartingRef.current = false;
     stopRecorder(false); stopVideoRec(false);
+    try { streamRef.current?.getTracks().forEach((t) => t.stop()); } catch { /* noop */ }
+    streamRef.current = null;
     if (scrollMsgTimerRef.current) window.clearInterval(scrollMsgTimerRef.current);
     for (const t of scrollNavTimersRef.current) window.clearTimeout(t);
     if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current);
     if (longPressRef.current) window.clearTimeout(longPressRef.current);
     if (growTimerRef.current) window.clearTimeout(growTimerRef.current);
     if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chatId, threadPostId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- действия ---------- */
   const scrollToMessage = (id: string, opts?: { unpinIfMissing?: boolean; keepSearch?: boolean }) => {
@@ -1062,8 +1072,17 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
       pushToast("error", "Запись недоступна", "Браузер не поддерживает запись звука");
       return;
     }
+    if (recStartingRef.current || recorderRef.current || videoRecRef.current) return;
+    recStartingRef.current = true;
+    const gen = mediaGenRef.current;
+    let stream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      /* Пока ждали разрешение — размонтировались, сменили чат или уже пишем видео. */
+      if (gen !== mediaGenRef.current || recorderRef.current || videoRecRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const rec = new MediaRecorder(stream);
       chunksRef.current = [];
@@ -1080,23 +1099,32 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
         });
       }, 1000);
     } catch {
+      try { stream?.getTracks().forEach((t) => t.stop()); } catch { /* noop */ }
+      if (stream && streamRef.current === stream) streamRef.current = null;
+      if (recorderRef.current && recorderRef.current.state === "inactive") recorderRef.current = null;
       pushToast("error", "Нет доступа к микрофону", "Разрешите доступ в настройках браузера");
+    } finally {
+      recStartingRef.current = false;
     }
   };
   const stopRecorder = (save: boolean) => {
     if (recTimerRef.current) { window.clearInterval(recTimerRef.current); recTimerRef.current = null; }
     const rec = recorderRef.current;
     if (rec && rec.state !== "inactive") {
+      const recStream = streamRef.current;
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
         chunksRef.current = [];
-        streamRef.current?.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
+        recStream?.getTracks().forEach((t) => t.stop());
+        if (streamRef.current === recStream) streamRef.current = null;
         if (save && blob.size > 0) {
           void fileToDataURL(blob).then((d) => setPendingVoice({ src: d, dur: recSecRef.current, mime: blob.type }));
         }
       };
       rec.stop();
+    } else {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
     }
     recorderRef.current = null;
     setRecording(false);
@@ -1114,25 +1142,32 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
       pushToast("error", "Запись недоступна", "Браузер не поддерживает запись видео");
       return;
     }
-    const fmt = pickRecorderFormat();
-    const constraintsList: MediaStreamConstraints[] = [
-      { video: { width: { ideal: 480 }, height: { ideal: 480 } }, audio: true },
-      { video: { facingMode: "user" }, audio: true },
-    ];
+    if (vidStartingRef.current || videoRecRef.current || recorderRef.current) return;
+    vidStartingRef.current = true;
+    const gen = mediaGenRef.current;
     let stream: MediaStream | null = null;
-    for (const c of constraintsList) {
-      try { stream = await navigator.mediaDevices.getUserMedia(c); break; } catch { /* пробуем проще */ }
-    }
-    if (!stream) {
-      pushToast("error", "Нет доступа к камере и микрофону", "Видеосообщения записываются только со звуком — разрешите доступ и к камере, и к микрофону");
-      return;
-    }
-    if (stream.getAudioTracks().length === 0) {
-      stream.getTracks().forEach((t) => t.stop());
-      pushToast("error", "Микрофон не захвачен", "Видеосообщения записываются только со звуком — разрешите доступ к микрофону в браузере");
-      return;
-    }
     try {
+      const fmt = pickRecorderFormat();
+      const constraintsList: MediaStreamConstraints[] = [
+        { video: { width: { ideal: 480 }, height: { ideal: 480 } }, audio: true },
+        { video: { facingMode: "user" }, audio: true },
+      ];
+      for (const c of constraintsList) {
+        try { stream = await navigator.mediaDevices.getUserMedia(c); break; } catch { /* пробуем проще */ }
+      }
+      if (!stream) {
+        pushToast("error", "Нет доступа к камере и микрофону", "Видеосообщения записываются только со звуком — разрешите доступ и к камере, и к микрофону");
+        return;
+      }
+      if (gen !== mediaGenRef.current || videoRecRef.current || recorderRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      if (stream.getAudioTracks().length === 0) {
+        stream.getTracks().forEach((t) => t.stop());
+        pushToast("error", "Микрофон не захвачен", "Видеосообщения записываются только со звуком — разрешите доступ к микрофону в браузере");
+        return;
+      }
       streamRef.current = stream;
       videoMimeRef.current = fmt.mime || "video/webm";
       const recOptions: MediaRecorderOptions = { videoBitsPerSecond: 900_000, audioBitsPerSecond: 64_000 };
@@ -1151,26 +1186,35 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
         });
       }, 1000);
       window.setTimeout(() => {
+        if (gen !== mediaGenRef.current) return;
         const pv = vidPreviewRef.current;
         if (pv) { pv.srcObject = stream; void pv.play().catch(() => undefined); }
       }, 60);
     } catch {
-      stream.getTracks().forEach((t) => t.stop());
+      try { stream?.getTracks().forEach((t) => t.stop()); } catch { /* noop */ }
+      if (stream && streamRef.current === stream) streamRef.current = null;
+      if (videoRecRef.current && videoRecRef.current.state === "inactive") videoRecRef.current = null;
       pushToast("error", "Не удалось начать запись", "Попробуйте ещё раз");
+    } finally {
+      vidStartingRef.current = false;
     }
   };
   const stopVideoRec = (sendIt: boolean) => {
     if (vidTimerRef.current) { window.clearInterval(vidTimerRef.current); vidTimerRef.current = null; }
     const rec = videoRecRef.current;
     if (rec && rec.state !== "inactive") {
+      const recStream = streamRef.current;
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || "video/webm" });
         chunksRef.current = [];
-        streamRef.current?.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
+        recStream?.getTracks().forEach((t) => t.stop());
+        if (streamRef.current === recStream) streamRef.current = null;
         if (sendIt && blob.size > 0) void finalizeVideo(blob, vidSecRef.current);
       };
       rec.stop();
+    } else {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
     }
     videoRecRef.current = null;
     setVideoRecording(false);
@@ -1499,6 +1543,8 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
           <NotificationBell
             count={unreadNotificationsCount}
             notifications={notifications}
+            hasMoreServer={notificationsHasMore}
+            onLoadMore={loadMoreNotifications}
             onMarkRead={markNotificationRead}
             onMarkAllRead={markAllNotificationsRead}
             onDelete={deleteNotification}
@@ -2091,7 +2137,8 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             {menu.msg.sender_id === user.id && (menu.msg.kind === "text" || menu.msg.kind === "image" || menu.msg.kind === "file") && !db.isScheduledPending(menu.msg) && (
               <MenuRow icon={<IconEdit size={16} />} label="Изменить" onClick={() => startEdit(menu.msg)} />
             )}
-            {(isDirect || isManager) && menu.msg.kind !== "poll" && (
+            {/* В ветке комментариев закрепление создавало бы мёртвую запись: панель закреплённых показывается только в чате. */}
+            {!isThread && (isDirect || isManager) && menu.msg.kind !== "poll" && (
               pinnedIds.has(menu.msg.id)
                 ? <MenuRow icon={<IconPin size={16} />} label="Открепить" onClick={() => { db.unpinMessage(chatId, menu.msg.id); setMenu(null); }} />
                 : <MenuRow icon={<IconPin size={16} />} label="Закрепить" onClick={() => { db.pinMessage(chatId, menu.msg.id, user.id); setMenu(null); }} />
@@ -3288,10 +3335,12 @@ function PollModal({ onClose, onSend }: { onClose: () => void; onSend: (q: strin
 
 /* ================= ОТЛОЖИТЬ ================= */
 function ScheduleModal({ text, onClose, onSchedule }: { text: string; onClose: () => void; onSchedule: (ts: number) => void }) {
+  /* datetime-local ожидает локальное время; toISOString давал UTC и сдвигал время. */
+  const toLocalInput = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   const [custom, setCustom] = useState(() => {
     const d = new Date(Date.now() + 3600000);
     d.setMinutes(0, 0, 0);
-    return d.toISOString().slice(0, 16);
+    return toLocalInput(d);
   });
   const presets = [
     { label: "Через час", ts: Date.now() + 3600000 },

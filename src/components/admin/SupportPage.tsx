@@ -97,13 +97,16 @@ export function AdminSupport() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route, tickets]);
 
+  const openSeqRef = useRef(0);
   const openTicket = async (ticket: Ticket) => {
+    const seq = ++openSeqRef.current;
     setSelected(ticket);
     setDetail(null);
     setDetailLoading(true);
     setReply("");
     try {
       const data = await net.adminGet<SupportDetailResponse>(`/support/${encodeURIComponent(ticket.chat_id)}`);
+      if (seq !== openSeqRef.current) return;
       setDetail(data);
       if (data.ticket) {
         setSelected((s) =>
@@ -113,9 +116,10 @@ export function AdminSupport() {
         );
       }
     } catch (err) {
+      if (seq !== openSeqRef.current) return;
       pushToast("error", "Не удалось открыть обращение", err instanceof Error ? err.message : "");
     } finally {
-      setDetailLoading(false);
+      if (seq === openSeqRef.current) setDetailLoading(false);
     }
   };
 

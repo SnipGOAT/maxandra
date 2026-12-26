@@ -379,10 +379,10 @@ export function StoryViewer({ userId, authorIds, chatId, onClose, initialStoryId
 
   useEffect(() => () => { if (burstTimerRef.current) window.clearTimeout(burstTimerRef.current); }, []);
 
+  useEscapeClose(true, onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      else if (e.key === "ArrowRight") advanceStory();
+      if (e.key === "ArrowRight") advanceStory();
       else if (e.key === "ArrowLeft") previousStory();
     };
     window.addEventListener("keydown", onKey);

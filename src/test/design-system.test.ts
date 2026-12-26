@@ -527,7 +527,7 @@ describe("production Toggle accessibility contract", () => {
     );
     const byFile = (name: string) => callers.filter((caller) => caller.path.endsWith(name));
 
-    expect(byFile("SettingsScreen.tsx")).toHaveLength(10);
+    expect(byFile("SettingsScreen.tsx")).toHaveLength(11);
     expect(byFile("AuthScreen.tsx")).toHaveLength(1);
     expect(callers.length).toBeGreaterThan(11);
     for (const caller of callers) {

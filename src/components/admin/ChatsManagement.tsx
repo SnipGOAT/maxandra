@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as net from "../../lib/net";
 import { useApp } from "../../state/store";
 import { useRoute } from "../../lib/router";
@@ -62,6 +62,7 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
   const [selected, setSelected] = useState<AdminChat | null>(null);
   const [detail, setDetail] = useState<ChatDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const detailSeqRef = useRef(0);
 
   const effectiveType = mode !== "all" ? mode : tab === "suspicious" ? "" : tab;
 
@@ -107,17 +108,20 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
   }, [page]);
 
   const openDetail = async (chat: AdminChat) => {
+    const seq = ++detailSeqRef.current;
     setSelected(chat);
     setDetail(null);
     setDetailLoading(true);
     try {
       const data = await net.adminGet<ChatDetailResponse>(`/chats/${encodeURIComponent(chat.id)}`);
+      if (seq !== detailSeqRef.current) return;
       setDetail(data);
       if (data.chat) setSelected({ ...chat, ...data.chat });
     } catch (err) {
+      if (seq !== detailSeqRef.current) return;
       pushToast("error", "Не удалось открыть чат", err instanceof Error ? err.message : "");
     } finally {
-      setDetailLoading(false);
+      if (seq === detailSeqRef.current) setDetailLoading(false);
     }
   };
 
@@ -125,6 +129,7 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
   useEffect(() => {
     if (route.name !== "adminChatDetail") return;
     let cancelled = false;
+    detailSeqRef.current += 1;
     setDetailLoading(true);
     net.adminGet<ChatDetailResponse>(`/chats/${encodeURIComponent(route.chatId)}`)
       .then((data) => {

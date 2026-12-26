@@ -212,8 +212,9 @@ function Root() {
         return;
       }
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
         if (hotkeysHelpOpen) { setHotkeysHelpOpen(false); return; }
-        if (profileUserId) closeUserProfile();
+        if (profileUserId) { closeUserProfile(); return; }
         if (invitePreview) closeInvitePreview();
         return;
       }

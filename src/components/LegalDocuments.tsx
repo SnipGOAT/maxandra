@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { GlassButton, IconFileText, IconCheck, IconBack, IconClock, IconShield, IconExternalLink, Toggle, MODAL_BACKDROP, ModalPortal } from "./ui";
+import { GlassButton, IconFileText, IconCheck, IconBack, IconClock, IconShield, IconExternalLink, Toggle, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 import { ModalShell } from "./ChatParts";
 import { useApp } from "../state/store";
 
@@ -196,12 +196,7 @@ interface LegalDocProps {
 
 export function LegalDocumentModal({ title, content, onClose, open, onAccept, showAccept = false, acceptLabel = "Принять" }: LegalDocProps) {
   /* Escape закрывает открытую модалку документа */
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  useEscapeClose(open, onClose);
   return (
     <AnimatePresence>
       {open && (

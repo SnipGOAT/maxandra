@@ -12,7 +12,7 @@ import EnergySavingModal from "./EnergySavingModal";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
-import { GlassButton, IconBell, IconCheck, IconClose, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, IconPalette, IconType, IconChecks, IconRefreshCw, IconSearch, IconEnter, IconSmartphone, IconGauge, IconKeyboard, IconLock, IconCalendar, IconEye, IconProfile, IconBookmark, IconMusic, IconShieldCheck, IconCookie, IconActivity, IconDownload, IconDatabase, IconMessageCircle, IconMonitor, IconLaptop, MODAL_BACKDROP, ModalPortal } from "./ui";
+import { GlassButton, IconBell, IconCheck, IconClose, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, IconPalette, IconType, IconChecks, IconRefreshCw, IconSearch, IconEnter, IconSmartphone, IconGauge, IconKeyboard, IconLock, IconCalendar, IconEye, IconProfile, IconBookmark, IconMusic, IconShieldCheck, IconCookie, IconActivity, IconDownload, IconDatabase, IconMessageCircle, IconMonitor, IconLaptop, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import { HotkeysSettingsModal } from "./HotkeysModal";
 import StickersScreen from "./StickersScreen";
@@ -456,25 +456,9 @@ function SettingsScreenInner() {
       if (pending != null) updateSettings({ ...settingsRef.current, prefs: { ...prefsRef.current, fontScale: pending } });
     }
   }, [updateSettings]);
-  useEffect(() => {
-    if (!phoneModalOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPhoneModalOpen(false); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [phoneModalOpen]);
-  useEffect(() => {
-    if (!birthOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setBirthOpen(false); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [birthOpen]);
-
-  useEffect(() => {
-    if (!pinModalOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !pinBusy) setPinModalOpen(false); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pinModalOpen, pinBusy]);
+  useEscapeClose(phoneModalOpen, () => setPhoneModalOpen(false));
+  useEscapeClose(birthOpen, () => setBirthOpen(false));
+  useEscapeClose(pinModalOpen, () => { if (!pinBusy) setPinModalOpen(false); });
 
   useEffect(() => {
     if (!user) return;
@@ -645,6 +629,14 @@ function SettingsScreenInner() {
               ))}
             </div>
           </div>
+          <SettingRow
+            icon={<IconGauge size={19} />}
+            title="Уменьшить движение"
+            sub="Отключает анимации интерфейса и переходов"
+            last={false}
+          >
+            <Toggle checked={prefs.reducedMotion} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, reducedMotion: v } })} label="Уменьшить движение" />
+          </SettingRow>
           <SettingRow
             icon={<IconGlass size={19} />}
             title="Эффект стекла"

@@ -3,7 +3,7 @@ import * as net from "../lib/net";
 import * as db from "../lib/db";
 import { globalPlayer } from "../lib/globalPlayer";
 import { fileToDataURL, formatBytes } from "../lib/utils";
-import { GlassButton, IconListMusic, IconMusic, IconPause, IconPin, IconPlay, IconPlus, IconTrash, MODAL_BACKDROP, ModalPortal, Spinner } from "./ui";
+import { GlassButton, IconListMusic, IconMusic, IconPause, IconPin, IconPlay, IconPlus, IconTrash, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose } from "./ui";
 import { useApp } from "../state/store";
 
 /* Любимая музыка в профиле: закреплённый трек + все добавленные песни.
@@ -106,12 +106,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
     return () => { alive = false; window.removeEventListener("maxandra:music-changed", onChanged); };
   }, [userId]);
 
-  useEffect(() => {
-    if (!pending) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) setPending(null); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pending, busy]);
+  useEscapeClose(!!pending, () => { if (!busy) setPending(null); });
 
   const pickFile = (f: File | undefined) => {
     if (!f) return;

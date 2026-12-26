@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as net from "../../lib/net";
 import { useApp } from "../../state/store";
 import { useRoute } from "../../lib/router";
@@ -59,6 +59,7 @@ export function AdminUsers() {
   const [selected, setSelected] = useState<AdminUser | null>(null);
   const [detail, setDetail] = useState<UserDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const detailSeqRef = useRef(0);
 
   const load = async (targetPage = page) => {
     setLoading(true);
@@ -92,17 +93,20 @@ export function AdminUsers() {
   }, [page]);
 
   const openDetail = async (user: AdminUser) => {
+    const seq = ++detailSeqRef.current;
     setSelected(user);
     setDetail(null);
     setDetailLoading(true);
     try {
       const data = await net.adminGet<UserDetailResponse>(`/users/${encodeURIComponent(user.id)}`);
+      if (seq !== detailSeqRef.current) return;
       setDetail(data);
       if (data.user) setSelected(data.user);
     } catch (err) {
+      if (seq !== detailSeqRef.current) return;
       pushToast("error", "Не удалось открыть профиль", err instanceof Error ? err.message : "");
     } finally {
-      setDetailLoading(false);
+      if (seq === detailSeqRef.current) setDetailLoading(false);
     }
   };
 
@@ -110,6 +114,7 @@ export function AdminUsers() {
   useEffect(() => {
     if (route.name !== "adminUserDetail") return;
     let cancelled = false;
+    detailSeqRef.current += 1;
     setDetailLoading(true);
     net.adminGet<UserDetailResponse>(`/users/${encodeURIComponent(route.userId)}`)
       .then((data) => {

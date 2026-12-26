@@ -19,11 +19,23 @@ class TotpRequiredException implements Exception {
   String toString() => 'Требуется код двухфакторной аутентификации';
 }
 
-class ApiClient {
-  ApiClient({required this.baseUrl, http.Client? httpClient})
-      : _http = httpClient ?? http.Client();
+String normalizeBaseUrl(String raw) {
+  var value = raw.trim();
+  if (value.isEmpty) return raw;
+  if (!value.contains('://')) value = 'https://$value';
+  return value.replaceAll(RegExp(r'/+$'), '');
+}
 
-  String baseUrl;
+class ApiClient {
+  ApiClient({required String baseUrl, http.Client? httpClient, String? deviceId})
+      : _baseUrl = normalizeBaseUrl(baseUrl),
+        deviceId = deviceId ?? const Uuid().v4(),
+        _http = httpClient ?? http.Client();
+
+  String _baseUrl;
+  String get baseUrl => _baseUrl;
+  set baseUrl(String value) => _baseUrl = normalizeBaseUrl(value);
+  final String deviceId;
   final http.Client _http;
   final String clientId = const Uuid().v4();
   static const _requestTimeout = Duration(seconds: 15);
@@ -31,6 +43,7 @@ class ApiClient {
   String? token;
   String? csrfToken;
   String? csrfCookie;
+  void Function()? onUnauthorized;
 
   Uri _u(String path) => Uri.parse('$baseUrl$path');
 
@@ -54,9 +67,15 @@ class ApiClient {
     return h;
   }
 
+  void _markUnauthorized() {
+    final hadToken = token != null;
+    token = null;
+    if (hadToken) onUnauthorized?.call();
+  }
+
   Future<Map<String, dynamic>> _getJson(String path) async {
     final res = await _http.get(_u(path), headers: _headers()).timeout(_requestTimeout);
-    if (res.statusCode == 401) token = null;
+    if (res.statusCode == 401) _markUnauthorized();
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode >= 400) {
       throw ApiException(res.statusCode, body['error']?.toString() ?? 'HTTP ${res.statusCode}');
@@ -74,7 +93,7 @@ class ApiClient {
           body: jsonEncode(payload),
         )
         .timeout(_requestTimeout);
-    if (res.statusCode == 401) token = null;
+    if (res.statusCode == 401) _markUnauthorized();
     final body = res.body.isEmpty
         ? <String, dynamic>{}
         : jsonDecode(res.body) as Map<String, dynamic>;
@@ -89,7 +108,7 @@ class ApiClient {
     final body = await _postJson('/api/auth/login', {
       'username': username,
       'password': password,
-      'deviceId': 'flutter-pilot',
+      'deviceId': deviceId,
       'platform': 'flutter',
     });
     if (body['totp_required'] == true) {
@@ -117,6 +136,8 @@ class ApiClient {
       'userId': userId,
       'code': code,
       'totpToken': totpToken,
+      'deviceId': deviceId,
+      'platform': 'flutter',
     });
     token = body['token']?.toString();
     if (token == null || token!.isEmpty) {
@@ -165,6 +186,7 @@ class ApiClient {
   Timer? _reconnect;
   int _retry = 0;
   bool _closed = false;
+  bool _connecting = false;
 
   void connectWs({
     required void Function(Map<String, dynamic> op) onOp,
@@ -173,26 +195,46 @@ class ApiClient {
     void Function()? onReady,
   }) async {
     _closed = false;
+    if (_connecting) return;
+    _connecting = true;
     String jwt;
     try {
       jwt = await fetchWsToken();
     } catch (_) {
       jwt = '';
     }
-    if (_closed) return;
+    if (_closed) {
+      _connecting = false;
+      return;
+    }
     if (jwt.isEmpty) {
+      _connecting = false;
       _scheduleReconnect(onOp, onPresence, onReady);
       return;
     }
-    final wsScheme = baseUrl.startsWith('https') ? 'wss' : 'ws';
-    final host = Uri.parse(baseUrl).host;
-    final port = Uri.parse(baseUrl).hasPort ? ':${Uri.parse(baseUrl).port}' : '';
-    final url = '$wsScheme://$host$port/ws?token=${Uri.encodeQueryComponent(jwt)}';
+    final base = Uri.parse(baseUrl);
+    final wsScheme = base.scheme == 'https' ? 'wss' : 'ws';
+    final wsPath = '${base.path.replaceAll(RegExp(r'/+$'), '')}/ws';
+    final url = Uri(
+      scheme: wsScheme,
+      host: base.host,
+      port: base.hasPort ? base.port : null,
+      path: wsPath,
+      queryParameters: {'token': jwt},
+    ).toString();
     try {
-      _ws = WebSocketChannel.connect(Uri.parse(url));
-      _retry = 0;
-      _ws!.ready.then((_) { if (!_closed) onReady?.call(); }).catchError((_) {});
-      _ws!.stream.listen(
+      final ws = WebSocketChannel.connect(Uri.parse(url));
+      _ws = ws;
+      ws.ready.then((_) {
+        _connecting = false;
+        if (_closed) return;
+        _retry = 0;
+        onReady?.call();
+      }).catchError((_) {
+        _connecting = false;
+        _scheduleReconnect(onOp, onPresence, onReady);
+      });
+      ws.stream.listen(
         (raw) {
           try {
             final d = jsonDecode(raw as String) as Map<String, dynamic>;
@@ -209,10 +251,17 @@ class ApiClient {
             // битый кадр игнорируем
           }
         },
-        onError: (_) => _scheduleReconnect(onOp, onPresence, onReady),
-        onDone: () => _scheduleReconnect(onOp, onPresence, onReady),
+        onError: (_) {
+          _connecting = false;
+          _scheduleReconnect(onOp, onPresence, onReady);
+        },
+        onDone: () {
+          _connecting = false;
+          _scheduleReconnect(onOp, onPresence, onReady);
+        },
       );
     } catch (_) {
+      _connecting = false;
       _scheduleReconnect(onOp, onPresence, onReady);
     }
   }
@@ -223,7 +272,7 @@ class ApiClient {
     void Function()? onReady,
   ) {
     if (_closed) return;
-    _reconnect?.cancel();
+    if (_reconnect?.isActive ?? false) return;
     final delay = Duration(
         milliseconds:
             (1000 * pow(2, min(_retry, 6))).toInt() + Random().nextInt(500));
@@ -234,7 +283,10 @@ class ApiClient {
 
   void closeWs() {
     _closed = true;
+    _connecting = false;
+    _retry = 0;
     _reconnect?.cancel();
+    _reconnect = null;
     _ws?.sink.close();
     _ws = null;
   }

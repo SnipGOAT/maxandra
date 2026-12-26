@@ -288,6 +288,21 @@ class GlobalPlayer {
     return this.state.track?.src === src || this.state.queue.some((t) => t.src === src);
   }
 
+  private blobHolders = new Map<string, number>();
+  /** Пузырь сообщения держит blob-URL, пока смонтирован. */
+  holdBlob(src: string): void {
+    if (!src.startsWith("blob:")) return;
+    this.blobHolders.set(src, (this.blobHolders.get(src) ?? 0) + 1);
+  }
+  /** Снять удержание; true — если URL больше не нужен плееру и пузырям. */
+  releaseBlob(src: string): boolean {
+    if (!src.startsWith("blob:")) return false;
+    const n = (this.blobHolders.get(src) ?? 0) - 1;
+    if (n > 0) { this.blobHolders.set(src, n); return false; }
+    this.blobHolders.delete(src);
+    return !this.referencesSrc(src);
+  }
+
   /** Убрать трек из очереди (например, после удаления из профиля). */
   removeByFileRef(fileRef: string): void {
     if (!fileRef) return;
@@ -313,7 +328,11 @@ class GlobalPlayer {
     const blobs = new Set<string>();
     if (this.state.track?.src?.startsWith("blob:")) blobs.add(this.state.track.src);
     for (const t of this.state.queue) if (t.src?.startsWith("blob:")) blobs.add(t.src);
-    for (const b of blobs) { try { URL.revokeObjectURL(b); } catch { /* noop */ } }
+    for (const b of blobs) {
+      /* Не отзываем blob-URL смонтированных пузырей — они владеют им до unmount. */
+      if (this.blobHolders.get(b)) continue;
+      try { URL.revokeObjectURL(b); } catch { /* noop */ }
+    }
     this.state = INITIAL;
     this.listeners.forEach((fn) => fn());
   }

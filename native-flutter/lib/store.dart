@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -15,6 +16,7 @@ const _userJsonKey = 'maxandra.userJson.v1';
 const _snapshotKey = 'maxandra.snapshot.v1';
 const _outboxKey = 'maxandra.outbox.v1';
 const _baseKey = 'maxandra.baseUrl';
+const _deviceKey = 'maxandra.deviceId';
 /// JWT храним в защищённом хранилище ОС (Keychain/Keystore), не в plain prefs.
 const _secure = FlutterSecureStorage();
 
@@ -22,8 +24,10 @@ const _secure = FlutterSecureStorage();
 /// Персистентность (drift/SQLite) — следующий шаг после пилота; здесь токен
 /// переживает перезапуск (shared_preferences), данные — нет.
 class MessengerStore extends ChangeNotifier {
-  MessengerStore({String? initialBaseUrl})
-      : api = ApiClient(baseUrl: initialBaseUrl ?? defaultBaseUrl);
+  MessengerStore({String? initialBaseUrl, String? deviceId})
+      : api = ApiClient(baseUrl: initialBaseUrl ?? defaultBaseUrl, deviceId: deviceId) {
+    api.onUnauthorized = _handleUnauthorized;
+  }
 
   static const defaultBaseUrl = 'https://maxandra-snipgoat.mia0.amvera.tech';
 
@@ -35,6 +39,10 @@ class MessengerStore extends ChangeNotifier {
   String? pendingTotpToken;
   MaxUser? pendingTotpUser;
   bool _outboxFlushing = false;
+  bool _loggingOut = false;
+  bool _wsStarted = false;
+  Timer? _snapshotRetry;
+  int _snapshotRetryCount = 0;
 
   final Map<String, MaxUser> _users = {};
   final Map<String, MaxChat> _chats = {};
@@ -46,7 +54,12 @@ class MessengerStore extends ChangeNotifier {
   static Future<MessengerStore> restore() async {
     final prefs = await SharedPreferences.getInstance();
     final base = prefs.getString(_baseKey) ?? defaultBaseUrl;
-    final store = MessengerStore(initialBaseUrl: base);
+    var deviceId = prefs.getString(_deviceKey);
+    if (deviceId == null || deviceId.isEmpty) {
+      deviceId = const Uuid().v4();
+      await prefs.setString(_deviceKey, deviceId);
+    }
+    final store = MessengerStore(initialBaseUrl: base, deviceId: deviceId);
     String? token;
     try { token = await _secure.read(key: _tokenKey); } catch (_) { token = null; }
     if (token != null) {
@@ -65,21 +78,69 @@ class MessengerStore extends ChangeNotifier {
               Map<String, dynamic>.from(jsonDecode(cached) as Map)));
         } catch (_) { /* повреждённый кэш снапшота */ }
       }
-      store.notifyListeners();
-      try {
-        await store.loadSnapshot();
-        store._connectWs();
-      } catch (_) {
-        /* 401/отозванный токен: api уже обнулил token — сбрасываем сессию,
-           а не показываем чаты без авторизации. При офлайне остаёмся на кэше. */
-        if (store.api.token == null) {
-          await store.logout();
-        }
-      }
+      /* Сеть не блокирует первый кадр: показываем кэш сразу, а снапшот и WS
+         догружаем в фоне (с ретраем при офлайне). */
+      unawaited(store._refreshAfterRestore());
     }
     store.booted = true;
     store.notifyListeners();
     return store;
+  }
+
+  Future<void> _refreshAfterRestore() async {
+    if (api.token == null) return;
+    _connectWs();
+    try {
+      await loadSnapshot();
+      _snapshotRetryCount = 0;
+      if (_snapshotRetry?.isActive ?? false) {
+        _snapshotRetry?.cancel();
+        _snapshotRetry = null;
+      }
+      _flushOutbox();
+    } catch (_) {
+      if (api.token == null) return; // 401 уже обработан onUnauthorized
+      _scheduleSnapshotRetry();
+    }
+  }
+
+  void _scheduleSnapshotRetry() {
+    if (api.token == null || _snapshotRetry?.isActive == true) return;
+    final seconds = [2, 5, 10, 20, 30][_snapshotRetryCount.clamp(0, 4)];
+    _snapshotRetryCount++;
+    _snapshotRetry = Timer(Duration(seconds: seconds), () {
+      _snapshotRetry = null;
+      unawaited(_refreshAfterRestore());
+    });
+  }
+
+  String _errorText(Object e) {
+    if (e is ApiException) return e.message;
+    if (e is TimeoutException) {
+      return 'Сервер не отвечает. Проверьте подключение и попробуйте ещё раз.';
+    }
+    if (e is http.ClientException) {
+      return 'Нет подключения к серверу. Проверьте интернет и попробуйте ещё раз.';
+    }
+    return 'Не удалось выполнить запрос. Попробуйте ещё раз.';
+  }
+
+  void _handleUnauthorized() {
+    if (_loggingOut || user == null) return;
+    api.closeWs();
+    _snapshotRetry?.cancel();
+    _snapshotRetry = null;
+    _snapshotRetryCount = 0;
+    user = null;
+    pendingTotpToken = null;
+    pendingTotpUser = null;
+    _users.clear();
+    _chats.clear();
+    _members.clear();
+    _messages.clear();
+    error = 'Сессия истекла. Войдите снова.';
+    unawaited(_persistSession());
+    notifyListeners();
   }
 
   Future<void> _persistSession() async {
@@ -102,6 +163,7 @@ class MessengerStore extends ChangeNotifier {
       await prefs.remove(_outboxKey);
     }
     await prefs.setString(_baseKey, api.baseUrl);
+    await prefs.setString(_deviceKey, api.deviceId);
   }
 
   Future<void> login(String baseUrl, String username, String password) async {
@@ -118,13 +180,13 @@ class MessengerStore extends ChangeNotifier {
       await _persistSession();
       await loadSnapshot();
       await _flushOutbox();
-      _connectWs();
+      _restartWs();
     } on TotpRequiredException catch (e) {
       pendingTotpToken = e.totpToken;
       pendingTotpUser = e.user;
       error = null;
     } catch (e) {
-      error = e is ApiException ? e.message : e.toString();
+      error = _errorText(e);
     } finally {
       busy = false;
       booted = true;
@@ -146,9 +208,9 @@ class MessengerStore extends ChangeNotifier {
       await _persistSession();
       await loadSnapshot();
       await _flushOutbox();
-      _connectWs();
+      _restartWs();
     } catch (e) {
-      error = e is ApiException ? e.message : e.toString();
+      error = _errorText(e);
     } finally {
       busy = false;
       notifyListeners();
@@ -257,6 +319,8 @@ class MessengerStore extends ChangeNotifier {
   }
 
   void _connectWs() {
+    if (_wsStarted) return;
+    _wsStarted = true;
     api.connectWs(
       onOp: _applyOp,
       onReady: () { _flushOutbox(); },
@@ -270,6 +334,12 @@ class MessengerStore extends ChangeNotifier {
         notifyListeners();
       },
     );
+  }
+
+  void _restartWs() {
+    _wsStarted = false;
+    api.closeWs();
+    _connectWs();
   }
 
   void _applyOp(Map<String, dynamic> op) {
@@ -398,7 +468,16 @@ class MessengerStore extends ChangeNotifier {
   }
 
   Future<void> logout() async {
-    await api.logout(); // отзыв сессии на сервере, пока токен ещё жив
+    _loggingOut = true;
+    try {
+      await api.logout(); // отзыв сессии на сервере, пока токен ещё жив
+    } finally {
+      _loggingOut = false;
+    }
+    _snapshotRetry?.cancel();
+    _snapshotRetry = null;
+    _snapshotRetryCount = 0;
+    _wsStarted = false;
     api.closeWs();
     api.token = null;
     user = null;
@@ -408,6 +487,8 @@ class MessengerStore extends ChangeNotifier {
     _chats.clear();
     _members.clear();
     _messages.clear();
+    _online.clear();
+    _lastSeen.clear();
     await _outboxSave(const []);
     await _persistSession();
     notifyListeners();

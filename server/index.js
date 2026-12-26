@@ -341,6 +341,21 @@ const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 const UPLOADS_QUARANTINE_DIR = path.join(DATA_DIR, "uploads-quarantine");
 fs.mkdirSync(UPLOADS_QUARANTINE_DIR, { recursive: true });
+/* Закрываем доступ к БД, бэкапам, ключам и вложениям для других пользователей ОС. */
+try {
+  for (const dir of [UPLOADS_DIR, UPLOADS_QUARANTINE_DIR, path.join(UPLOADS_DIR, "tmp"), BACKUP_DIR]) {
+    try {
+      if (!fs.existsSync(dir)) continue;
+      fs.chmodSync(dir, 0o700);
+      for (const f of fs.readdirSync(dir)) {
+        try { const p = path.join(dir, f); if (fs.lstatSync(p).isFile()) fs.chmodSync(p, 0o600); } catch { /* noop */ }
+      }
+    } catch { /* noop */ }
+  }
+  for (const f of [path.join(DATA_DIR, "vapid-keys.json"), DB_FILE, DB_FILE + "-wal", DB_FILE + "-shm"]) {
+    try { if (fs.existsSync(f)) fs.chmodSync(f, 0o600); } catch { /* noop */ }
+  }
+} catch { /* noop */ }
 
 /* Антивирусное сканирование вложений.
    Включается переменной AV_SCAN_ENABLED=1.
@@ -361,16 +376,21 @@ function scanFileForViruses(filePath) {
       return;
     }
     execFile(CLAMSCAN_PATH, ["--no-summary", filePath], { timeout: 60000 }, (error, stdout, stderr) => {
-      if (error && error.code === 1) {
+      if (!error) {
+        resolve({ clean: true });
+      } else if (error.code === 1) {
         /* clamscan код возврата 1 = вирус найден */
         const threat = String(stdout || "").split("\n").find((l) => l.includes("FOUND")) || "угроза обнаружена";
         resolve({ clean: false, threat });
-      } else if (error && error.code === 127) {
-        /* clamscan не установлен — пропускаем сканирование с предупреждением */
-        console.warn("⚠️ clamscan не установлен. Установите ClamAV или настройте внешний антивирус.");
-        resolve({ clean: true });
       } else {
-        resolve({ clean: true });
+        /* Таймаут, отсутствие бинаря и ошибки сканера — fail-closed: файл не принимаем. */
+        const threat = error.killed || error.signal
+          ? "проверка антивирусом превысила лимит времени"
+          : (error.code === 127 || error.code === "ENOENT")
+            ? "антивирусный сканер недоступен"
+            : "ошибка антивирусной проверки";
+        console.warn(`⚠️ ${threat}: ${String(stderr || error.message || "").slice(0, 200)}`);
+        resolve({ clean: false, threat });
       }
     });
   });
@@ -725,9 +745,12 @@ for (const sql of [
   "ALTER TABLE messages ADD COLUMN thread_post_id TEXT",
   "ALTER TABLE chat_members ADD COLUMN tag TEXT DEFAULT ''",
   "ALTER TABLE stories ADD COLUMN chat_id TEXT",
+  "ALTER TABLE push_subscriptions ADD COLUMN sid TEXT",
 ]) {
   try { db.exec(sql); } catch { /* колонка уже есть */ }
 }
+/* Старые сессии без id нельзя было отозвать через DELETE /api/session/:id. */
+try { db.exec("UPDATE sessions SET id = lower(hex(randomblob(16))) WHERE id IS NULL OR id=''"); } catch { /* noop */ }
 
 /* Индексы по колонкам, которые добавляются ALTER-миграциями выше
    (device_id у sessions, file_ref у messages): на ПОЛУсозданной БД от
@@ -759,49 +782,52 @@ ensureChatOwners(db);
    значение (обычно 0), поэтому COALESCE(NEW.updated_at, now()) всегда давал 0
    и инкрементальный снапшот не видел изменений. Теперь всегда ставим now().
    DROP перед CREATE — чтобы исправить триггеры и на существующих БД. */
-db.exec(`
+function installUpdateTriggers(targetDb) {
+targetDb.exec(`
   DROP TRIGGER IF EXISTS trg_users_updated_at;
   DROP TRIGGER IF EXISTS trg_chats_updated_at;
   DROP TRIGGER IF EXISTS trg_settings_updated_at;
   DROP TRIGGER IF EXISTS trg_messages_updated_at;
   DROP TRIGGER IF EXISTS trg_chat_members_updated_at;
   CREATE TRIGGER trg_users_updated_at AFTER UPDATE ON users BEGIN
-    UPDATE users SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id;
+    UPDATE users SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.id;
   END;
   CREATE TRIGGER trg_chats_updated_at AFTER UPDATE ON chats BEGIN
-    UPDATE chats SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id;
+    UPDATE chats SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.id;
   END;
   CREATE TRIGGER trg_settings_updated_at AFTER UPDATE ON settings BEGIN
-    UPDATE settings SET updated_at = strftime('%s','now')*1000 WHERE user_id = NEW.user_id;
+    UPDATE settings SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE user_id = NEW.user_id;
   END;
   CREATE TRIGGER trg_messages_updated_at AFTER UPDATE ON messages BEGIN
-    UPDATE messages SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id;
+    UPDATE messages SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.id;
   END;
   CREATE TRIGGER trg_chat_members_updated_at AFTER INSERT ON chat_members BEGIN
-    UPDATE chat_members SET joined_at = COALESCE(NEW.joined_at, strftime('%s','now')*1000) WHERE chat_id = NEW.chat_id AND user_id = NEW.user_id;
+    UPDATE chat_members SET joined_at = COALESCE(NEW.joined_at, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE chat_id = NEW.chat_id AND user_id = NEW.user_id;
   END;
   CREATE TRIGGER IF NOT EXISTS trg_users_insert_updated_at AFTER INSERT ON users BEGIN
-    UPDATE users SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id AND COALESCE(updated_at,0) = 0;
+    UPDATE users SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.id AND COALESCE(updated_at,0) = 0;
   END;
   CREATE TRIGGER IF NOT EXISTS trg_chats_insert_updated_at AFTER INSERT ON chats BEGIN
-    UPDATE chats SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id AND COALESCE(updated_at,0) = 0;
+    UPDATE chats SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.id AND COALESCE(updated_at,0) = 0;
   END;
   CREATE TRIGGER IF NOT EXISTS trg_settings_insert_updated_at AFTER INSERT ON settings BEGIN
-    UPDATE settings SET updated_at = strftime('%s','now')*1000 WHERE user_id = NEW.user_id AND COALESCE(updated_at,0) = 0;
+    UPDATE settings SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE user_id = NEW.user_id AND COALESCE(updated_at,0) = 0;
   END;
   CREATE TRIGGER IF NOT EXISTS trg_messages_insert_updated_at AFTER INSERT ON messages BEGIN
-    UPDATE messages SET updated_at = strftime('%s','now')*1000 WHERE id = NEW.id AND COALESCE(updated_at,0) = 0;
+    UPDATE messages SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.id AND COALESCE(updated_at,0) = 0;
   END;
   CREATE TRIGGER IF NOT EXISTS trg_friends_insert_updated_at AFTER INSERT ON friends BEGIN
-    UPDATE friends SET updated_at = strftime('%s','now')*1000 WHERE user_id = NEW.user_id AND friend_id = NEW.friend_id AND COALESCE(updated_at,0) = 0;
+    UPDATE friends SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE user_id = NEW.user_id AND friend_id = NEW.friend_id AND COALESCE(updated_at,0) = 0;
   END;
   CREATE TRIGGER IF NOT EXISTS trg_friends_update_updated_at AFTER UPDATE ON friends BEGIN
-    UPDATE friends SET updated_at = strftime('%s','now')*1000 WHERE user_id = NEW.user_id AND friend_id = NEW.friend_id;
+    UPDATE friends SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE user_id = NEW.user_id AND friend_id = NEW.friend_id;
   END;
   CREATE TRIGGER IF NOT EXISTS trg_muted_insert_updated_at AFTER INSERT ON muted_chats BEGIN
-    UPDATE muted_chats SET updated_at = strftime('%s','now')*1000 WHERE user_id = NEW.user_id AND chat_id = NEW.chat_id AND COALESCE(updated_at,0) = 0;
+    UPDATE muted_chats SET updated_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE user_id = NEW.user_id AND chat_id = NEW.chat_id AND COALESCE(updated_at,0) = 0;
   END;
 `);
+}
+installUpdateTriggers(db);
 
 /* ================= ADMIN SECURITY / SUPPORT SCHEMA ================= */
 db.exec(`
@@ -1958,7 +1984,7 @@ function validateProfileFields(r, me) {
     const v = r.video_avatar;
     if (v === null || v === "") r.video_avatar = null;
     else if (typeof v !== "string" || v.length > 128 || !/^[A-Za-z0-9:_-]+$/.test(v)) return { error: "bad video_avatar" };
-    else if (!canAttachFileRef(v, me)) return { error: "file_ref forbidden", status: 403 };
+    else if (!ownsFileRef(v, me)) return { error: "file_ref forbidden", status: 403 };
   }
   if (r.birthDate !== undefined && r.birth_date === undefined) r.birth_date = r.birthDate;
   delete r.birthDate;
@@ -2053,8 +2079,8 @@ function applyOp(op) {
         reply_to=excluded.reply_to, edited=excluded.edited, forwarded_from=excluded.forwarded_from, extra=excluded.extra, scheduled_ts=excluded.scheduled_ts`)
         .run(r.id, r.chat_id, r.sender_id, r.kind ?? "text", r.text ?? "", r.file_name ?? null, r.file_mime ?? null,
           r.file_data ?? null, r.file_ref ?? null, r.created_at ?? now(), r.reply_to ?? null, r.edited ?? 0, r.forwarded_from ?? null, r.extra ?? null, scheduledTsOf(r.extra ?? null), r.thread_post_id ?? null);
-      if (oldFileRef && !db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(oldFileRef)) deleteFileRef(oldFileRef, deferredFileCleanup);
-      if (/^[0-9a-f-]{36}$/.test(oldThumbId) && !db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${oldThumbId}"%`)) deleteFileRef(oldThumbId, deferredFileCleanup);
+      if (oldFileRef) deleteFileRef(oldFileRef, deferredFileCleanup);
+      if (/^[0-9a-f-]{36}$/.test(oldThumbId)) deleteFileRef(oldThumbId, deferredFileCleanup);
       /* Инкрементальный подсчёт активности пользователя для daily stats (в шард пользователя) */
       try {
         const msgDate = new Date((r.created_at ?? now())).toISOString().split('T')[0];
@@ -2088,12 +2114,11 @@ function applyOp(op) {
         }
         db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(mid);
         db.prepare("DELETE FROM messages WHERE id=?").run(mid);
-        if (msg && msg.file_ref && !db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(msg.file_ref)) {
-          deleteFileRef(msg.file_ref, deferredFileCleanup);
-        }
+        try { db.prepare("UPDATE spam_reports SET status='resolved', resolved_at=?, resolution='message_deleted' WHERE status='open' AND (message_id=? OR (target_type='message' AND target_id=?))").run(now(), mid, mid); } catch { /* optional */ }
+        if (msg && msg.file_ref) deleteFileRef(msg.file_ref, deferredFileCleanup);
         try {
           const thumbId = String(parseExtraSafe(msg && msg.extra).thumbFileId || "");
-          if (/^[0-9a-f-]{36}$/.test(thumbId) && !db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId, deferredFileCleanup);
+          if (/^[0-9a-f-]{36}$/.test(thumbId)) deleteFileRef(thumbId, deferredFileCleanup);
         } catch { /* thumb cleanup best effort */ }
       }
       break;
@@ -2120,21 +2145,21 @@ function applyOp(op) {
           scheduled_ts=CASE WHEN ? IS NULL THEN scheduled_ts ELSE ? END, edited=1 WHERE id=?`)
           .run(op.text ?? null, op.fileName ?? null, op.fileMime ?? null, op.extra ?? null, op.extra ?? null, scheduledTsOf(op.extra ?? null), op.id);
       }
-      if (oldFileRef && !db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(oldFileRef)) deleteFileRef(oldFileRef, deferredFileCleanup);
-      if (/^[0-9a-f-]{36}$/.test(oldThumbId) && !db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${oldThumbId}"%`)) deleteFileRef(oldThumbId, deferredFileCleanup);
+      if (oldFileRef) deleteFileRef(oldFileRef, deferredFileCleanup);
+      if (/^[0-9a-f-]{36}$/.test(oldThumbId)) deleteFileRef(oldThumbId, deferredFileCleanup);
       break;
     }
     case "react.set":
       db.prepare(`INSERT INTO reactions(message_id,user_id,emoji,created_at) VALUES(?,?,?,?)
         ON CONFLICT(message_id,user_id) DO UPDATE SET emoji=excluded.emoji`)
-        .run(g(op, "message_id"), g(op, "user_id"), g(op, "emoji"), g(op, "created_at") ?? now());
+        .run(g(op, "message_id"), g(op, "user_id"), g(op, "emoji"), now());
       break;
     case "react.del":
       db.prepare("DELETE FROM reactions WHERE message_id=? AND user_id=?").run(g(op, "message_id"), g(op, "user_id"));
       break;
     case "read.add":
       for (const r of op.rows ?? []) {
-        db.prepare("INSERT OR IGNORE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)").run(r.message_id, r.user_id, r.read_at ?? now());
+        db.prepare("INSERT OR IGNORE INTO message_reads(message_id,user_id,read_at) VALUES(?,?,?)").run(r.message_id, r.user_id, now());
       }
       break;
     case "chat.upsert": {
@@ -2208,12 +2233,9 @@ function applyOp(op) {
         try { db.prepare(`DELETE FROM ${t} WHERE chat_id=?`).run(cid); } catch { /* optional table */ }
       }
       db.prepare("DELETE FROM chats WHERE id=?").run(cid);
-      for (const ref of refs) {
-        if (!db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(ref)) deleteFileRef(ref, deferredFileCleanup);
-      }
-      for (const thumbId of thumbs) {
-        if (!db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId, deferredFileCleanup);
-      }
+      try { db.prepare("UPDATE spam_reports SET status='resolved', resolved_at=?, resolution='chat_deleted' WHERE status='open' AND (chat_id=? OR (target_type='chat' AND target_id=?))").run(now(), cid, cid); } catch { /* optional */ }
+      for (const ref of refs) deleteFileRef(ref, deferredFileCleanup);
+      for (const thumbId of thumbs) deleteFileRef(thumbId, deferredFileCleanup);
       break;
     }
     case "member.add": {
@@ -2241,7 +2263,7 @@ function applyOp(op) {
       break;
     case "vote.set":
       db.prepare("INSERT OR REPLACE INTO poll_votes(message_id,user_id,option_id,created_at) VALUES(?,?,?,?)")
-        .run(g(op, "message_id"), g(op, "user_id"), g(op, "option_id"), g(op, "created_at") ?? now());
+        .run(g(op, "message_id"), g(op, "user_id"), g(op, "option_id"), now());
       break;
     case "vote.del":
       db.prepare("DELETE FROM poll_votes WHERE message_id=? AND user_id=?").run(g(op, "message_id"), g(op, "user_id"));
@@ -2361,10 +2383,12 @@ function applyOp(op) {
     }
     case "settings.upsert": {
       const r = op.row ?? op;
+      const cur = db.prepare("SELECT theme, sound, notifications, glass, calls_seen, prefs FROM settings WHERE user_id=?").get(r.user_id);
       db.prepare(`INSERT INTO settings(user_id,theme,sound,notifications,glass,calls_seen,prefs) VALUES(?,?,?,?,?,?,?)
         ON CONFLICT(user_id) DO UPDATE SET theme=excluded.theme, sound=excluded.sound, notifications=excluded.notifications,
         glass=excluded.glass, calls_seen=excluded.calls_seen, prefs=excluded.prefs`)
-        .run(r.user_id, r.theme ?? "midnight", r.sound ?? 1, r.notifications ?? 1, r.glass ?? 1, r.calls_seen ?? 0, r.prefs ?? "{}");
+        .run(r.user_id, r.theme ?? cur?.theme ?? "midnight", r.sound ?? cur?.sound ?? 1, r.notifications ?? cur?.notifications ?? 1,
+          r.glass ?? cur?.glass ?? 1, r.calls_seen ?? cur?.calls_seen ?? 0, r.prefs ?? cur?.prefs ?? "{}");
       /* Инвалидация кэша prefs-sets: смена hideLastSeen/readReceipts применяется сразу */
       prefsSetsCache = null;
       break;
@@ -2423,6 +2447,8 @@ function dbSafe(fn, label = "operation") {
    Раньше этой функции не существовало, и вызовы в recover/restore падали
    с ReferenceError (recover после этого создавал ПУСТУЮ базу вместо бэкапа!). */
 function initializeDatabase() {
+  /* Восстановленное/новое соединение должно иметь тот же ulower, что и стартовое. */
+  try { db.function("ulower", { deterministic: true }, (s) => String(s ?? "").toLowerCase()); } catch { /* noop */ }
   const migrations = [
     "ALTER TABLE messages ADD COLUMN reply_to TEXT",
     "ALTER TABLE messages ADD COLUMN edited INTEGER DEFAULT 0",
@@ -2486,15 +2512,74 @@ function initializeDatabase() {
   for (const sql of migrations) {
     try { db.exec(sql); } catch { /* колонка уже есть */ }
   }
+  for (const sql of [
+    "ALTER TABLE users ADD COLUMN phone TEXT",
+    "ALTER TABLE users ADD COLUMN phone_verified INTEGER DEFAULT 0",
+    "ALTER TABLE push_subscriptions ADD COLUMN sid TEXT",
+  ]) { try { db.exec(sql); } catch { /* уже есть */ } }
+  try { db.exec("UPDATE sessions SET id = lower(hex(randomblob(16))) WHERE id IS NULL OR id=''"); } catch { /* noop */ }
+  /* Полный набор таблиц: восстановленная/новая БД должна работать без рестарта. */
   try {
     db.exec(`
       CREATE TABLE IF NOT EXISTS chat_mutes(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, muted_until INTEGER DEFAULT 0, muted_by TEXT, muted_at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
       CREATE TABLE IF NOT EXISTS chat_bans(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, banned_by TEXT, banned_at INTEGER NOT NULL, reason TEXT DEFAULT '', PRIMARY KEY(chat_id, user_id));
       CREATE TABLE IF NOT EXISTS chat_lives(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, host_id TEXT NOT NULL, title TEXT DEFAULT '', status TEXT DEFAULT 'live', started_at INTEGER NOT NULL, ended_at INTEGER DEFAULT 0, peak_viewers INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS live_comments(id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+      CREATE TABLE IF NOT EXISTS pinned_messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT, pinned_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS archived_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, archived_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
+      CREATE TABLE IF NOT EXISTS muted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(user_id, chat_id));
+      CREATE TABLE IF NOT EXISTS friends(user_id TEXT NOT NULL, friend_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(user_id, friend_id));
+      CREATE TABLE IF NOT EXISTS stories(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, data TEXT NOT NULL, caption TEXT,
+        created_at INTEGER NOT NULL, duration_h INTEGER DEFAULT 24, privacy TEXT DEFAULT 'all', saved INTEGER DEFAULT 0, chat_id TEXT);
+      CREATE TABLE IF NOT EXISTS story_views(story_id TEXT NOT NULL, user_id TEXT NOT NULL, viewed_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
+      CREATE TABLE IF NOT EXISTS story_likes(story_id TEXT NOT NULL, user_id TEXT NOT NULL, liked_at INTEGER NOT NULL, PRIMARY KEY(story_id, user_id));
+      CREATE TABLE IF NOT EXISTS reactions(message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+      CREATE TABLE IF NOT EXISTS message_deliveries(message_id TEXT NOT NULL, user_id TEXT NOT NULL, delivered_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+      CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, name TEXT, mime TEXT, size INTEGER DEFAULT 0, created_at INTEGER NOT NULL, owner_id TEXT);
+      CREATE TABLE IF NOT EXISTS link_previews(url TEXT PRIMARY KEY, title TEXT, description TEXT, image_url TEXT, site_name TEXT, fetched_at INTEGER NOT NULL, video INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS link_preview_images(hash TEXT PRIMARY KEY, content_type TEXT NOT NULL, data BLOB NOT NULL, fetched_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS contact_names(owner_id TEXT NOT NULL, target_user_id TEXT NOT NULL, name TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(owner_id, target_user_id));
+      CREATE TABLE IF NOT EXISTS phone_contacts(owner_id TEXT NOT NULL, phone TEXT NOT NULL, name TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(owner_id, phone));
+      CREATE TABLE IF NOT EXISTS blocked_users(user_id TEXT NOT NULL, blocked_user_id TEXT NOT NULL, blocked_at INTEGER NOT NULL, PRIMARY KEY(user_id, blocked_user_id));
+      CREATE TABLE IF NOT EXISTS chat_folders(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, emoji TEXT DEFAULT '📁', created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat_folder_chats(folder_id TEXT NOT NULL, chat_id TEXT NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY(folder_id, chat_id));
+      CREATE TABLE IF NOT EXISTS daily_stats(date TEXT PRIMARY KEY, dau INTEGER DEFAULT 0, mau INTEGER DEFAULT 0, new_users INTEGER DEFAULT 0,
+        messages_sent INTEGER DEFAULT 0, active_chats INTEGER DEFAULT 0, sessions INTEGER DEFAULT 0, retention_d1 REAL DEFAULT 0, retention_d7 REAL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS user_activity_daily(user_id TEXT NOT NULL, date TEXT NOT NULL, messages_count INTEGER DEFAULT 0,
+        last_activity INTEGER NOT NULL, PRIMARY KEY(user_id, date));
+      CREATE TABLE IF NOT EXISTS admin_audit(id TEXT PRIMARY KEY, admin_id TEXT NOT NULL, action TEXT NOT NULL, target_type TEXT,
+        target_id TEXT, details TEXT, ip TEXT, user_agent TEXT, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS admin_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS support_tickets(chat_id TEXT PRIMARY KEY, user_id TEXT, status TEXT NOT NULL DEFAULT 'new',
+        priority TEXT NOT NULL DEFAULT 'normal', assigned_to TEXT, subject TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_message_at INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS chat_flags(chat_id TEXT PRIMARY KEY, frozen INTEGER DEFAULT 0, reason TEXT, updated_at INTEGER NOT NULL, updated_by TEXT);
+      CREATE TABLE IF NOT EXISTS spam_reports(id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+        chat_id TEXT, message_id TEXT, reason TEXT NOT NULL, details TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL,
+        resolved_at INTEGER DEFAULT 0, resolved_by TEXT, resolution TEXT);
+      CREATE TABLE IF NOT EXISTS security_events(id TEXT PRIMARY KEY, type TEXT NOT NULL, severity TEXT NOT NULL DEFAULT 'medium', user_id TEXT,
+        chat_id TEXT, message_id TEXT, details TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, resolved_at INTEGER DEFAULT 0, resolved_by TEXT);
+      CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT,
+        payload TEXT, read INTEGER DEFAULT 0, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS push_subscriptions(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, endpoint TEXT NOT NULL DEFAULT '', p256dh TEXT, auth TEXT,
+        platform TEXT DEFAULT 'web', token TEXT, created_at INTEGER NOT NULL, last_used INTEGER DEFAULT 0, sid TEXT);
+      CREATE TABLE IF NOT EXISTS user_music(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, file_ref TEXT NOT NULL, title TEXT NOT NULL,
+        artist TEXT DEFAULT '', pinned INTEGER DEFAULT 0, created_at INTEGER NOT NULL, position INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS pinned_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
+      CREATE TABLE IF NOT EXISTS drafts(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, text TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
+      CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
+        notifications INTEGER DEFAULT 1, glass INTEGER DEFAULT 1, calls_seen INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
       CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_post_id, created_at) WHERE thread_post_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_stories_chat ON stories(chat_id, created_at) WHERE chat_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, device_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_messages_file_ref ON messages(file_ref) WHERE file_ref IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_messages_scheduled ON messages(scheduled_ts) WHERE scheduled_ts IS NOT NULL;
     `);
+  } catch { /* noop */ }
+  try { installUpdateTriggers(db); } catch { /* noop */ }
+  try {
+    const insertSetting = db.prepare("INSERT OR IGNORE INTO admin_settings(key,value) VALUES(?,?)");
+    for (const [key, value] of Object.entries(adminCore.DEFAULT_ADMIN_SETTINGS || {})) insertSetting.run(key, JSON.stringify(value));
   } catch { /* noop */ }
   searchIndexAvailable = searchIndex.ensureSearchIndex(db);
   cleanupOrphanPinnedMessages();
@@ -2759,12 +2844,16 @@ initShardSchemas();
           platform TEXT DEFAULT 'web',
           token TEXT,
           created_at INTEGER NOT NULL,
-          last_used INTEGER DEFAULT 0
+          last_used INTEGER DEFAULT 0,
+          sid TEXT
         );
       `);
       db.exec(`CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id)`);
     } catch {}
     
+    /* Доводим схему новой БД до актуальной (иначе после recover сервер падал на
+       отсутствующих таблицах/колонках до перезапуска). */
+    try { initializeDatabase(); } catch (e) { console.error("init after recover failed:", e.message); }
     console.log(`✅ Создана новая пустая база данных`);
     dbRecoveryInProgress = false;
     return true;
@@ -2858,7 +2947,7 @@ app.use(cors({
 /* Rate limiting for auth endpoints */
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // limit each IP to 100 requests per window
+  max: Math.max(1, Number(process.env.AUTH_RATE_LIMIT_MAX) || 100), // limit each IP to 100 requests per window
   standardHeaders: true,
   legacyHeaders: false
 });
@@ -2957,6 +3046,13 @@ app.post("/api/recover-db", requireSupport, (req, res) => {
 if (!fs.existsSync(BACKUP_DIR)) {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
 }
+try {
+  fs.chmodSync(BACKUP_DIR, 0o700);
+  for (const f of fs.readdirSync(BACKUP_DIR)) {
+    const p = path.join(BACKUP_DIR, f);
+    if (fs.lstatSync(p).isFile()) fs.chmodSync(p, 0o600);
+  }
+} catch { /* noop */ }
 
 /* Атомарный снимок БД: better-sqlite3 v11 db.backup() принимает ПУТЬ К ФАЙЛУ
    (не объект Database — тот возвращал rejected Promise и пустой файл 0 байт).
@@ -2968,6 +3064,7 @@ async function createBackupSnapshot() {
   try {
     await db.backup(tmpFile);
     if (!fs.existsSync(tmpFile) || fs.statSync(tmpFile).size === 0) throw new Error("backup file is empty");
+    try { fs.chmodSync(tmpFile, 0o600); } catch { /* noop */ }
     fs.renameSync(tmpFile, backupFile);
   } catch (e) {
     try { fs.rmSync(tmpFile, { force: true }); } catch { /* нет файла */ }
@@ -3048,6 +3145,7 @@ app.post("/api/admin/restore", requireSupport, async (req, res) => {
     }
     // Копируем бэкап поверх текущей БД
     fs.copyFileSync(backupPath, DB_FILE);
+    try { fs.chmodSync(DB_FILE, 0o600); } catch { /* noop */ }
     
     // Переподключаемся (модульная переменная db, НЕ global.db — иначе хендлеры
     // продолжали бы работать с закрытым соединением)
@@ -3104,9 +3202,11 @@ db.exec(`
     platform TEXT DEFAULT 'web',
     token TEXT,
     created_at INTEGER NOT NULL,
-    last_used INTEGER DEFAULT 0
+    last_used INTEGER DEFAULT 0,
+    sid TEXT
   );
 `);
+try { db.exec("ALTER TABLE push_subscriptions ADD COLUMN sid TEXT"); } catch { /* уже есть */ }
 
 // Очищаем дубликаты перед созданием индексов (если они есть)
 try {
@@ -3184,7 +3284,8 @@ async function sendPushNotification(userId, payload) {
               auth: sub.auth
             }
           },
-          JSON.stringify(payload)
+          JSON.stringify(payload),
+          { agent: pushHttpsAgent }
         );
         console.log(`🔔 Web Push отправлен пользователю ${userId}`);
       } else if ((sub.platform === 'android' || sub.platform === 'ios' || sub.platform === 'mobile') && sub.token) {
@@ -3314,7 +3415,7 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
       tag: `chat-${chatId}`,
       requireInteraction: false,
       silent: !soundOn,
-      vibrate: soundOn ? [200, 100, 200] : [],
+      vibrate: soundOn && vibrationOn ? [200, 100, 200] : [],
       timestamp: Date.now()
     };
 
@@ -3348,7 +3449,8 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
                 auth: sub.auth
               }
             },
-            JSON.stringify(payload)
+            JSON.stringify(payload),
+            { agent: pushHttpsAgent }
           );
           
           console.log(`✅ [notifyNewMessage] Web Push успешно отправлен пользователю ${recipientId}`);
@@ -3553,6 +3655,25 @@ async function isPushEndpointAllowed(endpoint) {
     return !ips.some(isPrivateIp);
   } catch { return false; }
 }
+/* DNS-lookup, закреплённый в https-агенте web-push: защищает от DNS rebinding
+   между проверкой isPushEndpointAllowed и реальным TCP-соединением. */
+function publicPushLookup(hostname, options, callback) {
+  const opts = typeof options === "function" ? {} : { ...(options || {}) };
+  const cb = typeof options === "function" ? options : callback;
+  const wantAll = !!opts.all;
+  dns.lookup(hostname, { ...opts, all: true }, (err, addresses) => {
+    if (err) return cb(err);
+    const list = Array.isArray(addresses) ? addresses : [];
+    if (!list.length || list.some((a) => isPrivateIp(a.address))) {
+      const e = new Error("push endpoint resolves to private address");
+      e.code = "EPRIVATEADDR";
+      return cb(e);
+    }
+    if (wantAll) return cb(null, list);
+    return cb(null, list[0].address, list[0].family);
+  });
+}
+const pushHttpsAgent = new https.Agent({ keepAlive: false, lookup: publicPushLookup });
 /* Хост push-endpoint не должен указывать на локальные/приватные адреса:
    иначе подписка становится ограниченным SSRF (POST на внутренний сервис). */
 function isPrivateHostname(hostname) {
@@ -3566,6 +3687,8 @@ function isPrivateHostname(hostname) {
 app.post("/api/push/register", (req, res) => {
   const userId = auth(req);
   if (!userId) return res.status(401).json({ error: "unauthorized" });
+  /* Подписка привязывается к сессии: отзыв сессии удаляет и push-доставку. */
+  const sid = currentSessionToken(req, userId) || null;
   
   const { endpoint, keys, platform, token } = req.body || {};
   
@@ -3606,6 +3729,7 @@ app.post("/api/push/register", (req, res) => {
       const eu = new URL(String(endpoint));
       if (eu.protocol !== "https:") return res.status(400).json({ error: "bad endpoint" });
       if (eu.username || eu.password) return res.status(400).json({ error: "bad endpoint" });
+      if (eu.port && eu.port !== "443") return res.status(400).json({ error: "bad endpoint" });
       if (isPrivateHostname(eu.hostname)) return res.status(400).json({ error: "bad endpoint" });
     } catch { return res.status(400).json({ error: "bad endpoint" }); }
     if (String(endpoint).length > 2048) return res.status(400).json({ error: "endpoint too long" });
@@ -3625,28 +3749,30 @@ app.post("/api/push/register", (req, res) => {
          того же устройства), другие устройства пользователя не трогаем (раньше второе
          устройство вытесняло первое). Endpoint = хэш токена — уникальность по индексу
          (user_id, endpoint) без выталкивания соседних устройств. */
-      db.prepare(`DELETE FROM push_subscriptions WHERE user_id = ? AND token = ?`).run(userId, token);
+      /* Токен принадлежит устройству: смена аккаунта на нём не должна оставлять
+         пуши предыдущего пользователя. */
+      db.prepare(`DELETE FROM push_subscriptions WHERE token = ?`).run(token);
       const cntM = db.prepare("SELECT COUNT(*) n FROM push_subscriptions WHERE user_id=?").get(userId).n;
       if (cntM >= 10) db.prepare("DELETE FROM push_subscriptions WHERE id IN (SELECT id FROM push_subscriptions WHERE user_id=? ORDER BY created_at ASC LIMIT ?)").run(userId, cntM - 9);
       const deviceEndpoint = "fcm:" + crypto.createHash("sha256").update(String(token)).digest("hex").slice(0, 32);
 
       db.prepare(`
-        INSERT INTO push_subscriptions(id, user_id, endpoint, p256dh, auth, platform, token, created_at, last_used)
-        VALUES(?, ?, ?, NULL, NULL, ?, ?, ?, ?)
-      `).run(id, userId, deviceEndpoint, detectedPlatform, token, nowTs, nowTs);
+        INSERT INTO push_subscriptions(id, user_id, endpoint, p256dh, auth, platform, token, created_at, last_used, sid)
+        VALUES(?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
+      `).run(id, userId, deviceEndpoint, detectedPlatform, token, nowTs, nowTs, sid);
       
       console.log(`✅ [push/register] Push-подписка зарегистрирована для пользователя ${userId} (${detectedPlatform}), id=${id}`);
     } else {
-      // Веб: сначала удаляем старые записи с этим endpoint
-      db.prepare(`DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?`).run(userId, endpoint);
+      // Веб: endpoint принадлежит браузеру — удаляем и чужие записи (смена аккаунта)
+      db.prepare(`DELETE FROM push_subscriptions WHERE endpoint = ?`).run(endpoint);
       const cntW = db.prepare("SELECT COUNT(*) n FROM push_subscriptions WHERE user_id=?").get(userId).n;
       if (cntW >= 10) db.prepare("DELETE FROM push_subscriptions WHERE id IN (SELECT id FROM push_subscriptions WHERE user_id=? ORDER BY created_at ASC LIMIT ?)").run(userId, cntW - 9);
       
       // Вставляем новую запись
       db.prepare(`
-        INSERT INTO push_subscriptions(id, user_id, endpoint, p256dh, auth, platform, token, created_at, last_used)
-        VALUES(?, ?, ?, ?, ?, ?, NULL, ?, ?)
-      `).run(id, userId, endpoint, keys?.p256dh || null, keys?.auth || null, detectedPlatform, nowTs, nowTs);
+        INSERT INTO push_subscriptions(id, user_id, endpoint, p256dh, auth, platform, token, created_at, last_used, sid)
+        VALUES(?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+      `).run(id, userId, endpoint, keys?.p256dh || null, keys?.auth || null, detectedPlatform, nowTs, nowTs, sid);
       
       console.log(`✅ [push/register] Push-подписка зарегистрирована для пользователя ${userId} (${detectedPlatform}), id=${id}`);
     }
@@ -3800,10 +3926,15 @@ function isSharedAssetFile(fileRef, me) {
     /* Любимая музыка в профиле: треки доступны любому авторизованному пользователю
        (иначе чужой профиль не смог бы воспроизвести закреплённый трек). */
     if (db.prepare("SELECT 1 FROM user_music WHERE file_ref=? LIMIT 1").get(fileRef)) return true;
-    const ch = db.prepare("SELECT id, privacy FROM chats WHERE video_avatar=? OR wallpaper=? LIMIT 1").get(fileRef, fileRef);
-    if (!ch) return false;
-    if (db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(ch.id, me)) return true;
-    return ch.privacy === "public";
+    /* Проверяем ВСЕ чаты, ссылающиеся на файл (раньше LIMIT 1 давал случайный
+       результат: приватный чат мог перекрыть публичный и наоборот). */
+    const chs = db.prepare("SELECT id, privacy FROM chats WHERE video_avatar=? OR wallpaper=?").all(fileRef, fileRef);
+    if (!chs.length) return false;
+    for (const ch of chs) {
+      if (ch.privacy === "public") return true;
+      if (db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(ch.id, me)) return true;
+    }
+    return false;
   } catch { return false; }
 }
 
@@ -3854,8 +3985,8 @@ app.get("/api/file-token", (req, res) => {
     try {
       allowed = !!db.prepare(
         `SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-         WHERE (m.file_ref=? OR (m.extra LIKE ? AND m.sender_id=?)) AND cm.user_id=? LIMIT 1`
-      ).get(fileRef, `%"thumbFileId":"${fileRef}"%`, String(meta.owner || ""), me);
+         WHERE (m.file_ref=? OR m.extra LIKE ?) AND cm.user_id=? LIMIT 1`
+      ).get(fileRef, `%"thumbFileId":"${fileRef}"%`, me);
     } catch { allowed = false; }
   }
   if (!allowed) allowed = isSharedAssetFile(fileRef, me);
@@ -3951,7 +4082,8 @@ const DANGEROUS_EXTS = new Set([
   "reg","inf","lnk","scf","sct","wsc",
 ]);
 function dangerousExtension(filename) {
-  const m = String(filename || "").match(/\.([^.]+)$/);
+  /* Windows/браузеры срезают хвостовые точки и пробелы: file.exe. / "file.exe " → .exe */
+  const m = String(filename || "").replace(/[.\s]+$/g, "").match(/\.([^.]+)$/);
   return m ? DANGEROUS_EXTS.has(m[1].toLowerCase()) : false;
 }
 /* Безопасные медиа MIME, которым можно отдавать inline (всё остальное — только attachment). */
@@ -4033,7 +4165,7 @@ function decryptFileData(encryptedBuffer) {
 async function encryptFileStreaming(srcPath, destPath) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, iv);
-  const ws = fs.createWriteStream(destPath);
+  const ws = fs.createWriteStream(destPath, { mode: 0o600 });
   ws.write(iv);
   ws.write(Buffer.alloc(16)); /* placeholder под auth tag */
   await pipeline(fs.createReadStream(srcPath), cipher, ws);
@@ -4182,13 +4314,15 @@ app.post("/api/auth/login", async (req, res) => {
        locked_until: иначе злоумышленник мог держать чужой аккаунт заблокированным
        вечно, просто продолжая слать неверные пароли. */
     if (prevLockedUntil > nowTs) return res.status(401).json({ error: "Неверный логин или пароль" });
-    /* Истёкшая блокировка сбрасывает счётчик; после 5 неудач — блок на 15 минут. */
-    const fails = (prevLockedUntil > 0 ? 0 : Number(row.failed_logins || 0)) + 1;
+    /* Истёкшая блокировка сбрасывает счётчик один раз и обнуляется в БД;
+       после 5 неудач — блок на 15 минут. */
+    const lockExpired = prevLockedUntil > 0 && prevLockedUntil <= nowTs;
+    const fails = (lockExpired ? 0 : Number(row.failed_logins || 0)) + 1;
     if (fails >= 5) {
       db.prepare("UPDATE users SET failed_logins=0, locked_until=? WHERE id=?").run(nowTs + 15 * 60000, row.id);
       return res.status(401).json({ error: "Неверный логин или пароль" });
     }
-    db.prepare("UPDATE users SET failed_logins=? WHERE id=?").run(fails, row.id);
+    db.prepare("UPDATE users SET failed_logins=?, locked_until=0 WHERE id=?").run(fails, row.id);
     return res.status(401).json({ error: "Неверный логин или пароль" });
   }
   /* Пароль верный — теперь можно показать специальные статусы. */
@@ -4532,12 +4666,24 @@ app.post("/api/auth/delete-account", async (req, res) => {
     if (!(await verifyPassword(password, user.salt, user.pass_hash)).ok) {
       return res.status(403).json({ error: "Неверный пароль" });
     }
+    const affectedUsers = new Set();
+    for (const c of db.prepare("SELECT chat_id FROM chat_members WHERE user_id=?").all(userId)) {
+      for (const m of db.prepare("SELECT user_id FROM chat_members WHERE chat_id=?").all(c.chat_id)) {
+        if (m.user_id !== userId) affectedUsers.add(m.user_id);
+      }
+    }
+    for (const f of db.prepare("SELECT user_id FROM friends WHERE friend_id=? UNION SELECT friend_id FROM friends WHERE user_id=?").all(userId, userId)) {
+      if (f.user_id !== userId) affectedUsers.add(f.user_id);
+    }
     detachUserFromChats(userId);
     purgeUserAccountData(userId);
     db.prepare(`UPDATE spam_reports SET status='resolved', resolved_at=?, resolution='user_deleted'
       WHERE status='open' AND target_type='user' AND target_id=?`).run(now(), userId);
     disconnectUser(userId, "account_deleted");
     db.prepare("DELETE FROM users WHERE id=?").run(userId);
+    for (const uid of affectedUsers) {
+      sendToUsers([uid], { t: "resync", src: null });
+    }
     res.json({ ok: true });
   } catch (e) {
     console.error("Delete account error:", e);
@@ -4587,6 +4733,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
     .run(await hashPassword(newPassword, salt), salt, row.id);
   db.prepare("DELETE FROM sessions WHERE user_id=?").run(row.id);
   db.prepare("DELETE FROM ws_tokens WHERE user_id=?").run(row.id);
+  try { db.prepare("DELETE FROM push_subscriptions WHERE user_id=?").run(row.id); } catch { /* noop */ }
   try { db.prepare("DELETE FROM auto_login_tokens WHERE user_id=?").run(row.id); } catch { /* noop */ }
   disconnectUser(row.id, "password_reset");
   res.json({ ok: true });
@@ -4722,6 +4869,12 @@ app.post("/api/call-notify", async (req, res) => {
       WHERE c.type='direct' LIMIT 1
     `).get(me, userId);
     const chatId = directChat ? String(directChat.id) : "";
+    /* Уважаем настройки получателя: выключенные уведомления и заглушённый чат. */
+    const recSettings = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(userId);
+    if (recSettings && Number(recSettings.notifications) === 0) return res.json({ ok: true, skipped: true });
+    if (chatId && db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(userId, chatId)) {
+      return res.json({ ok: true, skipped: true });
+    }
     void sendPushNotification(userId, {
       title: "📹 Входящий звонок",
       body: `От ${name}. Нажмите, чтобы ответить.`,
@@ -4767,8 +4920,12 @@ function issueToken(userId, req) {
     }
     const sessionToken = crypto.randomBytes(24).toString("hex");
     if (existing) {
+      /* Ротация токена сессии: старые JWT/WS-сокеты этой сессии больше не действительны. */
+      disconnectSession(userId, existing.token, "session_rotated");
+      try { db.prepare("DELETE FROM ws_tokens WHERE user_id=? AND sid=?").run(userId, existing.token); } catch { /* optional */ }
       /* platform обновляем только если клиент её прислал (COALESCE сохраняет старую) */
-      db.prepare("UPDATE sessions SET created_at=?, ua=?, device_id=?, platform=COALESCE(?, platform), token=? WHERE token=?").run(now(), ua, deviceId, platform, sessionToken, existing.token);
+      db.prepare("UPDATE sessions SET created_at=?, ua=?, device_id=?, platform=COALESCE(?, platform), token=?, id=COALESCE(id, ?) WHERE token=?").run(now(), ua, deviceId, platform, sessionToken, crypto.randomUUID(), existing.token);
+      try { db.prepare("UPDATE push_subscriptions SET sid=? WHERE user_id=? AND sid=?").run(sessionToken, userId, existing.token); } catch { /* optional */ }
     } else {
       db.prepare("INSERT INTO sessions(token,user_id,created_at,id,ua,device_id,platform) VALUES(?,?,?,?,?,?,?)")
         .run(sessionToken, userId, now(), crypto.randomUUID(), ua, deviceId, platform);
@@ -4828,6 +4985,7 @@ app.post("/api/auth/logout", (req, res) => {
   if (tok) {
     db.prepare("DELETE FROM sessions WHERE token=? AND user_id=?").run(tok, me);
     db.prepare("DELETE FROM ws_tokens WHERE user_id=? AND sid=?").run(me, tok);
+    try { db.prepare("DELETE FROM push_subscriptions WHERE user_id=? AND sid=?").run(me, tok); } catch { /* optional */ }
     /* Закрываем сокеты именно этой сессии: иначе украденный/отозванный вход
        продолжал бы получать новые сообщения по уже открытому WebSocket. */
     disconnectSession(me, tok);
@@ -4885,6 +5043,7 @@ app.delete("/api/session/:id", (req, res) => {
   db.prepare("DELETE FROM sessions WHERE id=? AND user_id=?").run(req.params.id, me);
   if (target) {
     db.prepare("DELETE FROM ws_tokens WHERE user_id=? AND sid=?").run(me, target.token);
+    try { db.prepare("DELETE FROM push_subscriptions WHERE user_id=? AND sid=?").run(me, target.token); } catch { /* optional */ }
     disconnectSession(me, target.token);
   }
   res.json({ ok: true });
@@ -4896,6 +5055,7 @@ app.post("/api/sessions/revoke-others", (req, res) => {
   if (curToken) {
     db.prepare("DELETE FROM sessions WHERE user_id=? AND token<>?").run(me, curToken);
     db.prepare("DELETE FROM ws_tokens WHERE user_id=? AND COALESCE(sid,'')<>?").run(me, curToken);
+    try { db.prepare("DELETE FROM push_subscriptions WHERE user_id=? AND (sid IS NULL OR sid<>?)").run(me, curToken); } catch { /* optional */ }
     disconnectOtherSessions(me, curToken);
   }
   res.json({ ok: true });
@@ -5290,6 +5450,7 @@ app.post("/api/link-preview", async (req, res) => {
     try {
       const count = db.prepare("SELECT COUNT(*) AS n FROM link_previews").get().n;
       if (count > 5000) db.prepare("DELETE FROM link_previews WHERE url IN (SELECT url FROM link_previews ORDER BY fetched_at ASC LIMIT ?)").run(count - 4000);
+      db.prepare("DELETE FROM link_preview_images WHERE fetched_at < ? AND hash NOT IN (SELECT REPLACE(image_url, '/api/link-preview/image/', '') FROM link_previews WHERE image_url LIKE '/api/link-preview/image/%')").run(now() - 30 * 86400000);
     } catch { /* noop */ }
     res.json({ preview: { url, title, description, image_url: imageProxy, site_name: siteName, video: video ? 1 : 0, fetched_at: fetchedAt } });
   } catch (e) {
@@ -5308,6 +5469,7 @@ app.post("/api/link-preview", async (req, res) => {
  * один файл в /data/uploads и по finish проверяет итоговый размер (целостность). */
 const UPLOADS_TMP = path.join(UPLOADS_DIR, "tmp");
 fs.mkdirSync(UPLOADS_TMP, { recursive: true });
+try { fs.chmodSync(UPLOADS_TMP, 0o700); } catch { /* noop */ }
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024; // 10 ГБ
 /* Общая квота диска на пользователя (по метаданным сохранённых файлов). */
 const USER_STORAGE_QUOTA_BYTES = Math.max(1, Number(process.env.USER_STORAGE_QUOTA_MB || 20480)) * 1024 * 1024;
@@ -5393,7 +5555,7 @@ app.post("/api/upload/init", (req, res) => {
   const id = crypto.randomUUID();
   fs.writeFileSync(path.join(UPLOADS_TMP, id + ".meta"), JSON.stringify({
     name: String(name).slice(0, 255), mime: String(mime).slice(0, 127), size: sz, owner: me,
-  }));
+  }), { mode: 0o600 });
   trackActiveUpload(id, me, sz);
   res.json({ id });
 });
@@ -5410,7 +5572,7 @@ app.post("/api/upload/chunk", express.raw({ type: "application/octet-stream", li
   if (meta.owner !== me) return res.status(403).json({ error: "forbidden" });
   const part = path.join(UPLOADS_TMP, id + ".part");
   try {
-    await fs.promises.appendFile(part, req.body); // B4: асинхронная дописка — файл не грузится в память целиком и не блокирует loop
+    await fs.promises.appendFile(part, req.body, { mode: 0o600 }); // B4: асинхронная дописка — файл не грузится в память целиком и не блокирует loop
     try { const nowDate = new Date(); fs.utimesSync(metaPath, nowDate, nowDate); } catch { /* noop */ }
     const gotNow = fs.statSync(part).size;
     /* Кап против заполнения диска: суммарный размер не должен превышать лимит и заявленный размер. */
@@ -5510,7 +5672,8 @@ app.post("/api/upload/finish", async (req, res) => {
     }
     fs.rmSync(metaPath, { force: true });
     releaseActiveUpload(id, me);
-    fs.writeFileSync(target + ".meta", JSON.stringify({ name: meta.name, mime: meta.mime, owner: me, encrypted: !!ivStored, iv: ivStored, s3: storedInS3, size: got }));
+    fs.writeFileSync(target + ".meta", JSON.stringify({ name: meta.name, mime: meta.mime, owner: me, encrypted: !!ivStored, iv: ivStored, s3: storedInS3, size: got }), { mode: 0o600 });
+    try { fs.chmodSync(target + ".meta", 0o600); } catch { /* noop */ }
     res.json({ id, name: meta.name, mime: meta.mime, size: got });
   } catch (e) {
     console.error("Upload finish error:", e);
@@ -5799,6 +5962,13 @@ app.get("/api/users/search", (req, res) => {
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const needle = String(req.query.q || "").trim().toLowerCase();
   const hiddenSeen = new Set(hiddenLastSeenSet());
+  /* Точное last_seen, как и в снапшоте, видят только ЛС-собеседники и взаимные друзья. */
+  const allowedSeen = new Set([String(me)]);
+  try {
+    for (const id of [...directPartnersOf(me), ...mutualFriendIds(me)]) {
+      if (id && id !== me && !isBlockedBetween(me, id)) allowedSeen.add(String(id));
+    }
+  } catch { /* noop */ }
   try {
     for (const r of db.prepare("SELECT blocked_user_id AS id FROM blocked_users WHERE user_id=? UNION SELECT user_id AS id FROM blocked_users WHERE blocked_user_id=?").all(me, me)) hiddenSeen.add(String(r.id));
   } catch { /* optional table */ }
@@ -5816,7 +5986,11 @@ app.get("/api/users/search", (req, res) => {
   const matched = needle
     ? allUsers.filter((u) => String(u.name || "").toLowerCase().includes(needle) || String(u.username || "").toLowerCase().includes(needle) || phoneHit(u) || (aliasMap.get(String(u.id))?.name || "").toLowerCase().includes(needle))
     : allUsers;
-  res.json(matched.slice(0, 30).map((u) => ({ ...publicUser(u, hiddenSeen), contact_name: aliasMap.get(String(u.id))?.name || null })));
+  res.json(matched.slice(0, 30).map((u) => {
+    const row = publicUser(u, hiddenSeen);
+    if (!allowedSeen.has(String(u.id))) row.last_seen = 0;
+    return { ...row, contact_name: aliasMap.get(String(u.id))?.name || null };
+  }));
 });
 
 app.get("/api/stats", requireAdmin, (req, res) => {
@@ -5924,6 +6098,7 @@ app.post("/api/admin/users/:id/ban", requireAdmin, (req, res) => {
     if (newBannedUntil > 0) {
       db.prepare("DELETE FROM sessions WHERE user_id=?").run(targetId);
       db.prepare("DELETE FROM ws_tokens WHERE user_id=?").run(targetId);
+      try { db.prepare("DELETE FROM push_subscriptions WHERE user_id=?").run(targetId); } catch { /* noop */ }
       try { db.prepare("DELETE FROM auto_login_tokens WHERE user_id=?").run(targetId); } catch { /* noop */ }
       disconnectUser(targetId, "account_banned");
     }
@@ -6190,6 +6365,7 @@ function deleteChatCascade(chatId) {
     db.prepare("DELETE FROM story_likes WHERE story_id IN (SELECT id FROM stories WHERE chat_id=?)").run(chatId);
     db.prepare("DELETE FROM stories WHERE chat_id=?").run(chatId);
   } catch { /* optional table */ }
+  try { removeUserFromChatLives(chatId, "*"); } catch { /* noop */ }
   try { db.prepare("DELETE FROM live_comments WHERE live_id IN (SELECT id FROM chat_lives WHERE chat_id=?)").run(chatId); } catch { /* optional table */ }
   db.prepare(`UPDATE spam_reports SET status='resolved', resolved_at=?, resolution='chat_deleted'
     WHERE status='open' AND (chat_id=? OR (target_type='chat' AND target_id=?))`).run(now(), chatId, chatId);
@@ -6267,12 +6443,38 @@ function isSupportChat(chatId) {
 /** Полная очистка данных удаляемого пользователя: сообщения, файлы, индексы и связи. */
 function purgeUserAccountData(userId) {
   const msgs = db.prepare("SELECT id, file_ref, extra FROM messages WHERE sender_id=?").all(userId);
+  /* Комментарии под постами удаляемого пользователя тоже удаляем (каскад). */
+  const postIds = msgs.map((m) => String(m.id)).filter(Boolean);
+  const childMsgs = [];
+  for (let i = 0; i < postIds.length; i += 400) {
+    const chunk = postIds.slice(i, i + 400);
+    try {
+      childMsgs.push(...db.prepare(`SELECT id, file_ref, extra FROM messages WHERE thread_post_id IN (${chunk.map(() => "?").join(",")})`).all(...chunk));
+    } catch { /* noop */ }
+  }
+  const allMsgs = [...msgs, ...childMsgs];
   const musicRefs = (() => { try { return db.prepare("SELECT file_ref FROM user_music WHERE user_id=?").all(userId).map((r) => r.file_ref).filter(Boolean); } catch { return []; } })();
-  const refs = [...new Set([...msgs.map((m) => m.file_ref).filter(Boolean), ...musicRefs])];
-  const thumbs = msgs.map((m) => String(parseExtraSafe(m.extra).thumbFileId || "")).filter((x) => /^[0-9a-f-]{36}$/.test(x));
-  for (const m of msgs) {
+  /* Все загруженные этим пользователем файлы (включая так и не прикреплённые). */
+  const ownedRefs = (() => {
+    try {
+      return fs.readdirSync(UPLOADS_DIR).filter((f) => f.endsWith(".meta")).map((f) => {
+        try {
+          const m = JSON.parse(fs.readFileSync(path.join(UPLOADS_DIR, f), "utf8"));
+          return m && m.owner === userId ? f.slice(0, -5) : null;
+        } catch { return null; }
+      }).filter(Boolean);
+    } catch { return []; }
+  })();
+  const refs = [...new Set([...allMsgs.map((m) => m.file_ref).filter(Boolean), ...musicRefs, ...ownedRefs])];
+  const thumbs = allMsgs.map((m) => String(parseExtraSafe(m.extra).thumbFileId || "")).filter((x) => /^[0-9a-f-]{36}$/.test(x));
+  for (const m of allMsgs) {
     for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "message_hides"]) db.prepare(`DELETE FROM ${t} WHERE message_id=?`).run(m.id);
     db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(m.id);
+    try { db.prepare("UPDATE spam_reports SET status='resolved', resolved_at=?, resolution='user_deleted' WHERE status='open' AND (message_id=? OR (target_type='message' AND target_id=?))").run(now(), m.id, m.id); } catch { /* optional */ }
+  }
+  for (let i = 0; i < childMsgs.length; i += 400) {
+    const chunk = childMsgs.slice(i, i + 400).map((m) => String(m.id));
+    try { db.prepare(`DELETE FROM messages WHERE id IN (${chunk.map(() => "?").join(",")})`).run(...chunk); } catch { /* noop */ }
   }
   try { db.prepare("DELETE FROM message_hides WHERE user_id=?").run(userId); } catch { /* optional */ }
   try {
@@ -6299,13 +6501,8 @@ function purgeUserAccountData(userId) {
   ]) {
     try { db.prepare(sql).run(...args); } catch { /* optional table/column */ }
   }
-  for (const ref of refs) {
-    if (!db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(ref)
-      && !db.prepare("SELECT 1 FROM user_music WHERE file_ref=? LIMIT 1").get(ref)) deleteFileRef(ref);
-  }
-  for (const thumbId of thumbs) {
-    if (!db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId);
-  }
+  for (const ref of refs) deleteFileRef(ref);
+  for (const thumbId of thumbs) deleteFileRef(thumbId);
 }
 
 function unlinkFileRef(id, isS3) {
@@ -6324,11 +6521,58 @@ function unlinkFileRef(id, isS3) {
   }
 }
 
+/** Ссылается ли файл хоть на что-то: сообщения (включая миниатюры), музыка, ассеты. */
+function isFileRefReferenced(fileRef) {
+  const ref = String(fileRef || "");
+  if (!ref) return false;
+  try {
+    const dbs = [db, ...(typeof getAllShardDbs === "function" ? getAllShardDbs() : [])];
+    const seen = new Set();
+    for (const d of dbs) {
+      if (!d || seen.has(d)) continue;
+      seen.add(d);
+      try {
+        if (d.prepare("SELECT 1 FROM messages WHERE file_ref=? OR extra LIKE ? LIMIT 1").get(ref, `%"thumbFileId":"${ref}"%`)) return true;
+      } catch { /* sql.js/шард без таблицы */ }
+    }
+  } catch { /* noop */ }
+  for (const [sql, args] of [
+    ["SELECT 1 FROM user_music WHERE file_ref=? LIMIT 1", [ref]],
+    ["SELECT 1 FROM users WHERE video_avatar=? LIMIT 1", [ref]],
+    ["SELECT 1 FROM chats WHERE video_avatar=? OR wallpaper=? LIMIT 1", [ref, ref]],
+  ]) {
+    try { if (db.prepare(sql).get(...args)) return true; } catch { /* optional table */ }
+  }
+  return false;
+}
+/* Чистит «осиротевшие» загрузки (файл загружен, но никуда не прикреплён) старше 7 дней. */
+let lastOrphanUploadSweep = 0;
+function sweepOrphanUploads(force = false) {
+  const t = Date.now();
+  if (!force && t - lastOrphanUploadSweep < 6 * 3600 * 1000) return;
+  lastOrphanUploadSweep = t;
+  try {
+    const cutoff = t - 7 * 86400000;
+    for (const f of fs.readdirSync(UPLOADS_DIR)) {
+      if (!f.endsWith(".meta")) continue;
+      const id = f.slice(0, -5);
+      if (!/^[0-9a-f-]{36}$/.test(id)) continue;
+      const p = path.join(UPLOADS_DIR, f);
+      try {
+        if (fs.statSync(p).mtimeMs > cutoff) continue;
+        if (!isFileRefReferenced(id)) deleteFileRef(id);
+      } catch { /* noop */ }
+    }
+  } catch { /* нет каталога */ }
+}
 /** Удаляет вложение с диска/S3 и из таблицы files, если на него больше нет ссылок.
  *  deferredCleanup — отложить удаление файлов до коммита транзакции. */
 function deleteFileRef(fileRef, deferredCleanup) {
   const id = String(fileRef || "");
   if (!/^[0-9a-f-]{36}$/.test(id)) return;
+  /* Защита от удаления файла, который всё ещё используется не-сообщением
+     (аватар, музыка, обои) или другим сообщением. */
+  if (isFileRefReferenced(id)) return;
   const metaPath = path.join(UPLOADS_DIR, id + ".meta");
   let isS3 = false;
   try {
@@ -6473,6 +6717,7 @@ app.post("/api/admin/users/:id/sessions/revoke", requireAdmin, (req, res) => {
   try {
     const n = db.prepare("DELETE FROM sessions WHERE user_id=?").run(req.params.id).changes;
     db.prepare("DELETE FROM ws_tokens WHERE user_id=?").run(req.params.id);
+    try { db.prepare("DELETE FROM push_subscriptions WHERE user_id=?").run(req.params.id); } catch { /* noop */ }
     disconnectUser(req.params.id, "sessions_revoked");
     logAdminAction(req.adminId, "revoke_sessions", "user", req.params.id, { revoked: n }, req);
     res.json({ success: true, revoked: n });
@@ -6657,6 +6902,7 @@ app.post("/api/admin/chats/:id/members/:userId/remove", requireAdmin, (req, res)
     const membersBefore = chatMembersOf(req.params.id);
     const changed = db.prepare("DELETE FROM chat_members WHERE chat_id=? AND user_id=?").run(req.params.id, req.params.userId).changes;
     if (!changed) return res.status(404).json({ error: "member not found" });
+    try { removeUserFromChatLives(req.params.id, req.params.userId); } catch { /* noop */ }
     const audience = [...new Set([...membersBefore, String(req.params.userId)])];
     broadcastAudience(audience, { t: "db", src: null, op: { kind: "member.remove", chat_id: req.params.id, user_id: req.params.userId }, info: null });
     sendToUsers([req.params.userId], { t: "resync", src: null });
@@ -7136,7 +7382,9 @@ app.get("/api/snapshot", (req, res) => {
 
   /* Инкрементальный фильтр: только строки, изменённые после sinceTs.
      Для таблиц без updated_at используем created_at. */
-  const incUsers = isIncremental ? ` AND COALESCE(u.updated_at,0) > ?` : "";
+  /* Профили ВСЕХ видимых пользователей отдаём и в инкрементальном снапшоте:
+     иначе новый участник чата (его users.updated_at не менялся) приходил без профиля. */
+  const incUsers = "";
   const incChats = isIncremental ? ` AND COALESCE(c.updated_at,0) > ?` : "";
   const incMembers = "";
   const incMessages = isIncremental ? ` AND MAX(COALESCE(m.created_at,0), COALESCE(m.updated_at,0)) > ?` : "";
@@ -7154,7 +7402,7 @@ app.get("/api/snapshot", (req, res) => {
   const incStoryViews = isIncremental ? ` AND sv.viewed_at > ?` : "";
   const incDeliveries = isIncremental ? ` AND d.delivered_at > ?` : "";
 
-  const userArgs = visibleIds.length ? [...visibleIds, ...(isIncremental ? [sinceTs] : [])] : [];
+  const userArgs = [...visibleIds];
   const chatArgs = isIncremental ? [me, sinceTs] : [me];
   const memberArgs = [me];
   const pinnedMsgArgs = isIncremental ? [me, me, sinceTs] : [me, me];
@@ -7400,8 +7648,12 @@ app.get("/api/chats/:id/messages/export", (req, res) => {
     if (!me) return res.status(401).json({ error: "unauthorized" });
     const chatId = String(req.params.id || "");
     if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(chatId, me)) return res.status(403).json({ error: "not a member" });
+    /* Без file_data: экспорт текстовый, а инлайн-вложения по 16 МБ × 100k сообщений
+       могли положить процесс сериализацией. */
     const messages = db.prepare(
-      `SELECT * FROM messages WHERE chat_id=? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
+      `SELECT id, chat_id, sender_id, kind, text, file_name, file_mime, file_ref, created_at, reply_to,
+              edited, forwarded_from, extra, scheduled_ts, thread_post_id, send_at, ttl, updated_at
+         FROM messages WHERE chat_id=? AND (sender_id=? OR scheduled_ts IS NULL OR scheduled_ts<=?)
          AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=messages.id AND mh.user_id=?)
        ORDER BY created_at ASC, rowid ASC LIMIT 100000`
     ).all(chatId, me, now(), me);
@@ -7944,6 +8196,16 @@ function canAttachFileRef(fileRef, me) {
   const shared = db.prepare("SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id WHERE m.file_ref = ? AND cm.user_id = ? LIMIT 1").get(fileRef, me);
   return !!shared;
 }
+/* Для публично индексируемых ассетов (видеоаватар, музыка, обои) принимать можно
+   только СВОЙ загруженный файл: иначе участник приватного чата превращал чужое
+   вложение в глобально доступный ассет через свой профиль/публичный чат. */
+function ownsFileRef(fileRef, me) {
+  if (!/^[0-9a-f-]{36}$/.test(String(fileRef))) return false;
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(UPLOADS_DIR, `${fileRef}.meta`), "utf8"));
+    return !!(meta && meta.owner === me);
+  } catch { return false; }
+}
 
 /* --- синхронизация операций --- */
 app.post("/api/sync", async (req, res) => {
@@ -8364,11 +8626,11 @@ app.post("/api/sync", async (req, res) => {
                или пресет — иначе можно было подставить чужой приватный file_ref и
                получить к нему доступ через общие ассеты. */
             const va = op.videoAvatar ?? op.video_avatar ?? opRow.videoAvatar ?? opRow.video_avatar;
-            if (va && typeof va === "string" && !va.startsWith("preset:") && !canAttachFileRef(va, me)) {
+            if (va && typeof va === "string" && !va.startsWith("preset:") && !ownsFileRef(va, me)) {
               return res.status(403).json({ error: "file_ref forbidden" });
             }
             const wp = op.wallpaper ?? opRow.wallpaper;
-            if (wp && typeof wp === "string" && !wp.startsWith("preset:") && !canAttachFileRef(wp, me)) {
+            if (wp && typeof wp === "string" && !wp.startsWith("preset:") && !ownsFileRef(wp, me)) {
               return res.status(403).json({ error: "file_ref forbidden" });
             }
             /* Публичный слаг (/channel/<slug>, /group/<slug>): формат и уникальность
@@ -8397,7 +8659,7 @@ app.post("/api/sync", async (req, res) => {
             });
             if (wantsMeta) return res.status(403).json({ error: "only autoDeleteTimer is editable in direct chat" });
             const wp = op.wallpaper ?? opRow.wallpaper;
-            if (wp && typeof wp === "string" && !wp.startsWith("preset:") && !canAttachFileRef(wp, me)) {
+            if (wp && typeof wp === "string" && !wp.startsWith("preset:") && !ownsFileRef(wp, me)) {
               return res.status(403).json({ error: "file_ref forbidden" });
             }
             const va = op.videoAvatar ?? op.video_avatar ?? opRow.videoAvatar ?? opRow.video_avatar;
@@ -8645,8 +8907,8 @@ app.post("/api/sync", async (req, res) => {
         if (opRow.avatar != null && (typeof opRow.avatar !== "string" || opRow.avatar.length > 300000)) return res.status(400).json({ error: "bad avatar" });
         if (opRow.video_avatar != null && (typeof opRow.video_avatar !== "string" || opRow.video_avatar.length > 128 || !/^[A-Za-z0-9:_-]+$/.test(opRow.video_avatar))) return res.status(400).json({ error: "bad video_avatar" });
         if (opRow.wallpaper != null && (typeof opRow.wallpaper !== "string" || opRow.wallpaper.length > 128 || !/^[A-Za-z0-9:_-]+$/.test(opRow.wallpaper))) return res.status(400).json({ error: "bad wallpaper" });
-        if (opRow.video_avatar && !opRow.video_avatar.startsWith("preset:") && !canAttachFileRef(opRow.video_avatar, me)) return res.status(403).json({ error: "file_ref forbidden" });
-        if (opRow.wallpaper && !opRow.wallpaper.startsWith("preset:") && !canAttachFileRef(opRow.wallpaper, me)) return res.status(403).json({ error: "file_ref forbidden" });
+        if (opRow.video_avatar && !opRow.video_avatar.startsWith("preset:") && !ownsFileRef(opRow.video_avatar, me)) return res.status(403).json({ error: "file_ref forbidden" });
+        if (opRow.wallpaper && !opRow.wallpaper.startsWith("preset:") && !ownsFileRef(opRow.wallpaper, me)) return res.status(403).json({ error: "file_ref forbidden" });
         if (opRow.privacy != null && !["public", "private"].includes(String(opRow.privacy))) return res.status(400).json({ error: "bad privacy" });
         if (opRow.type != null && !["direct", "group", "channel"].includes(String(opRow.type))) return res.status(400).json({ error: "bad type" });
         if (opRow.invite_link != null && (typeof opRow.invite_link !== "string" || opRow.invite_link.length > 200)) return res.status(400).json({ error: "bad invite_link" });
@@ -8834,12 +9096,13 @@ app.post("/api/sync", async (req, res) => {
        устройствам. Собеседникам нужны лишь hideLastSeen/readReceipts. */
     const ownerRow = op.row && typeof op.row === "object" ? op.row : op;
     const owner = ownerRow.user_id;
-    sendToUsers([owner], { t: "db", src, op, info: null }, req.wsExcept);
+    const freshSettings = db.prepare("SELECT user_id, theme, sound, notifications, glass, calls_seen, prefs FROM settings WHERE user_id=?").get(owner) || ownerRow;
+    sendToUsers([owner], { t: "db", src, op: { kind: "settings.upsert", row: freshSettings }, info: null }, req.wsExcept);
     const peers = (audience || []).filter((id) => id !== owner);
     if (peers.length) {
       sendToUsers(peers, {
         t: "db", src,
-        op: { kind: "settings.upsert", row: reducedSettingsRow(ownerRow) },
+        op: { kind: "settings.upsert", row: reducedSettingsRow(freshSettings) },
         info: null,
       }, req.wsExcept);
     }
@@ -8855,7 +9118,17 @@ app.post("/api/sync", async (req, res) => {
       const p = publicUser(fresh, hiddenLastSeenSet(), false);
       const peerRow = { ...p, birth_date: p.birth_date ?? null };
       if (op.kind === "user.patch") delete peerRow.last_seen;
-      sendToUsers(peers, { t: "db", src, op: { kind: op.kind, id: ownerId, row: peerRow }, info: null }, req.wsExcept);
+      /* Точное last_seen, как и в снапшоте, получают лишь ЛС-собеседники и
+         взаимные друзья; участникам общих групп оно не раскрывается. */
+      const allowedSeen = presenceContactsOf(ownerId);
+      const receivers = peers.filter((id) => allowedSeen.has(id));
+      const others = peers.filter((id) => !allowedSeen.has(id));
+      if (receivers.length) {
+        sendToUsers(receivers, { t: "db", src, op: { kind: op.kind, id: ownerId, row: peerRow }, info: null }, req.wsExcept);
+      }
+      if (others.length) {
+        sendToUsers(others, { t: "db", src, op: { kind: op.kind, id: ownerId, row: { ...peerRow, last_seen: 0 } }, info: null }, req.wsExcept);
+      }
     }
   } else {
     broadcastAudience(audience, { t: "db", src, op, info: null }, req.wsExcept);
@@ -9107,6 +9380,11 @@ function presenceContactsOf(userId) {
   return set;
 }
 async function sendPresenceAll(extraLastSeen = null) {
+  /* TTL online_users обновляем на каждом 15-секундном тике: иначе при отсутствии
+     новых входов ключ истекал через 60 с и все живые сокеты становились «офлайн». */
+  if (REDIS_ENABLED && redis) {
+    try { await redis.expire("online_users", PRESENCE_TTL); } catch { /* fallback */ }
+  }
   const online = await getOnlineUsers();
   const t = now();
   const lastSeen = {};
@@ -9424,7 +9702,10 @@ wss.on("connection", (ws, req) => {
     }
   });
 
+  let dropped = false;
   const drop = () => {
+    if (dropped) return;
+    dropped = true;
     try {
       /* Удаляем сокет из локального presence и Redis SET */
       void setUserOffline(userId, ws);
@@ -9491,13 +9772,25 @@ const cleanupTimer = setInterval(() => {
     const nowTs = now();
     for (const ch of timedChats) {
       const cutoff = nowTs - ch.auto_delete_timer * 1000;
+      /* Только доставленные: у ожидающих отправки scheduled_ts NOT NULL, даже если
+         время отправки уже наступило (планировщик ещё не успел их доставить). */
       const oldMessages = db.prepare(
-        "SELECT id, file_ref, extra FROM messages WHERE chat_id=? AND created_at < ? AND (scheduled_ts IS NULL OR scheduled_ts <= ?)"
-      ).all(ch.id, cutoff, nowTs);
+        "SELECT id, file_ref, extra FROM messages WHERE chat_id=? AND created_at < ? AND scheduled_ts IS NULL"
+      ).all(ch.id, cutoff);
       if (!oldMessages.length) continue;
+      /* Комментарии под удаляемыми постами удаляем вместе с ними. */
+      const parentIds = oldMessages.map((m) => String(m.id));
+      const childMessages = [];
+      for (let i = 0; i < parentIds.length; i += 400) {
+        const chunk = parentIds.slice(i, i + 400);
+        try {
+          childMessages.push(...db.prepare(`SELECT id, file_ref, extra FROM messages WHERE thread_post_id IN (${chunk.map(() => "?").join(",")})`).all(...chunk));
+        } catch { /* noop */ }
+      }
+      const toDelete = [...oldMessages, ...childMessages];
       const refs = new Set();
       const thumbs = new Set();
-      for (const m of oldMessages) {
+      for (const m of toDelete) {
         if (m.file_ref) refs.add(String(m.file_ref));
         const thumbId = String(parseExtraSafe(m.extra).thumbFileId || "");
         if (/^[0-9a-f-]{36}$/.test(thumbId)) thumbs.add(thumbId);
@@ -9507,18 +9800,24 @@ const cleanupTimer = setInterval(() => {
         db.prepare("DELETE FROM reactions WHERE message_id=?").run(m.id);
         db.prepare("DELETE FROM poll_votes WHERE message_id=?").run(m.id);
         db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(m.id);
+        try { db.prepare("UPDATE spam_reports SET status='resolved', resolved_at=?, resolution='message_deleted' WHERE status='open' AND (message_id=? OR (target_type='message' AND target_id=?))").run(nowTs, m.id, m.id); } catch { /* optional */ }
       }
-      db.prepare("DELETE FROM messages WHERE chat_id=? AND created_at < ? AND (scheduled_ts IS NULL OR scheduled_ts <= ?)").run(ch.id, cutoff, nowTs);
-      for (const ref of refs) {
-        if (!db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(ref)) deleteFileRef(ref);
+      for (let i = 0; i < childMessages.length; i += 400) {
+        const chunk = childMessages.slice(i, i + 400).map((m) => String(m.id));
+        db.prepare(`DELETE FROM messages WHERE id IN (${chunk.map(() => "?").join(",")})`).run(...chunk);
       }
-      for (const thumbId of thumbs) {
-        if (!db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId);
-      }
+      db.prepare("DELETE FROM messages WHERE chat_id=? AND created_at < ? AND scheduled_ts IS NULL").run(ch.id, cutoff);
+      for (const ref of refs) deleteFileRef(ref);
+      for (const thumbId of thumbs) deleteFileRef(thumbId);
       /* Открытые клиенты иначе продолжают показывать удалённые сообщения до перезагрузки. */
       sendToUsers(chatMembersOf(ch.id), { t: "resync", src: null });
     }
   } catch { /* игнорируем ошибки автоудаления */ }
+  /* Очистка старых картинок кэша предпросмотра ссылок и осиротевших загрузок. */
+  try {
+    db.prepare("DELETE FROM link_preview_images WHERE fetched_at < ? AND hash NOT IN (SELECT REPLACE(image_url, '/api/link-preview/image/', '') FROM link_previews WHERE image_url LIKE '/api/link-preview/image/%')").run(now() - 30 * 86400000);
+  } catch { /* optional table */ }
+  try { sweepOrphanUploads(false); } catch { /* noop */ }
   } catch (e) { console.warn("[cleanup] error:", e && e.message ? e.message : e); }
 }, 60000);
 
@@ -9591,12 +9890,16 @@ const scheduledPollerTimer = setInterval(() => {
         parentOk = !!parent;
       }
       const channelPostRestricted = !!chatRow && chatRow.type === "channel" && !postId && !(member && (member.role === "owner" || member.role === "admin"));
+      /* Заморозка чата и мьют — временные меры: не удаляем сообщение, ждём следующего тика. */
+      const tempDenied = !!chatRow && ((flag && flag.frozen === 1) || isChatMuted(m.chat_id, m.sender_id));
       const denied = !chatRow || !senderRow || Number(senderRow.banned_until || 0) > now()
-        || (flag && flag.frozen === 1) || !member || isChatBanned(m.chat_id, m.sender_id) || isChatMuted(m.chat_id, m.sender_id)
+        || !member || isChatBanned(m.chat_id, m.sender_id)
         || blocked || !parentOk || channelPostRestricted
         || (postId && chatRow && chatRow.type !== "channel");
+      if (tempDenied) continue;
       if (denied) {
         discardUnsentScheduledMessage(m);
+        try { sendToUsers([m.sender_id], { t: "resync", src: null }); } catch { /* noop */ }
         continue;
       }
       const exOld = parseExtraSafe(m.extra);
@@ -9711,7 +10014,9 @@ app.post("/api/music", (req, res) => {
   let meta;
   try { meta = JSON.parse(fs.readFileSync(metaPath, "utf8")); } catch { return res.status(500).json({ error: "bad meta" }); }
   if (!meta.s3 && !fs.existsSync(path.join(UPLOADS_DIR, fileRef))) return res.status(404).json({ error: "file not found" });
-  if (!source && String(meta.owner || "") !== me && !canAttachFileRef(fileRef, me)) {
+  /* Публичный трек профиля может ссылаться только на собственный загруженный
+     файл (или копию уже опубликованного чужого трека через fromUserTrackId). */
+  if (!source && String(meta.owner || "") !== me) {
     return res.status(403).json({ error: "forbidden" });
   }
   const mime = String(meta.mime || "");

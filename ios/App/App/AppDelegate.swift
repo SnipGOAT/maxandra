@@ -21,11 +21,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         #if canImport(FirebaseCore)
         FirebaseApp.configure()
         #endif
+        #if canImport(FirebaseMessaging)
+        Messaging.messaging().delegate = self
+        #endif
+        let handled = ApplicationDelegateProxy.shared.application(application, didFinishLaunchingWithOptions: launchOptions)
 
         // Сообщаем APNs-токен Firebase, когда система его выдаст — после этого
         // Messaging.messaging().token возвращает FCM-токен для регистрации на сервере.
         // (Плагин Capacitor Push сам регистрируется на remote notifications в register().)
-        return true
+        return handled
+    }
+
+    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        return ApplicationDelegateProxy.shared.application(app, open: url, options: options)
+    }
+
+    func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+        return ApplicationDelegateProxy.shared.application(application, continue: userActivity, restorationHandler: restorationHandler)
     }
 
     /// APNs-токен от системы: передаём его Firebase для получения FCM-токена.
@@ -109,3 +121,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         return config
     }
 }
+
+#if canImport(FirebaseMessaging)
+extension AppDelegate: MessagingDelegate {
+    func messaging(_ messaging: Messaging, didReceiveRegistrationToken fcmToken: String?) {
+        guard let fcmToken, !fcmToken.isEmpty else { return }
+        UserDefaults.standard.set(fcmToken, forKey: "maxandra_fcm_token")
+        shareFcmToken(fcmToken)
+    }
+}
+#endif

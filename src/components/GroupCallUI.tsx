@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import * as groupCalls from "../lib/groupCalls";
 import { useApp } from "../state/store";
-import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconPhone, IconUsers, IconVideo, IconVideoOff, ModalPortal } from "./ui";
+import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconPhone, IconUsers, IconVideo, IconVideoOff, ModalPortal, useEscapeClose } from "./ui";
 
 function fmtTime(sec: number) {
   const m = Math.floor(sec / 60), s = sec % 60;
@@ -96,12 +96,20 @@ export function GroupCallUI() {
     return () => window.clearInterval(iv);
   }, [call.status]);
 
+  useEscapeClose(call.status === "incoming", () => groupCalls.declineGroupCall());
+
+  /* Тап по push группового звонка — принимаем приглашение. */
   useEffect(() => {
-    if (call.status !== "incoming") return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") groupCalls.declineGroupCall(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [call.status]);
+    const onAction = (e: Event) => {
+      const d = (e as CustomEvent<{ group?: boolean; callId?: string; chatId?: string }>).detail || {};
+      if (!d.group || call.status !== "incoming") return;
+      if (d.callId && d.callId !== call.callId) return;
+      if (d.chatId && d.chatId !== call.chatId) return;
+      void groupCalls.acceptGroupCall().catch(() => undefined);
+    };
+    window.addEventListener("maxandra:call-action", onAction);
+    return () => window.removeEventListener("maxandra:call-action", onAction);
+  }, [call.status, call.callId, call.chatId]);
 
   if (call.status === "idle") return null;
 

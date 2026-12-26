@@ -102,6 +102,11 @@ let ignoreNegotiationUntil = 0;
    Без буфера они терялись (pc?.addIceCandidate молча игнорировался) —
    в сетях, где нужен именно relay-кандидат, звонок не соединялся. */
 let pendingIce: RTCIceCandidateInit[] = [];
+/* Perfect negotiation для 1:1 (демонстрация экрана с обеих сторон): при коллизии
+   offer'ов вежливая сторона откатывает свой offer, невежливая игнорирует чужой. */
+let polite = false;
+let triggerNegotiation: (() => void) | null = null;
+let acceptInFlight = false;
 /* Последний собеседник звонка: cleanup() очищает currentPeerId раньше notify("idle"). */
 let activeLogPeerId = "";
 
@@ -340,7 +345,16 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
       const renegSdp = typeof data.sdp === "object" ? (data.sdp as RTCSessionDescriptionInit).sdp : (data.sdp as string);
       if (data.cameraStreamId) remoteCameraStreamId = String(data.cameraStreamId);
       void (async () => {
+        let rolledBack = false;
         try {
+          if (pc!.signalingState === "have-local-offer") {
+            /* Коллизия offer'ов: невежливая сторона ждёт, вежливая откатывает свой. */
+            if (!polite) return;
+            await pc!.setLocalDescription({ type: "rollback" });
+            rolledBack = true;
+          } else if (pc!.signalingState !== "stable") {
+            return;
+          }
           ignoreNegotiationUntil = Date.now() + 600;
           await pc!.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: renegSdp }));
           flushPendingIce();
@@ -348,6 +362,12 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
           await pc!.setLocalDescription(answer);
           if (currentPeerId && currentCallId) {
             sendSignal(currentPeerId, { type: "answer", sdp: pc!.localDescription ?? answer, callType: currentCallType, cameraStreamId: localStream?.id }, currentCallId);
+          }
+          /* После отката локальные добавленные дорожки (свой screen share)
+             нужно пересогласовать заново. */
+          if (rolledBack) {
+            ignoreNegotiationUntil = 0;
+            triggerNegotiation?.();
           }
         } catch (e) {
           console.error(`[call] Renegotiation offer handling failed:`, e);
@@ -365,6 +385,7 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
     currentCallId = callId;
     pendingIce = [];
     isCaller = false;
+    polite = String(db.getCurrentUser() || "") > String(from);
     currentCallType = (data.callType as CallType) || "video";
     if (data.cameraStreamId) remoteCameraStreamId = String(data.cameraStreamId);
     console.log(`[call] Call type from signal: ${data.callType}, set to: ${currentCallType}`);
@@ -403,6 +424,11 @@ async function handleSignal(d: Record<string, unknown>): Promise<void> {
       return;
     }
     console.log(`[call] Received answer, setting remote description`);
+    /* Устаревший/лишний answer (например, от проигравшего glare offer'а) игнорируем. */
+    if (!pc || pc.signalingState !== "have-local-offer") {
+      console.log(`[call] Ignoring answer: signalingState=${pc?.signalingState}`);
+      return;
+    }
     // data — это { type: "answer", sdp: "...", callType: ... }
     void pc?.setRemoteDescription(new RTCSessionDescription({
       type: data.type as RTCSdpType,
@@ -510,13 +536,15 @@ function createPeerConnection(): RTCPeerConnection {
       }
     }
   };
-  pc.onnegotiationneeded = () => {
+  const startNegotiation = () => {
     if (currentState !== "connected") return;
     if (Date.now() < ignoreNegotiationUntil) return;
     if (localNegotiating) { pendingNegotiation = true; return; }
     localNegotiating = true;
     void runNegotiation();
   };
+  pc.onnegotiationneeded = startNegotiation;
+  triggerNegotiation = startNegotiation;
 
   /* Диагностика ICE: типы собранных кандидатов (host/srflx/relay).
      Если relay не появился — публичный TURN в этой сети недоступен
@@ -599,6 +627,8 @@ function cleanup(): void {
   currentPeerId = null;
   currentPeerName = "";
   isCaller = false;
+  polite = false;
+  triggerNegotiation = null;
   if (currentState !== "ended") notify("idle");
   else {
     if (idleTimer) window.clearTimeout(idleTimer);
@@ -631,8 +661,10 @@ export async function startCall(myId: string, peerId: string, callType: CallType
   
   ensureSignalHandler();
   currentPeerId = peerId;
-  currentCallId = myId + "-" + Date.now();
+  const startedCallId = myId + "-" + Date.now();
+  currentCallId = startedCallId;
   isCaller = true;
+  polite = String(myId) > String(peerId);
   currentCallType = callType;
   
   // Загрузить имя собеседника
@@ -641,8 +673,54 @@ export async function startCall(myId: string, peerId: string, callType: CallType
   
   notify("outgoing", { to: peerId, callId: currentCallId, callType });
 
+  /* таймаут — если никто не ответил за 45 секунд, сбрасываем */
+  callTimeout = window.setTimeout(() => {
+    if (currentState === "outgoing") {
+      sendSignal(peerId, { type: "end" }, currentCallId!);
+      notify("ended");
+      cleanup();
+    }
+  }, 45000);
+
+  const mediaConstraints: MediaStreamConstraints = callType === "video"
+    ? {
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+        audio: true,
+      }
+    : { audio: true };
+
+  let acquired: MediaStream | null = null;
+  try {
+    acquired = await navigator.mediaDevices.getUserMedia(mediaConstraints);
+  } catch {
+    /* фолбэк — только аудио если видео недоступно */
+    if (callType === "video") {
+      try {
+        acquired = await navigator.mediaDevices.getUserMedia({ audio: true });
+        console.log(`[call] Video unavailable, falling back to audio-only`);
+      } catch {
+        notify("idle");
+        cleanup();
+        throw new Error("Нет доступа к камере и микрофону");
+      }
+    } else {
+      notify("idle");
+      cleanup();
+      throw new Error("Нет доступа к микрофону");
+    }
+  }
+
+  /* Пока висел системный запрос доступа к камере/микрофону, пользователь мог
+     отменить звонок или сработал таймаут — не отправляем offer в пустоту. */
+  if (getCallState() !== "outgoing" || currentCallId !== startedCallId) {
+    acquired?.getTracks().forEach((t) => t.stop());
+    return;
+  }
+  localStream = acquired!;
+
   /* Пуш о звонке — страховка для тех, у кого приложение в фоне: там WebSocket
-     может быть недоступен и offer просто не дойдёт. Не блокируем звонок. */
+     может быть недоступен и offer просто не дойдёт. Отправляем только после
+     успешного доступа к микрофону/камере, иначе получатель звонил бы в пустоту. */
   let callBlockedReason: string | null = null;
   try {
     const token = net.getToken();
@@ -665,42 +743,6 @@ export async function startCall(myId: string, peerId: string, callType: CallType
     throw new Error(callBlockedReason);
   }
 
-  /* таймаут — если никто не ответил за 45 секунд, сбрасываем */
-  callTimeout = window.setTimeout(() => {
-    if (currentState === "outgoing") {
-      sendSignal(peerId, { type: "end" }, currentCallId!);
-      notify("ended");
-      cleanup();
-    }
-  }, 45000);
-
-  const mediaConstraints: MediaStreamConstraints = callType === "video"
-    ? {
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
-        audio: true,
-      }
-    : { audio: true };
-
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia(mediaConstraints);
-  } catch {
-    /* фолбэк — только аудио если видео недоступно */
-    if (callType === "video") {
-      try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        console.log(`[call] Video unavailable, falling back to audio-only`);
-      } catch {
-        notify("idle");
-        cleanup();
-        throw new Error("Нет доступа к камере и микрофону");
-      }
-    } else {
-      notify("idle");
-      cleanup();
-      throw new Error("Нет доступа к микрофону");
-    }
-  }
-
   const conn = createPeerConnection();
   localStream.getTracks().forEach((t) => conn.addTrack(t, localStream!));
   videoSender = conn.getSenders().find((s) => s.track?.kind === "video") ?? null;
@@ -718,8 +760,13 @@ export async function startAudioCall(myId: string, peerId: string): Promise<void
   return startCall(myId, peerId, "audio");
 }
 
-/** Принять входящий звонок. */
+/** Принять входящий звонок (single-flight: двойной тап не запускает второй getUserMedia). */
 export async function acceptCall(): Promise<void> {
+  if (acceptInFlight) return;
+  acceptInFlight = true;
+  try { await acceptCallInner(); } finally { acceptInFlight = false; }
+}
+async function acceptCallInner(): Promise<void> {
   globalPlayer.pause();
   if (currentState !== "incoming" || !currentPeerId || !currentCallId) return;
   if (callTimeout) { window.clearTimeout(callTimeout); callTimeout = null; }
@@ -733,6 +780,9 @@ export async function acceptCall(): Promise<void> {
     cleanup();
     return;
   }
+  const acceptedPeerId = currentPeerId;
+  const acceptedCallId = currentCallId;
+  polite = String(db.getCurrentUser() || "") > String(acceptedPeerId);
 
   const mediaConstraints: MediaStreamConstraints = currentCallType === "video"
     ? {
@@ -761,6 +811,13 @@ export async function acceptCall(): Promise<void> {
       cleanup();
       return;
     }
+  }
+
+  /* Звонок могли отменить, пока ждали разрешения на камеру/микрофон. */
+  if (getCallState() !== "incoming" || currentCallId !== acceptedCallId || currentPeerId !== acceptedPeerId) {
+    localStream?.getTracks().forEach((t) => t.stop());
+    localStream = null;
+    return;
   }
 
   console.log(`[call] Creating peer connection and setting remote description`);
@@ -819,9 +876,10 @@ export async function startScreenShare(): Promise<void> {
     throw new Error("Демонстрация экрана не поддерживается на этом устройстве");
   }
   const track = stream.getVideoTracks()[0];
-  if (!track) {
+  if (!track || getCallState() !== "connected" || !pc || !currentCallId) {
     stream.getTracks().forEach((t) => t.stop());
-    throw new Error("Не удалось захватить экран");
+    if (!track) throw new Error("Не удалось захватить экран");
+    throw new Error("Звонок не активен");
   }
   screenStream = stream;
   track.addEventListener("ended", () => { stopScreenShare(); });
@@ -867,6 +925,13 @@ export function endCall(): void {
   cleanup();
 }
 
+/** Принудительно завершить любой активный/входящий звонок (выход, смена аккаунта). */
+export function cancelActiveCall(): void {
+  if (currentState === "incoming") { rejectCall(); return; }
+  if (currentState === "outgoing" || currentState === "connected") { endCall(); return; }
+  cleanup();
+}
+
 /** Включить/выключить микрофон. */
 export function toggleMute(): boolean {
   console.log(`[call] toggleMute() called, localStream:`, !!localStream);
@@ -902,13 +967,18 @@ export async function switchCamera(): Promise<void> {
   const sender = pc?.getSenders().find((s) => s.track === videoTrack);
   if (!sender) return;
   const newFacing = videoTrack.getSettings().facingMode === "user" ? "environment" : "user";
+  const localAtStart = localStream;
+  const callIdAtStart = currentCallId;
+  let newTrack: MediaStreamTrack | undefined;
   try {
     const newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: newFacing }, audio: false });
-    const newTrack = newStream.getVideoTracks()[0];
+    newTrack = newStream.getVideoTracks()[0];
+    if (!newTrack) return;
+    if (currentCallId !== callIdAtStart || localStream !== localAtStart) { newTrack.stop(); return; }
     await sender.replaceTrack(newTrack);
     cameraTrack = newTrack;
     videoTrack.stop();
     localStream.removeTrack(videoTrack);
     localStream.addTrack(newTrack);
-  } catch { /* игнорируем */ }
+  } catch { newTrack?.stop(); }
 }

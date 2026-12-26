@@ -28,12 +28,29 @@ export function ModalPortal({ children }: { children: ReactNode }) {
   return createPortal(children, target);
 }
 
+/* Единый стек Escape-слоёв: Escape закрывает только верхний оверлей. */
+const escapeStack: symbol[] = [];
+export function registerEscapeLayer(onClose: () => void): () => void {
+  const token = Symbol("escape-layer");
+  escapeStack.push(token);
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    if (escapeStack[escapeStack.length - 1] !== token) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    onClose();
+  };
+  window.addEventListener("keydown", onKey, true);
+  return () => {
+    window.removeEventListener("keydown", onKey, true);
+    const i = escapeStack.indexOf(token);
+    if (i >= 0) escapeStack.splice(i, 1);
+  };
+}
 export function useEscapeClose(active: boolean, onClose: () => void) {
   useEffect(() => {
     if (!active) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return registerEscapeLayer(onClose);
   }, [active, onClose]);
 }
 

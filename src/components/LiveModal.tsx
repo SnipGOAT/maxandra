@@ -65,6 +65,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   const viewerScreenStreamIdRef = useRef<string>("");
   const screenRef = useRef<MediaStream | null>(null);
   screenRef.current = screenStream;
+  const screenGenRef = useRef(0);
   const floatSeqRef = useRef(0);
   const commentEndRef = useRef<HTMLDivElement>(null);
 
@@ -75,6 +76,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   };
 
   const cleanupMedia = () => {
+    screenGenRef.current += 1;
     for (const { pc } of hostPcsRef.current.values()) { try { pc.close(); } catch { /* noop */ } }
     hostPcsRef.current.clear();
     if (viewerPcRef.current) { try { viewerPcRef.current.close(); } catch { /* noop */ } viewerPcRef.current = null; }
@@ -231,6 +233,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   };
 
   const stopScreenShare = async () => {
+    screenGenRef.current += 1;
     const scr = screenRef.current;
     if (!scr) return;
     screenRef.current = null;
@@ -252,6 +255,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   const startScreenShare = async () => {
     const info = liveRef.current;
     if (!info || !hostMode || screenRef.current || screenBusy) return;
+    const gen = ++screenGenRef.current;
     setScreenBusy(true);
     try {
       let stream: MediaStream | null = null;
@@ -263,6 +267,12 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
         stream = await startNativeScreenShare();
       }
       if (!stream) throw new Error("Демонстрация экрана недоступна на этом устройстве");
+      /* ???? ????? ????? ?????? ? ??????? ?????????, ?????????? ??????????? ??? ??? ??????? ??????. */
+      if (!mountedRef.current || gen !== screenGenRef.current || liveRef.current?.id !== info.id || screenRef.current) {
+        stream.getTracks().forEach((t) => { try { t.stop(); } catch { /* noop */ } });
+        if (!screenRef.current) void stopNativeScreenShare();
+        return;
+      }
       const track = stream.getVideoTracks()[0];
       if (!track) throw new Error("Не удалось захватить экран");
       screenRef.current = stream;
@@ -274,7 +284,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
           void renegotiateHostPeer(info, viewerId, entry, stream.id);
         } catch { /* noop */ }
       }
-      track.addEventListener("ended", () => { void stopScreenShare(); });
+      track.addEventListener("ended", () => { if (gen === screenGenRef.current) void stopScreenShare(); });
     } catch (e) {
       const msg = e instanceof Error ? e.message : "";
       if (!/отмен|cancel|permission denied|notallowed/i.test(msg)) {
