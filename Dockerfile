@@ -38,6 +38,7 @@ COPY server/upload-quota.cjs ./server/upload-quota.cjs
 COPY server/runtime-guards.cjs ./server/runtime-guards.cjs
 COPY server/search-index.cjs ./server/search-index.cjs
 COPY server/snapshot-query.cjs ./server/snapshot-query.cjs
+COPY server/chat-roles.cjs ./server/chat-roles.cjs
 # service-account-key.json НЕ копируется в образ — используйте Docker secrets или переменные окружения
 # COPY server/service-account-key.json ./server/service-account-key.json
 COPY --from=web /web/dist ./dist

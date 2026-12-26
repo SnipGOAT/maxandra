@@ -145,6 +145,9 @@ before(async () => {
       FILE_ENCRYPTION_KEY: "c".repeat(64),
       USER_STORAGE_QUOTA_MB: "1",
       AV_SCAN_ENABLED: "0",
+      ADMIN_USERNAME: "testadmin",
+      ADMIN_PASSWORD: "AdminTestPass!123",
+      ADMIN_EMAIL: "admin@test.local",
       FIREBASE_PROJECT_ID: "",
       FIREBASE_PRIVATE_KEY: "",
       FIREBASE_CLIENT_EMAIL: "",
@@ -607,6 +610,101 @@ test("live start notifications respect muted chats and disabled notifications", 
   assert.equal((await notified(c)).length, 0, "notifications disabled must not get live notification");
   assert.equal((await notified(d)).length, 1, "ordinary member gets live notification");
   await api(`/api/live/${r.json.live.id}/end`, { token: a.token, body: {} });
+});
+
+test("legacy group/channel creator is promoted to owner", () => {
+  const { ensureChatOwners } = require("../chat-roles.cjs");
+  const mem = new Database(":memory:");
+  mem.exec("CREATE TABLE chats(id TEXT PRIMARY KEY, type TEXT, created_by TEXT); CREATE TABLE chat_members(chat_id TEXT, user_id TEXT, role TEXT);");
+  const insChat = mem.prepare("INSERT INTO chats(id,type,created_by) VALUES(?,?,?)");
+  const insMem = mem.prepare("INSERT INTO chat_members(chat_id,user_id,role) VALUES(?,?,?)");
+  insChat.run("g1", "group", "u1"); insMem.run("g1", "u1", "member"); insMem.run("g1", "u2", "admin");
+  insChat.run("c1", "channel", "u3"); insMem.run("c1", "u3", "member");
+  insChat.run("c2", "channel", "u5"); insMem.run("c2", "u5", "admin"); insMem.run("c2", "u4", "owner");
+  insChat.run("d1", "direct", "u6"); insMem.run("d1", "u6", "member");
+  const changed = ensureChatOwners(mem);
+  const role = (chat, user) => mem.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(chat, user)?.role;
+  assert.equal(role("g1", "u1"), "owner");
+  assert.equal(role("g1", "u2"), "admin");
+  assert.equal(role("c1", "u3"), "owner");
+  assert.equal(role("c2", "u5"), "admin", "existing owner must not be overwritten");
+  assert.equal(role("c2", "u4"), "owner");
+  assert.equal(role("d1", "u6"), "member");
+  assert.equal(changed, 2);
+  mem.close();
+});
+
+test("blocked users cannot see or react to each other's stories", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const storyId = `story-block-${crypto.randomUUID()}`;
+  let r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "story.add", row: { id: storyId, data: "data:image/png;base64,iVBORw0KGgo=", caption: "public story", created_at: Date.now(), duration_h: 24, privacy: "all" } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  let snapB = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(snapB.json.stories.some((s) => s.id === storyId), "public story visible before block");
+  r = await api(`/api/blocked-users/${a.id}`, { token: b.token, body: {} });
+  assert.equal(r.status, 200, r.text);
+  snapB = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(!snapB.json.stories.some((s) => s.id === storyId), "blocked author's story must disappear from snapshot");
+  const snapA = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.ok(snapA.json.stories.some((s) => s.id === storyId), "owner still sees own story");
+  r = await api("/api/sync", { token: b.token, body: { op: { kind: "storyview.add", row: { story_id: storyId } } } });
+  assert.equal(r.status, 403, r.text);
+  r = await api("/api/sync", { token: b.token, body: { op: { kind: "storylike.set", row: { story_id: storyId, liked: 1 } } } });
+  assert.equal(r.status, 403, r.text);
+  r = await api(`/api/blocked-users/${a.id}`, { method: "DELETE", token: b.token });
+  assert.equal(r.status, 200, r.text);
+  snapB = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(snapB.json.stories.some((s) => s.id === storyId), "story visible again after unblock");
+});
+
+test("chat and user avatars can be cleared", async () => {
+  const [a] = await Promise.all([register()]);
+  const chatId = await createChat(a, "group", "Avatar Group", []);
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+  let r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.meta", row: { chat_id: chatId, avatar: png } } } });
+  assert.equal(r.status, 200, r.text);
+  let snap = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(snap.json.chats.find((c) => c.id === chatId)?.avatar, png);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.meta", row: { chat_id: chatId, avatar: null } } } });
+  assert.equal(r.status, 200, r.text);
+  snap = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(snap.json.chats.find((c) => c.id === chatId)?.avatar, null, "chat avatar cleared");
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, avatar: png } } } });
+  assert.equal(r.status, 200, r.text);
+  snap = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(snap.json.users.find((u) => u.id === a.id)?.avatar, png);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, avatar: null } } } });
+  assert.equal(r.status, 200, r.text);
+  snap = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(snap.json.users.find((u) => u.id === a.id)?.avatar, null, "user avatar cleared");
+});
+
+test("admin role change and member removal reach online clients", async () => {
+  const login = await api("/api/auth/login", { body: { username: "testadmin", password: "AdminTestPass!123" } });
+  assert.equal(login.status, 200, login.text);
+  const adminToken = login.json.token;
+  assert.ok(adminToken, "admin token issued");
+  const [a, b] = await Promise.all([register(), register()]);
+  const chatId = await createChat(a, "group", "Admin Sync Group", [b]);
+  const sockB = await wsConnect(b.token);
+  let r = await api(`/api/admin/chats/${chatId}/members/${b.id}/role`, { token: adminToken, body: { role: "moderator" } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(200);
+  assert.ok(sockB.inbox.some((ev) => ev.t === "db" && ev.op?.kind === "member.role" && ev.op?.chat_id === chatId && ev.op?.user_id === b.id && ev.op?.role === "moderator"), "role update delivered via WS");
+  let snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.equal(snap.json.members.find((m) => m.chat_id === chatId && m.user_id === b.id)?.role, "moderator");
+  r = await api(`/api/admin/chats/${chatId}/members/${b.id}/remove`, { token: adminToken, body: {} });
+  assert.equal(r.status, 200, r.text);
+  await sleep(200);
+  assert.ok(sockB.inbox.some((ev) => ev.t === "db" && ev.op?.kind === "member.remove" && ev.op?.chat_id === chatId && ev.op?.user_id === b.id), "member.remove delivered to removed user");
+  snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(!snap.json.chats.some((c) => c.id === chatId), "removed member no longer has chat in snapshot");
+  r = await api("/api/sync", { token: b.token, body: { op: { kind: "msg.upsert", row: { id: `msg-${crypto.randomUUID()}`, chat_id: chatId, sender_id: b.id, kind: "text", text: "after remove", created_at: Date.now() } } } });
+  assert.equal(r.status, 403, r.text);
+  sockB.ws.close();
 });
 
 test("blocked user cannot edit old messages or react in direct chat", async () => {

@@ -254,6 +254,7 @@ const adminCore = require("./admin-core.cjs");
 const realtimeAudience = require("./realtime-audience.cjs");
 const searchIndex = require("./search-index.cjs");
 const snapshotQuery = require("./snapshot-query.cjs");
+const { ensureChatOwners } = require("./chat-roles.cjs");
 let searchIndexAvailable = false;
 /* Убираем закрепы сообщений, которых уже нет (старые удаления/восстановления). */
 function cleanupOrphanPinnedMessages() {
@@ -751,6 +752,7 @@ try {
 } catch (e) { console.warn("⚠️ Бэкфилл scheduled_ts не выполнен:", e.message); }
 searchIndexAvailable = searchIndex.ensureSearchIndex(db);
 cleanupOrphanPinnedMessages();
+ensureChatOwners(db);
 
 /* Триггеры для отслеживания времени последнего изменения (нужны для инкрементальной синхронизации). */
 /* Триггеры updated_at: в AFTER UPDATE SQLite отдаёт в NEW.updated_at старое
@@ -1977,6 +1979,9 @@ function applyOp(op) {
       db.prepare(`UPDATE users SET name=COALESCE(?,name), username=COALESCE(?,username), status=COALESCE(?,status),
         avatar=COALESCE(?,avatar), last_seen=COALESCE(?,last_seen) WHERE id=?`)
         .run(r.name ?? null, r.username ?? null, r.status ?? null, r.avatar ?? null, r.last_seen ?? null, r.id);
+      if (Object.prototype.hasOwnProperty.call(r, "avatar") && r.avatar === null) {
+        db.prepare("UPDATE users SET avatar=NULL WHERE id=?").run(r.id);
+      }
       if (Object.prototype.hasOwnProperty.call(r, "video_avatar") && r.video_avatar !== undefined) {
         db.prepare("UPDATE users SET video_avatar=? WHERE id=?").run(r.video_avatar ?? null, r.id);
       }
@@ -2118,7 +2123,8 @@ function applyOp(op) {
     case "chat.meta": {
       const cid = g(op, "chat_id");
       const ti = g(op, "title"); if (ti != null) db.prepare("UPDATE chats SET title=? WHERE id=?").run(ti, cid);
-      const av = g(op, "avatar"); if (av !== null && av !== undefined) db.prepare("UPDATE chats SET avatar=? WHERE id=?").run(av, cid);
+      const hasAvatar = Object.prototype.hasOwnProperty.call(op, "avatar") || !!(op.row && Object.prototype.hasOwnProperty.call(op.row, "avatar"));
+      if (hasAvatar) db.prepare("UPDATE chats SET avatar=? WHERE id=?").run(op.avatar ?? (op.row ? op.row.avatar : null) ?? null, cid);
       const de = g(op, "description"); if (de != null) db.prepare("UPDATE chats SET description=? WHERE id=?").run(de, cid);
       const pr = g(op, "privacy"); if (pr != null) db.prepare("UPDATE chats SET privacy=? WHERE id=?").run(pr, cid);
       if ("inviteLink" in op) db.prepare("UPDATE chats SET invite_link=? WHERE id=?").run(op.inviteLink, cid);
@@ -2439,6 +2445,7 @@ function initializeDatabase() {
   } catch { /* noop */ }
   searchIndexAvailable = searchIndex.ensureSearchIndex(db);
   cleanupOrphanPinnedMessages();
+  ensureChatOwners(db);
 }
 
 function forceRecoverDatabase() {
@@ -4907,6 +4914,7 @@ app.post("/api/blocked-users/:userId", (req, res) => {
   if (!db.prepare("SELECT 1 FROM users WHERE id=?").get(req.params.userId)) return res.status(404).json({ error: "user not found" });
   db.prepare("INSERT OR IGNORE INTO blocked_users(user_id,blocked_user_id,blocked_at) VALUES(?,?,?)").run(me, req.params.userId, Date.now());
   try { presenceContactsCache.clear(); } catch { /* ещё не инициализирован */ }
+  sendToUsers([me, String(req.params.userId)], { t: "resync", src: null });
   res.json({ ok: true });
 });
 app.delete("/api/blocked-users/:userId", (req, res) => {
@@ -4914,6 +4922,7 @@ app.delete("/api/blocked-users/:userId", (req, res) => {
   if (!me) return res.status(401).json({ error: "unauthorized" });
   db.prepare("DELETE FROM blocked_users WHERE user_id=? AND blocked_user_id=?").run(me, req.params.userId);
   try { presenceContactsCache.clear(); } catch { /* ещё не инициализирован */ }
+  sendToUsers([me, String(req.params.userId)], { t: "resync", src: null });
   res.json({ ok: true });
 });
 
@@ -6512,6 +6521,7 @@ app.post("/api/admin/chats/:id/members/:userId/role", requireAdmin, (req, res) =
     if (!["owner", "admin", "moderator", "member"].includes(role)) return res.status(400).json({ error: "invalid role" });
     const changed = db.prepare("UPDATE chat_members SET role=? WHERE chat_id=? AND user_id=?").run(role, req.params.id, req.params.userId).changes;
     if (!changed) return res.status(404).json({ error: "member not found" });
+    broadcastAudience(chatMembersOf(req.params.id), { t: "db", src: null, op: { kind: "member.role", chat_id: req.params.id, user_id: req.params.userId, role }, info: null });
     logAdminAction(req.adminId, "chat_member_role", "chat", req.params.id, { user_id: req.params.userId, role }, req);
     res.json({ success: true, role });
   } catch (e) {
@@ -6522,9 +6532,12 @@ app.post("/api/admin/chats/:id/members/:userId/role", requireAdmin, (req, res) =
 
 app.post("/api/admin/chats/:id/members/:userId/remove", requireAdmin, (req, res) => {
   try {
+    const membersBefore = chatMembersOf(req.params.id);
     const changed = db.prepare("DELETE FROM chat_members WHERE chat_id=? AND user_id=?").run(req.params.id, req.params.userId).changes;
     if (!changed) return res.status(404).json({ error: "member not found" });
-    broadcastAudience(chatMembersOf(req.params.id), { t: "db", src: null, op: { kind: "member.remove", chat_id: req.params.id, user_id: req.params.userId }, info: null });
+    const audience = [...new Set([...membersBefore, String(req.params.userId)])];
+    broadcastAudience(audience, { t: "db", src: null, op: { kind: "member.remove", chat_id: req.params.id, user_id: req.params.userId }, info: null });
+    sendToUsers([req.params.userId], { t: "resync", src: null });
     logAdminAction(req.adminId, "chat_member_remove", "chat", req.params.id, { user_id: req.params.userId }, req);
     res.json({ success: true });
   } catch (e) {
@@ -6980,6 +6993,12 @@ app.get("/api/snapshot", (req, res) => {
     for (const id of visibleIds) if (id && id !== me && !allowedSeen.has(id)) snapshotHiddenSeen.add(id);
   }
   const receiptOff = readReceiptsOffSet();
+  const blockedIds = new Set();
+  try {
+    for (const r of db.prepare("SELECT blocked_user_id AS id FROM blocked_users WHERE user_id=? UNION SELECT user_id AS id FROM blocked_users WHERE blocked_user_id=?").all(me, me)) {
+      blockedIds.add(String(r.id));
+    }
+  } catch { /* optional table */ }
 
   /* Приватные переключатели (hideLastSeen/readReceipts) отдаём только собеседникам
      по личным чатам и взаимным друзьям — как и в полном снапшоте. */
@@ -7090,7 +7109,11 @@ app.get("/api/snapshot", (req, res) => {
             )
             AND (s.saved=1 OR s.created_at + s.duration_h*3600000 > ?)
           )${incStories}`
-    ).all(...storiesArgs).filter((s) => (s.user_id === me || !!s.chat_id) || Number(s.saved) !== 1 || ownerAllowsSavedStories(s.user_id, me)),
+    ).all(...storiesArgs).filter((s) => {
+      const author = String(s.user_id);
+      if (author !== String(me) && !s.chat_id && blockedIds.has(author)) return false;
+      return author === String(me) || !!s.chat_id || Number(s.saved) !== 1 || ownerAllowsSavedStories(author, me);
+    }),
     /* Просмотры и лайки чужих историй отдаём только собственные (для кольца и
        сердечка); полная статистика историй доступна лишь их автору. */
     storyViews: db.prepare(
@@ -8300,6 +8323,7 @@ app.post("/api/sync", async (req, res) => {
         if (!st) return res.status(404).json({ error: "story not found" });
         const ownerId = String(st.user_id);
         if (ownerId !== me) {
+          if (!st.chat_id && isBlockedBetween(me, ownerId)) return res.status(403).json({ error: "blocked" });
           if (st.chat_id) {
             if (!chatMembersOf(String(st.chat_id)).includes(me)) return res.status(403).json({ error: "story is for chat members" });
           } else {
@@ -8323,6 +8347,7 @@ app.post("/api/sync", async (req, res) => {
         if (!st) return res.status(404).json({ error: "story not found" });
         const ownerId = String(st.user_id);
         if (ownerId !== me) {
+          if (!st.chat_id && isBlockedBetween(me, ownerId)) return res.status(403).json({ error: "blocked" });
           if (st.chat_id) {
             if (!chatMembersOf(String(st.chat_id)).includes(me)) return res.status(403).json({ error: "story is for chat members" });
           } else {
