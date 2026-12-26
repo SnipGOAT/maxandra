@@ -2358,7 +2358,7 @@ export function isFriend(meId: string, otherId: string): boolean {
 }
 export function birthdayFriendsToday(meId: string): Array<UserRow & { age: number | null }> {
   return listFriends(meId)
-    .filter((u) => isBirthdayToday(u.birth_date))
+    .filter((u) => u.birth_date_display !== "age" && u.birth_date_display !== "hidden" && isBirthdayToday(u.birth_date))
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((u) => ({ ...u, age: calculateAge(u.birth_date) }));
 }

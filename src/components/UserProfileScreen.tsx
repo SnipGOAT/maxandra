@@ -69,7 +69,8 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
   if (!user || !person) return null;
   /* На сервере список строго с сервера (пока грузится — пусто, чтобы не мелькали скрытые истории из кэша). */
   const stories: db.StoryRow[] = serverStories ? (profileStories ?? []) : localStories;
-  const birthText = person.birth_date ? formatBirthDate(person.birth_date, (person.birth_date_display as "full" | "dayMonth" | "age" | "hidden") ?? "full") : null;
+  const birthMode = (person.birth_date_display as "full" | "dayMonth" | "age" | "hidden") ?? "full";
+  const birthText = person.birth_date ? formatBirthDate(person.birth_date, birthMode) : null;
   /* «Скрыл(а) время входа» — онлайн не показываем даже при устаревшей записи presence */
   const online = userId === user.id || (presence[userId] !== undefined && !personSettings.prefs.hideLastSeen);
   const seenTs = Math.max(person.last_seen ?? 0, lastSeen[userId] ?? 0);
@@ -370,7 +371,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
         </div>
       </motion.div>
 
-      <BirthdayCelebration active={isBirthdayToday(person.birth_date)} userId={userId} />
+      <BirthdayCelebration active={birthMode !== "age" && birthMode !== "hidden" && isBirthdayToday(person.birth_date)} userId={userId} />
       <AnimatePresence>{viewerOpen && <StoryViewer userId={userId} onClose={() => { setViewerOpen(false); setViewerStoryId(null); }} initialStoryId={viewerStoryId} storiesOverride={stories} />}</AnimatePresence>
       <ReportModal
         open={reportOpen}

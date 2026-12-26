@@ -513,6 +513,13 @@ test("channel: admins post, subscribers comment, mute/ban/unban, stats, stories,
   });
   assert.equal(mutedComment.status, 403, mutedComment.text);
   assert.ok((await api("/api/snapshot", { method: "GET", token: b.token })).json.chats.some((ch) => ch.id === chatId), "muted user still sees the channel");
+  const mutedLive = await api(`/api/chats/${chatId}/live/start`, { token: a.token, body: { title: "Эфир для заглушённых" } });
+  assert.equal(mutedLive.status, 200, mutedLive.text);
+  const mutedLiveComment = await api(`/api/live/${mutedLive.json.live.id}/comment`, { token: b.token, body: { text: "нельзя" } });
+  assert.equal(mutedLiveComment.status, 403, mutedLiveComment.text);
+  const mutedLiveReact = await api(`/api/live/${mutedLive.json.live.id}/react`, { token: b.token, body: { emoji: "🔥" } });
+  assert.equal(mutedLiveReact.status, 403, mutedLiveReact.text);
+  assert.equal((await api(`/api/live/${mutedLive.json.live.id}/end`, { token: a.token, body: {} })).status, 200);
   const unmute = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.unmute", chat_id: chatId, user_id: b.id } } });
   assert.equal(unmute.status, 200, unmute.text);
 
@@ -591,8 +598,12 @@ test("blocked user cannot edit old messages or react in direct chat", async () =
     body: { op: { kind: "msg.upsert", row: { id: msgId, chat_id: chatId, sender_id: b.id, kind: "text", text: "до блокировки", created_at: Date.now() } } },
   });
   assert.equal(sent.status, 200, sent.text);
+  const snapBefore = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(Number(snapBefore.json.users.find((u) => u.id === a.id)?.last_seen || 0) > 0, "direct partner last_seen is visible before block");
   const blk = await api(`/api/blocked-users/${b.id}`, { token: a.token, body: {} });
   assert.equal(blk.status, 200, blk.text);
+  const snapBlocked = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.equal(snapBlocked.json.users.find((u) => u.id === a.id)?.last_seen, 0, "blocked direct partner must not see last_seen");
   const edit = await api("/api/sync", { token: b.token, body: { op: { kind: "msg.update", id: msgId, text: "после блокировки" } } });
   assert.equal(edit.status, 403, edit.text);
   const react = await api("/api/sync", { token: b.token, body: { op: { kind: "react.set", message_id: msgId, emoji: "👍" } } });
@@ -614,4 +625,232 @@ test("link preview rejects private/loopback addresses (SSRF)", async () => {
       assert.equal(r.status, 400, target + " must be rejected: " + r.text);
     }
   }
+});
+
+test("birth date privacy: API and realtime profile updates respect display mode", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  await createDirect(a, b);
+  const sockB = await wsConnect(b.token);
+  await sleep(250);
+  const lastPatchOp = () => sockB.inbox.filter((m) => m.t === "db" && m.op?.kind === "user.patch" && m.op?.row?.id === a.id).at(-1);
+
+  sockB.inbox.length = 0;
+  let r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, birth_date: "1980-03-15", birth_date_display: "dayMonth" } } } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(300);
+  assert.equal(lastPatchOp()?.op?.row?.birth_date, "2000-03-15", "dayMonth must not expose the real year over WS");
+  let snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.equal(snap.json.users.find((u) => u.id === a.id)?.birth_date, "2000-03-15");
+
+  sockB.inbox.length = 0;
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, birth_date_display: "age" } } } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(300);
+  const now = new Date();
+  let expectedAge = now.getFullYear() - 1980;
+  if (now.getMonth() + 1 < 3 || (now.getMonth() + 1 === 3 && now.getDate() < 15)) expectedAge--;
+  const expectedAgeDate = `${now.getFullYear() - expectedAge}-01-01`;
+  assert.equal(lastPatchOp()?.op?.row?.birth_date, expectedAgeDate, "age mode must not expose month/day over WS");
+  snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.equal(snap.json.users.find((u) => u.id === a.id)?.birth_date, expectedAgeDate);
+
+  sockB.inbox.length = 0;
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, birth_date_display: "hidden" } } } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(300);
+  assert.ok(lastPatchOp() && lastPatchOp().op.row.birth_date === null, "hidden mode must clear cached date over WS");
+  snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(!("birth_date" in snap.json.users.find((u) => u.id === a.id)), "hidden mode must omit birth_date in snapshot");
+
+  sockB.inbox.length = 0;
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, birth_date_display: "full" } } } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(300);
+  assert.equal(lastPatchOp()?.op?.row?.birth_date, "1980-03-15", "full mode returns the real date");
+  sockB.ws.close();
+});
+
+test("stories: channel stories stay out of profile; duplicate id cannot be hijacked", async () => {
+  const [a, b, c] = await Promise.all([register(), register(), register()]);
+  const chatId = await createChat(a, "channel", "Story Channel", [b]);
+  const channelStoryId = `story-${crypto.randomUUID()}`;
+  let r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "story.add", row: { id: channelStoryId, data: "data:image/png;base64,iVBORw0KGgo=", caption: "CHANNEL-ONLY", created_at: Date.now(), duration_h: 24, chat_id: chatId } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  for (const viewer of [b, a]) {
+    const ps = await api(`/api/users/${a.id}/profile-stories`, { method: "GET", token: viewer.token });
+    assert.equal(ps.status, 200, ps.text);
+    assert.ok(!ps.json.stories.some((s) => s.id === channelStoryId), "channel story must not leak through profile stories API");
+  }
+
+  const globalId = `story-${crypto.randomUUID()}`;
+  const publicStory = { id: globalId, data: "data:image/png;base64,iVBORw0KGgo=", caption: "ORIGINAL", created_at: Date.now(), duration_h: 24, privacy: "all" };
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "story.add", row: publicStory } } });
+  assert.equal(r.status, 200, r.text);
+  const hijack = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "story.add", row: { ...publicStory, user_id: b.id, caption: "HIJACK" } } },
+  });
+  assert.equal(hijack.status, 409, hijack.text);
+  const retry = await api("/api/sync", { token: a.token, body: { op: { kind: "story.add", row: publicStory } } });
+  assert.equal(retry.status, 200, retry.text);
+  assert.equal(retry.json.duplicate, true);
+  const snap = await api("/api/snapshot", { method: "GET", token: c.token });
+  const saved = snap.json.stories.find((s) => s.id === globalId);
+  assert.equal(saved?.caption, "ORIGINAL");
+  assert.equal(saved?.user_id, a.id);
+});
+
+test("account export excludes messages hidden by the user", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const chatId = await createDirect(a, b);
+  const msgId = `msg-${crypto.randomUUID()}`;
+  let r = await api("/api/sync", { token: b.token, body: { op: { kind: "msg.upsert", row: { id: msgId, chat_id: chatId, sender_id: b.id, kind: "text", text: "скрытое у меня", created_at: Date.now() } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.hide", row: { id: msgId } } } });
+  assert.equal(r.status, 200, r.text);
+  const expA = await api("/api/auth/export", { method: "GET", token: a.token });
+  assert.equal(expA.status, 200, expA.text);
+  assert.ok(!expA.json.messages.some((m) => m.id === msgId), "hidden message must not be exported to hider");
+  const expB = await api("/api/auth/export", { method: "GET", token: b.token });
+  assert.ok(expB.json.messages.some((m) => m.id === msgId), "other participant export remains intact");
+});
+
+test("chat.upsert cannot re-add banned users or elevate roles without owner", async () => {
+  const [a, b, c] = await Promise.all([register(), register(), register()]);
+  const chatId = await createChat(a, "group", "Guard Group", [b]);
+  let r = await api("/api/sync", { token: a.token, body: { op: { kind: "member.role", row: { chat_id: chatId, user_id: b.id, role: "admin" } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "chat.upsert", row: { id: chatId, type: "group" }, members: [{ chat_id: chatId, user_id: c.id, role: "moderator", joined_at: Date.now() }] } },
+  });
+  assert.equal(r.status, 200, r.text);
+  let snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  const added = snap.json.members.find((m) => m.chat_id === chatId && m.user_id === c.id);
+  assert.equal(added?.role, "member", "admin cannot assign moderator via chat.upsert");
+  r = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "chat.upsert", row: { id: chatId, type: "group" }, members: [{ chat_id: chatId, user_id: b.id, role: "owner", joined_at: Date.now() }] } },
+  });
+  assert.equal(r.status, 200, r.text);
+  snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.equal(snap.json.members.find((m) => m.chat_id === chatId && m.user_id === b.id)?.role, "admin", "admin cannot promote self to owner");
+
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.ban", row: { chat_id: chatId, user_id: c.id } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", {
+    token: b.token,
+    body: { op: { kind: "chat.upsert", row: { id: chatId, type: "group" }, members: [{ chat_id: chatId, user_id: c.id, role: "member", joined_at: Date.now() }] } },
+  });
+  assert.equal(r.status, 403, "banned user cannot be re-added through chat.upsert");
+});
+
+test("group and channel owner has full admin rights and cannot be demoted", async () => {
+  const [a, b, c] = await Promise.all([register(), register(), register()]);
+  for (const type of ["group", "channel"]) {
+    const chatId = await createChat(a, type, `Owner ${type}`, [b]);
+    let snap = await api("/api/snapshot", { method: "GET", token: a.token });
+    assert.equal(snap.json.members.find((m) => m.chat_id === chatId && m.user_id === a.id)?.role, "owner");
+    let r = await api("/api/sync", { token: a.token, body: { op: { kind: "member.add", row: { chat_id: chatId, user_id: c.id, role: "member" } } } });
+    assert.equal(r.status, 200, r.text);
+    r = await api("/api/sync", { token: a.token, body: { op: { kind: "member.role", row: { chat_id: chatId, user_id: b.id, role: "admin" } } } });
+    assert.equal(r.status, 200, r.text);
+    r = await api("/api/sync", { token: b.token, body: { op: { kind: "chat.mute", row: { chat_id: chatId, user_id: c.id, muted_until: 0 } } } });
+    assert.equal(r.status, 200, r.text);
+    for (const [kind, row] of [
+      ["chat.mute", { chat_id: chatId, user_id: a.id, muted_until: 0 }],
+      ["chat.ban", { chat_id: chatId, user_id: a.id }],
+      ["member.role", { chat_id: chatId, user_id: a.id, role: "member" }],
+      ["member.remove", { chat_id: chatId, user_id: a.id }],
+      ["chat.delete", { chat_id: chatId, id: chatId }],
+    ]) {
+      r = await api("/api/sync", { token: b.token, body: { op: { kind, row } } });
+      assert.equal(r.status, 403, `${type}: admin must not ${kind} owner`);
+    }
+    r = await api("/api/sync", { token: a.token, body: { op: { kind: "member.role", row: { chat_id: chatId, user_id: a.id, role: "member" } } } });
+    assert.equal(r.status, 403, "owner cannot demote self");
+    r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.rename", row: { id: chatId, chat_id: chatId, title: `Renamed ${type}` } } } });
+    assert.equal(r.status, 200, r.text);
+    r = await api("/api/sync", { token: a.token, body: { op: { kind: "member.tag", row: { chat_id: chatId, user_id: c.id, tag: "VIP" } } } });
+    assert.equal(r.status, 200, r.text);
+    r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.ban", row: { chat_id: chatId, user_id: c.id } } } });
+    assert.equal(r.status, 200, r.text);
+    r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.unban", chat_id: chatId, user_id: c.id } } });
+    assert.equal(r.status, 200, r.text);
+    r = await api(`/api/chats/${chatId}/stats`, { method: "GET", token: a.token });
+    assert.equal(r.status, 200, r.text);
+    if (type === "channel") {
+      const postId = `post-${crypto.randomUUID()}`;
+      r = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.upsert", row: { id: postId, chat_id: chatId, sender_id: a.id, kind: "text", text: "owner post", created_at: Date.now() } } } });
+      assert.equal(r.status, 200, r.text);
+      const storyId = `story-${crypto.randomUUID()}`;
+      r = await api("/api/sync", { token: a.token, body: { op: { kind: "story.add", row: { id: storyId, data: "data:image/png;base64,iVBORw0KGgo=", created_at: Date.now(), duration_h: 24, chat_id: chatId } } } });
+      assert.equal(r.status, 200, r.text);
+      r = await api(`/api/chats/${chatId}/live/start`, { token: a.token, body: { title: "owner live" } });
+      assert.equal(r.status, 200, r.text);
+      assert.equal((await api(`/api/live/${r.json.live.id}/end`, { token: a.token, body: {} })).status, 200);
+    }
+    snap = await api("/api/snapshot", { method: "GET", token: a.token });
+    assert.equal(snap.json.members.find((m) => m.chat_id === chatId && m.user_id === a.id)?.role, "owner");
+  }
+});
+
+test("chat delete and account purge clean related rows", async () => {
+  const [a, b, c, d] = await Promise.all([register(), register(), register(), register()]);
+  const chatId = await createChat(a, "group", "Cleanup Group", [b]);
+  const msgId = `msg-${crypto.randomUUID()}`;
+  let r = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.upsert", row: { id: msgId, chat_id: chatId, sender_id: a.id, kind: "text", text: "cleanup", created_at: Date.now() } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: b.token, body: { op: { kind: "msg.hide", row: { id: msgId } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api(`/api/chats/${chatId}/live/start`, { token: a.token, body: { title: "cleanup live" } });
+  assert.equal(r.status, 200, r.text);
+  const liveId = r.json.live.id;
+  r = await api(`/api/live/${liveId}/comment`, { token: b.token, body: { text: "comment" } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.mute", row: { chat_id: chatId, user_id: b.id, muted_until: 0 } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.ban", row: { chat_id: chatId, user_id: b.id } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.delete", row: { chat_id: chatId, id: chatId } } } });
+  assert.equal(r.status, 200, r.text);
+
+  const chat2 = await createChat(c, "group", "Purge Group", [d]);
+  const folderId = `folder-${crypto.randomUUID()}`;
+  r = await api("/api/chat-folders", { token: c.token, body: { id: folderId, title: "Cleanup folder", emoji: "📁" } });
+  assert.equal(r.status, 200, r.text);
+  r = await api(`/api/chat-folders/${folderId}/chats/${chat2}`, { token: c.token, body: {} });
+  assert.equal(r.status, 200, r.text);
+  r = await api(`/api/chats/${chat2}/live/start`, { token: c.token, body: { title: "purge live" } });
+  assert.equal(r.status, 200, r.text);
+  const live2 = r.json.live.id;
+  r = await api(`/api/live/${live2}/comment`, { token: d.token, body: { text: "comment2" } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: c.token, body: { op: { kind: "chat.mute", row: { chat_id: chat2, user_id: d.id, muted_until: 0 } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/auth/delete-account", { token: c.token, body: { password: "StrongPass!123" } });
+  assert.equal(r.status, 200, r.text);
+
+  const raw = new Database(path.join(dataDir, "maxandra.db"));
+  raw.pragma("busy_timeout = 5000");
+  const count = (sql, ...args) => Number(raw.prepare(sql).get(...args)?.n || 0);
+  assert.equal(count("SELECT COUNT(*) n FROM chats WHERE id=?", chatId), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM messages WHERE chat_id=?", chatId), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM chat_members WHERE chat_id=?", chatId), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM chat_lives WHERE chat_id=?", chatId), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM live_comments WHERE live_id=?", liveId), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM chat_mutes WHERE chat_id=?", chatId), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM chat_bans WHERE chat_id=?", chatId), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM message_hides WHERE message_id=?", msgId), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM users WHERE id=?", c.id), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM messages WHERE sender_id=?", c.id), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM chat_lives WHERE host_id=?", c.id), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM live_comments WHERE live_id=?", live2), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM chat_folders WHERE user_id=?", c.id), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM chat_folder_chats WHERE folder_id=?", folderId), 0);
+  assert.equal(count("SELECT COUNT(*) n FROM chat_mutes WHERE chat_id=? AND muted_by=?", chat2, c.id), 0);
+  raw.close();
 });

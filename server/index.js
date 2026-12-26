@@ -1128,20 +1128,40 @@ setInterval(() => {
 
 /* Публичная проекция пользователя. Телефон отдаём ТОЛЬКО владельцу (self=true) —
    раньше он утекал всем участникам чатов через snapshot и поиск пользователей. */
-const pub = (u, self = false) => ({
-  id: u.id, name: u.name, username: u.username, avatar: u.avatar ?? null, video_avatar: u.video_avatar ?? null,
-  /* Дата рождения скрытого профиля не уходит другим пользователям (раньше
-     скрытие было только визуальным на клиенте). */
-  ...(self || String(u.birth_date_display || "full") !== "hidden" ? { birth_date: u.birth_date ?? null } : {}),
-  birth_date_display: ["full", "dayMonth", "age", "hidden"].includes(String(u.birth_date_display || "")) ? String(u.birth_date_display) : "full",
-  profile_stories_audience: ["all", "friends", "none"].includes(String(u.profile_stories_audience || "")) ? String(u.profile_stories_audience) : "all",
-  profile_saved_stories: Number(u.profile_saved_stories ?? 1) ? 1 : 0,
-  status: u.status ?? "", created_at: u.created_at, last_seen: u.last_seen ?? 0,
-  terms_accepted: u.terms_accepted ?? 0, privacy_accepted: u.privacy_accepted ?? 0,
-  legal_version: u.legal_version ?? "", legal_accepted_at: u.legal_accepted_at ?? 0,
-  is_admin: u.is_admin ?? 0,
-  ...(self ? { phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 } : {}),
-});
+const pub = (u, self = false) => {
+  const display = ["full", "dayMonth", "age", "hidden"].includes(String(u.birth_date_display || "")) ? String(u.birth_date_display) : "full";
+  const rawBirth = typeof u.birth_date === "string" ? u.birth_date : null;
+  const validBirth = !!rawBirth && /^\d{4}-\d{2}-\d{2}$/.test(rawBirth);
+  let birthDate = rawBirth;
+  if (!self) {
+    if (display === "hidden") birthDate = null;
+    else if (display === "dayMonth") birthDate = validBirth ? `2000-${rawBirth.slice(5)}` : null;
+    else if (display === "age") {
+      /* Клиент показывает возраст из birth_date; подставляем синтетическую дату
+         1 января нужного возраста, чтобы не раскрывать реальные месяц/день/год. */
+      if (!validBirth) birthDate = null;
+      else {
+        const [y, m, d] = rawBirth.split("-").map(Number);
+        const dt = new Date();
+        let age = dt.getFullYear() - y;
+        if (dt.getMonth() + 1 < m || (dt.getMonth() + 1 === m && dt.getDate() < d)) age--;
+        birthDate = age >= 0 ? `${dt.getFullYear() - age}-01-01` : null;
+      }
+    }
+  }
+  return {
+    id: u.id, name: u.name, username: u.username, avatar: u.avatar ?? null, video_avatar: u.video_avatar ?? null,
+    ...(self || display !== "hidden" ? { birth_date: birthDate } : {}),
+    birth_date_display: display,
+    profile_stories_audience: ["all", "friends", "none"].includes(String(u.profile_stories_audience || "")) ? String(u.profile_stories_audience) : "all",
+    profile_saved_stories: Number(u.profile_saved_stories ?? 1) ? 1 : 0,
+    status: u.status ?? "", created_at: u.created_at, last_seen: u.last_seen ?? 0,
+    terms_accepted: u.terms_accepted ?? 0, privacy_accepted: u.privacy_accepted ?? 0,
+    legal_version: u.legal_version ?? "", legal_accepted_at: u.legal_accepted_at ?? 0,
+    is_admin: u.is_admin ?? 0,
+    ...(self ? { phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 } : {}),
+  };
+};
 /* Асинхронный PBKDF2 (B7): crypto.pbkdf2 не блокирует event loop на 600k итерациях,
    в отличие от pbkdf2Sync на логине/регистрации. Формат хранения не меняется. */
 function pbkdf2Async(password, saltHex, iter) {
@@ -2121,9 +2141,10 @@ function applyOp(op) {
       const msgs = db.prepare("SELECT id, file_ref, extra FROM messages WHERE chat_id=?").all(cid);
       const refs = msgs.map((r) => r.file_ref).filter(Boolean);
       const thumbs = msgs.map((r) => String(parseExtraSafe(r.extra).thumbFileId || "")).filter((x) => /^[0-9a-f-]{36}$/.test(x));
-      for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "pinned_messages"]) {
+      for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "message_hides", "pinned_messages"]) {
         db.prepare(`DELETE FROM ${t} WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)`).run(cid);
       }
+      try { db.prepare("DELETE FROM live_comments WHERE live_id IN (SELECT id FROM chat_lives WHERE chat_id=?)").run(cid); } catch { /* optional table */ }
       for (const t of ["messages", "chat_members", "pinned_messages", "drafts", "chat_folder_chats", "pinned_chats", "archived_chats", "muted_chats", "chat_flags", "support_tickets", "chat_mutes", "chat_bans", "chat_lives"]) {
         try { db.prepare(`DELETE FROM ${t} WHERE chat_id=?`).run(cid); } catch { /* optional table */ }
       }
@@ -2797,7 +2818,7 @@ app.use("/api/upload/chunk", uploadChunkLimiter);
 /* Rate limiting for all other endpoints */
 const generalLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
-  max: 200,
+  max: process.env.NODE_ENV === "test" ? 5000 : 200,
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => req.path.includes("upload/chunk"),
@@ -4166,6 +4187,8 @@ app.post("/api/auth/totp/verify", (req, res) => {
   if (lock.locked) return res.status(429).json({ error: "Слишком много неверных кодов. Повторите через " + lock.retryAfter + " с", retryAfter: lock.retryAfter });
   const row = db.prepare("SELECT * FROM users WHERE id=?").get(userId);
   if (!row) return res.status(401).json({ error: "Неверный код" });
+  if (Number(row.banned_until || 0) > now()) return res.status(403).json({ error: "Ваш аккаунт заблокирован администратором" });
+  if (row.email && Number(row.email_verified) !== 1) return res.status(403).json({ error: "Email не подтверждён" });
   if (Number(row.totp_enabled || 0) !== 1 || !row.totp_secret) {
     return res.status(400).json({ error: "2FA не включён" });
   }
@@ -4375,8 +4398,9 @@ app.get("/api/auth/export", (req, res) => {
               m.created_at, m.reply_to, m.edited
        FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
        WHERE cm.user_id=? AND (m.sender_id=? OR m.scheduled_ts IS NULL OR m.scheduled_ts<=?)
+         AND NOT EXISTS (SELECT 1 FROM message_hides mh WHERE mh.message_id=m.id AND mh.user_id=?)
        ORDER BY m.created_at`
-    ).all(me, me, now());
+    ).all(me, me, now(), me);
     const stories = db.prepare("SELECT id,caption,created_at,duration_h,privacy,saved FROM stories WHERE user_id=? ORDER BY created_at DESC").all(me);
     const data = {
       exported_at: new Date().toISOString(),
@@ -5676,7 +5700,10 @@ app.get("/api/users/search", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   const needle = String(req.query.q || "").trim().toLowerCase();
-  const hiddenSeen = hiddenLastSeenSet();
+  const hiddenSeen = new Set(hiddenLastSeenSet());
+  try {
+    for (const r of db.prepare("SELECT blocked_user_id AS id FROM blocked_users WHERE user_id=? UNION SELECT user_id AS id FROM blocked_users WHERE blocked_user_id=?").all(me, me)) hiddenSeen.add(String(r.id));
+  } catch { /* optional table */ }
   /* Фильтр в JS: SQLite LOWER()/LIKE не сворачивают кириллицу. */
   const allUsers = db.prepare(`SELECT * FROM users WHERE id<>? ORDER BY name`).all(me);
   /* Поиск контактов также по привязанному номеру телефона (точное совпадение
@@ -6045,9 +6072,11 @@ function deleteChatCascade(chatId) {
   db.prepare("DELETE FROM message_reads WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)").run(chatId);
   db.prepare("DELETE FROM message_deliveries WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)").run(chatId);
   db.prepare("DELETE FROM poll_votes WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)").run(chatId);
+  try { db.prepare("DELETE FROM message_hides WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)").run(chatId); } catch { /* optional table */ }
+  try { db.prepare("DELETE FROM live_comments WHERE live_id IN (SELECT id FROM chat_lives WHERE chat_id=?)").run(chatId); } catch { /* optional table */ }
   db.prepare(`UPDATE spam_reports SET status='resolved', resolved_at=?, resolution='chat_deleted'
     WHERE status='open' AND (chat_id=? OR (target_type='chat' AND target_id=?))`).run(now(), chatId, chatId);
-  for (const t of ["messages", "chat_members", "pinned_messages", "drafts", "archived_chats", "muted_chats", "pinned_chats", "chat_flags", "support_tickets", "chat_folder_chats"]) {
+  for (const t of ["messages", "chat_members", "pinned_messages", "drafts", "archived_chats", "muted_chats", "pinned_chats", "chat_flags", "support_tickets", "chat_folder_chats", "chat_mutes", "chat_bans", "chat_lives"]) {
     try { db.prepare(`DELETE FROM ${t} WHERE chat_id=?`).run(chatId); } catch { /* optional table */ }
   }
   db.prepare("DELETE FROM chats WHERE id=?").run(chatId);
@@ -6102,12 +6131,14 @@ function purgeUserAccountData(userId) {
   const refs = [...new Set([...msgs.map((m) => m.file_ref).filter(Boolean), ...musicRefs])];
   const thumbs = msgs.map((m) => String(parseExtraSafe(m.extra).thumbFileId || "")).filter((x) => /^[0-9a-f-]{36}$/.test(x));
   for (const m of msgs) {
-    for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes"]) db.prepare(`DELETE FROM ${t} WHERE message_id=?`).run(m.id);
+    for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "message_hides"]) db.prepare(`DELETE FROM ${t} WHERE message_id=?`).run(m.id);
     db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(m.id);
   }
   try { db.prepare("DELETE FROM message_hides WHERE user_id=?").run(userId); } catch { /* optional */ }
+  try { db.prepare("DELETE FROM chat_folder_chats WHERE folder_id IN (SELECT id FROM chat_folders WHERE user_id=?)").run(userId); } catch { /* optional */ }
+  try { db.prepare("DELETE FROM live_comments WHERE user_id=? OR live_id IN (SELECT id FROM chat_lives WHERE host_id=?)").run(userId, userId); } catch { /* optional */ }
   db.prepare("DELETE FROM messages WHERE sender_id=?").run(userId);
-  for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "sessions", "ws_tokens", "settings", "drafts",
+  for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "sessions", "ws_tokens", "auto_login_tokens", "settings", "drafts",
     "pinned_chats", "archived_chats", "muted_chats", "friends", "stories", "story_views", "story_likes", "push_subscriptions", "notifications",
     "chat_folders", "support_tickets", "user_music"]) {
     try { db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(userId); } catch { /* optional table */ }
@@ -6118,6 +6149,9 @@ function purgeUserAccountData(userId) {
     ["DELETE FROM pinned_messages WHERE pinned_by=?", [userId]],
     ["DELETE FROM contact_names WHERE owner_id=? OR target_user_id=?", [userId, userId]],
     ["DELETE FROM phone_contacts WHERE owner_id=?", [userId]],
+    ["DELETE FROM chat_bans WHERE user_id=? OR banned_by=?", [userId, userId]],
+    ["DELETE FROM chat_mutes WHERE user_id=? OR muted_by=?", [userId, userId]],
+    ["DELETE FROM chat_lives WHERE host_id=?", [userId]],
   ]) {
     try { db.prepare(sql).run(...args); } catch { /* optional table/column */ }
   }
@@ -6929,7 +6963,10 @@ app.get("/api/snapshot", (req, res) => {
      всех участников групп/каналов); чужим из общих чатов не раскрываем активность. */
   const snapshotHiddenSeen = new Set(hiddenSeen);
   {
-    const allowedSeen = new Set([me, ...directPartnersOf(me), ...mutualFriendIds(me)]);
+    const allowedSeen = new Set([me]);
+    for (const id of [...directPartnersOf(me), ...mutualFriendIds(me)]) {
+      if (id && id !== me && !isBlockedBetween(me, id)) allowedSeen.add(id);
+    }
     for (const id of visibleIds) if (id && id !== me && !allowedSeen.has(id)) snapshotHiddenSeen.add(id);
   }
   const receiptOff = readReceiptsOffSet();
@@ -7379,6 +7416,7 @@ app.post("/api/chats/:id/live/start", (req, res) => {
     /* Один активный эфир на чат: предыдущий закрываем. */
     for (const old of db.prepare("SELECT id FROM chat_lives WHERE chat_id=? AND status='live'").all(chatId)) {
       db.prepare("UPDATE chat_lives SET status='ended', ended_at=? WHERE id=?").run(now(), old.id);
+      liveViewers.delete(String(old.id));
       broadcastLive(chatId, { t: "live", kind: "ended", liveId: old.id, chatId });
     }
     const id = crypto.randomUUID();
@@ -7438,6 +7476,7 @@ app.post("/api/live/:id/comment", (req, res) => {
   const live = db.prepare("SELECT * FROM chat_lives WHERE id=?").get(req.params.id);
   if (!live || live.status !== "live") return res.status(404).json({ error: "live not found" });
   if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(live.chat_id, me)) return res.status(403).json({ error: "not a member" });
+  if (isChatMuted(live.chat_id, me)) return res.status(403).json({ error: "Вы заглушены в этом чате" });
   const text = String((req.body || {}).text || "").trim().slice(0, 500);
   if (!text) return res.status(400).json({ error: "empty comment" });
   const id = crypto.randomUUID();
@@ -7454,6 +7493,7 @@ app.post("/api/live/:id/react", (req, res) => {
   const live = db.prepare("SELECT * FROM chat_lives WHERE id=?").get(req.params.id);
   if (!live || live.status !== "live") return res.status(404).json({ error: "live not found" });
   if (!db.prepare("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?").get(live.chat_id, me)) return res.status(403).json({ error: "not a member" });
+  if (isChatMuted(live.chat_id, me)) return res.status(403).json({ error: "Вы заглушены в этом чате" });
   const emoji = String((req.body || {}).emoji || "").trim();
   if (!emoji || emoji.length > 32) return res.status(400).json({ error: "bad emoji" });
   const u = db.prepare("SELECT name FROM users WHERE id=?").get(me);
@@ -8187,6 +8227,11 @@ app.post("/api/sync", async (req, res) => {
         const r = opRow;
         const sid = String(r.id ?? "");
         if (!sid || sid.length > 128) return res.status(400).json({ error: "bad story id" });
+        const existingStory = db.prepare("SELECT user_id FROM stories WHERE id=?").get(sid);
+        if (existingStory) {
+          if (String(existingStory.user_id) !== String(me)) return res.status(409).json({ error: "story id conflict" });
+          return res.json({ ok: true, duplicate: true });
+        }
         if (typeof r.data !== "string" || !/^data:image\/[a-z0-9.+-]+;base64,/i.test(r.data) || r.data.length > 12000000) {
           return res.status(413).json({ error: "bad story data" });
         }
@@ -8358,17 +8403,26 @@ app.post("/api/sync", async (req, res) => {
         if (existing) {
           if (existing.type === "direct") return res.status(403).json({ error: "direct chat cannot be modified" });
           if (!isManagerOf(cid)) return res.status(403).json({ error: "only managers can update chat" });
-          const existingMembers = new Set(db.prepare("SELECT user_id FROM chat_members WHERE chat_id=?").all(cid).map((x) => String(x.user_id)));
+          const currentMembers = new Set(db.prepare("SELECT user_id FROM chat_members WHERE chat_id=?").all(cid).map((x) => String(x.user_id)));
+          const existingMembers = new Set(currentMembers);
           for (const m of members) if (m && String(m.user_id ?? m.id ?? "")) existingMembers.add(String(m.user_id ?? m.id));
           if (existingMembers.size > 500) return res.status(413).json({ error: "too many members" });
+          const callerIsOwner = roleOf(cid) === "owner";
           for (const m of members) {
             if (!m) continue;
             const mid = String(m.user_id ?? m.id ?? "");
             if (!mid || !db.prepare("SELECT 1 FROM users WHERE id=?").get(mid)) return res.status(400).json({ error: "unknown member" });
-            if (String(m.role || "") === "owner" && (mid !== me || roleOf(cid) !== "owner")) m.role = "member";
-            /* Выдавать admin может только владелец (как в member.add) — иначе
-               менеджер повышал себя/чужих через chat.upsert в обход правила. */
-            if (String(m.role || "") === "admin" && roleOf(cid) !== "owner") m.role = "member";
+            const isNew = !currentMembers.has(mid);
+            if (isNew && isChatBanned(cid, mid)) return res.status(403).json({ error: "Пользователь заблокирован в этом чате — сначала разблокируйте" });
+            const role = String(m.role || "member");
+            if (isNew) {
+              /* Роли выдаёт только владелец; остальных новых участников — member. */
+              m.role = role === "member" || (callerIsOwner && (role === "admin" || role === "moderator")) ? role : "member";
+            } else if (role === "owner" && (mid !== me || !callerIsOwner)) {
+              m.role = "member";
+            } else if (role === "admin" && !callerIsOwner) {
+              m.role = "member";
+            }
           }
         } else {
           const type = String(opRow.type || "direct");
@@ -8513,6 +8567,20 @@ app.post("/api/sync", async (req, res) => {
         op: { kind: "settings.upsert", row: reducedSettingsRow(ownerRow) },
         info: null,
       }, req.wsExcept);
+    }
+  } else if (op.kind === "user.upsert" || op.kind === "user.patch") {
+    /* Профиль в сыром виде — только владельцу; собеседники получают публичную
+       проекцию, иначе смена birth_date_display на скрытый/сокращённый не
+       убирала уже переданную дату из их кэша и WS-кадра. */
+    const ownerId = opRow.id ?? op.id ?? me;
+    sendToUsers([ownerId], { t: "db", src, op, info: null }, req.wsExcept);
+    const peers = (audience || []).filter((id) => id !== ownerId);
+    const fresh = db.prepare("SELECT * FROM users WHERE id=?").get(ownerId);
+    if (peers.length && fresh) {
+      const p = publicUser(fresh, hiddenLastSeenSet(), false);
+      const peerRow = { ...p, birth_date: p.birth_date ?? null };
+      if (op.kind === "user.patch") delete peerRow.last_seen;
+      sendToUsers(peers, { t: "db", src, op: { kind: op.kind, id: ownerId, row: peerRow }, info: null }, req.wsExcept);
     }
   } else {
     broadcastAudience(audience, { t: "db", src, op, info: null }, req.wsExcept);
@@ -9262,13 +9330,13 @@ app.get("/api/users/:id/profile-stories", (req, res) => {
   const audience = ["all", "friends", "none"].includes(String(target.profile_stories_audience || "")) ? String(target.profile_stories_audience) : "all";
   let rows = [];
   if (String(target.id) === String(me)) {
-    rows = db.prepare("SELECT * FROM stories WHERE user_id=? AND (saved=1 OR created_at + duration_h*3600000 > ?) ORDER BY created_at ASC LIMIT 30").all(me, ts);
+    rows = db.prepare("SELECT * FROM stories WHERE user_id=? AND (chat_id IS NULL OR chat_id='') AND (saved=1 OR created_at + duration_h*3600000 > ?) ORDER BY created_at ASC LIMIT 30").all(me, ts);
   } else if (!isBlockedBetween(me, target.id) && audience !== "none") {
     const mutual = isMutualFriend(me, target.id);
     if (audience !== "friends" || mutual) {
       const showSaved = Number(target.profile_saved_stories ?? 1) !== 0 ? 1 : 0;
       rows = db.prepare(
-        `SELECT * FROM stories WHERE user_id=? AND (saved=1 OR created_at + duration_h*3600000 > ?)
+        `SELECT * FROM stories WHERE user_id=? AND (chat_id IS NULL OR chat_id='') AND (saved=1 OR created_at + duration_h*3600000 > ?)
          AND privacy != 'private' AND (privacy != 'friends' OR ? = 1)
          ORDER BY created_at ASC`
       ).all(target.id, ts, mutual ? 1 : 0)
