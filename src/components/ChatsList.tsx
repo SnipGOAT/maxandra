@@ -62,8 +62,10 @@ export default function ChatsList() {
   useEscapeClose(newFolderOpen, () => { if (!folderCreating) setNewFolderOpen(false); });
   const [showNew, setShowNew] = useState(false);
   useEffect(() => {
-    const onNew = () => setShowNew(true);
+    const w = window as unknown as { __maxandraNewChatPending?: boolean };
+    const onNew = () => { w.__maxandraNewChatPending = false; setShowNew(true); };
     window.addEventListener("maxandra:new-chat", onNew);
+    if (w.__maxandraNewChatPending) { w.__maxandraNewChatPending = false; setShowNew(true); }
     return () => window.removeEventListener("maxandra:new-chat", onNew);
   }, []);
   const [archiveOpen, setArchiveOpen] = useState(false);

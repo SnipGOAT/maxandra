@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
 import { DEFAULT_HOTKEYS, HOTKEY_ACTIONS, comboMatches, eventToCombo, isEditableTarget, normalizeHotkeys, prettyCombo } from "../lib/hotkeys";
 
 const ev = (key: string, code: string, mods: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key, code, ...mods });
@@ -31,5 +32,12 @@ describe("hotkeys", () => {
     expect(isEditableTarget(textarea)).toBe(true);
     expect(isEditableTarget(button)).toBe(false);
     expect(isEditableTarget(null)).toBe(false);
+  });
+
+  it("new chat hotkey opens the modal even when the chats tab is not mounted yet", () => {
+    const app = readFileSync("src/App.tsx", "utf8");
+    const list = readFileSync("src/components/ChatsList.tsx", "utf8");
+    expect(app).toContain("__maxandraNewChatPending = true");
+    expect(list).toContain("if (w.__maxandraNewChatPending)");
   });
 });

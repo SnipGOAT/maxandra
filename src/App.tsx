@@ -117,6 +117,7 @@ function Root() {
     const onSettings = () => { if (user) setTab("settings"); };
     const onNewChat = () => {
       if (!user) return;
+      (window as unknown as { __maxandraNewChatPending?: boolean }).__maxandraNewChatPending = true;
       setTab("chats");
       window.setTimeout(() => window.dispatchEvent(new Event("maxandra:new-chat")), 0);
     };
@@ -220,6 +221,7 @@ function Root() {
       if (comboMatches(e, hk.newChat)) {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
+        (window as unknown as { __maxandraNewChatPending?: boolean }).__maxandraNewChatPending = true;
         setTab("chats");
         window.setTimeout(() => window.dispatchEvent(new Event("maxandra:new-chat")), 0);
         return;
