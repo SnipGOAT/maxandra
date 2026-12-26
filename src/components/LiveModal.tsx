@@ -3,15 +3,17 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as net from "../lib/net";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
-import { GlassButton, IconClose, IconMic, IconMicOff, IconRefreshCw, IconSend, IconUsers, IconVideo, IconVideoOff, IconVolume, IconVolumeOff, Spinner, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
+import { startNativeScreenShare, stopNativeScreenShare, supportsNativeScreenShare } from "../lib/screenCapture";
+import { GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconRefreshCw, IconSend, IconUsers, IconVideo, IconVideoOff, IconVolume, IconVolumeOff, Spinner, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 
 /* Прямая трансляция в канале/группе: ведущий (владелец/админ) раздаёт видео
-   каждому зрителю напрямую по WebRTC (P2P), сигналинг — через WS-ретранслятор
-   сервера (канал чата), комментарии и реакции — REST + WS-события. */
+   и демонстрацию экрана каждому зрителю напрямую по WebRTC (P2P), сигналинг —
+   через WS-ретранслятор сервера (канал чата), комментарии и реакции — REST + WS-события. */
 
 interface FloatingReaction { key: number; emoji: string; name: string; x: number }
+type HostPeerEntry = { pc: RTCPeerConnection; pendingIce: RTCIceCandidateInit[]; screenSender?: RTCRtpSender | null; chain: Promise<void> };
 
-function LiveVideo({ stream, muted, mirrored }: { stream: MediaStream | null; muted?: boolean; mirrored?: boolean }) {
+function LiveVideo({ stream, muted, mirrored, fit = "cover" }: { stream: MediaStream | null; muted?: boolean; mirrored?: boolean; fit?: "cover" | "contain" }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const v = ref.current;
@@ -21,7 +23,7 @@ function LiveVideo({ stream, muted, mirrored }: { stream: MediaStream | null; mu
   }, [stream]);
   return (
     <video ref={ref} autoPlay playsInline muted={muted}
-      className={`w-full h-full object-cover bg-black ${mirrored ? "-scale-x-100" : ""}`} />
+      className={`w-full h-full ${fit === "contain" ? "object-contain" : "object-cover"} bg-black ${mirrored ? "-scale-x-100" : ""}`} />
   );
 }
 
@@ -45,16 +47,24 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   const [camOn, setCamOn] = useState(true);
   const [facing, setFacing] = useState<"user" | "environment">("user");
   const [viewerMuted, setViewerMuted] = useState(false);
+  const [remoteScreenStream, setRemoteScreenStream] = useState<MediaStream | null>(null);
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [screenBusy, setScreenBusy] = useState(false);
   useEscapeClose(true, onClose);
 
   const liveRef = useRef<net.LiveInfo | null>(live);
   liveRef.current = live;
   const localRef = useRef<MediaStream | null>(null);
   localRef.current = localStream;
-  const hostPcsRef = useRef<Map<string, { pc: RTCPeerConnection; pendingIce: RTCIceCandidateInit[] }>>(new Map());
+  const hostPcsRef = useRef<Map<string, HostPeerEntry>>(new Map());
   const viewerPcRef = useRef<RTCPeerConnection | null>(null);
   const viewerPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const viewerIdRef = useRef<string | null>(null);
+  const viewerCameraRef = useRef<MediaStream | null>(null);
+  const viewerScreenRef = useRef<MediaStream | null>(null);
+  const viewerScreenStreamIdRef = useRef<string>("");
+  const screenRef = useRef<MediaStream | null>(null);
+  screenRef.current = screenStream;
   const floatSeqRef = useRef(0);
   const commentEndRef = useRef<HTMLDivElement>(null);
 
@@ -70,6 +80,16 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     if (viewerPcRef.current) { try { viewerPcRef.current.close(); } catch { /* noop */ } viewerPcRef.current = null; }
     const stream = localRef.current;
     if (stream) stream.getTracks().forEach((t) => t.stop());
+    const scr = screenRef.current;
+    if (scr) scr.getTracks().forEach((t) => { try { t.onended = null; t.stop(); } catch { /* noop */ } });
+    void stopNativeScreenShare();
+    screenRef.current = null;
+    setScreenStream(null);
+    setScreenBusy(false);
+    viewerCameraRef.current = null;
+    viewerScreenRef.current = null;
+    viewerScreenStreamIdRef.current = "";
+    setRemoteScreenStream(null);
     setLocalStream(null);
     setRemoteStream(null);
   };
@@ -96,10 +116,26 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
     viewerPcRef.current = pc;
     const remote = new MediaStream();
+    viewerCameraRef.current = remote;
+    viewerScreenRef.current = null;
+    viewerScreenStreamIdRef.current = "";
     setRemoteStream(remote);
+    setRemoteScreenStream(null);
     pc.ontrack = (ev) => {
-      if (!remote.getTracks().some((t) => t.id === ev.track.id)) remote.addTrack(ev.track);
-      setRemoteStream(new MediaStream(remote.getTracks()));
+      const sid = ev.streams[0]?.id || "";
+      const screenSid = viewerScreenStreamIdRef.current;
+      if (ev.track.kind === "video" && screenSid && sid === screenSid) {
+        const scr = viewerScreenRef.current ?? new MediaStream();
+        viewerScreenRef.current = scr;
+        if (!scr.getTracks().some((t) => t.id === ev.track.id)) scr.addTrack(ev.track);
+        setRemoteScreenStream(new MediaStream(scr.getTracks()));
+        setConnected(true);
+        return;
+      }
+      const cam = viewerCameraRef.current ?? remote;
+      viewerCameraRef.current = cam;
+      if (!cam.getTracks().some((t) => t.id === ev.track.id)) cam.addTrack(ev.track);
+      setRemoteStream(new MediaStream(cam.getTracks()));
       setConnected(true);
     };
     pc.onicecandidate = (ev) => {
@@ -139,14 +175,33 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     onClose();
   };
 
+  /* Пересогласование peer-соединения ведущего (например, при старте/остановке
+     демонстрации экрана): оффер уходит зрителю, ответ приходит в signal-хендлере. */
+  const renegotiateHostPeer = (info: net.LiveInfo, viewerId: string, entry: HostPeerEntry, screenStreamId: string) => {
+    entry.chain = entry.chain.then(async () => {
+      if (entry.pc.connectionState === "closed") return;
+      try {
+        const offer = await entry.pc.createOffer();
+        await entry.pc.setLocalDescription(offer);
+        net.rtLive({ chatId, liveId: info.id, kind: "signal", to: viewerId, data: { type: "offer", sdp: entry.pc.localDescription?.sdp, screenStreamId } });
+      } catch { /* соединение могло закрыться */ }
+    }).catch(() => undefined);
+    return entry.chain;
+  };
+
   /* Создание peer-соединения для нового зрителя (ведущий). */
   const connectHostPeer = async (info: net.LiveInfo, viewerId: string) => {
     const local = localRef.current;
     if (!local || hostPcsRef.current.has(viewerId)) return;
     const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
-    const entry = { pc, pendingIce: [] as RTCIceCandidateInit[] };
+    const entry: HostPeerEntry = { pc, pendingIce: [], screenSender: null, chain: Promise.resolve() };
     hostPcsRef.current.set(viewerId, entry);
     for (const track of local.getTracks()) pc.addTrack(track, local);
+    const scr = screenRef.current;
+    if (scr) {
+      const screenTrack = scr.getVideoTracks()[0];
+      if (screenTrack) entry.screenSender = pc.addTrack(screenTrack, scr);
+    }
     pc.onicecandidate = (ev) => {
       if (ev.candidate) net.rtLive({ chatId, liveId: info.id, kind: "signal", to: viewerId, data: { candidate: ev.candidate.toJSON() } });
     };
@@ -156,9 +211,62 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
         hostPcsRef.current.delete(viewerId);
       }
     };
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    net.rtLive({ chatId, liveId: info.id, kind: "signal", to: viewerId, data: { type: "offer", sdp: pc.localDescription?.sdp } });
+    await renegotiateHostPeer(info, viewerId, entry, scr?.id || "");
+  };
+
+  const stopScreenShare = async () => {
+    const scr = screenRef.current;
+    if (!scr) return;
+    screenRef.current = null;
+    setScreenStream(null);
+    scr.getVideoTracks().forEach((t) => { try { t.onended = null; t.stop(); } catch { /* noop */ } });
+    void stopNativeScreenShare();
+    const info = liveRef.current;
+    if (hostMode && info) {
+      for (const [viewerId, entry] of hostPcsRef.current) {
+        if (entry.screenSender) {
+          try { entry.pc.removeTrack(entry.screenSender); } catch { /* noop */ }
+          entry.screenSender = null;
+        }
+        void renegotiateHostPeer(info, viewerId, entry, "");
+      }
+    }
+  };
+
+  const startScreenShare = async () => {
+    const info = liveRef.current;
+    if (!info || !hostMode || screenRef.current || screenBusy) return;
+    setScreenBusy(true);
+    try {
+      let stream: MediaStream | null = null;
+      const md = navigator.mediaDevices as MediaDevices & { getDisplayMedia?: (c?: DisplayMediaStreamOptions) => Promise<MediaStream> };
+      if (typeof md?.getDisplayMedia === "function") {
+        try { stream = await md.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: false }); }
+        catch (e) { if (supportsNativeScreenShare()) stream = await startNativeScreenShare(); else throw e; }
+      } else {
+        stream = await startNativeScreenShare();
+      }
+      if (!stream) throw new Error("Демонстрация экрана недоступна на этом устройстве");
+      const track = stream.getVideoTracks()[0];
+      if (!track) throw new Error("Не удалось захватить экран");
+      screenRef.current = stream;
+      setScreenStream(stream);
+      for (const [viewerId, entry] of hostPcsRef.current) {
+        try {
+          if (entry.screenSender) { try { entry.pc.removeTrack(entry.screenSender); } catch { /* noop */ } }
+          entry.screenSender = entry.pc.addTrack(track, stream);
+          void renegotiateHostPeer(info, viewerId, entry, stream.id);
+        } catch { /* noop */ }
+      }
+      track.addEventListener("ended", () => { void stopScreenShare(); });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "";
+      if (!/отмен|cancel|permission denied|notallowed/i.test(msg)) {
+        pushToast("error", "Не удалось показать экран", msg || "Разрешите захват экрана");
+      }
+    } finally {
+      setScreenBusy(false);
+    }
   };
   const connectHostPeerRef = useRef(connectHostPeer);
   connectHostPeerRef.current = connectHostPeer;
@@ -231,10 +339,20 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
       if (from !== info.host_id) return;
       const pc = viewerPcRef.current;
       if (!pc) return;
-      const data = (msg.data || {}) as { sdp?: string; type?: string; candidate?: RTCIceCandidateInit };
+      const data = (msg.data || {}) as { sdp?: string; type?: string; candidate?: RTCIceCandidateInit; screenStreamId?: string };
       void (async () => {
         try {
           if (data.sdp && data.type === "offer") {
+            if (data.screenStreamId !== undefined) {
+              const sid = String(data.screenStreamId || "");
+              const prevSid = viewerScreenStreamIdRef.current;
+              viewerScreenStreamIdRef.current = sid;
+              if (!sid || sid !== prevSid) {
+                viewerScreenRef.current?.getTracks().forEach((t) => { try { t.stop(); } catch { /* noop */ } });
+                viewerScreenRef.current = null;
+                setRemoteScreenStream(null);
+              }
+            }
             await pc.setRemoteDescription({ type: "offer", sdp: data.sdp });
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
@@ -352,18 +470,44 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
           {hostMode ? (
             localStream ? (
               <div className="relative w-full h-full">
-                <LiveVideo stream={localStream} muted mirrored />
-                {!camOn && (
-                  <div className="absolute inset-0 flex items-center justify-center text-[13px] font-semibold text-white/75" style={{ background: "rgba(2,6,12,0.72)" }}>
-                    Камера выключена
-                  </div>
+                {screenStream ? (
+                  <>
+                    <LiveVideo stream={screenStream} muted fit="contain" />
+                    <div className="absolute right-3 bottom-20 w-[110px] sm:w-[160px] aspect-video rounded-xl overflow-hidden border border-[rgba(255,255,255,0.28)] bg-black z-10">
+                      {camOn ? <LiveVideo stream={localStream} muted mirrored /> : <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-white/70">Камера выключена</div>}
+                    </div>
+                    <span className="absolute left-3 top-14 z-10 rounded-full px-2.5 py-1 text-[11px] font-bold text-white" style={{ background: "rgba(2,6,12,0.62)" }}>Демонстрация экрана</span>
+                  </>
+                ) : (
+                  <>
+                    <LiveVideo stream={localStream} muted mirrored />
+                    {!camOn && (
+                      <div className="absolute inset-0 flex items-center justify-center text-[13px] font-semibold text-white/75" style={{ background: "rgba(2,6,12,0.72)" }}>
+                        Камера выключена
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             ) : (
               <div className="w-full h-full flex items-center justify-center text-white/70 text-[13px]">Камера недоступна — только звук</div>
             )
-          ) : remoteStream ? (
-            <LiveVideo stream={remoteStream} muted={viewerMuted} />
+          ) : remoteStream || remoteScreenStream ? (
+            <div className="relative w-full h-full">
+              {remoteScreenStream && remoteScreenStream.getVideoTracks().length > 0 ? (
+                <>
+                  <LiveVideo stream={remoteScreenStream} muted fit="contain" />
+                  {remoteStream && (
+                    <div className="absolute right-3 bottom-20 w-[110px] sm:w-[160px] aspect-video rounded-xl overflow-hidden border border-[rgba(255,255,255,0.28)] bg-black z-10">
+                      <LiveVideo stream={remoteStream} muted={viewerMuted} />
+                    </div>
+                  )}
+                  <span className="absolute left-3 top-14 z-10 rounded-full px-2.5 py-1 text-[11px] font-bold text-white" data-live-viewer-screen style={{ background: "rgba(2,6,12,0.62)" }}>Экран ведущего</span>
+                </>
+              ) : (
+                remoteStream ? <LiveVideo stream={remoteStream} muted={viewerMuted} /> : null
+              )}
+            </div>
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-white/80">
               {ended ? null : <Spinner size={28} />}
@@ -378,7 +522,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
             </span>
             <div className="min-w-0 flex-1">
               <div className="text-[13.5px] font-bold text-white truncate">{live?.title || title || "Прямой эфир"}</div>
-              <div className="text-[11.5px] text-white/75 truncate">{hostMode ? chatTitle : (live?.host_name || chatTitle)}</div>
+              <div className="text-[11.5px] text-white/75 truncate">{hostMode ? chatTitle : (live?.host_name || chatTitle)}{(hostMode ? screenStream : remoteScreenStream) ? " · демонстрация экрана" : ""}</div>
             </div>
             <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-bold text-white" style={{ background: "rgba(2,6,12,0.55)" }}>
               <IconUsers size={13} /> {viewers}
@@ -430,6 +574,14 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
                   className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
                   style={{ background: "rgba(2,6,12,0.62)" }}>
                   <IconRefreshCw size={19} />
+                </button>
+                <button type="button" onClick={() => { if (screenRef.current) void stopScreenShare(); else void startScreenShare(); }}
+                  data-live-screen aria-pressed={!!screenStream} disabled={screenBusy}
+                  aria-label={screenStream ? "Остановить демонстрацию экрана" : "Демонстрация экрана"}
+                  title={screenStream ? "Остановить демонстрацию экрана" : "Демонстрация экрана"}
+                  className="w-12 h-12 rounded-full flex items-center justify-center cursor-pointer control-motion disabled:opacity-50"
+                  style={{ background: screenStream ? "var(--acc)" : "rgba(2,6,12,0.62)", color: screenStream ? "var(--acc-ink)" : "#fff" }}>
+                  <IconMonitorUp size={20} />
                 </button>
                 <button type="button" onClick={() => void endHosting(true)} data-live-end-bottom
                   aria-label="Завершить эфир" title="Завершить эфир"
