@@ -24,12 +24,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         #if canImport(FirebaseMessaging)
         Messaging.messaging().delegate = self
         #endif
-        let handled = ApplicationDelegateProxy.shared.application(application, didFinishLaunchingWithOptions: launchOptions)
-
         // Сообщаем APNs-токен Firebase, когда система его выдаст — после этого
         // Messaging.messaging().token возвращает FCM-токен для регистрации на сервере.
         // (Плагин Capacitor Push сам регистрируется на remote notifications в register().)
-        return handled
+        return true
     }
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
