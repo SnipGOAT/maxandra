@@ -185,6 +185,12 @@ export function stickerAnimationClass(value: string | null | undefined): string 
     const code = Array.from(value).reduce((sum, ch) => sum + (ch.codePointAt(0) || 0), 0);
     return STICKER_ANIM_CLASSES[keys[code % keys.length]];
   }
+  /* Обычные эмодзи вне наборов: стабильно разнообразная анимация по кодовой точке. */
+  if (!/^https?:/i.test(value)) {
+    const keys = Object.keys(STICKER_ANIM_CLASSES) as Array<keyof typeof STICKER_ANIM_CLASSES>;
+    const code = Array.from(value).reduce((sum, ch) => sum + (ch.codePointAt(0) || 0), 0);
+    return STICKER_ANIM_CLASSES[keys[code % keys.length]];
+  }
   return STICKER_ANIM_CLASSES.bounce;
 }
 

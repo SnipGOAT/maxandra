@@ -6,6 +6,8 @@ import { useApp } from "../state/store";
 import { formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
 import { BIRTH_DATE_DISPLAY_OPTIONS, formatBirthDate, isValidBirthDate } from "../lib/birthDate";
 import { isNativeCacheManagementAvailable } from "../lib/nativeCache";
+import { detectNativePlatform } from "../lib/appUpdate";
+import { useI18n } from "../lib/i18n";
 import { ENERGY_KEYS, normalizeEnergySaving } from "../lib/energySaving";
 import MemoryStorageModal from "./MemoryStorageModal";
 import EnergySavingModal from "./EnergySavingModal";
@@ -389,6 +391,8 @@ type SettingsSubView = "stickers" | "secret" | "folders" | "blocked" | "schedule
 
 function SettingsScreenInner() {
   const { settings, updateSettings, cloud, user, isAdmin, pushToast, setPhoneNumber, saveProfile, chatId, tick } = useApp();
+  const { t } = useI18n();
+  const nativeApp = detectNativePlatform() === "android" || detectNativePlatform() === "tauri";
   /* Вторичные разделы (бывшие отдельные вкладки навигации) живут внутри
      настроек под-экранами, а не отдельными кнопками в панели навигации. */
   const [subView, setSubView] = useState<SettingsSubView>(null);
@@ -602,19 +606,19 @@ function SettingsScreenInner() {
     <div className={`relative h-full overflow-y-auto scroll-slim${subView && user ? " hidden" : ""}`}>
       <div className="space-y-5 p-4 pt-2">
         <div className="glass-flat rounded-2xl px-3 py-2">
-          <div className="font-display font-bold text-[24px] text-[var(--tx)]">Настройки</div>
-          <div className="text-[13px] text-[var(--tx-dim)] mt-0.5">Оформление, чаты, уведомления, приватность, устройства</div>
+          <div className="font-display font-bold text-[24px] text-[var(--tx)]">{t("Настройки")}</div>
+          <div className="text-[13px] text-[var(--tx-dim)] mt-0.5">{t("Оформление, чаты, уведомления, приватность, устройства")}</div>
         </div>
 
-        <Section title="Оформление">
+        <Section title={t("Оформление")}>
           <div className="px-4 py-4 border-b border-[var(--g-border)]">
             <div className="flex items-start gap-3.5">
               <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0">
                 <IconPalette size={19} />
               </span>
               <span className="min-w-0">
-                <span className="block font-bold text-[14px] text-[var(--tx)]">Тема</span>
-                <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">Цветовая схема и настроение стекла</span>
+                <span className="block font-bold text-[14px] text-[var(--tx)]">{t("Тема")}</span>
+                <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">{t("Цветовая схема и настроение стекла")}</span>
               </span>
             </div>
             <div className="theme-grid theme-grid--compact mt-3">
@@ -630,113 +634,134 @@ function SettingsScreenInner() {
             </div>
           </div>
           <SettingRow
-            icon={<IconGauge size={19} />}
-            title="Уменьшить движение"
-            sub="Отключает анимации интерфейса и переходов"
+            icon={<IconType size={19} />}
+            title={t("Язык")}
+            sub={t("Язык интерфейса")}
             last={false}
           >
-            <Toggle checked={prefs.reducedMotion} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, reducedMotion: v } })} label="Уменьшить движение" />
+            <div className="flex flex-wrap items-center gap-1.5 justify-end" role="group" aria-label={t("Язык")} data-language-switch>
+              {(["ru", "en"] as const).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  data-lang={l}
+                  aria-pressed={prefs.language === l}
+                  onClick={() => updateSettings({ ...settings, prefs: { ...prefs, language: l } })}
+                  className={`liquid-segment control-motion ${prefs.language === l ? "is-active" : "glass-soft"}`}
+                >
+                  {l === "ru" ? t("Русский") : "English"}
+                </button>
+              ))}
+            </div>
+          </SettingRow>
+          <SettingRow
+            icon={<IconGauge size={19} />}
+            title={t("Уменьшить движение")}
+            sub={t("Отключает анимации интерфейса и переходов")}
+            last={false}
+          >
+            <Toggle checked={prefs.reducedMotion} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, reducedMotion: v } })} label={t("Уменьшить движение")} />
           </SettingRow>
           <SettingRow
             icon={<IconGlass size={19} />}
-            title="Эффект стекла"
-            sub="Живое размытие панелей; на слабом устройстве заменяется плотным стеклом"
+            title={t("Эффект стекла")}
+            sub={t("Живое размытие панелей; на слабом устройстве заменяется плотным стеклом")}
             last={true}
           >
-            <Toggle checked={settings.glass > 0} onChange={(v) => updateSettings({ ...settings, glass: v ? 100 : 0 })} label="Эффект стекла" />
+            <Toggle checked={settings.glass > 0} onChange={(v) => updateSettings({ ...settings, glass: v ? 100 : 0 })} label={t("Эффект стекла")} />
           </SettingRow>
         </Section>
 
-        <Section title="Чаты">
+        <Section title={t("Чаты")}>
           {/* Вертикальная строка: заголовок сверху, слайдер и превью ниже на всю ширину —
               в горизонтальной компоновке SettingRow на узкой панели текст налезал на слайдер */}
           <div className="px-4 py-3.5 border-b border-[var(--g-border)]">
             <div className="flex items-center gap-3.5">
               <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconType size={19} /></span>
-              <span className="font-bold text-[14px] text-[var(--tx)]">Размер шрифта</span>
+              <span className="font-bold text-[14px] text-[var(--tx)]">{t("Размер шрифта")}</span>
             </div>
             <div className="flex flex-wrap items-center gap-3 min-w-0 mt-2.5">
-              <span className="text-[12px] text-[var(--tx-faint)]">Мелкий</span>
-              <input type="range" min="0.8" max="1.4" step="0.05" aria-label="Размер шрифта"
+              <span className="text-[12px] text-[var(--tx-faint)]">{t("Мелкий")}</span>
+              <input type="range" min="0.8" max="1.4" step="0.05" aria-label={t("Размер шрифта")}
                 value={fontDraft ?? prefs.fontScale ?? 1}
                 onChange={(e) => onFontChange(parseFloat(e.target.value))}
                 onPointerUp={(e) => { if (fontDraft !== null) flushFontDraft(parseFloat((e.target as HTMLInputElement).value)); }}
                 onBlur={() => { if (fontDraft !== null) flushFontDraft(fontDraft); }}
                 className="flex-1 min-w-[110px] accent-[var(--acc)]" />
-              <span className="text-[12px] text-[var(--tx-faint)]">Крупный</span>
+              <span className="text-[12px] text-[var(--tx-faint)]">{t("Крупный")}</span>
             </div>
             {/* Живая превью-строка: масштаб виден сразу, без ухода в чат */}
             <p className="text-[var(--tx-dim)] leading-snug mt-2" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
-              Пример текста сообщения
+              {t("Пример текста сообщения")}
             </p>
           </div>
           <SettingRow
             icon={<IconBell size={19} />}
-            title="Уведомления"
-            sub="Всплывающие push-уведомления о новых сообщениях"
+            title={t("Уведомления")}
+            sub={t("Всплывающие push-уведомления о новых сообщениях")}
             last={false}
           >
-            <Toggle checked={settings.notifications} onChange={(v) => updateSettings({ ...settings, notifications: v })} label="Уведомления" />
+            <Toggle checked={settings.notifications} onChange={(v) => updateSettings({ ...settings, notifications: v })} label={t("Уведомления")} />
           </SettingRow>
           <SettingRow
             icon={<IconVolume size={19} />}
-            title="Звук уведомлений"
-            sub="Звуковой сигнал при входящем сообщении"
+            title={t("Звук уведомлений")}
+            sub={t("Звуковой сигнал при входящем сообщении")}
             last={false}
           >
-            <Toggle checked={settings.sound} onChange={(v) => updateSettings({ ...settings, sound: v })} label="Звук уведомлений" />
+            <Toggle checked={settings.sound} onChange={(v) => updateSettings({ ...settings, sound: v })} label={t("Звук уведомлений")} />
           </SettingRow>
           <SettingRow
             icon={<IconMessageCircle size={19} />}
-            title="Текст в уведомлениях"
-            sub="Показывать превью текста сообщения в push (иначе — «Новое сообщение»)"
+            title={t("Текст в уведомлениях")}
+            sub={t("Показывать превью текста сообщения в push (иначе — «Новое сообщение»)")}
             last={false}
           >
-            <Toggle checked={prefs.notifPreview} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifPreview: v } })} label="Текст в уведомлениях" />
+            <Toggle checked={prefs.notifPreview} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifPreview: v } })} label={t("Текст в уведомлениях")} />
           </SettingRow>
           <SettingRow
             icon={<IconChecks size={19} />}
-            title="Отчёты о прочтении"
-            sub="Сообщать собеседникам, когда вы прочитали их сообщения"
+            title={t("Отчёты о прочтении")}
+            sub={t("Сообщать собеседникам, когда вы прочитали их сообщения")}
             last={false}
           >
-            <Toggle checked={prefs.readReceipts} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, readReceipts: v } })} label="Отчёты о прочтении" />
+            <Toggle checked={prefs.readReceipts} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, readReceipts: v } })} label={t("Отчёты о прочтении")} />
           </SettingRow>
           <SettingRow
             icon={<IconRefreshCw size={19} />}
-            title="Автообновление приложения"
-            sub="Проверять новые версии при входе и предлагать установку (только в приложении для компьютера/Android/iOS; веб-версия обновляется сама)"
+            title={t("Автообновление приложения")}
+            sub={t("Проверять новые версии при входе и предлагать установку (только в приложении для компьютера/Android/iOS; веб-версия обновляется сама)")}
             last={false}
           >
-            <Toggle checked={prefs.autoUpdate !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, autoUpdate: v } })} label="Автообновление приложения" />
+            <Toggle checked={prefs.autoUpdate !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, autoUpdate: v } })} label={t("Автообновление приложения")} />
           </SettingRow>
           <SettingRow
             icon={<IconSearch size={19} />}
-            title="Проверить обновления"
-            sub="Найти новую версию приложения прямо сейчас"
+            title={t("Проверить обновления")}
+            sub={t("Найти новую версию приложения прямо сейчас")}
             last={false}
           >
-            <GlassButton variant="soft" size="sm" onClick={() => window.dispatchEvent(new Event("maxandra:check-update"))}>Проверить</GlassButton>
+            <GlassButton variant="soft" size="sm" onClick={() => window.dispatchEvent(new Event("maxandra:check-update"))}>{t("Проверить")}</GlassButton>
           </SettingRow>
           <SettingRow
             icon={<IconEnter size={19} />}
-            title="Enter — отправить сообщение"
-            sub="Если выключено, Enter будет начинать новую строку"
+            title={t("Enter — отправить сообщение")}
+            sub={t("Если выключено, Enter будет начинать новую строку")}
             last={false}
           >
-            <Toggle checked={prefs.enterSend} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, enterSend: v } })} label="Enter — отправить сообщение" />
+            <Toggle checked={prefs.enterSend} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, enterSend: v } })} label={t("Enter — отправить сообщение")} />
           </SettingRow>
           <SettingRow
             icon={<IconSmartphone size={19} />}
-            title="Вибрация"
-            sub="Вибрация телефона при входящих сообщениях и звонках"
+            title={t("Вибрация")}
+            sub={t("Вибрация телефона при входящих сообщениях и звонках")}
             last={true}
           >
-            <Toggle checked={prefs.vibration} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, vibration: v } })} label="Вибрация" />
+            <Toggle checked={prefs.vibration} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, vibration: v } })} label={t("Вибрация")} />
           </SettingRow>
         </Section>
 
-        <LazySection title="Энергосбережение" delay={110} estimate={160}>
+        <LazySection title={t("Энергосбережение")} delay={110} estimate={160}>
           <SettingRow
             icon={<IconGauge size={19} />}
             title="Энергосбережение"
@@ -751,63 +776,63 @@ function SettingsScreenInner() {
           </SettingRow>
         </LazySection>
 
-        <Section title="Горячие клавиши">
+        <Section title={t("Горячие клавиши")}>
           <SettingRow
             icon={<IconKeyboard size={19} />}
-            title="Горячие клавиши"
-            sub={`Ctrl+K — поиск, Ctrl+/ — справка. ${prefs.hotkeysEnabled !== false ? "Включены" : "Выключены"}; комбинации можно изменить.`}
+            title={t("Горячие клавиши")}
+            sub={`Ctrl+K — ${t("поиск")}, Ctrl+/ — ${t("справка")}. ${prefs.hotkeysEnabled !== false ? t("Включены") : t("Выключены")}; ${t("комбинации можно изменить.")}`}
             last={true}
           >
             <Toggle checked={prefs.hotkeysEnabled !== false}
               onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, hotkeysEnabled: v } })}
-              label="Горячие клавиши" />
-            <GlassButton variant="soft" size="sm" onClick={() => setHotkeysOpen(true)}>Настроить</GlassButton>
+              label={t("Горячие клавиши")} />
+            <GlassButton variant="soft" size="sm" onClick={() => setHotkeysOpen(true)}>{t("Настроить")}</GlassButton>
           </SettingRow>
         </Section>
 
-        <LazySection title="Управление" delay={90} estimate={560}>
+        <LazySection title={t("Управление")} delay={90} estimate={560}>
           {([
-            { view: "stickers" as const, icon: <IconSticker size={19} />, title: "Стикеры", sub: "Управление наборами стикеров" },
-            { view: "secret" as const, icon: <IconShield size={19} />, title: "Чаты с автоудалением", sub: "Сообщения удаляются автоматически (не E2E)" },
-            { view: "folders" as const, icon: <IconFolder size={19} />, title: "Папки чатов", sub: "Организация чатов по папкам" },
-            { view: "scheduled" as const, icon: <IconClock size={19} />, title: "Отложенные сообщения", sub: "Запланированные сообщения по чатам" },
-            { view: "blocked" as const, icon: <IconBan size={19} />, title: "Заблокированные пользователи", sub: "Список заблокированных аккаунтов" },
+            { view: "stickers" as const, icon: <IconSticker size={19} />, title: t("Стикеры"), sub: t("Управление наборами стикеров") },
+            { view: "secret" as const, icon: <IconShield size={19} />, title: t("Чаты с автоудалением"), sub: t("Сообщения удаляются автоматически (не E2E)") },
+            { view: "folders" as const, icon: <IconFolder size={19} />, title: t("Папки чатов"), sub: t("Организация чатов по папкам") },
+            { view: "scheduled" as const, icon: <IconClock size={19} />, title: t("Отложенные сообщения"), sub: t("Запланированные сообщения по чатам") },
+            { view: "blocked" as const, icon: <IconBan size={19} />, title: t("Заблокированные пользователи"), sub: t("Список заблокированных аккаунтов") },
           ]).map((row, i, arr) => (
             <SettingRow key={row.view} icon={row.icon} title={row.title} sub={row.sub} last={i === arr.length - 1}>
-              <GlassButton variant="soft" size="sm" onClick={() => setSubView(row.view)}>Открыть</GlassButton>
+              <GlassButton variant="soft" size="sm" onClick={() => setSubView(row.view)}>{t("Открыть")}</GlassButton>
             </SettingRow>
           ))}
         </LazySection>
 
-        <LazySection title="Приватность и безопасность" delay={170} estimate={900}>
+        <LazySection title={t("Приватность и безопасность")} delay={170} estimate={900}>
           <SettingRow
             icon={<IconClock size={19} />}
-            title="Скрывать «был(а) в сети»"
-            sub={prefs.hideLastSeen ? "Собеседники видят «был(а) недавно» вместо точного времени" : "Кто видит время вашего выхода из сети"}
+            title={t("Скрывать «был(а) в сети»")}
+            sub={prefs.hideLastSeen ? t("Собеседники видят «был(а) недавно» вместо точного времени") : t("Кто видит время вашего выхода из сети")}
             last={false}
           >
-            <Toggle checked={prefs.hideLastSeen} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, hideLastSeen: v } })} label="Скрывать «был(а) в сети»" />
+            <Toggle checked={prefs.hideLastSeen} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, hideLastSeen: v } })} label={t("Скрывать «был(а) в сети»")} />
           </SettingRow>
           <SettingRow
             icon={<IconTrash size={19} />}
-            title="Удалить аккаунт"
-            sub="Необратимо удалить все данные"
+            title={t("Удалить аккаунт")}
+            sub={t("Необратимо удалить все данные")}
             last={false}
           >
-            <GlassButton variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>Удалить</GlassButton>
+            <GlassButton variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>{t("Удалить")}</GlassButton>
           </SettingRow>
           <SettingRow
             icon={<IconLock size={19} />}
-            title="Двухфакторная аутентификация (2FA)"
-            sub="Дополнительная защита входа одноразовым кодом"
+            title={t("Двухфакторная аутентификация (2FA)")}
+            sub={t("Дополнительная защита входа одноразовым кодом")}
             last={false}
           >
-            <GlassButton variant="ghost" size="sm" onClick={() => setTwoFactorOpen(true)}>Настроить</GlassButton>
+            <GlassButton variant="ghost" size="sm" onClick={() => setTwoFactorOpen(true)}>{t("Настроить")}</GlassButton>
           </SettingRow>
           <SettingRow
             icon={<IconPhone size={18} />}
-            title="Номер телефона"
-            sub={user?.phone ? `Указан: ${user.phone} · для поиска контактов` : "Не указан — контакты смогут найти вас по номеру"}
+            title={t("Номер телефона")}
+            sub={user?.phone ? `${t("Указан:")} ${user.phone} · ${t("для поиска контактов")}` : t("Не указан — контакты смогут найти вас по номеру")}
             last={false}
           >
             <GlassButton variant="ghost" size="sm" onClick={() => {
@@ -957,7 +982,7 @@ function SettingsScreenInner() {
           </SettingRow>
         </LazySection>
 
-        <LazySection title="Устройства" delay={250} estimate={170}>
+        <LazySection title={t("Устройства")} delay={250} estimate={170}>
           <SettingRow
             icon={<IconActivity size={19} />}
             title="Активные сессии"
@@ -970,11 +995,33 @@ function SettingsScreenInner() {
           </SettingRow>
         </LazySection>
 
-        <LazySection title="Данные и трафик" delay={330} estimate={440}>
+        <LazySection title={t("Данные и трафик")} delay={330} estimate={440}>
+          {nativeApp && (
+            <SettingRow
+              icon={<IconDownload size={19} />}
+              title={t("Куда сохранять файлы")}
+              sub={t("Папка для скачанных файлов в приложении")}
+              last={false}
+            >
+              <div className="flex flex-wrap items-center gap-1.5 justify-end" role="group" aria-label={t("Куда сохранять файлы")} data-download-location>
+                {([["ask", "Спрашивать каждый раз"], ["downloads", "Загрузки"], ["documents", "Документы"]] as const).map(([v, label]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={prefs.downloadLocation === v}
+                    onClick={() => updateSettings({ ...settings, prefs: { ...prefs, downloadLocation: v } })}
+                    className={`liquid-segment control-motion ${prefs.downloadLocation === v ? "is-active" : "glass-soft"}`}
+                  >
+                    {t(label)}
+                  </button>
+                ))}
+              </div>
+            </SettingRow>
+          )}
           <SettingRow
             icon={<IconDownload size={19} />}
-            title="Автоскачивание медиа"
-            sub="Когда автоматически скачивать фото, видео и файлы"
+            title={t("Автоскачивание медиа")}
+            sub={t("Когда автоматически скачивать фото, видео и файлы")}
             last={false}
           >
             <div className="flex flex-wrap items-center gap-2">
@@ -986,7 +1033,7 @@ function SettingsScreenInner() {
                   onClick={() => updateSettings({ ...settings, prefs: { ...prefs, autoDownloadMedia: v } })}
                   className={`liquid-segment control-motion ${prefs.autoDownloadMedia === v ? "is-active" : "glass-soft"}`}
                 >
-                  {v === "wifi" ? "Wi-Fi" : v === "mobile" ? "Всегда" : "Никогда"}
+                  {v === "wifi" ? "Wi-Fi" : v === "mobile" ? t("Всегда") : t("Никогда")}
                 </button>
               ))}
             </div>
@@ -994,36 +1041,36 @@ function SettingsScreenInner() {
           {nativeMemoryManager && (
             <SettingRow
               icon={<IconDatabase size={19} />}
-              title="Управление памятью"
-              sub="Просмотр занятого места по категориям и выборочная очистка кэша."
+              title={t("Управление памятью")}
+              sub={t("Просмотр занятого места по категориям и выборочная очистка кэша.")}
               last={false}
             >
-              <GlassButton variant="ghost" size="sm" onClick={() => setMemoryModalOpen(true)} aria-label="Открыть память устройства">
-                Очистить
+              <GlassButton variant="ghost" size="sm" onClick={() => setMemoryModalOpen(true)} aria-label={t("Открыть память устройства")}>
+                {t("Очистить")}
               </GlassButton>
             </SettingRow>
           )}
           <SettingRow
             icon={<IconDownload size={19} />}
-            title="Экспорт данных"
-            sub="Скачать копию своих данных (профиль, чаты, сообщения) в JSON"
+            title={t("Экспорт данных")}
+            sub={t("Скачать копию своих данных (профиль, чаты, сообщения) в JSON")}
             last={true}
           >
             <GlassButton variant="ghost" size="sm" onClick={() => void handleExport()}>
-              Скачать
+              {t("Скачать")}
             </GlassButton>
           </SettingRow>
         </LazySection>
 
-        <LazySection title="Помощь и поддержка" delay={410} estimate={220}>
+        <LazySection title={t("Помощь и поддержка")} delay={410} estimate={220}>
           <SettingRow
             icon={<IconMessageCircle size={19} />}
-            title="Написать в поддержку"
-            sub="Создать чат с администрацией"
+            title={t("Написать в поддержку")}
+            sub={t("Создать чат с администрацией")}
             last={true}
           >
             <GlassButton variant="ghost" size="sm" onClick={handleSupport}>
-              <IconMessageCircle size={16} /> Открыть чат
+              <IconMessageCircle size={16} /> {t("Открыть чат")}
             </GlassButton>
           </SettingRow>
         </LazySection>

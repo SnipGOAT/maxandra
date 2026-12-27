@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as net from "../lib/net";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import { startNativeScreenShare, stopNativeScreenShare, supportsNativeScreenShare } from "../lib/screenCapture";
 import { globalPlayer } from "../lib/globalPlayer";
 import { globalVideoPlayer } from "../lib/globalVideoPlayer";
@@ -33,8 +34,10 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   chatId: string; chatTitle: string; hostMode?: boolean; live?: net.LiveInfo | null; onClose: () => void;
 }) {
   const { user, pushToast } = useApp();
+  const { t } = useI18n();
   useEffect(() => { globalPlayer.pause(); globalVideoPlayer.close(); }, []);
   const [live, setLive] = useState<net.LiveInfo | null>(initialLive);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [starting, setStarting] = useState(false);
   const [title, setTitle] = useState("Прямой эфир");
   const [ended, setEnded] = useState(false);
@@ -56,6 +59,21 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
 
   const liveRef = useRef<net.LiveInfo | null>(live);
   liveRef.current = live;
+  /* Секундный таймер эфира: считается от started_at, пока трансляция активна. */
+  useEffect(() => {
+    if (!live || live.status !== "live" || ended) return;
+    setNowTick(Date.now());
+    const iv = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [live, ended]);
+  const liveElapsedSec = live && !ended ? Math.max(0, Math.floor((nowTick - Number(live.started_at || nowTick)) / 1000)) : 0;
+  const liveTimerText = (() => {
+    const s = liveElapsedSec;
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+  })();
   const mountedRef = useRef(true);
   const localRef = useRef<MediaStream | null>(null);
   localRef.current = localStream;
@@ -480,17 +498,17 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     return (
       <ModalPortal>
         <div className="fixed inset-0 z-[85] flex items-center justify-center p-4" style={MODAL_BACKDROP} onClick={onClose}>
-          <div className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[400px] p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Начать прямой эфир">
+          <div className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[400px] p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t("Начать прямой эфир")}>
             <div className="flex items-center justify-between mb-3">
-              <div className="font-display font-bold text-[17px] text-[var(--tx)]">Прямой эфир</div>
-              <button type="button" onClick={onClose} aria-label="Закрыть" className="p-1.5 rounded-lg text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={18} /></button>
+              <div className="font-display font-bold text-[17px] text-[var(--tx)]">{t("Прямой эфир")}</div>
+              <button type="button" onClick={onClose} aria-label={t("Закрыть")} className="p-1.5 rounded-lg text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={18} /></button>
             </div>
             <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mb-3">
-              Трансляция для участников «{chatTitle}». Подписчики увидят эфир в чате, смогут комментировать и ставить реакции.
+              {t("Трансляция для участников «{chat}». Подписчики увидят эфир в чате, смогут комментировать и ставить реакции.", { chat: chatTitle })}
             </p>
-            <input className="field mb-4" placeholder="Название эфира" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
+            <input className="field mb-4" placeholder={t("Название эфира")} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
             <GlassButton variant="primary" size="lg" className="w-full" disabled={starting} onClick={() => void startHosting()}>
-              {starting ? <Spinner size={18} /> : "Начать эфир"}
+              {starting ? <Spinner size={18} /> : t("Начать эфир")}
             </GlassButton>
           </div>
         </div>
@@ -500,7 +518,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
 
   return (
     <ModalPortal>
-      <div className="fixed inset-0 z-[85] bg-black flex flex-col sm:flex-row" role="dialog" aria-modal="true" aria-label="Прямой эфир">
+      <div className="fixed inset-0 z-[85] bg-black flex flex-col sm:flex-row" role="dialog" aria-modal="true" aria-label={t("Прямой эфир")}>
         <div className="relative flex-1 min-h-0 bg-black overflow-hidden">
           {hostMode ? (
             localStream ? (
@@ -509,23 +527,23 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
                   <>
                     <LiveVideo stream={screenStream} muted fit="contain" />
                     <div className="absolute right-3 bottom-20 w-[110px] sm:w-[160px] aspect-video rounded-xl overflow-hidden border border-[rgba(255,255,255,0.28)] bg-black z-10">
-                      {camOn ? <LiveVideo stream={localStream} muted mirrored /> : <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-white/70">Камера выключена</div>}
+                      {camOn ? <LiveVideo stream={localStream} muted mirrored /> : <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-white/70">{t("Камера выключена")}</div>}
                     </div>
-                    <span className="absolute left-3 top-14 z-10 rounded-full px-2.5 py-1 text-[11px] font-bold text-white" style={{ background: "rgba(2,6,12,0.62)" }}>Демонстрация экрана</span>
+                    <span className="absolute left-3 top-14 z-10 rounded-full px-2.5 py-1 text-[11px] font-bold text-white" style={{ background: "rgba(2,6,12,0.62)" }}>{t("Демонстрация экрана")}</span>
                   </>
                 ) : (
                   <>
                     <LiveVideo stream={localStream} muted mirrored />
                     {!camOn && (
                       <div className="absolute inset-0 flex items-center justify-center text-[13px] font-semibold text-white/75" style={{ background: "rgba(2,6,12,0.72)" }}>
-                        Камера выключена
+                        {t("Камера выключена")}
                       </div>
                     )}
                   </>
                 )}
               </div>
             ) : (
-              <div className="w-full h-full flex items-center justify-center text-white/70 text-[13px]">Камера недоступна — только звук</div>
+              <div className="w-full h-full flex items-center justify-center text-white/70 text-[13px]">{t("Камера недоступна — только звук")}</div>
             )
           ) : remoteStream || remoteScreenStream ? (
             <div className="relative w-full h-full">
@@ -537,7 +555,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
                       <LiveVideo stream={remoteStream} muted={viewerMuted} />
                     </div>
                   )}
-                  <span className="absolute left-3 top-14 z-10 rounded-full px-2.5 py-1 text-[11px] font-bold text-white" data-live-viewer-screen style={{ background: "rgba(2,6,12,0.62)" }}>Экран ведущего</span>
+                  <span className="absolute left-3 top-14 z-10 rounded-full px-2.5 py-1 text-[11px] font-bold text-white" data-live-viewer-screen style={{ background: "rgba(2,6,12,0.62)" }}>{t("Экран ведущего")}</span>
                 </>
               ) : (
                 remoteStream ? <LiveVideo stream={remoteStream} muted={viewerMuted} /> : null
@@ -546,18 +564,18 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-white/80">
               {ended ? null : <Spinner size={28} />}
-              <span className="text-[13.5px] font-semibold">{ended ? "Эфир завершён" : live ? "Подключение к эфиру…" : "Загрузка…"}</span>
+              <span className="text-[13.5px] font-semibold">{ended ? t("Эфир завершён") : live ? t("Подключение к эфиру…") : t("Загрузка…")}</span>
             </div>
           )}
 
           {/* Верхняя плашка */}
           <div className="absolute top-0 inset-x-0 p-3 flex items-center gap-2" style={{ background: "rgba(2,6,12,0.5)" }}>
             <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold text-white" style={{ background: "rgba(220,38,38,0.92)" }}>
-              <span className="w-2 h-2 rounded-full bg-white animate-pulse" /> LIVE
+              <span className="w-2 h-2 rounded-full bg-white animate-pulse" /> LIVE{live && !ended ? ` · ${liveTimerText}` : ""}
             </span>
             <div className="min-w-0 flex-1">
-              <div className="text-[13.5px] font-bold text-white truncate">{live?.title || title || "Прямой эфир"}</div>
-              <div className="text-[11.5px] text-white/75 truncate">{hostMode ? chatTitle : (live?.host_name || chatTitle)}{(hostMode ? screenStream : remoteScreenStream) ? " · демонстрация экрана" : ""}</div>
+              <div className="text-[13.5px] font-bold text-white truncate">{live?.title || title || t("Прямой эфир")}</div>
+              <div className="text-[11.5px] text-white/75 truncate">{hostMode ? chatTitle : (live?.host_name || chatTitle)}{(hostMode ? screenStream : remoteScreenStream) ? ` · ${t("Демонстрация экрана").toLowerCase()}` : ""}</div>
             </div>
             <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-bold text-white" style={{ background: "rgba(2,6,12,0.55)" }}>
               <IconUsers size={13} /> {viewers}
@@ -565,10 +583,10 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
             {hostMode ? (
               <button type="button" onClick={() => void endHosting(true)} data-live-end
                 className="rounded-full px-3 py-1.5 text-[12px] font-bold text-white cursor-pointer" style={{ background: "var(--danger-solid)" }}>
-                Завершить
+                {t("Завершить")}
               </button>
             ) : (
-              <button type="button" onClick={onClose} aria-label="Выйти из эфира" title="Выйти"
+              <button type="button" onClick={onClose} aria-label={t("Выйти из эфира")} title={t("Выйти из эфира")}
                 className="rounded-full p-2 text-white cursor-pointer" style={{ background: "rgba(2,6,12,0.55)" }}>
                 <IconClose size={17} />
               </button>
@@ -593,33 +611,33 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
             {hostMode ? (
               <>
                 <button type="button" onClick={toggleMic} data-live-mic aria-pressed={!micOn}
-                  aria-label={micOn ? "Выключить микрофон" : "Включить микрофон"} title={micOn ? "Выключить микрофон" : "Включить микрофон"}
+                  aria-label={micOn ? t("Выключить микрофон") : t("Включить микрофон")} title={micOn ? t("Выключить микрофон") : t("Включить микрофон")}
                   className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
                   style={{ background: micOn ? "rgba(2,6,12,0.62)" : "rgba(220,38,38,0.82)" }}>
                   {micOn ? <IconMic size={20} /> : <IconMicOff size={20} />}
                 </button>
                 <button type="button" onClick={toggleCam} data-live-cam aria-pressed={!camOn}
-                  aria-label={camOn ? "Выключить камеру" : "Включить камеру"} title={camOn ? "Выключить камеру" : "Включить камеру"}
+                  aria-label={camOn ? t("Выключить камеру") : t("Включить камеру")} title={camOn ? t("Выключить камеру") : t("Включить камеру")}
                   className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
                   style={{ background: camOn ? "rgba(2,6,12,0.62)" : "rgba(220,38,38,0.82)" }}>
                   {camOn ? <IconVideo size={20} /> : <IconVideoOff size={20} />}
                 </button>
                 <button type="button" onClick={() => void switchCamera()} data-live-switch
-                  aria-label="Переключить камеру" title="Переключить камеру"
+                  aria-label={t("Переключить камеру")} title={t("Переключить камеру")}
                   className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
                   style={{ background: "rgba(2,6,12,0.62)" }}>
                   <IconRefreshCw size={19} />
                 </button>
                 <button type="button" onClick={() => { if (screenRef.current) void stopScreenShare(); else void startScreenShare(); }}
                   data-live-screen aria-pressed={!!screenStream} disabled={screenBusy}
-                  aria-label={screenStream ? "Остановить демонстрацию экрана" : "Демонстрация экрана"}
-                  title={screenStream ? "Остановить демонстрацию экрана" : "Демонстрация экрана"}
+                  aria-label={screenStream ? t("Остановить демонстрацию экрана") : t("Демонстрация экрана")}
+                  title={screenStream ? t("Остановить демонстрацию экрана") : t("Демонстрация экрана")}
                   className="w-12 h-12 rounded-full flex items-center justify-center cursor-pointer control-motion disabled:opacity-50"
                   style={{ background: screenStream ? "var(--acc)" : "rgba(2,6,12,0.62)", color: screenStream ? "var(--acc-ink)" : "#fff" }}>
                   <IconMonitorUp size={20} />
                 </button>
                 <button type="button" onClick={() => void endHosting(true)} data-live-end-bottom
-                  aria-label="Завершить эфир" title="Завершить эфир"
+                  aria-label={t("Завершить эфир")} title={t("Завершить эфир")}
                   className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
                   style={{ background: "var(--danger-solid)" }}>
                   <IconClose size={21} />
@@ -627,7 +645,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
               </>
             ) : (
               <button type="button" onClick={() => setViewerMuted((v) => !v)} data-live-viewer-mute aria-pressed={viewerMuted}
-                aria-label={viewerMuted ? "Включить звук" : "Выключить звук"} title={viewerMuted ? "Включить звук" : "Выключить звук"}
+                aria-label={viewerMuted ? t("Включить звук") : t("Выключить звук")} title={viewerMuted ? t("Включить звук") : t("Выключить звук")}
                 className="w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer control-motion"
                 style={{ background: viewerMuted ? "rgba(220,38,38,0.82)" : "rgba(2,6,12,0.62)" }}>
                 {viewerMuted ? <IconVolumeOff size={20} /> : <IconVolume size={20} />}
@@ -639,10 +657,10 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
         {/* Панель комментариев и реакций */}
         <div className="w-full sm:w-[320px] shrink-0 flex flex-col min-h-0 max-h-[42dvh] sm:max-h-none bg-[rgba(8,14,24,0.94)] border-t sm:border-t-0 sm:border-l border-white/10">
           <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-3 py-2 space-y-1.5">
-            {comments.length === 0 && <p className="text-[12px] text-white/50 text-center py-4">Комментариев пока нет — напишите первым</p>}
+            {comments.length === 0 && <p className="text-[12px] text-white/50 text-center py-4">{t("Комментариев пока нет — напишите первым")}</p>}
             {comments.map((c) => (
               <div key={c.id} className="text-[13px] leading-snug text-white/90 break-words">
-                <span className="font-bold text-[var(--acc)] mr-1">{db.getContactName(c.user_id) ?? c.name ?? "Участник"}</span>
+                <span className="font-bold text-[var(--acc)] mr-1">{db.getContactName(c.user_id) ?? c.name ?? t("Участник")}</span>
                 <span className="whitespace-pre-wrap">{c.text}</span>
               </div>
             ))}
@@ -660,9 +678,9 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
             <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void sendComment(); }}>
               <input className="flex-1 min-w-0 rounded-full px-3.5 py-2 text-[13px] text-white placeholder:text-white/45 outline-none"
                 style={{ background: "rgba(255,255,255,0.1)" }}
-                placeholder={ended ? "Эфир завершён" : "Комментарий…"} value={text} disabled={ended || !live}
+                placeholder={ended ? t("Эфир завершён") : t("Комментарий…")} value={text} disabled={ended || !live}
                 onChange={(e) => setText(e.target.value)} maxLength={500} />
-              <button type="submit" disabled={!text.trim() || sending || ended || !live} aria-label="Отправить комментарий"
+              <button type="submit" disabled={!text.trim() || sending || ended || !live} aria-label={t("Отправить комментарий")}
                 className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] disabled:opacity-40 cursor-pointer shrink-0"
                 style={{ background: "var(--acc)" }}>
                 {sending ? <Spinner size={15} /> : <IconSend size={16} />}

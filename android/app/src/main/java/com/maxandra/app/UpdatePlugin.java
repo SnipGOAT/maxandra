@@ -31,6 +31,9 @@ public class UpdatePlugin extends Plugin {
     private static final String APK_NAME = "update.apk";
     private static final long MAX_APK_BYTES = 300L * 1024 * 1024; // 300 МБ — защита от бесконечной/подменённой загрузки
     private File downloadedFile;
+    private volatile boolean downloadCancelled = false;
+    private volatile HttpURLConnection activeConnection = null;
+    private volatile Thread downloadThread = null;
 
     @PluginMethod
     public void downloadApk(PluginCall call) {
@@ -39,11 +42,27 @@ public class UpdatePlugin extends Plugin {
             call.reject("Не указан URL обновления");
             return;
         }
+        /* Сериализуем попытки: старый поток отменяется и должен завершиться до
+           старта нового, иначе он удалит/перезапишет уже новый update.apk. */
+        Thread prev = downloadThread;
+        if (prev != null && prev.isAlive()) {
+            downloadCancelled = true;
+            HttpURLConnection prevConn = activeConnection;
+            if (prevConn != null) {
+                try { prevConn.disconnect(); } catch (Exception ignored) { /* noop */ }
+            }
+            try { prev.join(2500); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            if (prev.isAlive()) {
+                call.reject("Предыдущая загрузка ещё останавливается. Повторите попытку.");
+                return;
+            }
+        }
+        downloadCancelled = false;
         final PluginCall savedCall = call;
-        new Thread(() -> {
+        Thread worker = new Thread(() -> {
             HttpURLConnection conn = null;
+            File out = new File(getContext().getCacheDir(), APK_NAME);
             try {
-                File out = new File(getContext().getCacheDir(), APK_NAME);
                 if (out.exists()) {
                     out.delete();
                 }
@@ -55,10 +74,16 @@ public class UpdatePlugin extends Plugin {
                     return;
                 }
                 conn = (HttpURLConnection) url.openConnection();
+                activeConnection = conn;
                 conn.setInstanceFollowRedirects(true);
                 conn.setConnectTimeout(30000);
                 conn.setReadTimeout(120000);
                 conn.setRequestProperty("User-Agent", "MAXandra-Updater");
+                if (downloadCancelled) {
+                    out.delete();
+                    savedCall.reject("Загрузка отменена", "DOWNLOAD_CANCELLED");
+                    return;
+                }
                 int code = conn.getResponseCode();
                 if (code < 200 || code >= 300) {
                     savedCall.reject("Сервер обновления ответил с кодом " + code);
@@ -81,6 +106,12 @@ public class UpdatePlugin extends Plugin {
                     byte[] buf = new byte[64 * 1024];
                     int n;
                     while ((n = in.read(buf)) != -1) {
+                        if (downloadCancelled) {
+                            fos.close();
+                            out.delete();
+                            savedCall.reject("Загрузка отменена", "DOWNLOAD_CANCELLED");
+                            return;
+                        }
                         fos.write(buf, 0, n);
                         downloaded += n;
                         if (downloaded > MAX_APK_BYTES) {
@@ -102,17 +133,52 @@ public class UpdatePlugin extends Plugin {
                         }
                     }
                 }
+                if (downloadCancelled) {
+                    out.delete();
+                    savedCall.reject("Загрузка отменена", "DOWNLOAD_CANCELLED");
+                    return;
+                }
                 downloadedFile = out;
                 JSObject obj = new JSObject();
                 obj.put("path", out.getAbsolutePath());
                 obj.put("bytes", downloaded);
                 savedCall.resolve(obj);
             } catch (Exception e) {
-                savedCall.reject("Не удалось скачать обновление: " + e.getMessage());
+                if (downloadCancelled) {
+                    out.delete();
+                    savedCall.reject("Загрузка отменена", "DOWNLOAD_CANCELLED");
+                } else {
+                    out.delete();
+                    savedCall.reject("Не удалось скачать обновление: " + e.getMessage());
+                }
             } finally {
+                activeConnection = null;
                 if (conn != null) conn.disconnect();
             }
-        }).start();
+        }, "maxandra-update-download");
+        downloadThread = worker;
+        worker.start();
+    }
+
+    @PluginMethod
+    public void cancelDownload(PluginCall call) {
+        downloadCancelled = true;
+        HttpURLConnection c = activeConnection;
+        if (c != null) {
+            try { c.disconnect(); } catch (Exception ignored) { /* noop */ }
+        }
+        JSObject obj = new JSObject();
+        obj.put("cancelled", true);
+        call.resolve(obj);
+    }
+
+    @PluginMethod
+    public void canInstall(PluginCall call) {
+        boolean ok = Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                || getContext().getPackageManager().canRequestPackageInstalls();
+        JSObject obj = new JSObject();
+        obj.put("granted", ok);
+        call.resolve(obj);
     }
 
     @PluginMethod

@@ -30,6 +30,7 @@ export interface AppUpdateInfo {
 
 const GITHUB_REPO = "SnipGOAT/maxandra";
 const SKIPPED_KEY = "maxandra.skippedUpdateVersion.v1";
+const DECLINED_KEY = "maxandra.declinedUpdateVersion.v1";
 const UPDATE_NOTIFICATION_ID = 77001;
 
 /** Определяет нативную платформу; на вебе возвращает null (обновления не нужны — отдаёт сервер). */
@@ -97,6 +98,25 @@ export function skipUpdateVersion(version: string): void {
 }
 export function clearSkippedUpdateVersion(): void {
   try { localStorage.removeItem(SKIPPED_KEY); } catch { /* noop */ }
+}
+export function getDeclinedUpdateVersion(): string | null {
+  try { return localStorage.getItem(DECLINED_KEY); } catch { return null; }
+}
+/* Проверка разрешения Android «Установка неизвестных приложений» — чтобы после
+   возвращения из настроек автоматически продолжить установку без лишнего тапа. */
+export async function canInstallAndroidUpdate(): Promise<boolean> {
+  try {
+    const plugin = await getAndroidPlugin() as AppUpdateNativePlugin & { canInstall?: () => Promise<{ granted: boolean }> };
+    if (typeof plugin.canInstall !== "function") return true;
+    const r = await plugin.canInstall();
+    return !!r?.granted;
+  } catch { return false; }
+}
+export function setDeclinedUpdateVersion(version: string): void {
+  try { localStorage.setItem(DECLINED_KEY, version); } catch { /* noop */ }
+}
+export function clearDeclinedUpdateVersion(): void {
+  try { localStorage.removeItem(DECLINED_KEY); } catch { /* noop */ }
 }
 
 /** Удержание десктопного апдейта между check() и downloadAndInstall() (Tauri API двухфазный). */
@@ -170,6 +190,7 @@ export async function notifyUpdateAvailable(info: AppUpdateInfo): Promise<void> 
 
 interface AppUpdateNativePlugin {
   downloadApk(opts: { url: string }): Promise<{ path: string }>;
+  cancelDownload?(): Promise<{ cancelled: boolean }>;
   installApk(): Promise<{ opened: boolean }>;
   addListener(eventName: "progress", listener: (e: { percent: number }) => void): Promise<{ remove: () => Promise<void> }>;
 }
@@ -178,6 +199,18 @@ let androidPlugin: AppUpdateNativePlugin | null = null;
 /* APK уже скачан в кэш для этого URL: повторный тап после выдачи разрешения
    «Установка неизвестных приложений» не должен качать файл заново. */
 let downloadedApkFor: string | null = null;
+let updateCancelled = false;
+const UPDATE_CANCELLED_CODE = "DOWNLOAD_CANCELLED";
+
+function cancelledError(): Error & { code: string } {
+  const e = new Error("Загрузка обновления отменена") as Error & { code: string };
+  e.code = UPDATE_CANCELLED_CODE;
+  return e;
+}
+export function isUpdateCancelledError(e: unknown): boolean {
+  return !!(e && typeof e === "object" && (e as { code?: string }).code === UPDATE_CANCELLED_CODE);
+}
+
 async function getAndroidPlugin(): Promise<AppUpdateNativePlugin> {
   if (androidPlugin) return androidPlugin;
   const { registerPlugin } = await import("@capacitor/core");
@@ -185,40 +218,106 @@ async function getAndroidPlugin(): Promise<AppUpdateNativePlugin> {
   return androidPlugin;
 }
 
-/**
- * Скачивает и устанавливает обновление.
- * @returns true — установка запущена/нужен перезапуск; бросает Error с русским текстом при отказе.
- */
-export async function downloadAndInstallAppUpdate(
+/** Отменяет текущую загрузку обновления (Android — нативно, Tauri — закрытием ресурса). */
+export async function cancelAppUpdateDownload(): Promise<void> {
+  updateCancelled = true;
+  try { await androidPlugin?.cancelDownload?.(); } catch { /* noop */ }
+  try {
+    const pending = pendingTauriUpdate as (typeof pendingTauriUpdate & { close?: () => Promise<void> }) | null;
+    await pending?.close?.();
+  } catch { /* noop */ }
+  /* Закрытый Update-ресурс нельзя переиспользовать: следующий запуск заново
+     проверит обновление и получит свежий объект. */
+  pendingTauriUpdate = null;
+}
+
+/** Только скачивание обновления (без установки) — чтобы можно было отказаться до установки. */
+export async function downloadAppUpdate(
   info: AppUpdateInfo,
   onProgress?: (fraction: number) => void,
-): Promise<boolean> {
+): Promise<void> {
+  updateCancelled = false;
   if (info.platform === "tauri") {
     if (!pendingTauriUpdate || pendingTauriUpdate.version !== info.latestVersion) {
       await checkForAppUpdate();
     }
     if (!pendingTauriUpdate) throw new Error("Не удалось подготовить обновление. Попробуйте позже.");
+    const upd = pendingTauriUpdate as typeof pendingTauriUpdate & {
+      download: (onEvent?: (event: unknown) => void) => Promise<void>;
+    };
     let total = 0;
     let downloaded = 0;
-    await pendingTauriUpdate.downloadAndInstall((event: unknown) => {
-      const e = event as {
-        event?: string; data?: { contentLength?: number; chunkLength?: number };
-        type?: string; payload?: { contentLength?: number; chunkLength?: number };
-      };
-      const kind = e.event ?? e.type;
-      const data = e.data ?? e.payload;
-      if (kind === "Started" && data?.contentLength) {
-        total = data.contentLength;
-        downloaded = 0;
-      } else if (kind === "Progress" && data?.chunkLength) {
-        downloaded += data.chunkLength;
-        if (total > 0) onProgress?.(Math.min(1, downloaded / total));
-      } else if (kind === "Finished") {
-        onProgress?.(1);
-      }
-    });
+    if (typeof upd.download === "function") {
+      await upd.download((event: unknown) => {
+        const e = event as {
+          event?: string; data?: { contentLength?: number; chunkLength?: number };
+          type?: string; payload?: { contentLength?: number; chunkLength?: number };
+        };
+        const kind = e.event ?? e.type;
+        const data = e.data ?? e.payload;
+        if (kind === "Started" && data?.contentLength) {
+          total = data.contentLength;
+          downloaded = 0;
+        } else if (kind === "Progress" && data?.chunkLength) {
+          downloaded += data.chunkLength;
+          if (total > 0) onProgress?.(Math.min(1, downloaded / total));
+        } else if (kind === "Finished") {
+          onProgress?.(1);
+        }
+      });
+    } else {
+      await pendingTauriUpdate.downloadAndInstall((event: unknown) => {
+        const e = event as { event?: string; data?: { contentLength?: number; chunkLength?: number } };
+        if (e.event === "Started" && e.data?.contentLength) total = e.data.contentLength;
+        else if (e.event === "Progress" && e.data?.chunkLength) {
+          downloaded += e.data.chunkLength;
+          if (total > 0) onProgress?.(Math.min(1, downloaded / total));
+        } else if (e.event === "Finished") onProgress?.(1);
+      });
+      pendingTauriUpdate = null;
+    }
+    if (updateCancelled) throw cancelledError();
+    onProgress?.(1);
+    return;
+  }
+  if (info.platform === "android") {
+    if (!info.downloadUrl) throw new Error("В релизе нет установочного APK. Загрузите приложение со страницы релиза на GitHub.");
+    if (downloadedApkFor === info.downloadUrl) { onProgress?.(1); return; }
+    const plugin = await getAndroidPlugin();
+    let handle: { remove: () => Promise<void> } | null = null;
+    try {
+      handle = await plugin.addListener("progress", (e) => onProgress?.(Math.max(0, Math.min(1, e.percent / 100))));
+    } catch { /* noop */ }
+    try {
+      await plugin.downloadApk({ url: info.downloadUrl });
+      if (updateCancelled) throw cancelledError();
+      downloadedApkFor = info.downloadUrl;
+    } catch (e) {
+      downloadedApkFor = null;
+      if (updateCancelled || isUpdateCancelledError(e)) throw cancelledError();
+      throw e;
+    } finally {
+      try { await handle?.remove(); } catch { /* noop */ }
+    }
+    onProgress?.(1);
+    return;
+  }
+  /* iOS: приложение не скачивает бинарник, при установке открывается страница релиза */
+  onProgress?.(1);
+}
+
+/** Установка уже скачанного обновления. */
+export async function installAppUpdate(info: AppUpdateInfo): Promise<boolean> {
+  if (updateCancelled) throw cancelledError();
+  if (info.platform === "tauri") {
+    if (!pendingTauriUpdate || pendingTauriUpdate.version !== info.latestVersion) {
+      await checkForAppUpdate();
+    }
+    if (!pendingTauriUpdate) throw new Error("Не удалось подготовить обновление. Попробуйте позже.");
+    const upd = pendingTauriUpdate as typeof pendingTauriUpdate & { install?: () => Promise<void> };
+    if (typeof upd.install === "function") await upd.install();
+    else await pendingTauriUpdate.downloadAndInstall();
     pendingTauriUpdate = null;
-    /* Перезапуск в новую версию (если команда недоступна — пользователь перезапустит сам) */
     try {
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
@@ -228,29 +327,17 @@ export async function downloadAndInstallAppUpdate(
   if (info.platform === "android") {
     if (!info.downloadUrl) throw new Error("В релизе нет установочного APK. Загрузите приложение со страницы релиза на GitHub.");
     const plugin = await getAndroidPlugin();
-    if (downloadedApkFor !== info.downloadUrl) {
-      let handle: { remove: () => Promise<void> } | null = null;
-      try {
-        handle = await plugin.addListener("progress", (e) => onProgress?.(Math.max(0, Math.min(1, e.percent / 100))));
-      } catch { /* noop */ }
-      try {
-        await plugin.downloadApk({ url: info.downloadUrl });
-        downloadedApkFor = info.downloadUrl;
-      } finally {
-        try { await handle?.remove(); } catch { /* noop */ }
-      }
-    }
-    onProgress?.(1);
     try {
       await plugin.installApk();
     } catch (e) {
-      /* Разрешение ещё не выдано: файл в кэше, следующий тап сразу откроет установщик. */
       const err = e as { code?: string; message?: string };
       if (err?.code === "INSTALL_PERMISSION") {
-        throw new Error("Разрешите установку из неизвестных источников для MAXandra в настройках Android и нажмите «Установить» ещё раз.");
+        const ex = new Error("Разрешите установку из неизвестных источников для MAXandra в настройках Android — установка продолжится автоматически.") as Error & { code: string };
+        ex.code = "INSTALL_PERMISSION";
+        throw ex;
       }
       /* Любая другая ошибка установки (кэш очищен, установщик не открылся) —
-         сбрасываем кэш URL, чтобы повторный тап заново скачал APK. */
+         сбрасываем кэш URL, чтобы повторный запуск заново скачал APK. */
       downloadedApkFor = null;
       throw e;
     }
@@ -258,5 +345,17 @@ export async function downloadAndInstallAppUpdate(
   }
   /* iOS: открыть страницу релиза — приложения вне App Store сами обновляться не могут */
   window.open(info.downloadUrl || info.releaseUrl, "_blank");
+  return true;
+}
+
+/**
+ * Скачивает и устанавливает обновление (совместимая обёртка).
+ */
+export async function downloadAndInstallAppUpdate(
+  info: AppUpdateInfo,
+  onProgress?: (fraction: number) => void,
+): Promise<boolean> {
+  await downloadAppUpdate(info, onProgress);
+  await installAppUpdate(info);
   return true;
 }

@@ -79,7 +79,7 @@ async function api(pathname, { method = "POST", body, token } = {}) {
 async function register() {
   const n = ++userSeq;
   const username = `reg_${Date.now().toString(36)}_${n}`.slice(0, 24);
-  const phone = `+7999${String(Date.now()).slice(-6)}${String(n).padStart(2, "0")}`;
+  const phone = `+799${String(Date.now()).slice(-6)}${String(n).padStart(2, "0")}`;
   const r = await api("/api/auth/register", {
     body: {
       name: `Regression ${n}`,
@@ -1484,6 +1484,64 @@ test("NULL notification settings do not suppress in-app notifications", async ()
   assert.ok((list.json.notifications || []).some((n) => n.type === "message"), "message notification must be created for NULL defaults");
 });
 
+test("phone registration is canonical (+7 == 8 == 10 digits) and contact names resolve by tail", async () => {
+  const tag = String(Date.now()).slice(-6);
+  const localPhone = `8 (999) 123-45-${tag.slice(-2)}`;
+  const canonical = `+7 (999) 123-45-${tag.slice(-2)}`.replace(/\D/g, "");
+  let r = await api("/api/auth/register", {
+    body: { name: "Phone Canon", username: `phc_${tag}`, password: "StrongPass!123", email: "", phone: localPhone, termsAccepted: true, privacyAccepted: true },
+  });
+  assert.equal(r.status, 200, r.text);
+  const expected = "+" + canonical;
+  assert.equal(r.json.user.phone, expected, "register response must carry canonical phone");
+  const a = { token: r.json.token, id: r.json.user.id };
+  let dup = await api("/api/auth/register", {
+    body: { name: "Phone Dup", username: `phd_${tag}`, password: "StrongPass!123", email: "", phone: `+7${canonical.slice(1)}`, termsAccepted: true, privacyAccepted: true },
+  });
+  assert.equal(dup.status, 409, "8-number and +7-number must be the same account identity");
+  dup = await api("/api/auth/register", {
+    body: { name: "Phone Dup2", username: `phe_${tag}`, password: "StrongPass!123", email: "", phone: canonical.slice(1), termsAccepted: true, privacyAccepted: true },
+  });
+  assert.equal(dup.status, 409, "10-digit number must match +7 number");
+
+  r = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(r.json.users.find((u) => u.id === a.id)?.phone, expected, "snapshot must retain self phone");
+  const b = await register();
+  r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "phonecontacts.sync", contacts: [{ phone: "8" + b.phone.replace(/\D/g, "").slice(-10), name: "Имя Из Телефонной Книги" }] } },
+  });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(r.json.contactNames.find((x) => x.user_id === b.id)?.name, "Имя Из Телефонной Книги", "contact alias must match 8/+7 tails");
+
+  /* Международные номера не переписываются в +7 и не путаются по хвосту. */
+  const tail = "912" + String(Date.now()).slice(-7);
+  const intl1 = await api("/api/auth/register", {
+    body: { name: "Intl US", username: `intl1_${tag}`, password: "StrongPass!123", email: "", phone: "+1" + tail, termsAccepted: true, privacyAccepted: true },
+  });
+  assert.equal(intl1.status, 200, intl1.text);
+  assert.equal(intl1.json.user.phone, "+1" + tail);
+  const intl2 = await api("/api/auth/register", {
+    body: { name: "Intl RU", username: `intl2_${tag}`, password: "StrongPass!123", email: "", phone: "+7" + tail, termsAccepted: true, privacyAccepted: true },
+  });
+  assert.equal(intl2.status, 200, intl2.text);
+  assert.equal(intl2.json.user.phone, "+7" + tail);
+  const intlBr = await api("/api/auth/register", {
+    body: { name: "Intl BR", username: `intl3_${tag}`, password: "StrongPass!123", email: "", phone: "+84 912 345 678", termsAccepted: true, privacyAccepted: true },
+  });
+  assert.equal(intlBr.status, 200, intlBr.text);
+  assert.equal(intlBr.json.user.phone, "+84912345678", "explicit plus must preserve country code");
+  r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "phonecontacts.sync", contacts: [{ phone: "+1" + tail, name: "US Contact" }] } },
+  });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.equal(r.json.contactNames.find((x) => x.user_id === intl1.json.user.id)?.name, "US Contact", "same full canonical number must match");
+  assert.equal(r.json.contactNames.find((x) => x.user_id === intl2.json.user.id)?.name, undefined, "+7 and +1 numbers with the same tail must not collide");
+});
+
 test("blocked users cannot see each other's group messages in snapshot/history/search or forged WS edits", async () => {
   const a = await register();
   const b = await register();
@@ -1549,4 +1607,87 @@ test("blocked users cannot see each other's group messages in snapshot/history/s
   const globalA = await api("/api/messages/search?q=secret", { method: "GET", token: a.token });
   assert.equal(globalA.status, 200, globalA.text);
   assert.equal((globalA.json.messages || []).some((m) => m.id === secretId), false, "blocked message must not appear in global search");
+});
+
+test("uploaded files are encrypted at rest with AES-GCM and roundtrip on download", async () => {
+  const a = await register();
+  const plaintext = "ENCRYPTION-ROUNDTRIP-" + crypto.randomBytes(80).toString("hex");
+  const bytes = Buffer.from(plaintext, "utf8");
+  let r = await api("/api/upload/init", {
+    token: a.token,
+    body: { name: "secret.txt", mime: "text/plain", size: bytes.length },
+  });
+  assert.equal(r.status, 200, r.text);
+  const uploadId = r.json.id;
+  const c = await ensureCsrf();
+  const headers = {
+    Authorization: "Bearer " + a.token,
+    "Content-Type": "application/octet-stream",
+    "X-Upload-Id": uploadId,
+  };
+  if (c.token) headers["X-CSRF-Token"] = c.token;
+  if (c.cookie) headers.Cookie = c.cookie;
+  let chunk = await fetch(base + "/api/upload/chunk", { method: "POST", headers, body: bytes });
+  assert.equal(chunk.status, 200, await chunk.text());
+  r = await api("/api/upload/finish", { token: a.token, body: { id: uploadId } });
+  assert.equal(r.status, 200, r.text);
+
+  const storedPath = path.join(dataDir, "uploads", uploadId);
+  const storedRaw = fs.readFileSync(storedPath);
+  assert.equal(storedRaw.includes(Buffer.from("ENCRYPTION-ROUNDTRIP-")), false, "plaintext must not exist on disk");
+  const meta = JSON.parse(fs.readFileSync(storedPath + ".meta", "utf8"));
+  assert.equal(meta.encrypted, true, "meta must mark file encrypted");
+  assert.equal(storedRaw.length, bytes.length + 28, "IV(12)+tag(16)+ciphertext");
+
+  const dl = await fetch(base + "/api/file/" + uploadId, { headers: { Authorization: "Bearer " + a.token } });
+  assert.equal(dl.status, 200);
+  const got = Buffer.from(await dl.arrayBuffer());
+  assert.deepEqual(got, bytes, "download must decrypt back to original bytes");
+
+  /* Повреждение шифротекста (подмена байта) должно ломать аутентификацию GCM:
+     клиент не получает исходный открытый текст. */
+  const tampered = Buffer.from(storedRaw);
+  tampered[tampered.length - 1] ^= 0xff;
+  fs.writeFileSync(storedPath, tampered);
+  let tamperedText = "";
+  try {
+    const bad = await fetch(base + "/api/file/" + uploadId, { headers: { Authorization: "Bearer " + a.token } });
+    tamperedText = Buffer.from(await bad.arrayBuffer()).toString("utf8");
+  } catch { /* обрыв потока при ошибке GCM — тоже корректный отказ */ }
+  assert.equal(tamperedText.includes("ENCRYPTION-ROUNDTRIP-"), false, "tampered ciphertext must not yield plaintext");
+});
+
+test("friend requests and reactions create respect notification settings", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  let r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "friend.add", row: { user_id: a.id, friend_id: b.id, created_at: Date.now() } } },
+  });
+  assert.equal(r.status, 200, r.text);
+  await sleep(150);
+  let nb = await api("/api/notifications?limit=50", { method: "GET", token: b.token });
+  const friendNotif = (nb.json.notifications || []).find((n) => n.type === "friend");
+  assert.ok(friendNotif, "recipient must get friend request notification");
+  assert.match(String(friendNotif.body), /друзья|заявк/i);
+
+  const chatId = await createDirect(a, b);
+  const msgId = `msg-${crypto.randomUUID()}`;
+  await api("/api/sync", { token: a.token, body: { op: { kind: "msg.upsert", row: { id: msgId, chat_id: chatId, sender_id: a.id, kind: "text", text: "реакция", created_at: Date.now() } } } });
+  await sleep(100);
+  await api("/api/sync", { token: b.token, body: { op: { kind: "react.set", row: { message_id: msgId, user_id: b.id, emoji: "🔥", created_at: Date.now() } } } });
+  await sleep(150);
+  let na = await api("/api/notifications?limit=50", { method: "GET", token: a.token });
+  const reactionNotif = (na.json.notifications || []).find((n) => n.type === "reaction");
+  assert.ok(reactionNotif, "author must get reaction notification");
+  assert.match(String(reactionNotif.body), /реагировал/i);
+
+  /* Выключенные уведомления подавляют и новые типы (reaction/friend) */
+  await api("/api/sync", { token: b.token, body: { op: { kind: "settings.upsert", row: { user_id: b.id, theme: "midnight", sound: 1, notifications: 0, glass: 1, calls_seen: 0, prefs: "{}" } } } });
+  const msgB = `msg-${crypto.randomUUID()}`;
+  await api("/api/sync", { token: b.token, body: { op: { kind: "msg.upsert", row: { id: msgB, chat_id: chatId, sender_id: b.id, kind: "text", text: "мой вопрос", created_at: Date.now() } } } });
+  await sleep(100);
+  await api("/api/sync", { token: a.token, body: { op: { kind: "react.set", row: { message_id: msgB, user_id: a.id, emoji: "❤️", created_at: Date.now() } } } });
+  await sleep(150);
+  nb = await api("/api/notifications?limit=50", { method: "GET", token: b.token });
+  assert.equal((nb.json.notifications || []).filter((n) => n.type === "reaction").length, 0, "disabled notifications must suppress reaction notifications");
 });

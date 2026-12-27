@@ -6,7 +6,7 @@
  */
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
-import { b64decode, b64encode, uid, sanitizeDisplayName } from "./utils";
+import { b64decode, b64encode, uid, sanitizeDisplayName, normalizePhoneNumber } from "./utils";
 import { onlyVisibleReads, groupAllRead } from "./realtime";
 import { hashPassword, randomSaltHex } from "./crypto";
 import { createLocalDbPersistence } from "./localDbPersistence";
@@ -66,6 +66,10 @@ export interface Prefs {
   hotkeys: Record<HotkeyAction, string>;
   /** Продвинутое энергосбережение: какие анимации и эффекты запускать. */
   energySaving: EnergySavingPrefs;
+  /** Язык интерфейса. */
+  language: "ru" | "en";
+  /** Куда сохранять скачанные файлы в нативном приложении. */
+  downloadLocation: "ask" | "downloads" | "documents";
 }
 export const DEFAULT_PREFS: Prefs = {
   themeMode: "midnight", wallpaper: "none", enterSend: true,
@@ -73,6 +77,7 @@ export const DEFAULT_PREFS: Prefs = {
   fontScale: 1, reducedMotion: false, autoDownloadMedia: "wifi", autoDeleteTimer: 0, autoUpdate: true,
   hotkeysEnabled: true, hotkeys: { ...DEFAULT_HOTKEYS },
   energySaving: { ...DEFAULT_ENERGY_SAVING },
+  language: "ru", downloadLocation: "ask",
 };
 /** Мягкое слияние prefs из БД/кэша: вложенные объекты не теряют дефолтные ключи. */
 export function mergePrefs(base: Prefs, patch?: Partial<Prefs> | null): Prefs {
@@ -279,6 +284,7 @@ if (typeof document !== "undefined") {
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, username TEXT NOT NULL UNIQUE,
     pass_hash TEXT NOT NULL, salt TEXT NOT NULL, avatar TEXT, video_avatar TEXT, birth_date TEXT, birth_date_display TEXT DEFAULT 'full', profile_stories_audience TEXT DEFAULT 'all', profile_saved_stories INTEGER DEFAULT 1, status TEXT DEFAULT '', created_at INTEGER NOT NULL, last_seen INTEGER DEFAULT 0,
+    phone TEXT, phone_verified INTEGER DEFAULT 0, email TEXT,
     terms_accepted INTEGER DEFAULT 0, privacy_accepted INTEGER DEFAULT 0, legal_version TEXT DEFAULT '', legal_accepted_at INTEGER DEFAULT 0,
     is_admin INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS ws_tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
@@ -377,6 +383,9 @@ function schema(d: Database) {
     "ALTER TABLE chats ADD COLUMN auto_delete_timer INTEGER DEFAULT 0",
     "ALTER TABLE chat_members ADD COLUMN tag TEXT DEFAULT ''",
     "ALTER TABLE users ADD COLUMN video_avatar TEXT",
+    "ALTER TABLE users ADD COLUMN phone TEXT",
+    "ALTER TABLE users ADD COLUMN phone_verified INTEGER DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN email TEXT",
     "ALTER TABLE users ADD COLUMN birth_date TEXT",
     "ALTER TABLE users ADD COLUMN birth_date_display TEXT DEFAULT 'full'",
     "ALTER TABLE users ADD COLUMN profile_stories_audience TEXT DEFAULT 'all'",
@@ -752,13 +761,14 @@ export async function registerUser(name: string, username: string, password: str
   const id = uid();
   const nowTs = Date.now();
   const legalVersion = "1.0.0"; // версия документов
-  const row = { id, name: n, username: u, pass_hash: passHash, salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: termsAccepted ? 1 : 0, privacy_accepted: privacyAccepted ? 1 : 0, legal_version: legalVersion, legal_accepted_at: nowTs, is_admin: 0 };
+  const localPhone = phoneDigits ? normalizePhoneNumber(String(phone || "")) : null;
+  const row = { id, name: n, username: u, pass_hash: passHash, salt, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: termsAccepted ? 1 : 0, privacy_accepted: privacyAccepted ? 1 : 0, legal_version: legalVersion, legal_accepted_at: nowTs, is_admin: 0, phone: localPhone, phone_verified: 0 };
   mutate((d) => {
-    d.run("INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [id, n, u, passHash, salt, null, "", nowTs, nowTs, termsAccepted ? 1 : 0, privacyAccepted ? 1 : 0, legalVersion, nowTs, 0]);
+    d.run("INSERT INTO users(id,name,username,pass_hash,salt,avatar,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,phone,phone_verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", [id, n, u, passHash, salt, null, "", nowTs, nowTs, termsAccepted ? 1 : 0, privacyAccepted ? 1 : 0, legalVersion, nowTs, 0, localPhone, 0]);
     d.run("INSERT OR IGNORE INTO settings(user_id) VALUES(?)", [id]);
   });
   net.push({ kind: "user.upsert", row });
-  return { id, name: n, username: u, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: termsAccepted ? 1 : 0, privacy_accepted: privacyAccepted ? 1 : 0, legal_version: legalVersion, legal_accepted_at: nowTs, is_admin: 0, phone: null, phone_verified: 0 };
+  return { id, name: n, username: u, avatar: null, status: "", created_at: nowTs, last_seen: nowTs, terms_accepted: termsAccepted ? 1 : 0, privacy_accepted: privacyAccepted ? 1 : 0, legal_version: legalVersion, legal_accepted_at: nowTs, is_admin: 0, phone: localPhone, phone_verified: 0 };
 }
 
 export async function loginUser(username: string, password: string): Promise<{ user: UserRow; totp_required: boolean; totpToken?: string }> {
@@ -834,15 +844,17 @@ export function cachePublicUsers(rows: Array<Record<string, unknown>>): void {
       const id = str(r.id);
       if (!id) continue;
       d.run(
-        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        `INSERT INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,phone,phone_verified,email)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, username=excluded.username,
            avatar=excluded.avatar, video_avatar=excluded.video_avatar, birth_date=excluded.birth_date,
-           birth_date_display=excluded.birth_date_display, profile_stories_audience=excluded.profile_stories_audience, profile_saved_stories=excluded.profile_saved_stories, status=excluded.status, last_seen=excluded.last_seen`,
+           birth_date_display=excluded.birth_date_display, profile_stories_audience=excluded.profile_stories_audience, profile_saved_stories=excluded.profile_saved_stories, status=excluded.status, last_seen=excluded.last_seen,
+           phone=COALESCE(excluded.phone, users.phone), phone_verified=excluded.phone_verified`,
         [id, str(r.name) ?? "", str(r.username) ?? "", str(r.pass_hash) ?? "", str(r.salt) ?? "", str(r.avatar), str(r.video_avatar), str(r.birth_date),
           str(r.birth_date_display) || "full", str(r.profile_stories_audience) || "all", num(r.profile_saved_stories ?? 1) ? 1 : 0, str(r.status) ?? "",
           num(r.created_at), num(r.last_seen), num(r.terms_accepted), num(r.privacy_accepted),
-          str(r.legal_version) ?? "", num(r.legal_accepted_at), num(r.is_admin)]
+          str(r.legal_version) ?? "", num(r.legal_accepted_at), num(r.is_admin),
+          r.phone != null && String(r.phone).trim() ? normalizePhoneNumber(String(r.phone)) : null, num(r.phone_verified), str(r.email)]
       );
     }
   });
@@ -894,6 +906,12 @@ export function updateUserProfile(id: string, patch: { name?: string; username?:
 export function touchLastSeen(id: string): void {
   if (!db) return;
   try { db.run("UPDATE users SET last_seen=? WHERE id=?", [Date.now(), id]); } catch { /* игнорируем */ }
+}
+/** Локально сохраняет привязанный номер (snapshot тоже содержит его для self). */
+export function updateLocalPhone(id: string, phone: string | null): void {
+  if (!db) return;
+  const p = phone && String(phone).trim() ? normalizePhoneNumber(String(phone)) : null;
+  mutate((d) => d.run("UPDATE users SET phone=?, phone_verified=0 WHERE id=?", [p, id]));
 }
 
 /* ---------- контактные имена (псевдонимы, синхронизируются через сервер) ----------
@@ -956,24 +974,28 @@ export function setContactName(userId: string, name: string | null): void {
 }
 /** Имя из телефонной книги (по номеру) для текущего аккаунта. */
 export function getPhoneContactName(phone: string): string | null {
+  const norm = normalizePhoneNumber(phone);
   const digits = String(phone || "").replace(/\D/g, "");
-  if (digits.length < 7) return null;
+  if (!norm || digits.length < 7) return null;
   const map = loadMapByKey(scopedKey(PHONE_CONTACTS_PREFIX));
-  if (map[digits]) return map[digits];
-  const tail = digits.slice(-10);
-  for (const [k, v] of Object.entries(map)) if (k.slice(-10) === tail) return v;
+  if (map[norm]) return map[norm];
+  /* Совместимость со старыми локальными ключами (цифры без «+»): сравниваем канонически. */
+  for (const [k, v] of Object.entries(map)) {
+    if (normalizePhoneNumber(k) === norm) return v;
+  }
   return null;
 }
 /** Сохраняет имя контакта из телефонной книги и отправляет его на сервер (привязка к аккаунту по номеру). */
 export function setPhoneContactName(phone: string, name: string | null): void {
   const digits = String(phone || "").replace(/\D/g, "");
-  if (digits.length < 7) return;
+  const norm = normalizePhoneNumber(phone);
+  if (digits.length < 7 || !norm) return;
   const v = name?.trim() ?? "";
   const map = loadMapByKey(scopedKey(PHONE_CONTACTS_PREFIX));
-  if (v) map[digits] = v; else delete map[digits];
+  if (v) map[norm] = v; else delete map[norm];
   saveMapByKey(scopedKey(PHONE_CONTACTS_PREFIX), map);
   if (serverMode) {
-    void net.push({ kind: "phonecontact.set", row: { phone: digits, name: v } });
+    void net.push({ kind: "phonecontact.set", row: { phone: norm, name: v } });
     /* Полная синхронизация всех сохранённых контактов телефонной книги. */
     void net.push({
       kind: "phonecontacts.sync",
@@ -990,8 +1012,10 @@ export async function syncPhoneContacts(contacts: Array<{ phone: string; name: s
     const digits = String(c?.phone || "").replace(/\D/g, "");
     const name = String(c?.name || "").trim().slice(0, 100);
     if (digits.length < 7 || !name) continue;
-    /* 8XXXXXXXXXX и +7XXXXXXXXXX — один номер: храним и шлём 10-значный хвост. */
-    const key = digits.length >= 10 ? digits.slice(-10) : digits;
+    /* Канонический международный формат: 8XXXXXXXXXX/+7/10 цифр → +7XXXXXXXXXX,
+       +1…/+47… сохраняют код страны. Дубли 8/+7 схлопываются. */
+    const key = normalizePhoneNumber(String(c?.phone || ""));
+    if (!key) continue;
     if (!map[key]) map[key] = name;
     if (Object.keys(map).length >= 2000) break;
   }
@@ -3078,7 +3102,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
       }
     }
     const ins = {
-      user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+      user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,phone,phone_verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,video_avatar,wallpaper,description,privacy,invite_link,created_by,created_at,auto_delete_timer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"),
       member: db.prepare("INSERT OR REPLACE INTO chat_members(chat_id,user_id,role,tag,joined_at) VALUES(?,?,?,?,?)"),
       msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl,thread_post_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
@@ -3110,7 +3134,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     for (let i = 0; i < s.users.length; i += 200) {
       for (let j = i; j < Math.min(i + 200, s.users.length); j++) {
         const u = s.users[j];
-        ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.video_avatar), str(u.birth_date), str(u.birth_date_display) || "full", str(u.profile_stories_audience) || "all", num(u.profile_saved_stories ?? 1) ? 1 : 0, str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin)]);
+        ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.video_avatar), str(u.birth_date), str(u.birth_date_display) || "full", str(u.profile_stories_audience) || "all", num(u.profile_saved_stories ?? 1) ? 1 : 0, str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin), u.phone != null && String(u.phone).trim() ? normalizePhoneNumber(String(u.phone)) : null, num(u.phone_verified)]);
       }
       if (i + 200 < s.users.length) await yieldToMain();
     }

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { GlassButton, IconAtSign, IconBell, IconCheck, IconClose, IconFileText, IconMessageCircle, IconPhone, IconUsers, IconSmile, IconShield, IconTrash, useEscapeClose } from "./ui";
+import { useI18n } from "../lib/i18n";
 
 interface Notification {
   id: string;
@@ -64,6 +65,7 @@ export function NotificationBell({
   onClearAll,
   onOpenChat,
 }: NotificationBellProps) {
+  const { t, lang } = useI18n();
   const [open, setOpen] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(50);
@@ -117,14 +119,14 @@ export function NotificationBell({
     const yesterday = new Date(today);
     yesterday.setDate(yesterday.getDate() - 1);
     
-    if (date.toDateString() === today.toDateString()) return 'Сегодня';
-    if (date.toDateString() === yesterday.toDateString()) return 'Вчера';
-    return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+    if (date.toDateString() === today.toDateString()) return t('Сегодня');
+    if (date.toDateString() === yesterday.toDateString()) return t('Вчера');
+    return date.toLocaleDateString(lang === 'en' ? 'en-US' : 'ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
   };
 
   if (!open && count === 0 && notifications.length === 0) {
     return (
-      <button ref={bellRef} className="relative p-2 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" onClick={() => setOpen(true)} aria-label="Уведомления">
+      <button ref={bellRef} className="relative p-2 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" onClick={() => setOpen(true)} aria-label={t("Уведомления")}>
         <IconBell size={22} sw={2} className="text-[var(--tx-dim)]" />
       </button>
     );
@@ -132,7 +134,7 @@ export function NotificationBell({
 
   return (
     <>
-      <button ref={bellRef} className="relative p-2 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" onClick={() => setOpen(!open)} aria-label="Уведомления" aria-expanded={open}>
+      <button ref={bellRef} className="relative p-2 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" onClick={() => setOpen(!open)} aria-label={t("Уведомления")} aria-expanded={open}>
         <IconBell size={22} sw={2} className="text-[var(--tx)]" />
         {count > 0 && (
           <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] rounded-full bg-[var(--acc)] text-[11px] font-bold flex items-center justify-center text-[var(--acc-ink)] px-1.5">
@@ -150,18 +152,18 @@ export function NotificationBell({
             
             {/* Header */}
             <div className="p-4 border-b border-[var(--g-border)]">
-              <div className="font-display font-semibold text-[16px] text-[var(--tx)] mb-2.5">Уведомления</div>
+              <div className="font-display font-semibold text-[16px] text-[var(--tx)] mb-2.5">{t("Уведомления")}</div>
               <div className="flex flex-wrap items-center gap-2">
                 {notifications.some(n => !n.read) && (
                   <GlassButton variant="ghost" size="sm" className="flex-1 min-w-[128px] justify-center whitespace-nowrap" onClick={onMarkAllRead}>
                     <IconCheck size={14} sw={2.5} />
-                    <span>Прочитать всё</span>
+                    <span>{t("Прочитать всё")}</span>
                   </GlassButton>
                 )}
                 {notifications.length > 0 && (
                   <GlassButton variant="danger" size="sm" className="flex-1 min-w-[110px] justify-center whitespace-nowrap" onClick={onClearAll}>
                     <IconTrash size={14} sw={2.5} />
-                    <span>Очистить</span>
+                    <span>{t("Очистить")}</span>
                   </GlassButton>
                 )}
               </div>
@@ -172,8 +174,8 @@ export function NotificationBell({
               {Object.keys(grouped).length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-center px-6 py-12">
                   <IconBell size={48} sw={1.5} className="text-[var(--tx-faint)] mb-3" />
-                  <p className="text-[var(--tx-dim)] text-[14px]">Уведомлений пока нет</p>
-                  <p className="text-[var(--tx-faint)] text-[12px] mt-1">Здесь появятся сообщения, реакции, звонки и другие события</p>
+                  <p className="text-[var(--tx-dim)] text-[14px]">{t("Уведомлений пока нет")}</p>
+                  <p className="text-[var(--tx-faint)] text-[12px] mt-1">{t("Здесь появятся сообщения, реакции, звонки и другие события")}</p>
                 </div>
               ) : (
                 <>
@@ -230,7 +232,7 @@ export function NotificationBell({
                                   setOpen(false);
                                   onOpenChat(String(payload.chatId));
                                 }}>
-                                  Открыть чат
+                                  {t("Открыть чат")}
                                 </GlassButton>
                               )}
                             </div>
@@ -241,12 +243,12 @@ export function NotificationBell({
                                   className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
                                   {!n.read && (
                                     <button onClick={(e) => { e.stopPropagation(); onMarkRead(n.id); }}
-                                      className="p-1.5 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" aria-label="Отметить прочитанным">
+                                      className="p-1.5 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" aria-label={t("Отметить прочитанным")}>
                                       <IconCheck size={14} sw={2.5} className="text-[var(--acc)]" />
                                     </button>
                                   )}
                                   <button onClick={(e) => { e.stopPropagation(); onDelete(n.id); }}
-                                    className="p-1.5 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" aria-label="Удалить">
+                                    className="p-1.5 rounded-xl glass-soft hover:bg-[var(--g-hover)] control-motion" aria-label={t("Удалить")}>
                                     <IconClose size={14} sw={2.5} className="text-[var(--danger)]" />
                                   </button>
                                 </motion.div>
@@ -260,7 +262,7 @@ export function NotificationBell({
                   {hasMore && (
                     <div className="pt-4 text-center">
                       <GlassButton variant="ghost" size="sm" onClick={loadMore} disabled={loadingMore}>
-                        {loadingMore ? "Загрузка…" : hasLocalMore ? `Загрузить ещё (${notifications.length - visibleCount} осталось)` : "Загрузить ещё"}
+                        {loadingMore ? t("Загрузка…") : hasLocalMore ? `${t("Загрузить ещё")} (${notifications.length - visibleCount})` : t("Загрузить ещё")}
                       </GlassButton>
                     </div>
                   )}

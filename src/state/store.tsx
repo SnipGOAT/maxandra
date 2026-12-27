@@ -82,7 +82,7 @@ const DEFAULT_SETTINGS: Settings = {
 /* Пред-настройки оформления: применяются и сохраняются ещё до входа/регистрации. */
 const APPEARANCE_KEY = "maxandra.appearance";
 const COOKIE_CONSENT_KEY = "maxandra.cookieConsent.v1";
-export interface Appearance { theme?: db.ThemeId; glass?: number; bgMotion?: "off" | "calm" | "lively" }
+export interface Appearance { theme?: db.ThemeId; glass?: number; bgMotion?: "off" | "calm" | "lively"; language?: "ru" | "en" }
 function functionalConsentEnabled(): boolean {
   try {
     const raw = localStorage.getItem(COOKIE_CONSENT_KEY);
@@ -107,8 +107,22 @@ function settingsWithAppearance(base: Settings, app: Appearance): Settings {
     ...base,
     theme: app.theme ?? base.theme,
     glass: app.glass ?? base.glass,
-    prefs: { ...base.prefs, ...(app.bgMotion ? { bgMotion: app.bgMotion } : {}) },
+    prefs: {
+      ...base.prefs,
+      ...(app.bgMotion ? { bgMotion: app.bgMotion } : {}),
+      ...(app.language ? { language: app.language } : {}),
+    },
   };
+}
+/* Настройки входа: пред-настройки экрана входа перекрывают дефолты аккаунта,
+   но применяются один раз и синхронизируются обратно в аккаунт. */
+function applyAppearanceOnLogin(userId: string, base: Settings): Settings {
+  const merged = settingsWithAppearance(base, loadAppearance());
+  if (merged.theme !== base.theme || merged.glass !== base.glass || merged.prefs.bgMotion !== base.prefs.bgMotion || merged.prefs.language !== base.prefs.language) {
+    db.saveSettings(userId, merged);
+  }
+  saveAppearance({ theme: merged.theme, glass: merged.glass, bgMotion: merged.prefs.bgMotion, language: merged.prefs.language });
+  return merged;
 }
 
 /** Предпросмотр канала/группы перед вступлением (переход по ссылке-приглашению). */
@@ -796,7 +810,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const fresh = db.getUser(u.id) ?? u;
     db.ackIncomingDeliveries(u.id);
     setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, video_avatar: fresh.video_avatar ?? null, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
-    setSettings(db.getSettings(u.id));
+    setSettings(applyAppearanceOnLogin(u.id, db.getSettings(u.id)));
     setProfileUserId(null);
     router.navigate(router.currentPath(), true);
     db.ensureSavedChat(u.id);
@@ -841,7 +855,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       phone: (fresh.phone as string | null) ?? null,
       phone_verified: Number(fresh.phone_verified ?? 0),
     });
-    setSettings(db.getSettings(uid));
+    setSettings(applyAppearanceOnLogin(uid, db.getSettings(uid)));
     setProfileUserId(null);
     setPendingTotpUser(null);
     setPendingTotpToken(null);
@@ -877,7 +891,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const fresh = db.getUser(u.id) ?? u;
     db.ackIncomingDeliveries(u.id);
     setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, video_avatar: fresh.video_avatar ?? null, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
-    setSettings(db.getSettings(u.id));
+    setSettings(applyAppearanceOnLogin(u.id, db.getSettings(u.id)));
     setProfileUserId(null);
     setPendingTotpUser(null);
     setPendingTotpToken(null);
@@ -898,6 +912,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
      номер нужен только чтобы контакты могли найти вас по нему. */
   const setPhoneNumber = useCallback(async (phone: string) => {
     const r = await net.setPhoneNumber(phone);
+    const me = userRef.current;
+    if (me) db.updateLocalPhone(me.id, r.phone ?? null);
     setUser((prev) => (prev ? { ...prev, phone: r.phone ?? null, phone_verified: 0 } : prev));
     if (r.phone) pushToast("success", `Номер ${r.phone} сохранён`);
     else pushToast("success", "Номер телефона удалён");
@@ -916,8 +932,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     db.ackIncomingDeliveries(u.id);
     setUser({ id: u.id, name: u.name, username: u.username, avatar: u.avatar, video_avatar: u.video_avatar ?? null, status: u.status, is_admin: u.is_admin, phone: u.phone ?? null, phone_verified: u.phone_verified ?? 0 });
     // Новый аккаунт: закрепляем выбранное на онбординге оформление в его настройках
-    const merged = settingsWithAppearance(db.getSettings(u.id), loadAppearance());
-    db.saveSettings(u.id, merged);
+    const merged = applyAppearanceOnLogin(u.id, db.getSettings(u.id));
     setSettings(merged);
     setTab("chats");
     setChatId(null);
@@ -995,9 +1010,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSettings(next);
     if (me) {
       db.saveSettings(me.id, next);
+      // Держим пред-настройки в актуальном состоянии, чтобы старый выбор с экрана входа
+      // не перекрыл тему/язык, изменённые уже внутри аккаунта.
+      saveAppearance({ theme: next.theme, glass: next.glass, bgMotion: next.prefs.bgMotion, language: next.prefs.language });
     } else {
       // До входа: сохраняем оформление как пред-настройки, чтобы они пережили перезагрузку
-      saveAppearance({ theme: next.theme, glass: next.glass, bgMotion: next.prefs.bgMotion });
+      saveAppearance({ theme: next.theme, glass: next.glass, bgMotion: next.prefs.bgMotion, language: next.prefs.language });
     }
   }, []);
 

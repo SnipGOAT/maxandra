@@ -17,6 +17,25 @@ export function b64decode(b64: string): Uint8Array {
   return out;
 }
 
+/** Канонический номер телефона: 8XXXXXXXXXX / 7XXXXXXXXXX / 10 цифр → +7XXXXXXXXXX. */
+export function normalizePhoneNumber(phone: string): string {
+  const raw = String(phone || "");
+  const hadPlus = raw.trimStart().startsWith("+");
+  let p = raw.replace(/[^0-9+]/g, "").replace(/\+/g, "");
+  if (!p) return "";
+  if (!hadPlus) {
+    if (p.length === 10) p = "7" + p;
+    else if (p.length === 11 && p.startsWith("8")) p = "7" + p.slice(1);
+  }
+  return "+" + p;
+}
+/** Ключ сравнения телефонов по последним 10 цифрам (8 и +7 — один номер). */
+export function phoneTailKey(phone: string): string {
+  const d = String(phone || "").replace(/\D/g, "");
+  if (d.length < 7) return "";
+  return d.length >= 10 ? d.slice(-10) : d;
+}
+
 /* ---------- время ---------- */
 const timeFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
 const dayFmt = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" });

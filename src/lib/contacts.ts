@@ -105,7 +105,8 @@ export async function listPhoneContacts(): Promise<PickedPhoneContact[] | null> 
 
 /** Сохраняет загруженную телефонную книгу локально и на сервере. Возвращает число контактов. */
 export async function importPhoneContactsToServer(contacts: PickedPhoneContact[]): Promise<number> {
-  return syncPhoneContacts(contacts.map((c) => ({ phone: c.digits || c.phone, name: c.name })));
+  /* Передаём исходный номер с «+», если он есть: код страны не должен теряться. */
+  return syncPhoneContacts(contacts.map((c) => ({ phone: c.phone || c.digits, name: c.name })));
 }
 
 export interface ContactSuggestion {
@@ -150,7 +151,7 @@ export function rememberPhoneContactName(phone: string, name: string): void {
   const digits = phoneDigits(phone);
   const clean = name.trim();
   if (digits.length < 7 || !clean) return;
-  setPhoneContactName(digits, clean);
+  setPhoneContactName(phone, clean);
 }
 
 /** Имя из контактов телефона, ранее сохранённое для этого номера. */

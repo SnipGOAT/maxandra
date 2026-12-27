@@ -14,6 +14,8 @@ import { compressImage, fileToDataURL, formatDayLabel, formatDuration, formatTim
 import { snippetAroundMatch } from "../lib/search";
 import HighlightText from "./HighlightText";
 import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
+import { saveFileToDevice } from "../lib/fileSave";
+import { useI18n } from "../lib/i18n";
 import {
   Avatar, GlassButton, IconAttach, IconBack, IconBell, IconBellOff, IconCamera, IconChats, IconCheck, IconChevronDown, IconChevronUp, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
   IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconMusic, IconPhone, IconPin, IconPlus, IconPoll, IconReply, IconSearch,
@@ -26,7 +28,20 @@ import { LottieSticker } from "./LottieSticker";
 import { StoryPublisher, StoryViewer } from "./Stories";
 import LiveModal from "./LiveModal";
 
-const INPUT_EMOJIS = ["😀", "😂", "🥰", "😎", "🤔", "😅", "👍", "🙏", "👏", "💪", "❤️", "🔥", "🎉", "✨", "🌊", "☕", "🍕", "⚽", "🚀", "😴", "🤝", "💡", "🎵", "🌸"];
+const INPUT_EMOJIS = [
+  // Смайлы и эмоции
+  "😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "😊", "😇", "🙂", "🙃", "😉", "😌", "😍", "🥰",
+  "😘", "😗", "😙", "😚", "😋", "😛", "😝", "😜", "🤪", "🤨", "🧐", "🤓", "😎", "🥳", "🤩", "😏",
+  "😒", "😞", "😔", "😟", "😕", "🙁", "😣", "😖", "😫", "😩", "🥺", "😢", "😭", "😤", "😠", "😡",
+  "🤯", "😳", "🥵", "🥶", "😱", "😨", "😰", "😥", "😓", "🤗", "🤔", "🤭", "🤫", "😴", "🤤", "😪",
+  // Жесты и люди
+  "👍", "👎", "👏", "🙌", "🤝", "🙏", "💪", "👌", "✌️", "🤞", "🫶", "👋", "🖐️", "☝️", "👀", "🫡",
+  // Сердца и символы
+  "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "💖", "💔", "💯", "🔥", "✨", "🌟", "⚡", "🎉",
+  // Природа, еда, спорт, прочее
+  "🎊", "🎁", "🎂", "🌊", "🌸", "🌹", "🌈", "☀️", "🌙", "⭐", "☕", "🍕", "🍔", "🍩", "🍓", "🥑",
+  "⚽", "🏀", "🎮", "🎸", "🎵", "🚀", "✈️", "🚗", "🏠", "💡", "📌", "✅", "❌", "❄️", "🎄", "🐱",
+];
 const MUSIC_MENU_ICON = (
   <IconMusic size={16} />
 );
@@ -111,6 +126,7 @@ function FeedChunk({
 function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId: string; threadPostId?: string | null; onCloseThread?: () => void }) {
   const isThread = !!threadPostId;
   const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, notificationsHasMore, loadMoreNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications } = useApp();
+  const { t } = useI18n();
   /* Слабому железу — без layout-анимации высоты (height 0<->auto заставляет браузер
      каждый кадр пересчитывать layout): блоки поиска/закрепа просто появляются (opacity). */
 
@@ -974,29 +990,23 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
       pushToast("error", pin ? "Не удалось закрепить трек" : "Не удалось добавить трек", e instanceof Error ? e.message : undefined);
     }
   };
-  /* Скачивание любого вложения (фото/видео/голос/файл) — через blob, чтобы
-     браузер именно сохранял файл, а не открывал его в новой вкладке. */
+  /* Скачивание любого вложения (фото/видео/голос/файл): на Android — нативный
+     плагин с выбранной папкой (Загрузки/Документы/диалог), на вебе — blob-ссылка. */
+  const saveUrlToDevice = async (url: string, fileName: string, toastOnError = true) => {
+    try {
+      const r = await saveFileToDevice({ url, fileName });
+      if (r.cancelled) return;
+      const nativeSaved = r.location === "ask" || r.location === "downloads" || r.location === "documents";
+      pushToast("success", nativeSaved ? "Файл сохранён" : "Скачивание началось", r.name || fileName);
+    } catch (e) {
+      if (toastOnError) pushToast("error", "Не удалось скачать файл", e instanceof Error ? e.message : undefined);
+    }
+  };
   const downloadAttachment = async (m: db.MessageRow) => {
     const url = await db.getAttachmentUrl(m);
     if (!url) { pushToast("error", "Вложение недоступно"); return; }
     const defName = m.kind === "image" ? "photo.jpg" : m.kind === "voice" ? "voice.webm" : m.kind === "video" ? "video.mp4" : "file";
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(String(res.status));
-      const blob = await res.blob();
-      const u = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = u;
-      a.download = m.file_name || defName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(u), 5000);
-      pushToast("success", "Скачивание началось", m.file_name ?? "");
-    } catch {
-      /* фолбэк — открыть напрямую (для фото/видео браузер предложит сохранить) */
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
+    await saveUrlToDevice(url, m.file_name || defName);
   };
   const doForward = (targetChatId: string) => {
     if (!forwardMsg) return;
@@ -1362,7 +1372,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
     ) : item.type === "unread" ? (
       <div key={item.key} className="flex items-center gap-3 my-2.5">
         <span className="h-px flex-1 bg-[var(--g-border)]" />
-        <span className="text-[11.5px] font-bold text-[var(--acc)] glass-soft rounded-full px-3 py-1">Новые сообщения</span>
+        <span className="text-[11.5px] font-bold text-[var(--acc)] glass-soft rounded-full px-3 py-1">{t("Новые сообщения")}</span>
         <span className="h-px flex-1 bg-[var(--g-border)]" />
       </div>
     ) : (
@@ -1472,7 +1482,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
               <IconPin size={19} />
             </span>
             <span className="min-w-0">
-              <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block">Избранное</span>
+              <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block">{t("Избранное")}</span>
               <span className="text-[12.5px] text-[var(--tx-faint)] truncate block">{subtitle}</span>
             </span>
           </div>
@@ -1506,7 +1516,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             <button
               onClick={() => launchCall(false)}
               className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              title="Аудиозвонок"
+              title={t("Аудиозвонок")}
             >
               <IconPhone size={20} />
             </button>
@@ -1514,7 +1524,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             <button
               onClick={() => launchCall(true)}
               className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              title="Видеозвонок"
+              title={t("Видеозвонок")}
             >
               <IconVideo size={20} />
             </button>
@@ -1525,14 +1535,14 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             <button
               onClick={() => void launchGroupCall("audio")}
               className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer"
-              title="Групповой аудиозвонок" aria-label="Групповой аудиозвонок"
+              title={t("Групповой аудиозвонок")} aria-label={t("Групповой аудиозвонок")}
             >
               <IconPhone size={20} />
             </button>
             <button
               onClick={() => void launchGroupCall("video")}
               className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer"
-              title="Групповой видеозвонок" aria-label="Групповой видеозвонок"
+              title={t("Групповой видеозвонок")} aria-label={t("Групповой видеозвонок")}
             >
               <IconVideo size={20} />
             </button>
@@ -1553,12 +1563,12 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             onOpenChat={(cid) => { if (cid !== chatId) openChat(cid); }}
           />
           </span>
-          <button onClick={(e) => { e.stopPropagation(); setSearchOpen((v) => !v); }} aria-label="Поиск"
+          <button onClick={(e) => { e.stopPropagation(); setSearchOpen((v) => !v); }} aria-label={t("Поиск")}
             className={`p-2.5 rounded-xl control-motion cursor-pointer ${searchOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
             <IconSearch size={19} />
           </button>
           <div className="relative">
-            <button onClick={(e) => { e.stopPropagation(); setHeadMenu((v) => !v); }} aria-label="Меню"
+            <button onClick={(e) => { e.stopPropagation(); setHeadMenu((v) => !v); }} aria-label={t("Меню")}
               className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
               <IconDots size={19} />
             </button>
@@ -1623,7 +1633,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             <div className="overflow-hidden">
             <div className="mx-3 sm:mx-6 mb-1.5 relative">
               <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={15} /></span>
-              <input autoFocus className="field pl-9 pr-9 !py-2" placeholder="Поиск по сообщениям" aria-label="Поиск по сообщениям" value={searchQ}
+              <input autoFocus className="field pl-9 pr-9 !py-2" placeholder={t("Поиск по сообщениям")} aria-label={t("Поиск по сообщениям")} value={searchQ}
                 onChange={(e) => setSearchQ(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") {
@@ -1912,19 +1922,22 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
                     <button onClick={() => setPickerTab("emoji")}
                       className={`px-3 py-1 rounded-full text-[12px] font-bold cursor-pointer ${pickerTab === "emoji" ? "text-[var(--acc-ink)]" : "glass-soft text-[var(--tx-dim)]"}`}
                       style={pickerTab === "emoji" ? { background: "var(--acc)" } : undefined}>
-                      Эмодзи
+                      {t("Эмодзи")}
                     </button>
                     <button onClick={() => setPickerTab("stickers")}
                       className={`px-3 py-1 rounded-full text-[12px] font-bold cursor-pointer ${pickerTab === "stickers" ? "text-[var(--acc-ink)]" : "glass-soft text-[var(--tx-dim)]"}`}
                       style={pickerTab === "stickers" ? { background: "var(--acc)" } : undefined}>
-                      Стикеры
+                      {t("Стикеры")}
                     </button>
                   </div>
                   {pickerTab === "emoji" ? (
-                    <div className="grid grid-cols-8 gap-1">
+                    <div className="grid grid-cols-8 gap-1 max-h-[240px] overflow-y-auto scroll-slim">
                       {INPUT_EMOJIS.map((e) => (
-                        <button key={e} onClick={() => { setText((t) => t + e); taRef.current?.focus(); }}
-                          className="text-[20px] rounded-lg py-1 hover:bg-[var(--g-hover)] control-motion cursor-pointer"><span className="emoji-anim energy-emoji-panel inline-block">{e}</span></button>
+                        <button key={e} onClick={() => { setText((txt) => txt + e); taRef.current?.focus(); }}
+                          aria-label={e}
+                          className="text-[20px] rounded-lg py-1 hover:bg-[var(--g-hover)] control-motion cursor-pointer">
+                          <span className={`energy-emoji-panel energy-sticker-panel inline-block sticker-anim ${stickers.stickerAnimationClass(e)}`}>{e}</span>
+                        </button>
                       ))}
                     </div>
                   ) : (
@@ -1974,7 +1987,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             ) : (
               <div className="glass-panel chat-composer rounded-[26px] p-1.5 pl-2 flex items-end gap-1">
                 <div className="relative">
-                  <button onClick={() => { setEmojiOpen(false); setAttachOpen((v) => !v); }} aria-label="Вложения" title="Вложения"
+                  <button onClick={() => { setEmojiOpen(false); setAttachOpen((v) => !v); }} aria-label={t("Вложения")} title={t("Вложения")}
                     className={`p-2.5 rounded-xl control-motion cursor-pointer ${attachOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
                     <IconAttach size={21} />
                   </button>
@@ -1985,19 +1998,19 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
                         <motion.div initial={{ opacity: 0, y: 8, scale: 0.92 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6, scale: 0.94 }}
                           transition={{ type: "spring", stiffness: 420, damping: 30 }}
                           className="absolute bottom-full left-0 mb-2 z-30 glass-deep rounded-2xl p-1.5 w-[196px]">
-                          <MenuRow icon={<IconImage size={18} />} label="Фото" onClick={() => { setAttachOpen(false); fileImgRef.current?.click(); }} />
-                          <MenuRow icon={<IconFileText size={18} />} label="Файл" onClick={() => { setAttachOpen(false); fileDocRef.current?.click(); }} />
-                          <MenuRow icon={<IconPoll size={18} />} label="Опрос" onClick={() => { setAttachOpen(false); setPollOpen(true); }} />
+                          <MenuRow icon={<IconImage size={18} />} label={t("Фото")} onClick={() => { setAttachOpen(false); fileImgRef.current?.click(); }} />
+                          <MenuRow icon={<IconFileText size={18} />} label={t("Файл")} onClick={() => { setAttachOpen(false); fileDocRef.current?.click(); }} />
+                          <MenuRow icon={<IconPoll size={18} />} label={t("Опрос")} onClick={() => { setAttachOpen(false); setPollOpen(true); }} />
                         </motion.div>
                       </>
                     )}
                   </AnimatePresence>
                 </div>
-                <button onClick={() => setEmojiOpen((v) => !v)} aria-label="Эмодзи"
+                <button onClick={() => setEmojiOpen((v) => !v)} aria-label={t("Эмодзи")}
                   className={`p-2.5 rounded-xl control-motion cursor-pointer ${emojiOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
                   <IconSmile size={21} />
                 </button>
-                <textarea ref={taRef} rows={1} value={text} placeholder={isThread ? "Комментарий…" : "Сообщение…"}
+                <textarea ref={taRef} rows={1} value={text} placeholder={isThread ? t("Комментарий…") : t("Сообщение…")}
                   className="flex-1 min-w-0 bg-transparent outline-none resize-none text-[15px] text-[var(--tx)] placeholder-[var(--tx-faint)] px-1 py-2.5 max-h-[130px] scroll-slim"
                   onChange={(e) => {
                     const value = e.target.value;
@@ -2051,7 +2064,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
                   </span>
                 ) : text.trim() ? (
                   <button type="button"
-                    aria-label={editing ? "Сохранить" : "Отправить (удерживайте — отложить)"}
+                    aria-label={editing ? t("Сохранить") : t("Отправить (удерживайте — отложить)")}
                     title={editing ? "Сохранить" : "Нажмите — отправить · удерживайте — отложить"}
                     onPointerDown={() => {
                       if (editing) return;
@@ -2066,11 +2079,11 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
                   </button>
                 ) : (
                   <div className="flex items-center">
-                    <button type="button" onClick={() => void startRecording()} aria-label="Записать голосовое" title="Голосовое сообщение"
+                    <button type="button" onClick={() => void startRecording()} aria-label={t("Записать голосовое")} title={t("Голосовое сообщение")}
                       className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                       <IconMic size={21} />
                     </button>
-                    <button type="button" onClick={() => void startVideoRec()} aria-label="Записать видеосообщение" title="Видеосообщение (кружок)"
+                    <button type="button" onClick={() => void startVideoRec()} aria-label={t("Записать видеосообщение")} title={t("Видеосообщение (кружок)")}
                       className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                       <IconVideo size={21} />
                     </button>
@@ -2180,7 +2193,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
         const canDeleteForAll = confirmDel.sender_id === user.id || ((isManager || myRole === "moderator") && (meta.type === "group" || meta.type === "channel"));
         return (
         <ModalShell onClose={() => setConfirmDel(null)} width={380}>
-          <div className="font-display font-bold text-[18px] text-[var(--tx)]">Удалить сообщение?</div>
+          <div className="font-display font-bold text-[18px] text-[var(--tx)]">{t("Удалить сообщение?")}</div>
           <p className="text-[13.5px] text-[var(--tx-dim)] mt-2 leading-relaxed">
             {canDeleteForAll
               ? "«Удалить у всех» — сообщение исчезнет у всех участников чата. «Удалить у меня» — скроется только в вашем аккаунте."
@@ -2192,14 +2205,14 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
                 const id = confirmDel.id;
                 db.deleteMessage(id); clearDeletedRefs(id); setConfirmDel(null);
                 pushToast("info", "Сообщение удалено у всех");
-              }}>Удалить у всех</GlassButton>
+              }}>{t("Удалить у всех")}</GlassButton>
             )}
             <GlassButton variant={canDeleteForAll ? "soft" : "danger"} onClick={() => {
               const id = confirmDel.id;
               db.hideMessageForMe(id, user.id); clearDeletedRefs(id); setConfirmDel(null);
               pushToast("info", "Сообщение удалено у вас");
-            }}>Удалить у меня</GlassButton>
-            <GlassButton variant="ghost" onClick={() => setConfirmDel(null)}>Отмена</GlassButton>
+            }}>{t("Удалить у меня")}</GlassButton>
+            <GlassButton variant="ghost" onClick={() => setConfirmDel(null)}>{t("Отмена")}</GlassButton>
           </div>
         </ModalShell>
         );
@@ -2240,12 +2253,12 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
       <AnimatePresence>
         {pendingImage && (
           <ModalShell onClose={() => setPendingImage(null)} width={420}>
-            <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-3 flex items-center gap-2"><IconImage size={19} /> Отправить фото</div>
+            <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-3 flex items-center gap-2"><IconImage size={19} /> {t("Отправить фото")}</div>
             <img src={pendingImage.b64} alt="" className="w-full max-h-[300px] object-contain rounded-2xl border border-[var(--g-border)]" />
-            <input className="field mt-3" placeholder="Подпись (необязательно)" value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={200} />
+            <input className="field mt-3" placeholder={t("Подпись (необязательно)")} value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={200} />
             <div className="flex gap-2 mt-4">
-              <GlassButton variant="soft" className="flex-1" onClick={() => setPendingImage(null)}>Отмена</GlassButton>
-              <GlassButton variant="primary" className="flex-1" onClick={sendImage}><IconSend size={17} /> Отправить</GlassButton>
+              <GlassButton variant="soft" className="flex-1" onClick={() => setPendingImage(null)}>{t("Отмена")}</GlassButton>
+              <GlassButton variant="primary" className="flex-1" onClick={sendImage}><IconSend size={17} /> {t("Отправить")}</GlassButton>
             </div>
           </ModalShell>
         )}
@@ -2255,7 +2268,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
       <AnimatePresence>
         {pendingFile && (
           <ModalShell onClose={() => setPendingFile(null)} width={400}>
-            <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2"><IconFileText size={19} /> Отправить файл</div>
+            <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2"><IconFileText size={19} /> {t("Отправить файл")}</div>
             <div className="glass-soft rounded-2xl p-4 flex items-center gap-3.5">
               <span className="w-12 h-12 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
                 <IconFileText size={22} />
@@ -2350,8 +2363,8 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
               className="w-full max-h-[62dvh] object-contain rounded-2xl bg-black" />
             <div className="flex items-center justify-between gap-3 mt-3 min-w-0">
               <span className="text-[12px] text-[var(--tx-faint)] truncate">Браузер не поддерживает этот кодек? Скачайте файл:</span>
-              <a href={videoModal.src} download={videoModal.name} onClick={(e) => e.stopPropagation()}
-                className="shrink-0 glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--acc)] cursor-pointer">Скачать</a>
+              <button type="button" onClick={(e) => { e.stopPropagation(); void saveUrlToDevice(videoModal.src, videoModal.name); }}
+                className="shrink-0 glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--acc)] cursor-pointer">Скачать</button>
             </div>
           </ModalShell>
         )}
@@ -3191,7 +3204,12 @@ function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { cha
               <div className="glass-panel rounded-[var(--radius-panel)] p-6 max-w-[min(420px,90vw)] text-center" onClick={(e) => e.stopPropagation()}>
                 <div className="font-display font-bold text-[15px] text-[var(--tx)] truncate mb-1">{lightboxSrc.name || "Файл"}</div>
                 <div className="text-[12.5px] text-[var(--tx-dim)] mb-4">Файл можно скачать</div>
-                <a href={lightboxSrc.src} download={lightboxSrc.name ?? "file"} className="glass-soft rounded-xl px-4 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer">Скачать</a>
+                <button type="button" onClick={() => {
+                  void saveFileToDevice({ url: lightboxSrc.src, fileName: lightboxSrc.name ?? "file" })
+                    .then((r) => { if (!r.cancelled) pushToast("success", "Скачивание началось", r.name || lightboxSrc.name || "file"); })
+                    .catch((e) => pushToast("error", "Не удалось скачать файл", e instanceof Error ? e.message : undefined));
+                }}
+                  className="glass-soft rounded-xl px-4 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer">Скачать</button>
               </div>
             )}
           </motion.div>

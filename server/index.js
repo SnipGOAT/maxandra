@@ -30,7 +30,7 @@ import { createTransport } from 'nodemailer';
 import dns from "dns";
 import { isIP } from "net";
 import { pipeline } from "stream/promises";
-import { Transform } from "stream";
+import { Transform, Writable } from "stream";
 
 /* require-шим ДОЛЖЕН быть здесь, до всех блоков с require() (Redis, S3):
    раньше он был объявлен на строке ~245, и блоки выше падали с TDZ ReferenceError,
@@ -755,6 +755,45 @@ try {
   db.exec("UPDATE settings SET sound=1 WHERE sound IS NULL");
   db.exec("UPDATE settings SET notifications=1 WHERE notifications IS NULL");
 } catch { /* noop */ }
+/* Нормализация уже сохранённых телефонов: 8XXXXXXXXXX / 7XXXXXXXXXX → +7XXXXXXXXXX.
+   Конфликтующие дубли не трогаем (их можно разобрать вручную), остальные чиним. */
+try {
+  const phoneRows = db.prepare("SELECT id, phone FROM users WHERE phone IS NOT NULL AND phone<>''").all();
+  const groups = new Map();
+  for (const r of phoneRows) {
+    const canonical = normalizePhone(r.phone);
+    if (!canonical) continue;
+    const list = groups.get(canonical) || [];
+    list.push({ id: r.id, phone: r.phone });
+    groups.set(canonical, list);
+  }
+  for (const [canonical, list] of groups) {
+    /* Конфликтующие дубли (несколько аккаунтов на один номер) не трогаем целиком:
+       иначе первый стал бы каноническим, а второй остался бы дублем-сиротой. */
+    if (list.length > 1) continue;
+    const row = list[0];
+    if (canonical !== row.phone) db.prepare("UPDATE users SET phone=? WHERE id=?").run(canonical, row.id);
+  }
+} catch (e) { console.warn("Phone normalization migration skipped:", e.message); }
+/* Телефонная книга на сервере: старые ключи (10 цифр / 8…) → канонический E.164,
+   без конфликтов первичного ключа; при дублях остаётся более свежая запись. */
+try {
+  const pcRows = db.prepare("SELECT owner_id, phone, name, updated_at FROM phone_contacts").all();
+  for (const r of pcRows) {
+    const canonical = normalizePhoneKey(r.phone);
+    if (!canonical || canonical === r.phone) continue;
+    const existing = db.prepare("SELECT * FROM phone_contacts WHERE owner_id=? AND phone=?").get(r.owner_id, canonical);
+    if (!existing) {
+      db.prepare("UPDATE phone_contacts SET phone=? WHERE owner_id=? AND phone=?").run(canonical, r.owner_id, r.phone);
+    } else if (Number(r.updated_at || 0) >= Number(existing.updated_at || 0)) {
+      db.prepare("DELETE FROM phone_contacts WHERE owner_id=? AND phone=?").run(r.owner_id, canonical);
+      db.prepare("UPDATE phone_contacts SET phone=?, name=?, updated_at=? WHERE owner_id=? AND phone=?")
+        .run(canonical, r.name, r.updated_at, r.owner_id, r.phone);
+    } else {
+      db.prepare("DELETE FROM phone_contacts WHERE owner_id=? AND phone=?").run(r.owner_id, r.phone);
+    }
+  }
+} catch (e) { console.warn("Phone contacts normalization migration skipped:", e.message); }
 /* Старые сессии без id нельзя было отозвать через DELETE /api/session/:id. */
 try { db.exec("UPDATE sessions SET id = lower(hex(randomblob(16))) WHERE id IS NULL OR id=''"); } catch { /* noop */ }
 
@@ -3529,6 +3568,37 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
   console.log(`🔔 [notifyNewMessage] Завершили отправку уведомлений`);
 }
 
+/* Push для событий без нового сообщения (реакции, заявки в друзья):
+   уважает тумблер уведомлений и звука, канал/звук выбирает sendPushNotification. */
+async function pushEventNotification(userId, { type, title, body, data = {} }) {
+  try {
+    const st = db.prepare("SELECT notifications, sound FROM settings WHERE user_id=?").get(userId);
+    if (st && st.notifications != null && Number(st.notifications) === 0) return;
+    const soundOn = !st || st.sound == null || Number(st.sound) !== 0;
+    const chatId = String(data.chatId || "");
+    const payload = {
+      title,
+      body,
+      chatId,
+      messageId: String(data.messageId || ""),
+      senderId: String(data.senderId || ""),
+      senderName: String(data.senderName || ""),
+      type,
+      icon: "/android-chrome-192x192.png",
+      badge: "/favicon-32x32.png",
+      tag: chatId ? `chat-${chatId}` : `notif-${type}`,
+      requireInteraction: false,
+      silent: !soundOn,
+      vibrate: soundOn ? [200, 100, 200] : [],
+      timestamp: Date.now(),
+      data: { type, ...data },
+    };
+    await sendPushNotification(userId, payload);
+  } catch (e) {
+    console.error(`[pushEventNotification] ${type} error:`, e.message);
+  }
+}
+
 /**
  * Создаёт in-app уведомление и рассылает его через WebSocket.
  * @param {string} userId - ID получателя
@@ -3538,16 +3608,14 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
  * @param {object} payload - Дополнительные данные (chatId, messageId, etc.)
  */
 async function createNotification(userId, type, title, body, payload = {}) {
-  /* Уважаем настройки получателя: заглушённый чат и выключенные уведомления
+  /* Уважаем настройки получателя: выключенные уведомления и заглушённый чат
      не должны добавлять запись в колокольчик и WS-тост. */
   const notifChatId = payload && payload.chatId ? String(payload.chatId) : "";
-  if (notifChatId) {
-    try {
-      if (db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(userId, notifChatId)) return null;
-      const st = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(userId);
-      if (st && st.notifications != null && Number(st.notifications) === 0) return null;
-    } catch { /* optional tables */ }
-  }
+  try {
+    const st = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(userId);
+    if (st && st.notifications != null && Number(st.notifications) === 0) return null;
+    if (notifChatId && db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(userId, notifChatId)) return null;
+  } catch { /* optional tables */ }
   const id = crypto.randomUUID();
   const createdAt = now();
   
@@ -4221,7 +4289,9 @@ function createS3DecryptStream() {
     },
     flush(cb) {
       try {
-        if (decipher) { const out = decipher.final(); if (out.length) this.push(out); }
+        if (!decipher || header.length < 28) return cb(new Error("Повреждённый зашифрованный файл"));
+        const out = decipher.final();
+        if (out.length) this.push(out);
         cb();
       } catch (e) { cb(e); }
     },
@@ -4764,9 +4834,17 @@ app.post("/api/auth/reset-password", async (req, res) => {
    на аккаунте (phone_verified=0 — самозаявленный) и используется ТОЛЬКО для поиска
    контактов по номеру (см. /api/users/search). Вход/доступ он не даёт. */
 function normalizePhone(phone) {
-  let p = String(phone || "").replace(/[^0-9+]/g, "");
-  if (p && !p.startsWith("+")) p = "+" + p;
-  return p;
+  const raw = String(phone || "");
+  const hadPlus = raw.trimStart().startsWith("+");
+  let p = raw.replace(/[^0-9+]/g, "").replace(/\+/g, "");
+  if (!p) return "";
+  /* Российские локальные форматы (10 цифр / 8XXXXXXXXXX) приводим к +7
+     ТОЛЬКО если явного «+» не было: +84…/+47… — валидные зарубежные номера. */
+  if (!hadPlus) {
+    if (p.length === 10) p = "7" + p;
+    else if (p.length === 11 && p.startsWith("8")) p = "7" + p.slice(1);
+  }
+  return "+" + p;
 }
 
 /* Установить/снять номер телефона на своём аккаунте. Требует аутентификации. */
@@ -5775,12 +5853,48 @@ app.get("/api/file/:id", async (req, res) => {
     } catch { /* noop */ }
   }
   if (!allowed) return res.status(403).json({ error: "forbidden" });
+  /* AES-GCM проверяет тег только в final(): при потоковой расшифровке открытый
+     текст ушёл бы клиенту ДО проверки подлинности. Сначала проверяем тег
+     отдельным проходом (локальный файл или S3-объект), и только затем отдаём. */
+  if (meta.encrypted && FILE_ENCRYPTION_ENABLED && meta.iv) {
+    try {
+      if (meta.s3 && S3_ENABLED && s3Client) {
+        const checkObj = await s3Client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: id }));
+        await pipeline(
+          checkObj.Body,
+          createS3DecryptStream(),
+          new Writable({ write(_chunk, _enc, cb) { cb(); } })
+        );
+      } else {
+        const encFile = path.join(UPLOADS_DIR, id);
+        if (!fs.existsSync(encFile)) return res.status(404).json({ error: "not found" });
+        const hdr = Buffer.alloc(28);
+        const fd = fs.openSync(encFile, "r");
+        try { fs.readSync(fd, hdr, 0, 28, 0); } finally { fs.closeSync(fd); }
+        const checkDecipher = crypto.createDecipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, hdr.subarray(0, 12));
+        checkDecipher.setAuthTag(hdr.subarray(12, 28));
+        await pipeline(
+          fs.createReadStream(encFile, { start: 28 }),
+          checkDecipher,
+          new Writable({ write(_chunk, _enc, cb) { cb(); } })
+        );
+      }
+    } catch {
+      if (!res.headersSent) return res.status(500).json({ error: "Файл повреждён или подменён" });
+      return;
+    }
+  }
   res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
   /* Нативным WebView (Capacitor/Tauri) грузить файл с другого origin как <img>/<video>. */
   res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
   /* Inline-просмотр только для безопасных медиа. Всё остальное — строго attachment,
      чтобы браузер не выполнил HTML/JS в контексте сайта. */
   /* Потоковая отдача: файл не читается в память целиком (важно для гигабайтных файлов). */
+  /* Файл помечен зашифрованным, но ключ шифрования недоступен (потерян/не задан):
+     отдавать шифротекст как обычный файл нельзя — это ошибка конфигурации. */
+  if (meta.encrypted && !FILE_ENCRYPTION_ENABLED) {
+    return res.status(500).json({ error: "Файл зашифрован, но ключ шифрования недоступен" });
+  }
   const encrypted = !!(meta.encrypted && FILE_ENCRYPTION_ENABLED && meta.iv);
   let sourceStream = null;
   let plainLength = typeof meta.size === "number" ? meta.size : null;
@@ -6023,23 +6137,18 @@ app.get("/api/users/search", (req, res) => {
    привязаны к аккаунтам MAXandra. Возвращаем публичные профили (без чужих
    номеров/почты) с контактным именем — для списка «из контактов» и кнопок
    «В друзья» / «Написать» без добавления в друзья. */
-function phoneDigitsTail(value) {
-  const d = String(value || "").replace(/\D/g, "");
-  if (d.length < 7) return "";
-  return d.length >= 10 ? d.slice(-10) : d;
-}
 app.get("/api/contacts/suggestions", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   try {
-    const phones = db.prepare("SELECT phone, name FROM phone_contacts WHERE owner_id=?").all(me);
-    const byTail = new Map();
+    const phones = db.prepare("SELECT phone, name, updated_at FROM phone_contacts WHERE owner_id=?").all(me);
+    const byPhone = new Map();
     for (const r of phones) {
-      const key = phoneDigitsTail(r.phone);
+      const key = normalizePhoneKey(r.phone);
       const nm = String(r.name || "").trim();
-      if (key && nm) byTail.set(key, nm);
+      if (key && nm) byPhone.set(key, nm);
     }
-    if (!byTail.size) return res.json({ users: [] });
+    if (!byPhone.size) return res.json({ users: [] });
     const hiddenSeen = new Set(hiddenLastSeenSet());
     const blocked = new Set();
     for (const r of db.prepare("SELECT blocked_user_id AS id FROM blocked_users WHERE user_id=? UNION SELECT user_id AS id FROM blocked_users WHERE blocked_user_id=?").all(me, me)) {
@@ -6049,8 +6158,8 @@ app.get("/api/contacts/suggestions", (req, res) => {
     for (const u of db.prepare("SELECT * FROM users WHERE id<>? AND phone IS NOT NULL AND phone<>''").all(me)) {
       const id = String(u.id);
       if (blocked.has(id)) continue;
-      const key = phoneDigitsTail(u.phone);
-      const cname = key ? byTail.get(key) : null;
+      const key = normalizePhoneKey(u.phone);
+      const cname = key ? byPhone.get(key) : null;
       if (!cname) continue;
       const row = publicUser(u, hiddenSeen);
       row.last_seen = 0;
@@ -8236,11 +8345,16 @@ function publicUser(row, hiddenSeen, self = false) {
 
 /* ---------- контактные имена: синхронизация и разрешение по номеру ---------- */
 function normalizePhoneKey(value) {
-  const digits = String(value || "").replace(/\D/g, "");
-  return digits.length >= 7 && digits.length <= 16 ? "+" + digits : "";
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  const normalized = normalizePhone(raw);
+  const digits = normalized.slice(1);
+  return digits.length >= 7 && digits.length <= 16 ? normalized : "";
 }
 /** Карта user_id → контактное имя для владельца: явные имена + телефонная книга
- *  (имя из контактов применяется, если номер привязан к аккаунту). */
+ *  (имя из контактов применяется, если номер привязан к аккаунту). Сравниваем
+ *  по полному каноническому E.164, чтобы разные страны с одинаковым хвостом
+ *  (например +7 912… и +1 912…) не путались. */
 function buildContactAliases(ownerId) {
   const out = new Map();
   try {
@@ -9165,6 +9279,11 @@ app.post("/api/sync", async (req, res) => {
       } catch { /* noop */ }
     }
     if (op.kind === "chat.delete") removeUserFromChatLives(String(opRow.chat_id ?? op.id ?? ""), "*");
+    let friendAddWasNew = false;
+    if (op.kind === "friend.add") {
+      const fid = String(opRow.friend_id || "");
+      friendAddWasNew = !!fid && !db.prepare("SELECT 1 FROM friends WHERE user_id=? AND friend_id=?").get(me, fid);
+    }
     applyOp(op);
     /* Забаненный пользователь должен потерять чат из локального списка сразу. */
     if (op.kind === "chat.ban") {
@@ -9200,7 +9319,9 @@ app.post("/api/sync", async (req, res) => {
         if (!muted && !(stRow && stRow.notifications != null && Number(stRow.notifications) === 0) && !isBlockedBetween(msg.sender_id, reactorId)) {
           const reactor = db.prepare("SELECT name FROM users WHERE id = ?").get(reactorId);
           if (reactor) {
-            createNotification(msg.sender_id, 'reaction', reactor.name, `реагировал ${emoji} на ваше сообщение`, {
+            const reactorDisplay = contactAliasOf(msg.sender_id, reactorId) || reactor.name;
+            const reactionBody = `реагировал ${emoji} на ваше сообщение`;
+            createNotification(msg.sender_id, 'reaction', reactorDisplay, reactionBody, {
               chatId: msg.chat_id,
               messageId,
               reactorId,
@@ -9208,9 +9329,32 @@ app.post("/api/sync", async (req, res) => {
             }).catch(err => {
               console.error('[createNotification] reaction error:', err);
             });
+            void pushEventNotification(msg.sender_id, {
+              type: "reaction",
+              title: reactorDisplay,
+              body: reactionBody,
+              data: { chatId: msg.chat_id, messageId, reactorId, senderId: reactorId, senderName: reactorDisplay, emoji },
+            });
           }
         }
       }
+    }
+    else if (op.kind === "friend.add" && friendAddWasNew) {
+      const fid = String(opRow.friend_id || "");
+      try {
+        const meRow = db.prepare("SELECT name FROM users WHERE id=?").get(me);
+        const myName = String(meRow?.name || "MAXandra");
+        const reverseExists = !!db.prepare("SELECT 1 FROM friends WHERE user_id=? AND friend_id=?").get(fid, me);
+        const notifTitle = reverseExists ? "Заявка принята" : "Новая заявка в друзья";
+        const notifBody = reverseExists ? `${myName} принял(а) вашу заявку` : `${myName} хочет добавить вас в друзья`;
+        void createNotification(fid, "friend", notifTitle, notifBody, { senderId: me, senderName: myName }).catch((err) => console.error("[createNotification] friend error:", err));
+        void pushEventNotification(fid, {
+          type: "friend",
+          title: notifTitle,
+          body: notifBody,
+          data: { senderId: me, senderName: myName, accepted: reverseExists ? "1" : "0" },
+        });
+      } catch (e) { console.error("[friend notify] error:", e.message); }
     }
   } catch (e) {
     console.error("[sync] apply failed:", op.kind, e.message);

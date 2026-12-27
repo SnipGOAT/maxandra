@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { compareVersions, parseGitHubRelease, detectNativePlatform } from "../lib/appUpdate";
+import { readFileSync } from "node:fs";
+import {
+  compareVersions, parseGitHubRelease, detectNativePlatform,
+  getDeclinedUpdateVersion, setDeclinedUpdateVersion, clearDeclinedUpdateVersion, isUpdateCancelledError,
+} from "../lib/appUpdate";
 
 describe("compareVersions", () => {
   it("сравнивает обычные версии", () => {
@@ -60,5 +64,31 @@ describe("parseGitHubRelease", () => {
 describe("detectNativePlatform (web)", () => {
   it("в браузерном окружении тестов нативная платформа не определяется", () => {
     expect(detectNativePlatform()).toBeNull();
+  });
+});
+
+describe("update refusal and auto-download contracts", () => {
+  it("persists declined update version and recognizes cancellation errors", () => {
+    localStorage.clear();
+    expect(getDeclinedUpdateVersion()).toBeNull();
+    setDeclinedUpdateVersion("3.2.1");
+    expect(getDeclinedUpdateVersion()).toBe("3.2.1");
+    clearDeclinedUpdateVersion();
+    expect(getDeclinedUpdateVersion()).toBeNull();
+    expect(isUpdateCancelledError({ code: "DOWNLOAD_CANCELLED" })).toBe(true);
+    expect(isUpdateCancelledError(new Error("x"))).toBe(false);
+  });
+
+  it("auto-starts update download with a decline warning banner and native cancel support", () => {
+    const prompt = readFileSync("src/components/AppUpdatePrompt.tsx", "utf8");
+    expect(prompt).toContain("autoStart");
+    expect(prompt).toContain("Отказаться от скачивания");
+    expect(prompt).toContain("data-update-declined-banner");
+    expect(prompt).toContain("maxandra:update-open");
+    expect(prompt).toContain("canInstallAndroidUpdate");
+    const native = readFileSync("android/app/src/main/java/com/maxandra/app/UpdatePlugin.java", "utf8");
+    expect(native).toContain("cancelDownload");
+    expect(native).toContain("canInstall");
+    expect(native).toContain("DOWNLOAD_CANCELLED");
   });
 });

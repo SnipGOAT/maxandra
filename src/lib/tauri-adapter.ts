@@ -451,6 +451,14 @@ function handleNotificationActionData(raw: any): void {
       },
     }));
   }
+  if (data.type === "app-update") {
+    /* Клик по уведомлению об обновлении: открыть диалог и сразу начать загрузку. */
+    window.dispatchEvent(new CustomEvent("maxandra:update-open", { detail: { version: data.version ? String(data.version) : "" } }));
+    return;
+  }
+  if (data.type === "friend") {
+    window.dispatchEvent(new CustomEvent("maxandra:navigate-friends"));
+  }
   if (chatId) navigateToChat(chatId, messageId || undefined);
 }
 

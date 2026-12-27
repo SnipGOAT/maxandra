@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useAppState, useAppActions } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import type { TypingInfo } from "../state/store";
 import { formatListTime, plural, isVibrationEnabled } from "../lib/utils";
 import { typingPreviewMany } from "../lib/realtime";
@@ -24,6 +25,7 @@ interface CustomFolder { id: string; title: string; emoji: string; chat_ids: str
 export default function ChatsList() {
   const { user, tick, chatId, presence, typing, unreadNotificationsCount, notifications, notificationsHasMore } = useAppState();
   const { openChat, pushToast, setTab, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications, loadMoreNotifications } = useAppActions();
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [serverPeople, setServerPeople] = useState<Array<{ id: string; name: string; username: string; avatar: string | null; video_avatar?: string | null; status?: string }>>([]);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -147,10 +149,10 @@ export default function ChatsList() {
   const filtered = visible.filter((c) => (q ? matchesQuery(c) : inFolder(c)));
 
   const folders: Array<{ id: Folder; label: string; count: number }> = [
-    { id: "all", label: "Все", count: visible.length },
-    { id: "direct", label: "Личные", count: visible.filter((c) => c.type === "direct").length },
-    { id: "group", label: "Группы", count: visible.filter((c) => c.type === "group").length },
-    { id: "channel", label: "Каналы", count: visible.filter((c) => c.type === "channel").length },
+    { id: "all", label: t("Все"), count: visible.length },
+    { id: "direct", label: t("Личные"), count: visible.filter((c) => c.type === "direct").length },
+    { id: "group", label: t("Группы"), count: visible.filter((c) => c.type === "group").length },
+    { id: "channel", label: t("Каналы"), count: visible.filter((c) => c.type === "channel").length },
     ...customFolders.map((f) => ({
       id: `custom:${f.id}` as Folder,
       label: `${f.emoji} ${f.title}`,
@@ -201,11 +203,11 @@ export default function ChatsList() {
       <div className="px-5 pt-5 pb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <button type="button" onClick={() => setTab("profile")}
-            aria-label="Мой профиль" title="Мой профиль"
+            aria-label={t("Мой профиль")} title={t("Мой профиль")}
             className="shrink-0 rounded-full cursor-pointer control-motion hover:opacity-90">
             <Avatar name={user.name} avatar={user.avatar} video={user.video_avatar} size={34} />
           </button>
-          <h2 className="font-display font-bold text-[21px] text-[var(--tx)] truncate">Чаты</h2>
+          <h2 className="font-display font-bold text-[21px] text-[var(--tx)] truncate">{t("Чаты")}</h2>
         </div>
         <div className="flex items-center gap-1.5">
           <NotificationBell
@@ -220,12 +222,12 @@ export default function ChatsList() {
             onOpenChat={(cid) => openChat(cid)}
           />
           <button type="button"
-            onClick={() => navigate("/search")} aria-label="Глобальный поиск" title="Глобальный поиск (Ctrl+K)"
+            onClick={() => navigate("/search")} aria-label={t("Глобальный поиск")} title={t("Глобальный поиск (Ctrl+K)")}
             className="glass-soft rounded-xl p-2.5 text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <IconSearch size={20} sw={2} />
           </button>
           <button type="button"
-            onClick={() => setShowNew(true)} aria-label="Новый чат"
+            onClick={() => setShowNew(true)} aria-label={t("Новый чат")}
             className="glass-soft rounded-xl p-2.5 text-[var(--acc)] cursor-pointer hover:border-[var(--g-border-hi)] control-motion">
             <IconPlus size={20} sw={2.2} />
           </button>
@@ -236,11 +238,11 @@ export default function ChatsList() {
       <div className="px-4 pb-2">
         <div className="relative">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={17} /></span>
-          <input className="field pl-10 pr-10" placeholder="Поиск чатов и людей" aria-label="Поиск чатов и людей"
+          <input className="field pl-10 pr-10" placeholder={t("Поиск чатов и людей")} aria-label={t("Поиск чатов и людей")}
             value={query} onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }} />
           {query && (
-            <button type="button" onClick={() => setQuery("")} aria-label="Очистить поиск" title="Очистить"
+            <button type="button" onClick={() => setQuery("")} aria-label={t("Очистить поиск")} title={t("Очистить")}
               className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer">
               <IconClose size={16} />
             </button>
@@ -260,7 +262,7 @@ export default function ChatsList() {
             {f.label}{f.count > 0 && <span className="ml-1.5 opacity-70">{f.count}</span>}
           </button>
         ))}
-        <button type="button" onClick={() => setNewFolderOpen(true)} aria-label="Добавить папку" title="Добавить папку"
+        <button type="button" onClick={() => setNewFolderOpen(true)} aria-label={t("Добавить папку")} title={t("Добавить папку")}
           className="shrink-0 w-[30px] h-[30px] rounded-full glass-flat flex items-center justify-center text-[var(--tx-dim)] hover:text-[var(--acc)] control-motion cursor-pointer">
           <IconPlus size={15} sw={2.4} />
         </button>
@@ -274,7 +276,7 @@ export default function ChatsList() {
       <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-2.5 pb-4">
         {q && searchPeople.length > 0 && (
           <div className="mb-2">
-            <div className="px-3 pt-1 pb-1 text-[11.5px] font-bold text-[var(--tx-faint)]">Люди</div>
+            <div className="px-3 pt-1 pb-1 text-[11.5px] font-bold text-[var(--tx-faint)]">{t("Люди")}</div>
             <div className="space-y-1">
               {searchPeople.map((p) => {
                 const cname = db.getContactName(p.id);
@@ -298,29 +300,29 @@ export default function ChatsList() {
           </div>
         )}
         {q && filtered.length > 0 && (
-          <div className="px-3 pt-1 pb-1 text-[11.5px] font-bold text-[var(--tx-faint)]">Чаты</div>
+          <div className="px-3 pt-1 pb-1 text-[11.5px] font-bold text-[var(--tx-faint)]">{t("Чаты")}</div>
         )}
         {filtered.length === 0 ? (
           q ? (
             searchPeople.length > 0 ? (
-              <div className="px-3 py-3 text-[12.5px] text-[var(--tx-faint)]">Среди ваших чатов совпадений нет.</div>
+              <div className="px-3 py-3 text-[12.5px] text-[var(--tx-faint)]">{t("Среди ваших чатов совпадений нет.")}</div>
             ) : (
-            <EmptyState icon={<IconSearch size={32} />} title="Ничего не найдено"
-              text={`По запросу «${query.trim()}» чатов и людей нет.`}>
+            <EmptyState icon={<IconSearch size={32} />} title={t("Ничего не найдено")}
+              text={t("По запросу «{q}» чатов и людей нет.", { q: query.trim() })}>
               <GlassButton variant="soft" size="sm" onClick={() => navigate("/search?q=" + encodeURIComponent(query.trim()))}>
-                <IconSearch size={15} /> Искать во всём MAXandra
+                <IconSearch size={15} /> {t("Искать во всём MAXandra")}
               </GlassButton>
             </EmptyState>
             )
           ) : visible.length === 0 ? (
-            <EmptyState icon={<IconChats size={34} />} title="Пока нет чатов"
-              text="Найдите пользователя по имени или логину — или создайте группу либо канал.">
+            <EmptyState icon={<IconChats size={34} />} title={t("Пока нет чатов")}
+              text={t("Найдите пользователя по имени или логину — или создайте группу либо канал.")}>
               <GlassButton variant="primary" size="md" onClick={() => setShowNew(true)}>
-                <IconSearch size={17} /> Начать общение
+                <IconSearch size={17} /> {t("Начать общение")}
               </GlassButton>
             </EmptyState>
           ) : (
-            <EmptyState icon={<IconChats size={32} />} title="В этой папке пусто" text="Добавьте чаты в папку или выберите другую." />
+            <EmptyState icon={<IconChats size={32} />} title={t("В этой папке пусто")} text={t("Добавьте чаты в папку или выберите другую.")} />
           )
         ) : (
           <div className="space-y-1">
@@ -341,8 +343,8 @@ export default function ChatsList() {
           <div className="mt-2">
             <button onClick={() => setArchiveOpen((v) => !v)}
               className="w-full flex items-center gap-2.5 rounded-2xl px-3 py-2.5 text-[13px] font-bold text-[var(--tx-dim)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
-              <IconArchive size={17} /> Архив · {archived.length}
-              <span className="ml-auto text-[11px]">{archiveOpen ? "свернуть" : "показать"}</span>
+              <IconArchive size={17} /> {t("Архив")} · {archived.length}
+              <span className="ml-auto text-[11px]">{archiveOpen ? t("свернуть") : t("показать")}</span>
             </button>
             <AnimatePresence>
               {archiveOpen && (

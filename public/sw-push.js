@@ -47,6 +47,7 @@ self.addEventListener('push', (event) => {
     messageId, 
     senderId, 
     senderName,
+    type = '',
     /* PNG-иконки: SVG Chrome в уведомлениях не показывает. */
     icon = '/android-chrome-192x192.png',
     badge = '/favicon-32x32.png',
@@ -73,9 +74,10 @@ self.addEventListener('push', (event) => {
       messageId,
       senderId,
       senderName,
+      type,
       /* Роутер мессенджера понимает путь /chat/:id (query ?chat= раньше игнорировался,
          и клик открывал список чатов вместо нужного диалога). */
-      url: chatId ? `/chat/${chatId}${messageId ? `?highlight=${encodeURIComponent(messageId)}` : ''}` : '/',
+      url: type === 'friend' ? '/friends' : (chatId ? `/chat/${chatId}${messageId ? `?highlight=${encodeURIComponent(messageId)}` : ''}` : '/'),
       timestamp: Date.now()
     }
   };
@@ -109,9 +111,11 @@ self.addEventListener('notificationclick', (event) => {
       // Ищем уже открытое окно с нашим приложением
       for (const client of clientList) {
         if (client.url.includes(self.location.origin) && 'focus' in client) {
-          // Если есть чат в URL, навигируем внутри приложения
+          // Если есть чат или переход во вкладку — навигируем внутри приложения
           if (chatId && 'postMessage' in client) {
             client.postMessage({ type: 'NAVIGATE_TO_CHAT', chatId, messageId: event.notification.data?.messageId });
+          } else if (event.notification.data?.type === 'friend' && 'postMessage' in client) {
+            client.postMessage({ type: 'NAVIGATE_TO_FRIENDS' });
           }
           return client.focus();
         }

@@ -6,6 +6,7 @@ import * as net from "../lib/net";
 import { startCall, type CallType } from "../lib/calls";
 import { clearCallLog, listCallLog, type CallLogEntry } from "../lib/callLog";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import {
   Avatar, ConfirmModal, EmptyState, GlassButton, IconArrowUpDown, IconBan, IconChats, IconCheck,
   IconClose, IconEdit, IconMoreVertical, IconPhone, IconPhoneIncoming, IconPhoneMissed, IconPhoneOutgoing,
@@ -59,6 +60,7 @@ function lowerFirst(s: string): string {
    и плавающая кнопка добавления контакта. */
 export default function FriendsScreen() {
   const { user, tick, presence, lastSeen, openChat, openUserProfile, pushToast, setTab } = useApp();
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [removeFor, setRemoveFor] = useState<{ id: string; name: string } | null>(null);
   const [renameFor, setRenameFor] = useState<{ id: string; name: string } | null>(null);
@@ -328,13 +330,13 @@ export default function FriendsScreen() {
     <div className="relative flex flex-col h-full min-h-0">
       {/* Шапка: «Контакты», поиск, сортировка */}
       <div className="px-4 pt-5 pb-2 flex items-center gap-1.5">
-        <h2 className="font-display font-bold text-[21px] text-[var(--tx)] flex-1 min-w-0 truncate">Контакты</h2>
-        <button type="button" onClick={() => inputRef.current?.focus()} aria-label="Поиск по контактам" title="Поиск"
+        <h2 className="font-display font-bold text-[21px] text-[var(--tx)] flex-1 min-w-0 truncate">{t("Контакты")}</h2>
+        <button type="button" onClick={() => inputRef.current?.focus()} aria-label={t("Поиск по контактам")} title={t("Поиск")}
           className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
           <IconSearch size={20} />
         </button>
-        <button type="button" onClick={() => setSortOpen(true)} aria-label={`Сортировка: ${SORT_LABEL[sort]}`}
-          title={`Сортировка: ${SORT_LABEL[sort]}`}
+        <button type="button" onClick={() => setSortOpen(true)} aria-label={`${t("Сортировка")}: ${t(SORT_LABEL[sort])}`}
+          title={`${t("Сортировка")}: ${t(SORT_LABEL[sort])}`}
           className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
           <IconArrowUpDown size={20} />
         </button>
@@ -344,12 +346,12 @@ export default function FriendsScreen() {
       <div className="px-4 pb-2">
         <div className="relative">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={17} /></span>
-          <input ref={inputRef} className="field pl-10 pr-10" placeholder="Имя, логин или телефон" aria-label="Поиск контактов"
+          <input ref={inputRef} className="field pl-10 pr-10" placeholder={t("Имя, логин или телефон")} aria-label={t("Поиск контактов")}
             value={query} onChange={(e) => { setPickedContact(null); setQuery(e.target.value); }}
             onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }} />
           {query && (
             <button type="button" onClick={() => { setPickedContact(null); setQuery(""); }}
-              aria-label="Очистить поиск" title="Очистить"
+              aria-label={t("Очистить поиск")} title={t("Очистить")}
               className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer">
               <IconClose size={16} />
             </button>
@@ -361,15 +363,15 @@ export default function FriendsScreen() {
         <AnimatePresence mode="wait" initial={false}>
           {query.trim() ? (
             <motion.div key="search" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-1">
-              <div className="px-3 pt-1 pb-2 text-[11.5px] font-bold text-[var(--tx-faint)]">Результаты поиска</div>
+              <div className="px-3 pt-1 pb-2 text-[11.5px] font-bold text-[var(--tx-faint)]">{t("Результаты поиска")}</div>
               {people.length === 0 && isPhoneQuery && !searching ? (
                 <div className="mx-1 rounded-[var(--radius-panel)] glass p-4">
-                  <div className="font-bold text-[14.5px] text-[var(--tx)]">Номер {qTrim} ещё не в MAXandra</div>
+                  <div className="font-bold text-[14.5px] text-[var(--tx)]">{t("Номер {phone} ещё не в MAXandra", { phone: qTrim })}</div>
                   <p className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed mt-1">
-                    Пригласите владельца номера — после регистрации он сможет найти вас по вашему номеру в контактах.
+                    {t("Пригласите владельца номера — после регистрации он сможет найти вас по вашему номеру в контактах.")}
                   </p>
                   <div className="flex flex-wrap gap-2 mt-3">
-                    <GlassButton variant="primary" size="sm" onClick={() => void shareInvite()}>Поделиться</GlassButton>
+                    <GlassButton variant="primary" size="sm" onClick={() => void shareInvite()}>{t("Поделиться")}</GlassButton>
                     <a href={`sms:+${qDigits}?&body=${encodeURIComponent(inviteText)}`}
                       className="glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--tx)] hover:text-[var(--acc)] control-motion inline-flex items-center">
                       SMS
@@ -378,11 +380,11 @@ export default function FriendsScreen() {
                       className="glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--tx)] hover:text-[var(--acc)] control-motion inline-flex items-center">
                       WhatsApp
                     </a>
-                    <GlassButton variant="soft" size="sm" onClick={() => void copyInvite()}>Копировать ссылку</GlassButton>
+                    <GlassButton variant="soft" size="sm" onClick={() => void copyInvite()}>{t("Копировать ссылку")}</GlassButton>
                   </div>
                 </div>
               ) : people.length === 0 ? (
-                <p className="text-[13.5px] text-[var(--tx-dim)] text-center py-8">{searching ? "Поиск…" : `Никого не нашли по запросу «${query.trim()}»`}</p>
+                <p className="text-[13.5px] text-[var(--tx-dim)] text-center py-8">{searching ? t("Поиск…") : t("Никого не нашли по запросу «{q}»", { q: query.trim() })}</p>
               ) : (
                 people.map((p) => {
                   const added = friendIds.has(p.id);
@@ -403,15 +405,15 @@ export default function FriendsScreen() {
                       </button>
                       {added ? (
                         <span className={`text-[11.5px] font-bold px-2.5 py-1.5 rounded-lg ${mutual ? "text-[var(--acc)]" : "text-[var(--tx-dim)]"}`}>
-                          {mutual ? "в друзьях" : "заявка"}
+                          {mutual ? t("в друзьях") : t("заявка")}
                         </span>
                       ) : pickedForQuery?.name ? (
                         <GlassButton variant="primary" size="sm" onClick={() => { doAddFriend(p.id, p.name, pickedForQuery.name); setPickedContact(null); }}>
-                          <IconUserPlus size={14} /> В друзья
+                          <IconUserPlus size={14} /> {t("В друзья")}
                         </GlassButton>
                       ) : (
                         <GlassButton variant="soft" size="sm" onClick={() => setAddWithRename({ id: p.id, name: p.name })}>
-                          <IconUserPlus size={14} /> В друзья
+                          <IconUserPlus size={14} /> {t("В друзья")}
                         </GlassButton>
                       )}
                     </div>
@@ -421,7 +423,7 @@ export default function FriendsScreen() {
               {contactPickerSupported && !people.length && searching && (
                 <div className="px-3 pt-2 text-center">
                   <GlassButton variant="soft" size="sm" onClick={() => void pickFromContacts()}>
-                    <IconUsers size={14} /> Из контактов
+                    <IconUsers size={14} /> {t("Из контактов")}
                   </GlassButton>
                 </div>
               )}
@@ -433,15 +435,15 @@ export default function FriendsScreen() {
                 <div className="flex items-center gap-3">
                   <span className="w-11 h-11 rounded-full glass-soft flex items-center justify-center text-[var(--acc)] shrink-0"><IconUserPlus size={21} /></span>
                   <div className="flex-1 min-w-0">
-                    <div className="font-bold text-[14px] text-[var(--tx)]">Пригласить друзей</div>
-                    <div className="text-[12px] text-[var(--tx-faint)] leading-snug mt-0.5">Поделитесь ссылкой — друг найдёт вас по номеру телефона</div>
+                    <div className="font-bold text-[14px] text-[var(--tx)]">{t("Пригласить друзей")}</div>
+                    <div className="text-[12px] text-[var(--tx-faint)] leading-snug mt-0.5">{t("Поделитесь ссылкой — друг найдёт вас по номеру телефона")}</div>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 mt-3">
                   <GlassButton variant="primary" size="sm" onClick={() => void shareInvite()}>
-                    <IconUserPlus size={14} /> Пригласить
+                    <IconUserPlus size={14} /> {t("Пригласить")}
                   </GlassButton>
-                  <GlassButton variant="soft" size="sm" onClick={() => void copyInvite()}>Копировать ссылку</GlassButton>
+                  <GlassButton variant="soft" size="sm" onClick={() => void copyInvite()}>{t("Копировать ссылку")}</GlassButton>
                 </div>
               </div>
 
@@ -449,17 +451,17 @@ export default function FriendsScreen() {
               {(contactPickerSupported || contactSuggestions.length > 0 || contactsSyncing) && (
                 <div className="mb-3">
                   <div className="flex items-center justify-between px-3 pt-1 pb-1">
-                    <span className="text-[11.5px] font-bold text-[var(--tx-faint)]">Из телефонной книги</span>
+                    <span className="text-[11.5px] font-bold text-[var(--tx-faint)]">{t("Из телефонной книги")}</span>
                     <button type="button" disabled={contactsSyncing}
                       onClick={() => void syncPhoneBook(user.id, true)}
                       className="text-[11px] font-semibold text-[var(--tx-faint)] hover:text-[var(--tx)] disabled:opacity-50 cursor-pointer control-motion">
-                      {contactsSyncing ? "Синхронизация…" : "Обновить"}
+                      {contactsSyncing ? t("Синхронизация…") : t("Обновить")}
                     </button>
                   </div>
                   {contactSuggestions.length === 0 ? (
                     <div className="mx-1 rounded-2xl glass-flat px-3 py-2.5 text-[12.5px] text-[var(--tx-dim)] flex items-center gap-2.5">
                       <IconUsers size={16} className="text-[var(--tx-faint)] shrink-0" />
-                      {contactsSyncing ? "Читаем телефонную книгу…" : "Синхронизируйте контакты, чтобы найти друзей в MAXandra."}
+                      {contactsSyncing ? t("Читаем телефонную книгу…") : t("Синхронизируйте контакты, чтобы найти друзей в MAXandra.")}
                     </div>
                   ) : (
                     <div className="space-y-1">
@@ -477,12 +479,12 @@ export default function FriendsScreen() {
                               </span>
                             </button>
                             <button type="button" onClick={() => write(s.id)}
-                              aria-label={`Написать: ${display}`} title="Написать"
+                              aria-label={t("Написать: {name}", { name: display })} title={t("Написать")}
                               className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                               <IconChats size={18} />
                             </button>
                             <GlassButton variant="primary" size="sm" onClick={() => doAddFriend(s.id, s.name, s.contact_name ?? undefined)}>
-                              <IconUserPlus size={14} /> В друзья
+                              <IconUserPlus size={14} /> {t("В друзья")}
                             </GlassButton>
                           </div>
                         );
@@ -494,7 +496,7 @@ export default function FriendsScreen() {
 
               {incoming.length > 0 && (
                 <div className="space-y-1 mb-3">
-                  <div className="px-3 pt-1 pb-1 text-[11.5px] font-bold text-[var(--tx-faint)]">Входящие заявки</div>
+                  <div className="px-3 pt-1 pb-1 text-[11.5px] font-bold text-[var(--tx-faint)]">{t("Входящие заявки")}</div>
                   {incoming.map((f) => {
                     const cname = db.getContactName(f.id);
                     const st = statusOf(f);
@@ -508,7 +510,7 @@ export default function FriendsScreen() {
                           <span className="block text-[12.5px] text-[var(--tx-faint)] truncate">@{f.username} · добавил вас в друзья</span>
                         </button>
                         <GlassButton variant="soft" size="sm" onClick={() => { db.addFriend(user.id, f.id); pushToast("success", "Добавлен в друзья", cname ?? f.name); }}>
-                          <IconCheck size={14} /> Принять
+                          <IconCheck size={14} /> {t("Принять")}
                         </GlassButton>
                       </div>
                     );
@@ -519,23 +521,23 @@ export default function FriendsScreen() {
               {/* Недавние звонки */}
               <div className="mb-2">
                 <div className="flex items-center justify-between px-3 pt-1 pb-1">
-                  <span className="text-[11.5px] font-bold text-[var(--tx-faint)]">Недавние звонки</span>
+                  <span className="text-[11.5px] font-bold text-[var(--tx-faint)]">{t("Недавние звонки")}</span>
                   {recentCalls.length > 0 && (
-                    <button type="button" onClick={() => clearCallLog(user.id)} aria-label="Очистить историю звонков" title="Очистить историю"
-                      className="text-[11px] font-semibold text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer">Очистить</button>
+                    <button type="button" onClick={() => clearCallLog(user.id)} aria-label={t("Очистить историю звонков")} title={t("Очистить историю")}
+                      className="text-[11px] font-semibold text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer">{t("Очистить")}</button>
                   )}
                 </div>
                 {recentCalls.length === 0 ? (
                   <div className="mx-1 rounded-2xl glass-flat px-3 py-2.5 text-[12.5px] text-[var(--tx-dim)] flex items-center gap-2.5">
                     <IconPhone size={16} className="text-[var(--tx-faint)] shrink-0" />
-                    Пока нет звонков — позвоните контакту из списка ниже.
+                    {t("Пока нет звонков — позвоните контакту из списка ниже.")}
                   </div>
                 ) : (
                   <div className="space-y-1">
                     {recentCalls.map((entry) => {
                       const peerUser = db.getUser(entry.peerId);
                       const cname = db.getContactName(entry.peerId);
-                      const name = cname ?? peerUser?.name ?? entry.peerName ?? "Абонент";
+                      const name = cname ?? peerUser?.name ?? entry.peerName ?? t("Абонент");
                       const missed = entry.status !== "answered";
                       const DirIcon = missed ? IconPhoneMissed : entry.direction === "incoming" ? IconPhoneIncoming : IconPhoneOutgoing;
                       return (
@@ -548,8 +550,8 @@ export default function FriendsScreen() {
                             <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{name}</span>
                             <span className={`block text-[12px] truncate flex items-center gap-1.5 ${missed && entry.direction === "incoming" ? "text-[var(--danger)]" : "text-[var(--tx-faint)]"}`}>
                               <DirIcon size={13} className="shrink-0" />
-                              {missed ? (entry.direction === "incoming" ? "Пропущенный" : "Не отвечен") : (entry.direction === "incoming" ? "Входящий" : "Исходящий")}
-                              {" · "}{entry.callType === "video" ? "видео" : "аудио"}
+                              {missed ? (entry.direction === "incoming" ? t("Пропущенный") : t("Не отвечен")) : (entry.direction === "incoming" ? t("Входящий") : t("Исходящий"))}
+                              {" · "}{entry.callType === "video" ? t("видео") : t("аудио")}
                               {entry.status === "answered" && entry.durationSec > 0 ? ` · ${formatDuration(entry.durationSec)}` : ""}
                             </span>
                           </span>
@@ -563,12 +565,12 @@ export default function FriendsScreen() {
 
               {/* Контакты */}
               <div className="flex items-center justify-between px-3 pt-2 pb-1">
-                <span className="text-[11.5px] font-bold text-[var(--tx-faint)]">{SORT_LABEL[sort]}</span>
+                <span className="text-[11.5px] font-bold text-[var(--tx-faint)]">{t(SORT_LABEL[sort])}</span>
                 <span className="text-[11px] text-[var(--tx-faint)]">{sortedFriends.length}</span>
               </div>
               {sortedFriends.length === 0 ? (
-                <EmptyState icon={<IconUsers size={34} />} title="Пока нет контактов"
-                  text="Найдите человека через поиск сверху или нажмите «+», чтобы добавить контакт из телефонной книги или пригласить друзей." />
+                <EmptyState icon={<IconUsers size={34} />} title={t("Пока нет контактов")}
+                  text={t("Найдите человека через поиск сверху или нажмите «+», чтобы добавить контакт из телефонной книги или пригласить друзей.")} />
               ) : (
                 <div className="space-y-1">
                   {sortedFriends.map((f) => {
@@ -584,16 +586,16 @@ export default function FriendsScreen() {
                         <button onClick={() => openUserProfile(f.id)} className="flex-1 min-w-0 text-left cursor-pointer">
                           <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{display}</span>
                           <span className={`block text-[12.5px] truncate ${st.online ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-faint)]"}`}>
-                            {blocked ? "заблокирован" : st.text || (cname && cname !== f.name ? `@${f.username}` : f.status || `@${f.username}`)}
+                            {blocked ? t("заблокирован") : st.text || (cname && cname !== f.name ? `@${f.username}` : f.status || `@${f.username}`)}
                           </span>
                         </button>
-                        <button type="button" onClick={() => callContact(f.id, "audio")} aria-label={`Позвонить: ${display}`} title="Аудиозвонок"
+                        <button type="button" onClick={() => callContact(f.id, "audio")} aria-label={t("Позвонить: {name}", { name: display })} title={t("Аудиозвонок")}
                           className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                           <IconPhone size={18} />
                         </button>
                         <button type="button"
                           onClick={() => setActionsFor({ id: f.id, name: display, username: f.username })}
-                          aria-label={`Действия с контактом ${display}`} title="Действия"
+                          aria-label={t("Действия с контактом {name}", { name: display })} title={t("Действия")}
                           className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                           <IconMoreVertical size={18} />
                         </button>
@@ -602,7 +604,7 @@ export default function FriendsScreen() {
                   })}
                   <div className="px-3 pt-3">
                     <p className="text-[12px] text-[var(--tx-faint)] leading-relaxed">
-                      Истории «только для друзей» видны взаимным друзьям. Добавьте человека — и делитесь личным.
+                      {t("Истории «только для друзей» видны взаимным друзьям. Добавьте человека — и делитесь личным.")}
                     </p>
                   </div>
                 </div>
@@ -614,7 +616,7 @@ export default function FriendsScreen() {
 
       {/* Плавающая кнопка добавления контакта */}
       {!query.trim() && (
-        <button type="button" onClick={() => setAddOpen(true)} aria-label="Добавить контакт" title="Добавить контакт"
+        <button type="button" onClick={() => setAddOpen(true)} aria-label={t("Добавить контакт")} title={t("Добавить контакт")}
           className="absolute right-4 bottom-[calc(90px+env(safe-area-inset-bottom))] md:bottom-5 w-14 h-14 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion"
           style={{ background: "var(--acc)" }}>
           <IconUserPlus size={24} sw={2.2} />

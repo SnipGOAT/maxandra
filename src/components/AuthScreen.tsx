@@ -7,6 +7,7 @@ import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, Icon
 import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import SupportChat from "./SupportChat";
+import { useI18n } from "../lib/i18n";
 
 const FEATURES = [
   { icon: <IconChats size={19} />, t: "Реальные аккаунты и чаты", d: "Безопасный вход, «Избранное», папки и поиск" },
@@ -17,6 +18,7 @@ const FEATURES = [
 
 export default function AuthScreen() {
   const { login, register, verifyTotp, cancelTotp, pendingTotpUser, settings, updateSettings, pushToast } = useApp();
+  const { t } = useI18n();
   /* Стартовый шаг/режим могут предвыбрать с страницы подтверждения email
      (флаги в sessionStorage, читаются один раз и сразу очищаются) */
   const [step, setStep] = useState(() => {
@@ -118,6 +120,18 @@ export default function AuthScreen() {
 
   return (
     <div className="min-h-full flex flex-col items-center justify-center px-4 pt-[114px] pb-8 sm:pt-[122px]">
+      {/* Переключатель языка доступен ещё до входа; выбор сохраняется в пред-настройках */}
+      <div className="fixed right-4 top-[calc(env(safe-area-inset-top)+14px)] z-40 flex items-center gap-1 rounded-full glass-soft p-1" role="group" aria-label={t("Язык")} data-language-switch>
+        {(["ru", "en"] as const).map((l) => (
+          <button key={l} type="button" data-lang={l}
+            aria-pressed={settings.prefs.language === l}
+            onClick={() => updateSettings({ ...settings, prefs: { ...settings.prefs, language: l } })}
+            className={`rounded-full px-3 py-1 text-[12px] font-bold cursor-pointer control-motion ${settings.prefs.language === l ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)]"}`}
+            style={settings.prefs.language === l ? { background: "var(--acc)" } : undefined}>
+            {l.toUpperCase()}
+          </button>
+        ))}
+      </div>
       {/* ===== Индикатор шагов ===== */}
       <div className="relative mb-7">
         <div className="flex items-start">
@@ -148,7 +162,7 @@ export default function AuthScreen() {
                   {i + 1}
                 </span>
                 <span className={`text-[10.5px] font-bold control-motion hidden sm:block ${step === i ? "text-[var(--tx)]" : "text-[var(--tx-faint)]"}`}>
-                  {label}
+                  {t(label)}
                 </span>
               </div>
             </div>
@@ -170,10 +184,10 @@ export default function AuthScreen() {
                     <LogoMark size={72} />
                   </div>
                   <div className="font-display font-bold text-[30px] text-[var(--tx)] mt-4 leading-none">MAXandra</div>
-                  <div className="text-[12px] text-[var(--tx-dim)] font-medium mt-2">Мессенджер</div>
+                  <div className="text-[12px] text-[var(--tx-dim)] font-medium mt-2">{t("Мессенджер")}</div>
                   <p className="text-[14.5px] text-[var(--tx-dim)] mt-4 leading-relaxed max-w-[420px]">
-                    Личные и групповые чаты, каналы, истории и видеосообщения-кружки.
-                    Сообщения надёжно хранятся и мгновенно синхронизируются между вашими устройствами.
+                    {t("Личные и групповые чаты, каналы, истории и видеосообщения-кружки.")}{" "}
+                    {t("Сообщения надёжно хранятся и мгновенно синхронизируются между вашими устройствами.")}
                   </p>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3 mt-7">
@@ -181,14 +195,14 @@ export default function AuthScreen() {
                     <div key={f.t} className="glass-soft rounded-2xl p-3.5 flex items-start gap-3">
                       <span className="text-[var(--acc)] shrink-0 mt-0.5">{f.icon}</span>
                       <span>
-                        <span className="block font-bold text-[13px] text-[var(--tx)]">{f.t}</span>
-                        <span className="block text-[11.5px] text-[var(--tx-dim)] mt-0.5 leading-snug">{f.d}</span>
+                        <span className="block font-bold text-[13px] text-[var(--tx)]">{t(f.t)}</span>
+                        <span className="block text-[11.5px] text-[var(--tx-dim)] mt-0.5 leading-snug">{t(f.d)}</span>
                       </span>
                     </div>
                   ))}
                 </div>
                 <GlassButton variant="primary" size="lg" className="w-full mt-7" onClick={() => go(1)}>
-                  Далее
+                  {t("Далее")}
                 </GlassButton>
               </div>
             )}
@@ -199,13 +213,13 @@ export default function AuthScreen() {
                 <div className="flex items-center gap-3.5">
                   <span className="glass-soft rounded-2xl p-3 text-[var(--acc)]"><IconMoon size={24} /></span>
                   <div>
-                    <div className="font-display font-bold text-[21px] text-[var(--tx)] leading-tight">Сделайте своим</div>
-                    <div className="text-[12.5px] text-[var(--tx-dim)] mt-0.5">Оформление применится сразу и сохранится</div>
+                    <div className="font-display font-bold text-[21px] text-[var(--tx)] leading-tight">{t("Сделайте своим")}</div>
+                    <div className="text-[12.5px] text-[var(--tx-dim)] mt-0.5">{t("Оформление применится сразу и сохранится")}</div>
                   </div>
                 </div>
 
                 <div className="mt-6">
-                  <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-2.5">Тема</div>
+                  <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-2.5">{t("Тема")}</div>
                   <div className="theme-grid grid-cols-2 sm:grid-cols-3">
                     {THEME_OPTIONS.map((t) => (
                       <ThemePreview
@@ -221,24 +235,24 @@ export default function AuthScreen() {
                 <div className="glass-soft rounded-2xl p-4 mt-5 flex items-center gap-4">
                   <span className="text-[var(--acc)] shrink-0"><IconGlass size={26} /></span>
                   <div className="flex-1 min-w-0">
-                    <div className="font-bold text-[14.5px] text-[var(--tx)]">Эффект стекла</div>
+                    <div className="font-bold text-[14.5px] text-[var(--tx)]">{t("Эффект стекла")}</div>
                     <div className="text-[12px] text-[var(--tx-dim)] mt-0.5 leading-snug">
-                      Живые панели с мягким размытием. На слабом устройстве автоматически включается плотное стекло.
+                      {t("Живые панели с мягким размытием. На слабом устройстве автоматически включается плотное стекло.")}
                     </div>
                   </div>
                   <Toggle
                     checked={settings.glass > 0}
                     onChange={(v) => updateSettings({ glass: v ? 100 : 0 })}
-                    label="Эффект стекла"
+                    label={t("Эффект стекла")}
                   />
                 </div>
 
                 <div className="flex gap-3 mt-7">
                   <GlassButton variant="soft" size="lg" className="flex-1" onClick={() => go(0)}>
-                    <IconBack size={17} /> Назад
+                    <IconBack size={17} /> {t("Назад")}
                   </GlassButton>
                   <GlassButton variant="primary" size="lg" className="flex-[1.4]" onClick={() => go(2)}>
-                    Далее
+                    {t("Далее")}
                   </GlassButton>
                 </div>
               </div>
@@ -256,7 +270,7 @@ export default function AuthScreen() {
                   {([["login", "Вход"], ["register", "Регистрация"]] as const).map(([m, label]) => (
                     <button key={m} type="button" onClick={() => { setMode(m); setError(null); }}
                       className={`liquid-segment control-motion py-2.5 text-[14px] font-bold cursor-pointer ${mode === m ? "is-active" : ""}`}>
-                      <span className="relative z-10">{label}</span>
+                      <span className="relative z-10">{t(label)}</span>
                     </button>
                   ))}
                 </div>
@@ -265,19 +279,19 @@ export default function AuthScreen() {
                   <>
                     {mode === "register" && (
                       <div className="space-y-3">
-                        <input className="field" placeholder="Имя и фамилия" value={name} maxLength={40}
+                        <input className="field" placeholder={t("Имя и фамилия")} value={name} maxLength={40}
                           onChange={(e) => setName(e.target.value)} autoComplete="name" />
-                        <input className="field" placeholder="Логин" value={username} maxLength={24}
+                        <input className="field" placeholder={t("Логин")} value={username} maxLength={24}
                           onChange={(e) => setUsername(e.target.value)} autoComplete="username"
                           onKeyDown={(e) => e.key === "Enter" && void submit()} />
-                        <input className="field" placeholder="Email (для восстановления аккаунта)" value={email} maxLength={254}
+                        <input className="field" placeholder={t("Email (для восстановления аккаунта)")} value={email} maxLength={254}
                           onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-                        <input className="field" placeholder="Номер телефона *" type="tel" inputMode="tel" value={phone} maxLength={20}
+                        <input className="field" placeholder={t("Номер телефона *")} type="tel" inputMode="tel" value={phone} maxLength={20}
                           onChange={(e) => setPhone(e.target.value)} autoComplete="tel" />
                         <p className="text-[11.5px] text-[var(--tx-faint)] leading-relaxed px-0.5">
-                          Обязательно: по номеру вас будут находить в контактах. Код по SMS не потребуется — подтверждение аккаунта идёт через email.
+                          {t("Обязательно: по номеру вас будут находить в контактах. Код по SMS не потребуется — подтверждение аккаунта идёт через email.")}
                         </p>
-                        <input className="field" placeholder="Пароль" type="password" value={password}
+                        <input className="field" placeholder={t("Пароль")} type="password" value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           autoComplete="new-password"
                           onKeyDown={(e) => e.key === "Enter" && void submit()} />
@@ -285,10 +299,10 @@ export default function AuthScreen() {
                     )}
                     {mode === "login" && (
                       <>
-                        <input className="field" placeholder="Логин" value={username} maxLength={24}
+                        <input className="field" placeholder={t("Логин")} value={username} maxLength={24}
                         onChange={(e) => setUsername(e.target.value)} autoComplete="username"
                         onKeyDown={(e) => e.key === "Enter" && void submit()} />
-                      <input className="field" placeholder="Пароль" type="password" value={password}
+                      <input className="field" placeholder={t("Пароль")} type="password" value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         autoComplete="current-password"
                         onKeyDown={(e) => e.key === "Enter" && void submit()} />
@@ -305,7 +319,7 @@ export default function AuthScreen() {
                           <IconCheck size={13} sw={3.4} />
                         </button>
                         <span className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
-                          Согласен с <button type="button" onClick={(e) => { e.stopPropagation(); setShowTerms(true); }} className="text-[var(--acc)] hover:underline font-medium">Пользовательским соглашением</button>
+                          {t("Согласен с")} <button type="button" onClick={(e) => { e.stopPropagation(); setShowTerms(true); }} className="text-[var(--acc)] hover:underline font-medium">{t("Пользовательским соглашением")}</button>
                         </span>
                       </label>
                       <label className="flex items-start gap-3 cursor-pointer select-none">
@@ -315,7 +329,7 @@ export default function AuthScreen() {
                           <IconCheck size={13} sw={3.4} />
                         </button>
                         <span className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
-                          Согласен с <button type="button" onClick={(e) => { e.stopPropagation(); setShowPrivacy(true); }} className="text-[var(--acc)] hover:underline font-medium">Политикой конфиденциальности</button>
+                          {t("Согласен с")} <button type="button" onClick={(e) => { e.stopPropagation(); setShowPrivacy(true); }} className="text-[var(--acc)] hover:underline font-medium">{t("Политикой конфиденциальности")}</button>
                         </span>
                       </label>
                     </div>
@@ -327,13 +341,13 @@ export default function AuthScreen() {
                       style={remember ? { background: "var(--acc)" } : undefined}>
                       <IconCheck size={13} sw={3.4} />
                     </button>
-                    <span className="text-[13.5px] text-[var(--tx-dim)] font-medium">Запомнить меня на этом устройстве</span>
+                    <span className="text-[13.5px] text-[var(--tx-dim)] font-medium">{t("Запомнить меня на этом устройстве")}</span>
                   </label>
 
                   {mode === "login" && (
                     <button type="button" onClick={() => { setResetOpen(true); setResetStep("request"); setResetError(null); setResetDone(false); }}
                       className="text-[12.5px] font-semibold text-[var(--acc)] hover:underline cursor-pointer">
-                      Забыли пароль?
+                      {t("Забыли пароль?")}
                     </button>
                   )}
 
@@ -348,7 +362,7 @@ export default function AuthScreen() {
                               .then(() => pushToast("info", "Письмо отправлено", "Проверьте почту"))
                               .catch((e) => pushToast("error", "Не удалось отправить письмо", e instanceof Error ? e.message : undefined));
                           }}>
-                          Отправить письмо повторно
+                          {t("Отправить письмо повторно")}
                         </button>
                       )}
                     </div>
@@ -361,13 +375,13 @@ export default function AuthScreen() {
                       </GlassButton>
                       <GlassButton variant="primary" size="lg" className="flex-1" onClick={() => void submit()} disabled={busy}>
                         {busy ? <Spinner size={19} /> :
-                          mode === "login" ? "Войти" : "Создать аккаунт"}
+                          t(mode === "login" ? "Войти" : "Создать аккаунт")}
                       </GlassButton>
                     </>
                   </div>
 
                   <p className="text-[12.5px] text-[var(--tx-faint)] leading-relaxed mt-3 text-center">
-                    Сообщения синхронизируются между вашими устройствами.
+                    {t("Сообщения синхронизируются между вашими устройствами.")}
                   </p>
                 </div>
               </div>
@@ -378,7 +392,7 @@ export default function AuthScreen() {
       {/* ===== Кнопка поддержки на приветственном экране (шаг 0) ===== */}
       {step === 0 && (
         <GlassButton variant="soft" size="md" className="w-full max-w-[560px] mt-4" onClick={handleSupport}>
-          <IconMegaphone size={16} /> Написать в поддержку
+          <IconMegaphone size={16} /> {t("Написать в поддержку")}
         </GlassButton>
       )}
 

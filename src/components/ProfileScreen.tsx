@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import * as db from "../lib/db";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 import { formatBytes, formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
 import { formatBirthDate, isBirthdayToday } from "../lib/birthDate";
 import { useAppVersion } from "../lib/appVersion";
@@ -31,6 +32,7 @@ function fileBadge(name?: string | null): { label: string; color: string } {
 /** Страница профиля: карточка аккаунта, «Мой контент» и выход. Настройки мессенджера — на отдельной странице. */
 export default function ProfileScreen() {
   const { user, saveProfile, logout, pushToast, tick, setTab } = useApp();
+  const { t } = useI18n();
   const appVersion = useAppVersion();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(user?.name ?? "");
@@ -102,7 +104,7 @@ export default function ProfileScreen() {
                 <Avatar name={user.name} avatar={user.avatar} video={user.video_avatar} size={104} />
               </span>
               <input ref={avatarRef} type="file" accept="image/*" hidden onChange={(e) => { void pickAvatar(e.target.files?.[0]); e.target.value = ""; }} />
-              <button onClick={() => avatarRef.current?.click()} aria-label="Сменить фото" title="Сменить фото"
+              <button onClick={() => avatarRef.current?.click()} aria-label={t("Сменить фото")} title={t("Сменить фото")}
                 className="absolute bottom-1 right-1 w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion"
                 style={{ background: "var(--acc)" }}>
                 {savingAvatar ? <Spinner size={16} /> : <IconCamera size={17} sw={2} />}
@@ -123,7 +125,7 @@ export default function ProfileScreen() {
               <button type="button" onClick={() => avatarRef.current?.click()}
                 className="glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
                 <IconCamera size={21} />
-                <span className="text-[11.5px] font-bold">Выбрать фото</span>
+                <span className="text-[11.5px] font-bold">{t("Выбрать фото")}</span>
               </button>
               <button type="button" onClick={startEdit}
                 className={`rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 control-motion cursor-pointer ${editing ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "glass-soft text-[var(--tx)] hover:border-[var(--g-border-hi)]"}`}>
@@ -133,7 +135,7 @@ export default function ProfileScreen() {
               <button type="button" onClick={() => setTab("settings")}
                 className="glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
                 <IconGear size={21} />
-                <span className="text-[11.5px] font-bold">Настройки</span>
+                <span className="text-[11.5px] font-bold">{t("Настройки")}</span>
               </button>
             </div>
             <div className="w-full flex justify-center"><PinnedMusicPill userId={user.id} /></div>
@@ -143,7 +145,7 @@ export default function ProfileScreen() {
             <div className="mt-2 w-full glass-soft rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-left">
               <span className="text-[var(--acc)] shrink-0"><IconVideo size={18} /></span>
               <span className="min-w-[120px] flex-1">
-                <span className="block text-[13px] font-bold text-[var(--tx)]">Видеоаватар</span>
+                <span className="block text-[13px] font-bold text-[var(--tx)]">{t("Видеоаватар")}</span>
                 <span className="block text-[11.5px] text-[var(--tx-faint)] leading-snug">Короткое видео вместо фото · MP4/WebM до 8 МБ</span>
               </span>
               <GlassButton variant="soft" size="sm" disabled={savingVideoAvatar}
@@ -158,20 +160,20 @@ export default function ProfileScreen() {
             {editing && (
               <div className="mt-4 w-full text-left space-y-3">
                 <div>
-                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">Имя</label>
+                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">{t("Имя")}</label>
                   <input className="field" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
                 </div>
                 <div>
-                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">Логин</label>
+                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">{t("Логин")}</label>
                   <input className="field" value={username} onChange={(e) => setUsername(e.target.value)} maxLength={24} />
                 </div>
                 <div>
-                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">О себе</label>
+                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">{t("О себе")}</label>
                   <input className="field" placeholder="Пара слов о себе" value={status} onChange={(e) => setStatus(e.target.value)} maxLength={70} />
                 </div>
                 <div className="flex gap-2 pt-1">
-                  <GlassButton variant="soft" className="flex-1" onClick={() => { setEditing(false); setName(user.name); setUsername(user.username); setStatus(user.status); }}>Отмена</GlassButton>
-                  <GlassButton variant="primary" className="flex-1" onClick={() => void applyEdit()}>Сохранить</GlassButton>
+                  <GlassButton variant="soft" className="flex-1" onClick={() => { setEditing(false); setName(user.name); setUsername(user.username); setStatus(user.status); }}>{t("Отмена")}</GlassButton>
+                  <GlassButton variant="primary" className="flex-1" onClick={() => void applyEdit()}>{t("Сохранить")}</GlassButton>
                 </div>
               </div>
             )}
@@ -183,7 +185,7 @@ export default function ProfileScreen() {
           <div className="px-4 py-3.5 flex items-center gap-3 border-b border-[var(--g-border)]">
             <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconPhone size={18} /></span>
             <span className="min-w-0 flex-1 text-left">
-              <span className="block text-[11.5px] font-bold text-[var(--tx-faint)]">Телефон</span>
+              <span className="block text-[11.5px] font-bold text-[var(--tx-faint)]">{t("Телефон")}</span>
               <span className="block text-[14px] font-bold text-[var(--tx)] truncate">{user.phone || "Не указан"}</span>
             </span>
             <button type="button" onClick={() => setTab("settings")}
@@ -192,7 +194,7 @@ export default function ProfileScreen() {
           <div className="px-4 py-3.5 flex items-center gap-3">
             <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconEdit size={18} /></span>
             <span className="min-w-0 flex-1 text-left">
-              <span className="block text-[11.5px] font-bold text-[var(--tx-faint)]">Имя пользователя</span>
+              <span className="block text-[11.5px] font-bold text-[var(--tx-faint)]">{t("Имя пользователя")}</span>
               <span className="block text-[14px] font-bold text-[var(--tx)] truncate">@{user.username}</span>
             </span>
           </div>
@@ -328,7 +330,7 @@ export default function ProfileScreen() {
 
         <div>
           <GlassButton variant="danger" size="lg" className="w-full" onClick={logout}>
-            <IconLogout size={18} /> Выйти из аккаунта
+            <IconLogout size={18} /> {t("Выйти из аккаунта")}
           </GlassButton>
           <div className="text-center text-[12px] text-[var(--tx-faint)] mt-4 pb-2 flex flex-col items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full glass-soft px-3 py-1 text-[11px] font-semibold text-[var(--tx-dim)] select-none" title={`Установленная версия: ${appVersion}`} data-app-version={appVersion}>

@@ -1,5 +1,6 @@
 import type { ThemeId } from "../lib/db";
 import { IconCheck } from "./ui";
+import { useI18n } from "../lib/i18n";
 
 export const THEME_OPTIONS: Array<{ id: ThemeId; label: string; description: string }> = [
   { id: "midnight", label: "Полночь", description: "Сапфировое стекло логотипа" },
@@ -21,11 +22,12 @@ export function ThemePreview({
   compact?: boolean;
   onSelect: (id: ThemeId) => void;
 }) {
+  const { t } = useI18n();
   return (
     <button
       type="button"
       onClick={() => onSelect(option.id)}
-      aria-label={option.label}
+      aria-label={t(option.label)}
       aria-pressed={active}
       className={`theme-card liquid-hit control-motion ${compact ? "theme-card--compact" : ""} ${active ? "is-active" : ""}`}
     >
@@ -34,8 +36,8 @@ export function ThemePreview({
         <span className="theme-card-bubble theme-card-bubble--a" />
       </span>
       <span className="theme-card-meta">
-        <span className="theme-card-label">{option.label}</span>
-        {!compact && <span className="theme-card-desc">{option.description}</span>}
+        <span className="theme-card-label">{t(option.label)}</span>
+        {!compact && <span className="theme-card-desc">{t(option.description)}</span>}
       </span>
       {active && (
         <span className="theme-card-check" aria-hidden="true">

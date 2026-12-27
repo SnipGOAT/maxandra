@@ -54,6 +54,7 @@ import { installPullToRefresh, reloadMessenger } from "./lib/reloadApp";
 import { deepLinkAppPath, initDeepLinkListener, parseAutoLoginCode, setDeepLinkHandler } from "./lib/deepLink";
 import { NewYearDecorations } from "./components/NewYearDecorations";
 import { GlassButton, IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
+import { setLanguage, translate, useI18n } from "./lib/i18n";
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
    вкладки навигации, а под-экраны раздела «Настройки» (см. SettingsScreen). */
 
@@ -77,6 +78,8 @@ function Root() {
   /* Интро-заставка показывается при каждом запуске/перезагрузке страницы:
      минимум SPLASH_MIN_MS, а если загрузка дольше — до готовности приложения. */
   const [splashElapsed, setSplashElapsed] = useState(false);
+  /* Язык интерфейса синхронизируется с настройками аккаунта/пред-настройками входа. */
+  useEffect(() => { setLanguage(settings.prefs.language); }, [settings.prefs.language]);
   useEffect(() => {
     const t = window.setTimeout(() => setSplashElapsed(true), SPLASH_MIN_MS);
     return () => window.clearTimeout(t);
@@ -158,6 +161,22 @@ function Root() {
       }
     } catch { /* noop */ }
   }, [user]);
+
+  /* Полные имена контактов из телефонной книги подтягиваем сразу после входа,
+     чтобы они применялись в чатах/профилях/уведомлениях, а не только на экране «Контакты». */
+  useEffect(() => {
+    if (!user?.id) return;
+    let alive = true;
+    (async () => {
+      try {
+        const rows = await net.apiContactSuggestions();
+        if (!alive || !rows) return;
+        db.cachePublicUsers(rows);
+        db.applyServerContactNames(rows);
+      } catch { /* контакты недоступны — не критично */ }
+    })();
+    return () => { alive = false; };
+  }, [user?.id]);
 
   /* Приглашение /?ref=<username>: параметр из URL запоминаем и убираем;
      после восстановления сессии/входа эффект повторится уже с user и откроет
@@ -271,6 +290,7 @@ function Root() {
     if (!("serviceWorker" in navigator)) return;
     const onSwMessage = (e: MessageEvent) => {
       const d = e.data as { type?: string; chatId?: string; messageId?: string } | null;
+      if (d?.type === "NAVIGATE_TO_FRIENDS") { navigate("/friends"); return; }
       if (!d || d.type !== "NAVIGATE_TO_CHAT" || !d.chatId) return;
       setTab("chats");
       openChat(d.chatId, d.messageId ? { highlight: d.messageId } : undefined);
@@ -291,7 +311,12 @@ function Root() {
       openChat(chatId, messageId ? { highlight: messageId } : undefined);
     };
     window.addEventListener("maxandra:navigate-chat", onNavigateChat);
-    return () => window.removeEventListener("maxandra:navigate-chat", onNavigateChat);
+    const onNavigateFriends = () => { navigate("/friends"); };
+    window.addEventListener("maxandra:navigate-friends", onNavigateFriends);
+    return () => {
+      window.removeEventListener("maxandra:navigate-chat", onNavigateChat);
+      window.removeEventListener("maxandra:navigate-friends", onNavigateFriends);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -441,11 +466,11 @@ function Splash() {
           <span className="splash-logo"><LogoMark size={82} /></span>
         </div>
         <div className="splash-title font-display font-bold text-[25px] text-[var(--tx)]">MAXandra</div>
-        <div className="splash-sub text-[12.5px] text-[var(--tx-dim)]">Мессенджер</div>
+        <div className="splash-sub text-[12.5px] text-[var(--tx-dim)]">{translate("Мессенджер")}</div>
         <div className="splash-progress" aria-hidden="true"><span className="splash-progress-bar" /></div>
         <div className="splash-status flex items-center gap-2.5 text-[13px] text-[var(--tx-dim)]">
           <Spinner size={16} className="text-[var(--acc)]" />
-          <span>Подключаемся к серверу…</span>
+          <span>{translate("Подключаемся к серверу…")}</span>
         </div>
       </div>
     </motion.div>
@@ -456,13 +481,14 @@ function TitleManager() {
   const { user, tick } = useApp();
   const unread = useMemo(() => (user ? db.listChats(user.id).reduce((s, c) => s + c.unread, 0) : 0), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    document.title = unread > 0 ? `(${unread}) MAXandra` : "MAXandra — мессенджер";
+    document.title = unread > 0 ? `(${unread}) MAXandra` : "MAXandra";
   }, [unread]);
   return null;
 }
 
 function Shell() {
   const { user, tab, chatId } = useApp();
+  const { t } = useI18n();
   const route = useRoute();
   const searchPage = route.name === "search";
   const TAB_ORDER: Tab[] = ["chats", "friends", "settings", "admin", "profile"];
@@ -485,14 +511,14 @@ function Shell() {
       {/* левая навигация (desktop) */}
       <nav className="hidden md:flex w-[78px] shrink-0 flex-col items-center py-5 gap-1.5 glass-panel glass-panel--side overflow-y-auto scroll-slim">
         <div className="mb-4"><LogoMark size={42} /></div>
-        <NavBtn t="chats" label="Чаты"><IconChats size={20} /></NavBtn>
-        <NavBtn t="friends" label="Друзья"><IconUsers size={20} /></NavBtn>
-        <NavBtn t="settings" label="Настройки"><IconGear size={20} /></NavBtn>
+        <NavBtn t="chats" label={t("Чаты")}><IconChats size={20} /></NavBtn>
+        <NavBtn t="friends" label={t("Друзья")}><IconUsers size={20} /></NavBtn>
+        <NavBtn t="settings" label={t("Настройки")}><IconGear size={20} /></NavBtn>
         {user.is_admin === 1 && (
-          <NavBtn t="admin" label="Админка"><IconShieldCheck size={20} /></NavBtn>
+          <NavBtn t="admin" label={t("Админка")}><IconShieldCheck size={20} /></NavBtn>
         )}
         <div className="flex-1" />
-        <NavBtn t="profile" label="Профиль"><IconProfile size={20} /></NavBtn>
+        <NavBtn t="profile" label={t("Профиль")}><IconProfile size={20} /></NavBtn>
       </nav>
 
       {searchPage ? (
@@ -558,9 +584,9 @@ function Shell() {
           <div className="flex-1 flex items-center justify-center">
             <div className="glass rounded-3xl px-7 py-6 text-center max-w-[340px]">
               <div className="flex justify-center mb-3"><LogoMark size={46} /></div>
-              <div className="font-display font-bold text-[17px] text-[var(--tx)]">Выберите чат</div>
+              <div className="font-display font-bold text-[17px] text-[var(--tx)]">{t("Выберите чат")}</div>
               <p className="text-[13.5px] text-[var(--tx-dim)] mt-2 leading-relaxed">
-                Откройте диалог из списка слева — или создайте новый чат, группу или канал.
+                {t("Откройте диалог из списка слева — или создайте новый чат, группу или канал.")}
               </p>
             </div>
           </div>
@@ -581,11 +607,11 @@ function Shell() {
         style={{
           paddingBottom: "env(safe-area-inset-bottom)",
         }}>
-        <MobileTabBtn t="chats" label="Чаты"><IconChats size={21} /></MobileTabBtn>
-        <MobileTabBtn t="friends" label="Друзья"><IconUsers size={21} /></MobileTabBtn>
-        <MobileTabBtn t="settings" label="Настройки"><IconGear size={21} /></MobileTabBtn>
-        {user.is_admin === 1 && <MobileTabBtn t="admin" label="Админка"><IconShieldCheck size={21} /></MobileTabBtn>}
-        <MobileTabBtn t="profile" label="Профиль"><IconProfile size={21} /></MobileTabBtn>
+        <MobileTabBtn t="chats" label={t("Чаты")}><IconChats size={21} /></MobileTabBtn>
+        <MobileTabBtn t="friends" label={t("Друзья")}><IconUsers size={21} /></MobileTabBtn>
+        <MobileTabBtn t="settings" label={t("Настройки")}><IconGear size={21} /></MobileTabBtn>
+        {user.is_admin === 1 && <MobileTabBtn t="admin" label={t("Админка")}><IconShieldCheck size={21} /></MobileTabBtn>}
+        <MobileTabBtn t="profile" label={t("Профиль")}><IconProfile size={21} /></MobileTabBtn>
       </div>
       )}
       {/* отступ под нижнюю панель — только у списка/панели слева; main (чат) не паддим */}

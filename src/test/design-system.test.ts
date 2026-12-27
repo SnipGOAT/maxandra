@@ -531,7 +531,7 @@ describe("production Toggle accessibility contract", () => {
     expect(byFile("AuthScreen.tsx")).toHaveLength(1);
     expect(callers.length).toBeGreaterThan(11);
     for (const caller of callers) {
-      expect(caller.props, `${caller.path} Toggle lacks a non-empty label`).toMatch(/\blabel\s*=\s*(["'])\S[\s\S]*?\1/);
+      expect(caller.props, `${caller.path} Toggle lacks a non-empty label`).toMatch(/\blabel\s*=\s*(?:"[^"]+"|'[^']+'|\{\s*t\(\s*"[^"]+"\s*\)\s*\})/);
     }
   });
 });

@@ -1261,11 +1261,17 @@ html[data-energy-interface="0"] .chat-root .chat-feed { animation: none !importa
 
 @media (prefers-reduced-motion: reduce) {
   .emoji-anim,
+  .energy-emoji-panel,
+  .sticker-anim,
   .chat-wallpaper-layer,
   .message-highlight { animation: none !important; }
 }
 html[data-reduced-motion="1"] .emoji-anim,
+html[data-reduced-motion="1"] .energy-emoji-panel,
+html[data-reduced-motion="1"] .sticker-anim,
 html[data-reduced-motion="1"] .chat-wallpaper-layer,
 html[data-reduced-motion="1"] .message-highlight,
 html[data-motion="off"] .emoji-anim,
+html[data-motion="off"] .energy-emoji-panel,
+html[data-motion="off"] .sticker-anim,
 html[data-motion="off"] .message-highlight { animation: none !important; }

@@ -95,4 +95,29 @@ describe("native desktop and mobile reload/version/menu features", () => {
     expect(ui).toContain('from "lucide-react"');
     expect(ui).not.toContain("function base(");
   });
+
+  it("uses the MAXandra tab title and shows live/call elapsed timers", () => {
+    expect(readFileSync("index.html", "utf8")).toContain("<title>MAXandra</title>");
+    const app = readFileSync("src/App.tsx", "utf8");
+    expect(app).toContain('document.title = unread > 0 ? `(${unread}) MAXandra` : "MAXandra";');
+    const live = readFileSync("src/components/LiveModal.tsx", "utf8");
+    expect(live).toContain("liveElapsedSec");
+    expect(live).toContain("live.started_at");
+    expect(live).toContain("LIVE");
+    const nativeDownload = readFileSync("android/app/src/main/java/com/maxandra/app/FileDownloadPlugin.java", "utf8");
+    expect(nativeDownload).toContain("ACTION_CREATE_DOCUMENT");
+    expect(nativeDownload).toContain("MediaStore.Downloads");
+    expect(readFileSync("android/app/src/main/java/com/maxandra/app/MainActivity.java", "utf8")).toContain("FileDownloadPlugin.class");
+    expect(readFileSync("src/components/SettingsScreen.tsx", "utf8")).toContain("data-download-location");
+  });
+
+  it("expands the animated emoji palette with varied animations", () => {
+    const chat = readFileSync("src/components/ChatView.tsx", "utf8");
+    const block = chat.match(/const INPUT_EMOJIS = \[([\s\S]*?)\];/)?.[1] || "";
+    const emojis = block.match(/"[^"]+"/g) || [];
+    expect(emojis.length).toBeGreaterThanOrEqual(100);
+    expect(chat).toContain("stickers.stickerAnimationClass(e)");
+    const stickers = readFileSync("src/lib/stickers.ts", "utf8");
+    expect(stickers).toContain("стабильно разнообразная анимация");
+  });
 });
