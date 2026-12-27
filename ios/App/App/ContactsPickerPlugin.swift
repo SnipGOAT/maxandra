@@ -27,14 +27,14 @@ public class ContactsPickerPlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerD
         }
     }
 
-    func contactPicker(_ picker: CNContactPickerViewController, didSelect contact: CNContact) {
+    public func contactPicker(_ picker: CNContactPickerViewController, didSelect contact: CNContact) {
         let name = CNContactFormatter.string(from: contact, style: .fullName) ?? ""
         let phone = contact.phoneNumbers.first?.value.stringValue ?? ""
         pendingPickCall?.resolve(["name": name, "phone": phone])
         pendingPickCall = nil
     }
 
-    func contactPickerDidCancel(_ picker: CNContactPickerViewController) {
+    public func contactPickerDidCancel(_ picker: CNContactPickerViewController) {
         pendingPickCall?.resolve()
         pendingPickCall = nil
     }
@@ -44,7 +44,7 @@ public class ContactsPickerPlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerD
         store.requestAccess(for: .contacts) { granted, _ in
             if !granted {
                 DispatchQueue.main.async {
-                    call.reject("Доступ к контактам запрещён")
+                    call.reject("Contacts access is denied")
                 }
                 return
             }
@@ -76,7 +76,7 @@ public class ContactsPickerPlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerD
                     }
                 } catch {
                     DispatchQueue.main.async {
-                        call.reject("Не удалось прочитать контакты", nil, error)
+                        call.reject("Could not read contacts", nil, error)
                     }
                 }
             }
