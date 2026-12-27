@@ -90,7 +90,7 @@ export const DEFAULT_PREFS: Prefs = {
 };
 const NOTIF_TYPE_PREF: Record<string, keyof Prefs> = {
   message: "notifyMessages", mention: "notifyMessages",
-  reaction: "notifyReactions", friend: "notifyFriends",
+  reaction: "notifyReactions", friend: "notifyFriends", contact: "notifyFriends",
   call: "notifyCalls", live: "notifyLive",
 };
 /** Включён ли этот тип уведомлений в настройках (неизвестные типы не блокируются). */
@@ -1407,7 +1407,7 @@ export function ensureSavedChat(meId: string): string {
     [meId]
   );
   if (existing) return existing.id;
-  const id = uid();
+  const id = uniqueChatId();
   const nowTs = Date.now();
   mutate((d) => {
     d.run("INSERT INTO chats(id,type,title,avatar,created_by,created_at) VALUES(?,'direct',NULL,NULL,?,?)", [id, meId, nowTs]);
@@ -1424,7 +1424,36 @@ function applyDefaultAutoDelete(meId: string, chatId: string): void {
   } catch { /* настройки недоступны — пропускаем */ }
 }
 
-export function openDirectChat(meId: string, otherId: string): string {
+const PENDING_DIRECT_PREFIX = "pending-direct:";
+/** Временный id ещё не созданного личного чата: чат появится на сервере только после первого сообщения/черновика. */
+export function isPendingDirectId(chatId: string): boolean { return String(chatId || "").startsWith(PENDING_DIRECT_PREFIX); }
+export function pendingDirectId(otherId: string): string { return PENDING_DIRECT_PREFIX + otherId; }
+export function pendingDirectOtherId(chatId: string): string | null {
+  const id = String(chatId || "");
+  return id.startsWith(PENDING_DIRECT_PREFIX) ? id.slice(PENDING_DIRECT_PREFIX.length) : null;
+}
+export function getPendingDirectMeta(chatId: string, meId: string): ChatMeta | null {
+  const otherId = pendingDirectOtherId(chatId);
+  if (!otherId || !meId) return null;
+  const other = getUser(otherId);
+  const me = getUser(meId);
+  if (!other || !me) return null;
+  return {
+    id: chatId, type: "direct", title: "", avatar: null, videoAvatar: null, wallpaper: null,
+    description: "", privacy: "private", inviteLink: null, myRole: "member",
+    other, members: [{ ...me, role: "owner" }, { ...other, role: "member" }], autoDeleteTimer: 0,
+  };
+}
+/** Уникальный id чата: проверяем локальную БД, чтобы две группы/канала не получили одинаковый id. */
+function uniqueChatId(): string {
+  for (let i = 0; i < 8; i++) {
+    const id = uid();
+    if (!get("SELECT 1 FROM chats WHERE id=?", [id])) return id;
+  }
+  return uid() + "-" + Date.now().toString(36);
+}
+/** Найти существующий личный чат двух пользователей (без создания). */
+export function findDirectChatId(meId: string, otherId: string): string | null {
   const existing = get<{ id: string }>(
     `SELECT c.id FROM chats c
      JOIN chat_members m1 ON m1.chat_id=c.id AND m1.user_id=?
@@ -1432,15 +1461,25 @@ export function openDirectChat(meId: string, otherId: string): string {
      WHERE c.type='direct' LIMIT 1`,
     [meId, otherId]
   );
-  if (existing) return existing.id;
-  const id = uid();
+  return existing?.id ?? null;
+}
+/** Открыть личный чат: если переписки ещё нет — вернуть временный id, не создавая чат на сервере. */
+export function openDirectChat(meId: string, otherId: string): string {
+  return findDirectChatId(meId, otherId) ?? pendingDirectId(otherId);
+}
+const directChatReady = new Map<string, Promise<boolean>>();
+/** Материализовать личный чат (первое сообщение или черновик): создаёт строку локально и на сервере. */
+export function materializeDirectChat(meId: string, otherId: string): string {
+  const existing = findDirectChatId(meId, otherId);
+  if (existing) return existing;
+  const id = uniqueChatId();
   const nowTs = Date.now();
   mutate((d) => {
     d.run("INSERT INTO chats(id,type,title,avatar,created_by,created_at) VALUES(?,'direct',NULL,NULL,?,?)", [id, meId, nowTs]);
     d.run("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [id, meId, "member", nowTs]);
     d.run("INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [id, otherId, "member", nowTs]);
   });
-  void net.push({
+  const ready = net.push({
     kind: "chat.upsert",
     row: { id, type: "direct", title: null, avatar: null, created_by: meId, created_at: nowTs },
     members: [
@@ -1451,7 +1490,9 @@ export function openDirectChat(meId: string, otherId: string): string {
     /* Сервер отклонил создание (например, blocked) — убираем фантомный чат из
        локальной БД свежим снапшотом, иначе он навсегда ломает переписку. */
     if (!okPush) void resyncNow();
+    return okPush;
   });
+  directChatReady.set(id, ready);
   applyDefaultAutoDelete(meId, id);
   return id;
 }
@@ -1461,7 +1502,7 @@ export function createGroup(meId: string, title: string, memberIds: string[], pr
   const t = title.trim();
   if (t.length < 2) throw new Error(__t("Название группы: минимум 2 символа"));
   if (memberIds.length === 0) throw new Error(__t("Добавьте хотя бы одного участника"));
-  const id = uid();
+  const id = uniqueChatId();
   const nowTs = Date.now();
   const slug = genSlugFromTitle(t);
   const priv = privacy === "public" ? "public" : "private";
@@ -1516,7 +1557,7 @@ export function genSlugFromTitle(title: string): string {
 export function createChannel(meId: string, title: string): string {
   const t = title.trim();
   if (t.length < 2) throw new Error(__t("Название канала: минимум 2 символа"));
-  const id = uid();
+  const id = uniqueChatId();
   const nowTs = Date.now();
   const slug = genSlugFromTitle(t);
   mutate((d) => {
@@ -1586,8 +1627,41 @@ export function joinChannel(channelId: string, userId: string): void {
   mutate((d) => d.run("INSERT OR IGNORE INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)", [channelId, userId, "member", nowTs]));
   net.push({ kind: "member.add", row: { chat_id: channelId, user_id: userId, role: "member", joined_at: nowTs } });
 }
+function wipeChatLocal(d: Database, chatId: string): void {
+  d.run("DELETE FROM messages WHERE chat_id=?", [chatId]);
+  d.run("DELETE FROM chat_members WHERE chat_id=?", [chatId]);
+  d.run("DELETE FROM pinned_chats WHERE chat_id=?", [chatId]);
+  d.run("DELETE FROM archived_chats WHERE chat_id=?", [chatId]);
+  d.run("DELETE FROM muted_chats WHERE chat_id=?", [chatId]);
+  d.run("DELETE FROM pinned_messages WHERE chat_id=?", [chatId]);
+  d.run("DELETE FROM drafts WHERE chat_id=?", [chatId]);
+  d.run("DELETE FROM chats WHERE id=?", [chatId]);
+}
+/** Выйти из группы/канала. Владелец передаёт роль админу; без админов или если ушёл последний — чат удаляется. */
 export function leaveChat(chatId: string, userId: string): void {
-  mutate((d) => d.run("DELETE FROM chat_members WHERE chat_id=? AND user_id=?", [chatId, userId]));
+  const meta = get<{ type: string }>("SELECT type FROM chats WHERE id=?", [chatId]);
+  const role = get<{ role: string }>("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?", [chatId, userId])?.role;
+  mutate((d) => {
+    if (meta && (meta.type === "group" || meta.type === "channel")) {
+      if (role === "owner") {
+        const admin = all<{ user_id: string }>(
+          "SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>? AND role='admin' ORDER BY joined_at ASC LIMIT 1",
+          [chatId, userId]
+        )[0];
+        if (admin) {
+          d.run("UPDATE chat_members SET role='owner' WHERE chat_id=? AND user_id=?", [chatId, admin.user_id]);
+        } else {
+          wipeChatLocal(d, chatId);
+          return;
+        }
+      }
+      d.run("DELETE FROM chat_members WHERE chat_id=? AND user_id=?", [chatId, userId]);
+      const left = all<{ n: number }>("SELECT COUNT(*) AS n FROM chat_members WHERE chat_id=?", [chatId])[0]?.n ?? 0;
+      if (left <= 0) wipeChatLocal(d, chatId);
+      return;
+    }
+    d.run("DELETE FROM chat_members WHERE chat_id=? AND user_id=?", [chatId, userId]);
+  });
   net.push({ kind: "member.remove", chat_id: chatId, user_id: userId });
 }
 export function listChannels(meId: string): Array<{ id: string; title: string; subscribed: boolean }> {
@@ -1702,17 +1776,13 @@ export function listChatMutes(chatId: string): Array<{ user_id: string; muted_un
   return all<{ user_id: string; muted_until: number }>("SELECT user_id, muted_until FROM chat_mutes WHERE chat_id=?", [chatId]);
 }
 export function deleteChat(chatId: string): void {
-  mutate((d) => {
-    d.run("DELETE FROM messages WHERE chat_id=?", [chatId]);
-    d.run("DELETE FROM chat_members WHERE chat_id=?", [chatId]);
-    d.run("DELETE FROM pinned_chats WHERE chat_id=?", [chatId]);
-    d.run("DELETE FROM archived_chats WHERE chat_id=?", [chatId]);
-    d.run("DELETE FROM muted_chats WHERE chat_id=?", [chatId]);
-    d.run("DELETE FROM pinned_messages WHERE chat_id=?", [chatId]);
-    d.run("DELETE FROM drafts WHERE chat_id=?", [chatId]);
-    d.run("DELETE FROM chats WHERE id=?", [chatId]);
-  });
-  net.push({ kind: "chat.delete", chat_id: chatId });
+  mutate((d) => wipeChatLocal(d, chatId));
+  net.push({ kind: "chat.delete", chat_id: chatId, scope: "all" });
+}
+/** Удалить личный чат только у себя: у собеседника переписка остаётся. */
+export function deleteChatForMe(chatId: string, userId: string): void {
+  mutate((d) => wipeChatLocal(d, chatId));
+  net.push({ kind: "chat.delete", chat_id: chatId, scope: "me", user_id: userId });
 }
 export function togglePin(userId: string, chatId: string): void {
   const on = !!get("SELECT 1 FROM pinned_chats WHERE user_id=? AND chat_id=?", [userId, chatId]);
@@ -2061,13 +2131,12 @@ export function sendMessage(args: {
      до срока (scheduled_ts) и доставляет серверным планировщиком, даже если
      приложение отправителя закрыто. */
   if (args.fileBlob) void idbPutBlob(row.id, args.fileBlob);
-  trackPush(
-    row.id,
-    net.push({ kind: "msg.upsert", row }, { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind },
-      args.fileBlob ? { blob: args.fileBlob, size: args.fileBlob.size } : null,
-      args.fileBlob || (args.fileData && args.fileData.length > 1024 * 1024) ? makeProgressCb(row.id) : undefined)
-      .then(async (ok) => { uploadProgress.delete(row.id); if (ok && args.fileBlob) await idbDelBlob(row.id); return ok; })
-  );
+  const pushMsg = () => net.push({ kind: "msg.upsert", row }, { chatId: row.chat_id, senderId: row.sender_id, senderName: args.senderName, preview, kind: row.kind },
+    args.fileBlob ? { blob: args.fileBlob, size: args.fileBlob.size } : null,
+    args.fileBlob || (args.fileData && args.fileData.length > 1024 * 1024) ? makeProgressCb(row.id) : undefined)
+    .then(async (ok) => { uploadProgress.delete(row.id); if (ok && args.fileBlob) await idbDelBlob(row.id); return ok; });
+  const chatReady = directChatReady.get(row.chat_id);
+  trackPush(row.id, chatReady ? chatReady.then(pushMsg, pushMsg) : pushMsg());
   return row;
 }
 export function scheduleMessage(args: { chatId: string; senderId: string; senderName: string; text: string; deliverAt: number }): MessageRow {
@@ -3042,6 +3111,12 @@ function applyRemoteOp(op: SyncOpLike): void {
     /* friend.add: у получателя ещё нет профиля заявителя в users (он не в чатах),
        без ресинка входящая заявка не отрисуется до перезагрузки. */
     if (op.kind === "chat.upsert" || op.kind === "member.add" || op.kind === "friend.add") scheduleChatResync();
+    /* Сообщение в чат, удалённый «у меня»: сервер снова его показывает — тянем снапшот. */
+    if (op.kind === "msg.upsert") {
+      const r = (op.row ?? op) as Record<string, unknown>;
+      const cid = r.chat_id == null ? "" : String(r.chat_id);
+      if (cid && !get("SELECT 1 FROM chats WHERE id=?", [cid])) scheduleChatResync();
+    }
     /* Публичная история от незнакомого автора: строки users для него ещё нет —
        без ресинка в ленте историй вместо имени показывается «…». */
     if (op.kind === "story.add") {

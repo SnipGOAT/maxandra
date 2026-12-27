@@ -75,10 +75,16 @@ self.addEventListener('push', (event) => {
       messageId,
       senderId,
       senderName,
+      userId: data.userId,
+      username: data.username,
       type,
       /* Роутер мессенджера понимает путь /chat/:id (query ?chat= раньше игнорировался,
          и клик открывал список чатов вместо нужного диалога). */
-      url: type === 'friend' ? '/friends' : (chatId ? `/chat/${chatId}${messageId ? `?highlight=${encodeURIComponent(messageId)}` : ''}` : '/'),
+      url: type === 'friend'
+        ? '/friends'
+        : type === 'contact'
+          ? `/user/${encodeURIComponent(data.username || data.userId || '')}`
+          : (chatId ? `/chat/${chatId}${messageId ? `?highlight=${encodeURIComponent(messageId)}` : ''}` : '/'),
       timestamp: Date.now()
     }
   };
@@ -100,7 +106,7 @@ self.addEventListener('notificationclick', (event) => {
   console.log('[MAXandra SW] Notification click', event);
   event.notification.close();
 
-  const { url, chatId } = event.notification.data || {};
+  const { url, chatId, userId, username } = event.notification.data || {};
   const targetUrl = url || '/';
 
   if (event.action === 'dismiss') {
@@ -117,6 +123,8 @@ self.addEventListener('notificationclick', (event) => {
             client.postMessage({ type: 'NAVIGATE_TO_CHAT', chatId, messageId: event.notification.data?.messageId });
           } else if (event.notification.data?.type === 'friend' && 'postMessage' in client) {
             client.postMessage({ type: 'NAVIGATE_TO_FRIENDS' });
+          } else if ((userId || username) && 'postMessage' in client) {
+            client.postMessage({ type: 'NAVIGATE_TO_USER', userId, username });
           }
           return client.focus();
         }

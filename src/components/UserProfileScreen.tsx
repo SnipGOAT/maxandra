@@ -88,8 +88,6 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
 
   const writeMessage = () => {
     const id = db.openDirectChat(user.id, userId);
-    onClose();
-    setTab("chats");
     openChat(id);
   };
   const toggleFriend = () => {
@@ -344,7 +342,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
               {user.id !== person.id && (
                 <button type="button" onClick={() => {
                   try {
-                    const cid = db.openDirectChat(user.id, person.id);
+                    const cid = db.materializeDirectChat(user.id, person.id);
                     db.updateChatMeta(cid, { autoDeleteTimer: 3600 });
                     pushToast("success", __t("Чат с автоудалением создан"), __t("Сообщения будут удаляться через час. Список — Настройки → Управление → Чаты с автоудалением"));
                   } catch (e) {

@@ -25,6 +25,7 @@ interface NotificationBellProps {
   onDelete: (id: string) => void;
   onClearAll: () => void;
   onOpenChat: (chatId: string) => void;
+  onOpenProfile?: (userId: string, username?: string) => void;
 }
 
 function getNotificationIcon(type: string) {
@@ -34,6 +35,7 @@ function getNotificationIcon(type: string) {
     case 'mention': return <IconAtSign size={16} sw={2} />;
     case 'call': return <IconPhone size={16} sw={2} />;
     case 'admin': return <IconShield size={16} sw={2} />;
+    case 'contact': return <IconUsers size={16} sw={2} />;
     default: return <IconBell size={16} sw={2} />;
   }
 }
@@ -66,6 +68,7 @@ export function NotificationBell({
   onDelete,
   onClearAll,
   onOpenChat,
+  onOpenProfile,
 }: NotificationBellProps) {
   const { t, lang } = useI18n();
   const [open, setOpen] = useState(false);
@@ -201,6 +204,10 @@ export function NotificationBell({
                             onClick={() => {
                               if (!n.read) onMarkRead(n.id);
                               if (payload.chatId) { setOpen(false); onOpenChat(String(payload.chatId)); }
+                              else if (payload.userId || payload.username) {
+                                setOpen(false);
+                                onOpenProfile?.(String(payload.userId || ""), payload.username ? String(payload.username) : undefined);
+                              }
                             }}
                           >
                             <div className={`flex-shrink-0 w-9 h-9 rounded-xl flex items-center justify-center ${
@@ -235,6 +242,16 @@ export function NotificationBell({
                                   onOpenChat(String(payload.chatId));
                                 }}>
                                   {t("Открыть чат")}
+                                </GlassButton>
+                              )}
+                              {!payload.chatId && (payload.userId || payload.username) && (
+                                <GlassButton variant="ghost" size="sm" className="mt-2" onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!n.read) onMarkRead(n.id);
+                                  setOpen(false);
+                                  onOpenProfile?.(String(payload.userId || ""), payload.username ? String(payload.username) : undefined);
+                                }}>
+                                  {t("Открыть профиль")}
                                 </GlassButton>
                               )}
                             </div>

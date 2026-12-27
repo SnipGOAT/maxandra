@@ -1216,8 +1216,9 @@ export function VoicePreviewPanel({ src, dur, onSend, onCancel, onRerecord }: {
 }
 
 /* ---------- модалка пересылки ---------- */
-export function ForwardModal({ meId, onClose, onPick }: { meId: string; onClose: () => void; onPick: (chatId: string) => void }) {
+export function ForwardModal({ meId, onClose, onPick }: { meId: string; onClose: () => void; onPick: (chatId: string, hideAuthor?: boolean) => void }) {
   const { tick } = useApp();
+  const [hideAuthor, setHideAuthor] = useState(false);
   const chats = useMemo(() => db.listChats(meId), [meId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const ordered = useMemo(() => {
     const saved = chats.filter((c) => c.type === "direct" && !c.other);
@@ -1234,12 +1235,21 @@ export function ForwardModal({ meId, onClose, onPick }: { meId: string; onClose:
     <ModalShell onClose={onClose} width={360}>
       <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-3 flex items-center gap-2">
         <IconForward size={18} /> {__t("Переслать в…")}</div>
+      <button type="button" role="checkbox" aria-checked={hideAuthor} onClick={() => setHideAuthor((v) => !v)}
+        className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 mb-2 glass-soft hover:border-[var(--g-border-hi)] control-motion text-left cursor-pointer">
+        <span className={`w-[20px] h-[20px] rounded-md flex items-center justify-center shrink-0 ${hideAuthor ? "text-[var(--acc-ink)]" : "glass-flat text-transparent"}`}
+          style={hideAuthor ? { background: "var(--acc)" } : undefined}><IconCheck size={13} /></span>
+        <span className="min-w-0">
+          <span className="block text-[13px] font-bold text-[var(--tx)]">{__t("Скрыть автора")}</span>
+          <span className="block text-[11.5px] text-[var(--tx-faint)]">{__t("Не указывать, кто написал исходное сообщение")}</span>
+        </span>
+      </button>
       <div className="space-y-1">
         {ordered.map((c) => {
           const savedRow = c.type === "direct" && !c.other;
           const name = savedRow ? __t("Избранное") : c.type === "direct" ? (c.other ? db.displayName(c.other) : __t("Диалог")) : c.title;
           return (
-            <button key={c.id} onClick={() => onPick(c.id)}
+            <button key={c.id} onClick={() => onPick(c.id, hideAuthor)}
               className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
               <ChatMiniAvatar saved={savedRow} type={c.type} name={name} avatar={c.type === "direct" ? c.other?.avatar : c.avatar} />
               <span className="font-bold text-[14px] text-[var(--tx)] truncate flex-1 min-w-0">{name}</span>

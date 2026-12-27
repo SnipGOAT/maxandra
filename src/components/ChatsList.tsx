@@ -13,7 +13,7 @@ import { textMatches } from "../lib/search";
 import HighlightText from "./HighlightText";
 import {
   Avatar, ConfirmModal, EmptyState, GlassButton, IconArchive, IconBellOff, IconBookmark, IconChats, IconCheck, IconChecks,
-  IconClose, IconMegaphone, IconPin, IconPlus, IconSearch, IconTrash, IconUsers, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
+  IconClose, IconMegaphone, IconPin, IconPlus, IconSearch, IconTrash, IconUsers, IconLogout, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
 } from "./ui";
 import { NotificationBell } from "./NotificationBell";
 import { StoriesBar } from "./Stories";
@@ -26,7 +26,7 @@ interface CustomFolder { id: string; title: string; emoji: string; chat_ids: str
 
 export default function ChatsList() {
   const { user, tick, chatId, presence, typing, unreadNotificationsCount, notifications, notificationsHasMore } = useAppState();
-  const { openChat, pushToast, setTab, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications, loadMoreNotifications } = useAppActions();
+  const { openChat, openUserProfile, pushToast, setTab, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications, loadNotifications, loadMoreNotifications } = useAppActions();
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [serverPeople, setServerPeople] = useState<Array<{ id: string; name: string; username: string; avatar: string | null; video_avatar?: string | null; status?: string }>>([]);
@@ -78,6 +78,7 @@ export default function ChatsList() {
     type: "direct" | "group" | "channel"; saved: boolean; title: string; x: number; y: number;
   } | null>(null);
   const [confirmDel, setConfirmDel] = useState<{ id: string; title: string; type: string } | null>(null);
+  const [directDelete, setDirectDelete] = useState<{ id: string; title: string } | null>(null);
 
   const chats = useMemo(() => (user ? db.listChats(user.id) : []), [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setChatMenu(null); }, [chats.length]);
@@ -222,6 +223,7 @@ export default function ChatsList() {
             onDelete={deleteNotification}
             onClearAll={clearAllNotifications}
             onOpenChat={(cid) => openChat(cid)}
+            onOpenProfile={(uid, username) => openUserProfile(uid, username)}
           />
           <button type="button"
             onClick={() => navigate("/search")} aria-label={t("Глобальный поиск")} title={t("Глобальный поиск (Ctrl+K)")}
@@ -379,8 +381,23 @@ export default function ChatsList() {
                 onClick={() => { db.setMuted(user.id, chatMenu.id, !chatMenu.muted); setChatMenu(null); }} />
               <MenuRow icon={<IconArchive size={16} />} label={chatMenu.archived ? __t("Вернуть из архива") : __t("В архив")}
                 onClick={() => { db.setArchived(user.id, chatMenu.id, !chatMenu.archived); setChatMenu(null); }} />
-              {/* Удалить чат может только владелец группы/канала (сервер разрешает
-                  chat.delete лишь owner; личные чаты не удаляются, у них нет владельца). */}
+              {chatMenu.saved && (
+                <MenuRow icon={<IconTrash size={16} />} label={__t("Удалить чат")}
+                  onClick={() => { setDirectDelete({ id: chatMenu.id, title: chatMenu.title }); setChatMenu(null); }} />
+              )}
+              {chatMenu.type === "direct" && !chatMenu.saved && (
+                <MenuRow icon={<IconTrash size={16} />} label={__t("Удалить чат")}
+                  onClick={() => { setDirectDelete({ id: chatMenu.id, title: chatMenu.title }); setChatMenu(null); }} />
+              )}
+              {chatMenu.type !== "direct" && (
+                <MenuRow icon={<IconLogout size={16} />} label={chatMenu.type === "channel" ? __t("Отписаться") : __t("Покинуть группу")}
+                  onClick={() => {
+                    const m = chatMenu;
+                    setChatMenu(null);
+                    db.leaveChat(m.id, user.id);
+                    pushToast("info", m.type === "channel" ? __t("Вы отписались") : __t("Вы покинули группу"));
+                  }} />
+              )}
               {!chatMenu.saved && chatMenu.type !== "direct" && db.getChatMeta(chatMenu.id, user.id)?.myRole === "owner" && (
                 <MenuRow danger icon={<IconTrash size={16} />}
                   label={chatMenu.type === "channel" ? __t("Удалить канал") : __t("Удалить группу")}
@@ -404,6 +421,34 @@ export default function ChatsList() {
               pushToast("info", confirmDel.type === "channel" ? __t("Канал удалён") : confirmDel.type === "group" ? __t("Группа удалена") : __t("Чат удалён"));
               setConfirmDel(null);
             }} />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {directDelete && (
+          <ModalPortal>
+            <div className="fixed inset-0 z-[80] flex items-center justify-center p-4" style={MODAL_BACKDROP} onClick={() => setDirectDelete(null)}>
+              <div className="glass-deep rounded-[var(--radius-panel)] p-5 w-full max-w-[360px]" onClick={(e) => e.stopPropagation()}>
+                <div className="font-display font-bold text-[17px] text-[var(--tx)]">{__t("Удалить чат?")}</div>
+                <p className="text-[13px] text-[var(--tx-dim)] mt-1.5 mb-4 leading-relaxed">
+                  {__t("Чат «{0}». Выберите: удалить только у себя или у обоих участников.", { 0: directDelete.title })}
+                </p>
+                <div className="flex flex-col gap-2">
+                  <GlassButton variant="soft" onClick={() => {
+                    db.deleteChatForMe(directDelete.id, user.id);
+                    pushToast("info", __t("Чат удалён у вас"));
+                    setDirectDelete(null);
+                  }}>{__t("Удалить у меня")}</GlassButton>
+                  <GlassButton variant="danger" onClick={() => {
+                    db.deleteChat(directDelete.id);
+                    pushToast("info", __t("Чат удалён у всех"));
+                    setDirectDelete(null);
+                  }}>{__t("Удалить у всех")}</GlassButton>
+                  <GlassButton variant="ghost" onClick={() => setDirectDelete(null)}>{__t("Отмена")}</GlassButton>
+                </div>
+              </div>
+            </div>
+          </ModalPortal>
         )}
       </AnimatePresence>
 

@@ -447,7 +447,7 @@ export function StoryViewer({ userId, authorIds, chatId, onClose, initialStoryId
     if (!text || replySending || cur.user_id === user.id) return;
     setReplySending(true);
     try {
-      const cid = db.openDirectChat(user.id, cur.user_id);
+      const cid = db.materializeDirectChat(user.id, cur.user_id);
       db.sendMessage({ chatId: cid, senderId: user.id, senderName: user.name, kind: "text", text });
       setReplyText(""); setReplyOpen(false);
       pushToast("success", __t("Ответ отправлен"), __t("Сообщение доставлено в личный чат"));

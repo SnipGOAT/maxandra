@@ -1919,6 +1919,12 @@ const EN: Record<string, string> = {
   "useApp вне провайдера": "useApp outside the provider",
   "useAppActions вне провайдера": "useAppActions outside the provider",
   "SQLite ещё не инициализирован": "SQLite has not yet been initialized",
+  "Скрыть автора": "Hide author",
+  "Не указывать, кто написал исходное сообщение": "Do not show who wrote the original message",
+  "Чат «{0}». Выберите: удалить только у себя или у обоих участников.": "Chat \"{0}\". Choose to delete it only for you or for both participants.",
+  "Чат удалён у вас": "Chat deleted for you",
+  "Чат удалён у всех": "Chat deleted for everyone",
+  "Контакт в MAXandra": "Contact on MAXandra",
 };
 
 /** Перевод русской строки. Поддерживает подстановки вида {name}. */

@@ -476,6 +476,10 @@ function handleNotificationActionData(raw: any): void {
   if (data.type === "friend") {
     window.dispatchEvent(new CustomEvent("maxandra:navigate-friends"));
   }
+  if (!chatId && (data.type === "contact" || data.userId || data.username)) {
+    window.dispatchEvent(new CustomEvent("maxandra:navigate-user", { detail: { userId: data.userId ? String(data.userId) : "", username: data.username ? String(data.username) : "" } }));
+    return;
+  }
   if (chatId) navigateToChat(chatId, messageId || undefined);
 }
 

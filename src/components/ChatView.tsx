@@ -125,7 +125,7 @@ function FeedChunk({
   );
 }
 
-function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId: string; threadPostId?: string | null; onCloseThread?: () => void }) {
+function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, threadPostId = null, onCloseThread }: { chatId: string; pendingChatId?: string | null; metaOverride?: db.ChatMeta | null; threadPostId?: string | null; onCloseThread?: () => void }) {
   const isThread = !!threadPostId;
   const { user, tick, closeChat, openChat, presence, lastSeen, typing, sendTyping, clearTyping, pushToast, settings, highlight, clearHighlight, openUserProfile, unreadNotificationsCount, notifications, notificationsHasMore, loadMoreNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications } = useApp();
   const { t } = useI18n();
@@ -319,7 +319,14 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
   recSecRef.current = recSec;
   vidSecRef.current = vidSec;
 
-  const meta = useMemo(() => (user ? db.getChatMeta(chatId, user.id) : null), [chatId, user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const meta = metaOverride ?? (user ? db.getChatMeta(chatId, user.id) : null);
+  /* Личный чат ещё не создан на сервере: материализуем его при первом сообщении или черновике. */
+  const ensureWriteChat = useCallback((): string => {
+    if (!pendingChatId || !user) return chatId;
+    const otherId = db.pendingDirectOtherId(pendingChatId);
+    if (!otherId) return chatId;
+    return db.materializeDirectChat(user.id, otherId);
+  }, [pendingChatId, chatId, user]);
   const messages = useMemo(
     () => (threadPostId ? db.listThreadComments(chatId, threadPostId) : db.listMessagesRecent(chatId, loadedCount)),
     [chatId, threadPostId, loadedCount, tick]
@@ -901,10 +908,12 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
       pushToast("success", __t("Сообщение изменено"));
     } else {
       if (!t) return;
-      db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "text", text: t, replyTo: replyTo?.id ?? null, threadPostId: threadPostId ?? null });
+      const cid = ensureWriteChat();
+      db.sendMessage({ chatId: cid, senderId: user.id, senderName: user.name, kind: "text", text: t, replyTo: replyTo?.id ?? null, threadPostId: threadPostId ?? null });
+      if (!isThread) db.setDraft(user.id, cid, "");
     }
     setText(""); setEditReplace(null); editReplaceRef.current = false; clearComposer();
-    if (!isThread) db.setDraft(user.id, chatId, "");
+    if (editing && !isThread) db.setDraft(user.id, chatId, "");
     if (taRef.current) taRef.current.style.height = "auto";
   };
   /* Стикеры для пикера в чате: встроенные наборы эмодзи (src/lib/stickers.ts). */
@@ -914,7 +923,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, pickerTab, emojiOpen]);
   const sendSticker = (emoji: string) => {
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "sticker", text: emoji || "✨", replyTo: replyTo?.id ?? null, threadPostId: threadPostId ?? null });
+    db.sendMessage({ chatId: ensureWriteChat(), senderId: user.id, senderName: user.name, kind: "sticker", text: emoji || "✨", replyTo: replyTo?.id ?? null, threadPostId: threadPostId ?? null });
     stickers.addRecentSticker(emoji || "✨");
     setEmojiOpen(false);
     setReplyTo(null);
@@ -1010,9 +1019,10 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
     const defName = m.kind === "image" ? "photo.jpg" : m.kind === "voice" ? "voice.webm" : m.kind === "video" ? "video.mp4" : "file";
     await saveUrlToDevice(url, m.file_name || defName);
   };
-  const doForward = (targetChatId: string) => {
+  const doForward = (targetChatId: string, hideAuthor = false) => {
     if (!forwardMsg) return;
-    const fromName = memberLabel(forwardMsg.sender_id);
+    /* Автор оригинала: если пересылаем уже пересланное — сохраняем исходного автора. */
+    const fromName = forwardMsg.forwarded_from || memberLabel(forwardMsg.sender_id);
     const tmeta = db.getChatMeta(targetChatId, user.id);
     /* extra при пересылке копируется выборочно: poll — целиком; для фото
        переносим thumbFileId (+size), чтобы у пересланного фото миниатюра
@@ -1046,7 +1056,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
       chatId: targetChatId, senderId: user.id, senderName: user.name, kind: forwardMsg.kind, text: forwardMsg.text,
       fileName: forwardMsg.file_name ?? undefined, fileMime: forwardMsg.file_mime ?? undefined,
       fileData: forwardMsg.file_data ?? undefined, fileRef: forwardMsg.file_ref ?? undefined,
-      forwardedFrom: db.isSavedChat(tmeta) ? null : fromName,
+      forwardedFrom: (hideAuthor || db.isSavedChat(tmeta)) ? null : fromName,
       extra: forwardedExtra,
       threadPostId: targetChatId === chatId && isThread ? threadPostId : null,
     });
@@ -1144,9 +1154,10 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
   };
   const sendVoice = () => {
     if (!pendingVoice) return;
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "voice", fileMime: pendingVoice.mime, fileData: pendingVoice.src, extra: JSON.stringify({ dur: pendingVoice.dur }), threadPostId: threadPostId ?? null });
+    const cid = ensureWriteChat();
+    db.sendMessage({ chatId: cid, senderId: user.id, senderName: user.name, kind: "voice", fileMime: pendingVoice.mime, fileData: pendingVoice.src, extra: JSON.stringify({ dur: pendingVoice.dur }), threadPostId: threadPostId ?? null });
     setPendingVoice(null);
-    if (!isThread) db.setDraft(user.id, chatId, "");
+    if (!isThread) db.setDraft(user.id, cid, "");
   };
 
   /* ---------- видеосообщения (только с микрофоном) ---------- */
@@ -1258,14 +1269,15 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
   };
   const sendVideo = () => {
     if (!pendingVideo) return;
+    const cid = ensureWriteChat();
     db.sendMessage({
-      chatId, senderId: user.id, senderName: user.name, kind: "video",
+      chatId: cid, senderId: user.id, senderName: user.name, kind: "video",
       fileMime: videoMimeRef.current || "video/mp4", fileData: pendingVideo.src,
       extra: JSON.stringify({ dur: pendingVideo.dur, poster: pendingVideo.poster }),
       threadPostId: threadPostId ?? null,
     });
     setPendingVideo(null);
-    if (!isThread) db.setDraft(user.id, chatId, "");
+    if (!isThread) db.setDraft(user.id, cid, "");
   };
 
   /* ---------- файлы / фото ---------- */
@@ -1342,17 +1354,19 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
     /* В extra — только id миниатюры отдельным файлом (thumbFileId), без base64 */
     const extraObj: { thumbFileId?: string; size: number } = { size: dataUrlBytes(pendingImage.b64) };
     if (pendingImage.thumbFileId) extraObj.thumbFileId = pendingImage.thumbFileId;
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: pendingImage.mime || "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null, extra: JSON.stringify(extraObj), threadPostId: threadPostId ?? null });
+    const cid = ensureWriteChat();
+    db.sendMessage({ chatId: cid, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: pendingImage.mime || "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null, extra: JSON.stringify(extraObj), threadPostId: threadPostId ?? null });
     setPendingImage(null); setCaption(""); clearComposer();
-    if (!isThread) db.setDraft(user.id, chatId, "");
+    if (!isThread) db.setDraft(user.id, cid, "");
   };
   const sendFile = () => {
     if (!pendingFile) return;
     /* размер сохраняем в extra — он останется виден и после того, как
        тяжёлый file_data будет заменён ссылкой file_ref на сервере */
-    db.sendMessage({ chatId, senderId: user.id, senderName: user.name, kind: "file", fileName: pendingFile.name, fileMime: pendingFile.mime, fileData: pendingFile.b64, fileBlob: pendingFile.file, replyTo: replyTo?.id ?? null, extra: JSON.stringify({ size: pendingFile.size }), threadPostId: threadPostId ?? null });
+    const cid = ensureWriteChat();
+    db.sendMessage({ chatId: cid, senderId: user.id, senderName: user.name, kind: "file", fileName: pendingFile.name, fileMime: pendingFile.mime, fileData: pendingFile.b64, fileBlob: pendingFile.file, replyTo: replyTo?.id ?? null, extra: JSON.stringify({ size: pendingFile.size }), threadPostId: threadPostId ?? null });
     setPendingFile(null);
-    if (!isThread) db.setDraft(user.id, chatId, "");
+    if (!isThread) db.setDraft(user.id, cid, "");
   };
 
   /* ---------- лента ---------- */
@@ -1563,6 +1577,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             onDelete={deleteNotification}
             onClearAll={clearAllNotifications}
             onOpenChat={(cid) => { if (cid !== chatId) openChat(cid); }}
+            onOpenProfile={(uid, username) => openUserProfile(uid, username)}
           />
           </span>
           <button onClick={(e) => { e.stopPropagation(); setSearchOpen((v) => !v); }} aria-label={t("Поиск")}
@@ -1616,7 +1631,7 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
                   )}
                   <MenuRow icon={MUSIC_MENU_ICON} label={__t("Музыка чата")} onClick={() => { setHeadMenu(false); globalPlayer.openPlaylist({ type: "chat", chatId }); }} />
                   <MenuRow icon={<IconFileText size={16} />} label={__t("Экспорт истории (.txt)")} onClick={exportChat} />
-                  {!isDirect && myRole && myRole !== "owner" && (
+                  {!isDirect && myRole && (
                     <MenuRow icon={<IconLogout size={16} />} label={meta.type === "channel" ? __t("Отписаться") : __t("Покинуть группу")}
                       onClick={() => { db.leaveChat(chatId, user.id); setHeadMenu(false); closeChat(); pushToast("info", meta.type === "channel" ? __t("Вы отписались") : __t("Вы покинули группу")); }} />
                   )}
@@ -2012,8 +2027,9 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
                   onChange={(e) => {
                     const value = e.target.value;
                     setText(value);
-                    sendTyping(chatId);
-                    if (!isThread) db.setDraft(user.id, chatId, value);
+                    if (!pendingChatId) sendTyping(chatId);
+                    const draftId = !isThread && value ? ensureWriteChat() : chatId;
+                    if (!isThread) db.setDraft(user.id, draftId, value);
                     const el = e.target;
                     el.style.height = "auto";
                     el.style.height = Math.min(el.scrollHeight, 130) + "px";
@@ -2214,11 +2230,11 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
         </ModalShell>
         );
       })()}</AnimatePresence>
-      <AnimatePresence>{forwardMsg && <ForwardModal meId={user.id} onClose={() => setForwardMsg(null)} onPick={doForward} />}</AnimatePresence>
+      <AnimatePresence>{forwardMsg && <ForwardModal meId={user.id} onClose={() => setForwardMsg(null)} onPick={(cid, hideAuthor) => doForward(cid, hideAuthor)} />}</AnimatePresence>
       <AnimatePresence>{groupOpen && (meta.type === "group" || meta.type === "channel") && (
         <GroupModal chatId={chatId} meId={user.id} type={meta.type} onClose={() => setGroupOpen(false)}
           onStartLive={() => { setGroupOpen(false); setLiveHostOpen(true); }}
-          onLeave={meta.myRole && meta.myRole !== "owner" ? () => { db.leaveChat(chatId, user.id); setGroupOpen(false); closeChat(); pushToast("info", meta.type === "channel" ? __t("Вы отписались") : __t("Вы покинули группу")); } : undefined} />
+          onLeave={myRole ? () => { db.leaveChat(chatId, user.id); setGroupOpen(false); closeChat(); pushToast("info", meta.type === "channel" ? __t("Вы отписались") : __t("Вы покинули группу")); } : undefined} />
       )}</AnimatePresence>
       {liveHostOpen && <LiveModal chatId={chatId} chatTitle={title} hostMode onClose={() => setLiveHostOpen(false)} />}
       {liveViewOpen && (liveViewLive ?? liveInfo) && (
@@ -2228,20 +2244,22 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
       <AnimatePresence>{wallpaperOpen && <ChatWallpaperModal chatId={chatId} current={meta.wallpaper} onClose={() => setWallpaperOpen(false)} />}</AnimatePresence>
       <AnimatePresence>{infoMsg && <InfoModal m={infoMsg} meId={user.id} members={memberById} onClose={() => setInfoMsg(null)} />}</AnimatePresence>
       <AnimatePresence>{pollOpen && <PollModal onClose={() => setPollOpen(false)} onSend={(q, opts) => {
+        const cid = ensureWriteChat();
         db.sendMessage({
-          chatId, senderId: user.id, senderName: user.name, kind: "poll",
+          chatId: cid, senderId: user.id, senderName: user.name, kind: "poll",
           extra: JSON.stringify({ poll: { question: q, options: opts.map((t, i) => ({ id: "o" + i, text: t })) } }),
           threadPostId: threadPostId ?? null,
         });
         setPollOpen(false);
-        if (!isThread) db.setDraft(user.id, chatId, "");
+        if (!isThread) db.setDraft(user.id, cid, "");
       }} />}</AnimatePresence>
       <AnimatePresence>{scheduleText !== null && (
         <ScheduleModal text={scheduleText} onClose={() => setScheduleText(null)} onSchedule={(ts) => {
-          db.scheduleMessage({ chatId, senderId: user.id, senderName: user.name, text: scheduleText, deliverAt: ts });
+          const cid = ensureWriteChat();
+          db.scheduleMessage({ chatId: cid, senderId: user.id, senderName: user.name, text: scheduleText, deliverAt: ts });
           setText("");
           setScheduleText(null);
-          db.setDraft(user.id, chatId, "");
+          db.setDraft(user.id, cid, "");
           pushToast("success", __t("Сообщение отложено"), new Date(ts).toLocaleString(uiLocale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
         }} />
       )}</AnimatePresence>
@@ -3442,7 +3460,13 @@ function isMediaAutoLoadAllowed(mode: string | undefined): boolean {
 export default function ChatView({ chatId, threadPostId, onCloseThread }: { chatId: string; threadPostId?: string | null; onCloseThread?: () => void }) {
   const { user, tick, closeChat } = useApp();
   void tick;
-  const meta = user ? db.getChatMeta(chatId, user.id) : null;
+  const pendingOtherId = db.pendingDirectOtherId(chatId);
+  const existingForPending = pendingOtherId && user ? db.findDirectChatId(user.id, pendingOtherId) : null;
+  const effectiveChatId = existingForPending ?? chatId;
+  const stillPending = !!pendingOtherId && !existingForPending;
+  const meta = user
+    ? (db.getChatMeta(effectiveChatId, user.id) ?? (stillPending ? db.getPendingDirectMeta(chatId, user.id) : null))
+    : null;
   const hadMetaRef = useRef(false);
   const [slowMissing, setSlowMissing] = useState(false);
   useEffect(() => {
@@ -3486,7 +3510,7 @@ export default function ChatView({ chatId, threadPostId, onCloseThread }: { chat
         </div>
       </div>
     }>
-      <ChatViewInner chatId={chatId} threadPostId={threadPostId ?? null} onCloseThread={onCloseThread} />
+      <ChatViewInner chatId={effectiveChatId} pendingChatId={stillPending ? chatId : null} metaOverride={stillPending ? meta : null} threadPostId={threadPostId ?? null} onCloseThread={onCloseThread} />
     </ErrorBoundary>
   );
 }

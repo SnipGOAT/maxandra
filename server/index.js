@@ -589,6 +589,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
     notifications INTEGER DEFAULT 1, glass INTEGER DEFAULT 1, calls_seen INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
   CREATE TABLE IF NOT EXISTS pinned_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
+  CREATE TABLE IF NOT EXISTS deleted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, deleted_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
   CREATE TABLE IF NOT EXISTS drafts(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, text TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
   CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
   CREATE TABLE IF NOT EXISTS pinned_messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT, pinned_at INTEGER NOT NULL);
@@ -1700,6 +1701,7 @@ function initShardSchemas() {
     CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
       notifications INTEGER DEFAULT 1, glass INTEGER DEFAULT 1, calls_seen INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
     CREATE TABLE IF NOT EXISTS pinned_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
+    CREATE TABLE IF NOT EXISTS deleted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, deleted_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
     CREATE TABLE IF NOT EXISTS drafts(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, text TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
     CREATE TABLE IF NOT EXISTS user_activity_daily(user_id TEXT NOT NULL, date TEXT NOT NULL,
       messages_count INTEGER DEFAULT 0, last_activity INTEGER NOT NULL, PRIMARY KEY(user_id, date));
@@ -2274,6 +2276,19 @@ function applyOp(op) {
       break;
     case "chat.delete": {
       const cid = g(op, "chat_id");
+      const scope = String(op.scope ?? (op.row && op.row.scope) ?? "all");
+      if (scope === "me") {
+        const uid = String(op.actor_id ?? op.user_id ?? (op.row && (op.row.actor_id ?? op.row.user_id)) ?? "");
+        if (!cid || !uid) break;
+        const nowTs = now();
+        db.prepare("INSERT OR IGNORE INTO message_hides(message_id,user_id,hidden_at) SELECT id, ?, ? FROM messages WHERE chat_id=?").run(uid, nowTs, cid);
+        db.prepare("INSERT OR REPLACE INTO deleted_chats(user_id,chat_id,deleted_at) VALUES(?,?,?)").run(uid, cid, nowTs);
+        try { db.prepare("DELETE FROM drafts WHERE user_id=? AND chat_id=?").run(uid, cid); } catch { /* optional */ }
+        try { db.prepare("DELETE FROM pinned_chats WHERE user_id=? AND chat_id=?").run(uid, cid); } catch { /* optional */ }
+        try { db.prepare("DELETE FROM archived_chats WHERE user_id=? AND chat_id=?").run(uid, cid); } catch { /* optional */ }
+        try { db.prepare("DELETE FROM muted_chats WHERE user_id=? AND chat_id=?").run(uid, cid); } catch { /* optional */ }
+        break;
+      }
       const msgs = db.prepare("SELECT id, file_ref, extra FROM messages WHERE chat_id=?").all(cid);
       const refs = msgs.map((r) => r.file_ref).filter(Boolean);
       const thumbs = msgs.map((r) => String(parseExtraSafe(r.extra).thumbFileId || "")).filter((x) => /^[0-9a-f-]{36}$/.test(x));
@@ -2286,7 +2301,7 @@ function applyOp(op) {
         db.prepare("DELETE FROM stories WHERE chat_id=?").run(cid);
       } catch { /* optional table */ }
       try { db.prepare("DELETE FROM live_comments WHERE live_id IN (SELECT id FROM chat_lives WHERE chat_id=?)").run(cid); } catch { /* optional table */ }
-      for (const t of ["messages", "chat_members", "pinned_messages", "drafts", "chat_folder_chats", "pinned_chats", "archived_chats", "muted_chats", "chat_flags", "support_tickets", "chat_mutes", "chat_bans", "chat_lives"]) {
+      for (const t of ["messages", "chat_members", "pinned_messages", "drafts", "chat_folder_chats", "pinned_chats", "archived_chats", "muted_chats", "deleted_chats", "chat_flags", "support_tickets", "chat_mutes", "chat_bans", "chat_lives"]) {
         try { db.prepare(`DELETE FROM ${t} WHERE chat_id=?`).run(cid); } catch { /* optional table */ }
       }
       db.prepare("DELETE FROM chats WHERE id=?").run(cid);
@@ -2301,9 +2316,30 @@ function applyOp(op) {
         .run(g(op, "chat_id"), g(op, "user_id"), g(op, "role") ?? "member", g(op, "joined_at") ?? now());
       break;
     }
-    case "member.remove":
-      db.prepare("DELETE FROM chat_members WHERE chat_id=? AND user_id=?").run(g(op, "chat_id"), g(op, "user_id"));
+    case "member.remove": {
+      const cid = String(g(op, "chat_id") || "");
+      const uid = String(g(op, "user_id") || "");
+      const cht = db.prepare("SELECT type FROM chats WHERE id=?").get(cid);
+      if (cht && (cht.type === "group" || cht.type === "channel")) {
+        const tRole = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(cid, uid)?.role;
+        if (tRole === "owner") {
+          const nextAdmin = db.prepare(
+            "SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>? AND role='admin' ORDER BY joined_at ASC LIMIT 1"
+          ).get(cid, uid);
+          if (!nextAdmin) {
+            deleteChatCascade(cid);
+            break;
+          }
+          db.prepare("UPDATE chat_members SET role='owner' WHERE chat_id=? AND user_id=?").run(cid, nextAdmin.user_id);
+        }
+      }
+      db.prepare("DELETE FROM chat_members WHERE chat_id=? AND user_id=?").run(cid, uid);
+      if (cht && (cht.type === "group" || cht.type === "channel")) {
+        const left = Number(db.prepare("SELECT COUNT(*) AS n FROM chat_members WHERE chat_id=?").get(cid)?.n || 0);
+        if (left <= 0) deleteChatCascade(cid);
+      }
       break;
+    }
     case "pin.set":
       db.prepare("INSERT OR REPLACE INTO pinned_chats(user_id,chat_id,pinned_at) VALUES(?,?,?)")
         .run(g(op, "user_id"), g(op, "chat_id"), g(op, "pinned_at") ?? now());
@@ -2623,6 +2659,7 @@ function initializeDatabase() {
       CREATE TABLE IF NOT EXISTS user_music(id TEXT PRIMARY KEY, user_id TEXT NOT NULL, file_ref TEXT NOT NULL, title TEXT NOT NULL,
         artist TEXT DEFAULT '', pinned INTEGER DEFAULT 0, created_at INTEGER NOT NULL, position INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS pinned_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
+      CREATE TABLE IF NOT EXISTS deleted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, deleted_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
       CREATE TABLE IF NOT EXISTS drafts(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, text TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
       CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
         notifications INTEGER DEFAULT 1, glass INTEGER DEFAULT 1, calls_seen INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
@@ -2809,6 +2846,7 @@ function initShardSchemas() {
     CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
       notifications INTEGER DEFAULT 1, glass INTEGER DEFAULT 1, calls_seen INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
     CREATE TABLE IF NOT EXISTS pinned_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
+    CREATE TABLE IF NOT EXISTS deleted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, deleted_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
     CREATE TABLE IF NOT EXISTS drafts(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, text TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
     CREATE TABLE IF NOT EXISTS user_activity_daily(user_id TEXT NOT NULL, date TEXT NOT NULL,
       messages_count INTEGER DEFAULT 0, last_activity INTEGER NOT NULL, PRIMARY KEY(user_id, date));
@@ -2857,6 +2895,7 @@ initShardSchemas();
       CREATE TABLE IF NOT EXISTS settings(user_id TEXT PRIMARY KEY, theme TEXT DEFAULT 'midnight', sound INTEGER DEFAULT 1,
         notifications INTEGER DEFAULT 1, glass INTEGER DEFAULT 1, calls_seen INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
       CREATE TABLE IF NOT EXISTS pinned_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
+      CREATE TABLE IF NOT EXISTS deleted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, deleted_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
       CREATE TABLE IF NOT EXISTS drafts(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, text TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
       CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
       CREATE TABLE IF NOT EXISTS pinned_messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT, pinned_at INTEGER NOT NULL);
@@ -3405,7 +3444,7 @@ async function sendPushNotification(userId, payload) {
 /* Типы уведомлений в prefs.notify*: false выключает только этот тип, остальные работают. */
 const NOTIF_TYPE_PREF = {
   message: "notifyMessages", mention: "notifyMessages",
-  reaction: "notifyReactions", friend: "notifyFriends",
+  reaction: "notifyReactions", friend: "notifyFriends", contact: "notifyFriends",
   call: "notifyCalls", live: "notifyLive",
 };
 function notifTypeAllowed(prefs, type) {
@@ -3681,6 +3720,54 @@ async function createNotifications(userIds, type, title, body, payload = {}) {
     }
   }
   return results;
+}
+
+/** Уведомление владельцу телефонной книги: его контакт зарегистрировался в MAXandra. */
+async function notifyContactJoined(ownerId, targetUser, contactName = "") {
+  try {
+    const owner = String(ownerId || "");
+    const targetId = String(targetUser?.id || "");
+    if (!owner || !targetId || owner === targetId) return;
+    const dup = db.prepare("SELECT 1 FROM notifications WHERE user_id=? AND type='contact' AND payload LIKE ? LIMIT 1")
+      .get(owner, `%"userId":"${targetId}"%`);
+    if (dup) return;
+    const en = notifLangFor(owner) === "en";
+    const display = String(contactName || targetUser.name || (en ? "Contact" : "Контакт")).trim().slice(0, 100);
+    const title = en ? "Contact joined MAXandra" : "Контакт в MAXandra";
+    const body = en
+      ? `${display} is now on MAXandra. Tap to open the profile.`
+      : `${display} теперь в MAXandra. Нажмите, чтобы открыть профиль.`;
+    const payload = { userId: targetId, username: String(targetUser.username || ""), name: display };
+    const id = await createNotification(owner, "contact", title, body, payload);
+    if (!id) return;
+    await pushEventNotification(owner, { type: "contact", title, body, data: payload });
+  } catch (e) { console.error("[contact notify]", e.message); }
+}
+/** Новый пользователь: уведомить владельцев контактов с тем же номером телефона. */
+function notifyContactsAboutNewUser(userId) {
+  try {
+    const u = db.prepare("SELECT id, name, username, phone FROM users WHERE id=?").get(userId);
+    if (!u || !u.phone) return;
+    const key = normalizePhoneKey(u.phone);
+    if (!key) return;
+    const rows = db.prepare("SELECT owner_id, name FROM phone_contacts WHERE phone=?").all(key);
+    for (const r of rows) {
+      if (String(r.owner_id) === String(userId)) continue;
+      void notifyContactJoined(r.owner_id, u, r.name);
+    }
+  } catch (e) { console.error("[contact notify new user]", e.message); }
+}
+/** Владелец синхронизировал телефонную книгу: уведомить о уже зарегистрированных контактах. */
+function notifyRegisteredContactsForOwner(ownerId) {
+  try {
+    const rows = db.prepare("SELECT phone, name FROM phone_contacts WHERE owner_id=?").all(ownerId);
+    for (const r of rows) {
+      const key = normalizePhoneKey(r.phone);
+      if (!key) continue;
+      const u = db.prepare("SELECT id, name, username FROM users WHERE phone=?").get(key);
+      if (u && String(u.id) !== String(ownerId)) void notifyContactJoined(ownerId, u, r.name);
+    }
+  } catch (e) { console.error("[contact notify sync]", e.message); }
 }
 
 /* Единая рассылка уведомлений о новом сообщении (sync, админ-рассылка,
@@ -4390,6 +4477,7 @@ app.post("/api/auth/register", async (req, res) => {
     return res.status(500).json({ error: "internal error" });
   }
   db.prepare("INSERT OR IGNORE INTO settings(user_id) VALUES(?)").run(row.id);
+  notifyContactsAboutNewUser(row.id);
   /* Email задан, но не подтверждён (прод + задан SMTP-сценарий): полноценную
      сессию НЕ выдаём — иначе регистрация с чужим email без доступа к ящику
      сразу давала рабочий аккаунт. Токен — только после перехода по ссылке. */
@@ -6583,7 +6671,7 @@ function deleteChatCascade(chatId) {
   try { db.prepare("DELETE FROM live_comments WHERE live_id IN (SELECT id FROM chat_lives WHERE chat_id=?)").run(chatId); } catch { /* optional table */ }
   db.prepare(`UPDATE spam_reports SET status='resolved', resolved_at=?, resolution='chat_deleted'
     WHERE status='open' AND (chat_id=? OR (target_type='chat' AND target_id=?))`).run(now(), chatId, chatId);
-  for (const t of ["messages", "chat_members", "pinned_messages", "drafts", "archived_chats", "muted_chats", "pinned_chats", "chat_flags", "support_tickets", "chat_folder_chats", "chat_mutes", "chat_bans", "chat_lives"]) {
+  for (const t of ["messages", "chat_members", "pinned_messages", "drafts", "archived_chats", "muted_chats", "pinned_chats", "deleted_chats", "chat_flags", "support_tickets", "chat_folder_chats", "chat_mutes", "chat_bans", "chat_lives"]) {
     try { db.prepare(`DELETE FROM ${t} WHERE chat_id=?`).run(chatId); } catch { /* optional table */ }
   }
   db.prepare("DELETE FROM chats WHERE id=?").run(chatId);
@@ -6699,7 +6787,7 @@ function purgeUserAccountData(userId) {
   try { db.prepare("DELETE FROM live_comments WHERE user_id=? OR live_id IN (SELECT id FROM chat_lives WHERE host_id=?)").run(userId, userId); } catch { /* optional */ }
   db.prepare("DELETE FROM messages WHERE sender_id=?").run(userId);
   for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "sessions", "ws_tokens", "auto_login_tokens", "settings", "drafts",
-    "pinned_chats", "archived_chats", "muted_chats", "friends", "stories", "story_views", "story_likes", "push_subscriptions", "notifications",
+    "pinned_chats", "archived_chats", "muted_chats", "deleted_chats", "message_hides", "friends", "stories", "story_views", "story_likes", "push_subscriptions", "notifications",
     "chat_folders", "support_tickets", "user_music"]) {
     try { db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(userId); } catch { /* optional table */ }
   }
@@ -7617,7 +7705,7 @@ app.get("/api/snapshot", (req, res) => {
   const incDeliveries = isIncremental ? ` AND d.delivered_at > ?` : "";
 
   const userArgs = [...visibleIds];
-  const chatArgs = isIncremental ? [me, sinceTs] : [me];
+  const chatArgs = isIncremental ? [me, me, sinceTs] : [me, me];
   const memberArgs = [me];
   const pinnedMsgArgs = isIncremental ? [me, me, sinceTs] : [me, me];
   const friendsArgs = isIncremental ? [me, me, sinceTs] : [me, me];
@@ -7626,7 +7714,7 @@ app.get("/api/snapshot", (req, res) => {
   const storyLikesArgs = isIncremental ? [me, me, sinceTs] : [me, me];
   const deliveriesArgs = isIncremental ? [me, sinceTs] : [me];
   const snapNow = now();
-  const chatRows = db.prepare(`SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=?${incChats}`)
+  const chatRows = db.prepare(`SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=? AND NOT EXISTS (SELECT 1 FROM deleted_chats dc WHERE dc.user_id=? AND dc.chat_id=c.id)${incChats}`)
     .all(...chatArgs);
   let messages;
   let reads;
@@ -7653,6 +7741,11 @@ app.get("/api/snapshot", (req, res) => {
     reactions = snapshotQuery.loadRowsForMessageIds(db, "reactions", fullIds);
     votes = snapshotQuery.loadRowsForMessageIds(db, "poll_votes", fullIds);
   }
+  /* Чаты, удалённые пользователем «у меня»: скрыты из списка, пока не придёт новое сообщение. */
+  try {
+    const hiddenChatIds = new Set(db.prepare("SELECT chat_id FROM deleted_chats WHERE user_id=?").all(me).map((r) => String(r.chat_id)));
+    if (hiddenChatIds.size) messages = messages.filter((m) => !hiddenChatIds.has(String(m.chat_id)));
+  } catch { /* optional table */ }
   /* Заблокированные не видят чужих сообщений/реакций/прочтений/голосов даже
      после перезагрузки и полного снапшота (не только через WS). */
   messages = messages.filter((m) => !blockedIds.has(String(m.sender_id)));
@@ -8482,6 +8575,10 @@ app.post("/api/sync", async (req, res) => {
   let audience = null;
   let serverInfo = null;
   let serverInfoRecipients = [];
+  let outOp = op;
+  let outAudience = null;
+  let memberNewOwner = null;
+  let memberLeaveOutcome = null;
   try {
     /* Замороженный администратором чат не принимает новые сообщения. */
     if (op.kind === "msg.upsert") {
@@ -8866,7 +8963,7 @@ app.post("/api/sync", async (req, res) => {
         if (!cid || !targetId) return res.status(400).json({ error: "bad member.remove" });
         if (chatTypeOf(cid)?.type === "direct") return res.status(403).json({ error: "direct chat membership is fixed" });
         const targetRole = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(cid, targetId)?.role;
-        if (targetRole === "owner") return res.status(403).json({ error: "cannot remove owner" });
+        if (targetRole === "owner" && targetId !== me) return res.status(403).json({ error: "cannot remove owner" });
         if (targetId !== me && targetRole === "admin" && roleOf(cid) !== "owner") return res.status(403).json({ error: "only owner can remove admins" });
         if (targetId !== me && !isManagerOf(cid)) return res.status(403).json({ error: "only managers can remove members" });
         break;
@@ -8928,6 +9025,20 @@ app.post("/api/sync", async (req, res) => {
       }
       case "chat.delete": {
         const cid = opRow.chat_id ?? opRow.id ?? op.id;
+        const cht = chatTypeOf(cid);
+        if (!cht) return res.status(404).json({ error: "chat not found" });
+        if (!memberOf(cid)) return res.status(403).json({ error: "not a member" });
+        const scope = String(opRow.scope ?? op.scope ?? "all");
+        if (scope !== "all" && scope !== "me") return res.status(400).json({ error: "bad scope" });
+        if (cht.type === "direct") {
+          if (scope === "me") {
+            opRow.scope = "me"; op.scope = "me";
+            opRow.actor_id = me; op.actor_id = me;
+            opRow.user_id = me; op.user_id = me;
+          }
+          break;
+        }
+        if (scope === "me") return res.status(403).json({ error: "delete for me is only for direct chats" });
         if (roleOf(cid) !== "owner") return res.status(403).json({ error: "only owner can delete chat" });
         break;
       }
@@ -9182,6 +9293,7 @@ app.post("/api/sync", async (req, res) => {
         if (members.length > 500) return res.status(413).json({ error: "too many members" });
         if (existing) {
           if (existing.type === "direct") return res.status(403).json({ error: "direct chat cannot be modified" });
+          if (opRow.type && String(existing.type) !== String(opRow.type)) return res.status(409).json({ error: "chat id already exists" });
           if (!isManagerOf(cid)) return res.status(403).json({ error: "only managers can update chat" });
           const currentMembers = new Set(db.prepare("SELECT user_id FROM chat_members WHERE chat_id=?").all(cid).map((x) => String(x.user_id)));
           const existingMembers = new Set(currentMembers);
@@ -9321,7 +9433,40 @@ app.post("/api/sync", async (req, res) => {
       const fid = String(opRow.friend_id || "");
       friendAddWasNew = !!fid && !db.prepare("SELECT 1 FROM friends WHERE user_id=? AND friend_id=?").get(me, fid);
     }
+    memberLeaveOutcome = null;
+    if (op.kind === "member.remove") {
+      const cid = String(opRow.chat_id ?? op.chat_id ?? "");
+      const tid = String(opRow.user_id ?? op.user_id ?? "");
+      const cht = chatTypeOf(cid);
+      if (cht && (cht.type === "group" || cht.type === "channel")) {
+        const tRole = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(cid, tid)?.role;
+        if (tRole === "owner") {
+          const admin = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>? AND role='admin' ORDER BY joined_at ASC LIMIT 1").get(cid, tid);
+          memberLeaveOutcome = admin ? { cid, newOwner: String(admin.user_id) } : { cid, deletesChat: true };
+        } else {
+          const cnt = Number(db.prepare("SELECT COUNT(*) AS n FROM chat_members WHERE chat_id=?").get(cid)?.n || 0);
+          if (cnt <= 1) memberLeaveOutcome = { cid, deletesChat: true };
+        }
+      }
+    }
     applyOp(op);
+    outOp = op;
+    outAudience = audience;
+    memberNewOwner = null;
+    if (op.kind === "msg.upsert" && msgUpsertIsNew && !futureScheduled) {
+      try { db.prepare("DELETE FROM deleted_chats WHERE chat_id=?").run(opRow.chat_id); } catch { /* optional */ }
+    }
+    if (op.kind === "member.remove" && memberLeaveOutcome) {
+      const stillExists = !!db.prepare("SELECT 1 FROM chats WHERE id=?").get(memberLeaveOutcome.cid);
+      if (!stillExists) outOp = { kind: "chat.delete", chat_id: memberLeaveOutcome.cid };
+      else if (memberLeaveOutcome.newOwner) memberNewOwner = memberLeaveOutcome.newOwner;
+    }
+    if (op.kind === "chat.delete" && String(op.scope ?? opRow.scope ?? "all") === "me") {
+      outAudience = [me];
+    }
+    if (op.kind === "phonecontacts.sync" || op.kind === "phonecontact.set") {
+      notifyRegisteredContactsForOwner(me);
+    }
     /* Забаненный пользователь должен потерять чат из локального списка сразу. */
     if (op.kind === "chat.ban") {
       const targetUid = String(opRow.user_id ?? op.user_id ?? "");
@@ -9444,7 +9589,10 @@ app.post("/api/sync", async (req, res) => {
       }
     }
   } else {
-    broadcastAudience(audience, { t: "db", src, op, info: null }, req.wsExcept);
+    broadcastAudience(outAudience, { t: "db", src, op: outOp, info: null }, req.wsExcept);
+    if (memberNewOwner) {
+      broadcastAudience(outAudience, { t: "db", src, op: { kind: "member.role", chat_id: memberLeaveOutcome.cid, user_id: memberNewOwner, role: "owner" }, info: null }, req.wsExcept);
+    }
     if (serverInfo && serverInfoRecipients.length) {
       sendToUsers(serverInfoRecipients, { t: "info", info: serverInfo, src }, req.wsExcept);
     }

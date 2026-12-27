@@ -136,6 +136,13 @@ try {
 export function getClientId(): string { return clientId; }
 export function isServer(): boolean { return mode === "server"; }
 export function getToken(): string | null { return token; }
+/** Нативная оболочка (Capacitor/Tauri): сессия всегда переживает перезапуск и обновление приложения. */
+export function isNativeShell(): boolean {
+  try {
+    const w = window as unknown as { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown; Capacitor?: { isNativePlatform?: () => boolean } };
+    return "__TAURI_INTERNALS__" in w || "__TAURI__" in w || !!w.Capacitor?.isNativePlatform?.();
+  } catch { return false; }
+}
 export function getApiBase(): string { return apiBase; }
 
 function candidateBases(): string[] {

@@ -1761,3 +1761,130 @@ test("notification type prefs and per-chat mute suppress only matching notificat
   nb = await api("/api/notifications?limit=50", { method: "GET", token: b.token });
   assert.ok(hasPayload(nb.json.notifications, m4), "unmuted chat must deliver notifications again");
 });
+
+test("group owner leaves: admin becomes owner, last member leaves: chat is deleted", async () => {
+  const a = await register();
+  const b = await register();
+  const c = await register();
+  const g1 = `grp-${crypto.randomUUID().slice(0, 18)}`;
+  let r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "chat.upsert", row: { id: g1, type: "group", title: "G1", created_by: a.id, created_at: Date.now() },
+      members: [
+        { chat_id: g1, user_id: a.id, role: "owner", joined_at: 1 },
+        { chat_id: g1, user_id: b.id, role: "admin", joined_at: 2 },
+        { chat_id: g1, user_id: c.id, role: "member", joined_at: 3 },
+      ] } },
+  });
+  assert.equal(r.status, 200, r.text);
+  /* конфликт типа/id: чужой chat.upsert с тем же id не перезаписывает группу */
+  r = await api("/api/sync", { token: b.token, body: { op: { kind: "chat.upsert", row: { id: g1, type: "channel", title: "Hijack", created_by: b.id, created_at: Date.now() }, members: [{ chat_id: g1, user_id: b.id, role: "owner", joined_at: 1 }] } } });
+  assert.ok(r.status === 403 || r.status === 409, `duplicate id must be rejected (${r.status}: ${r.text})`);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "member.remove", chat_id: g1, user_id: a.id } } });
+  assert.equal(r.status, 200, r.text);
+  /* админ b стал владельцем и может менять чат */
+  r = await api("/api/sync", { token: b.token, body: { op: { kind: "chat.meta", chat_id: g1, title: "Renamed" } } });
+  assert.equal(r.status, 200, r.text);
+  await api("/api/sync", { token: c.token, body: { op: { kind: "member.remove", chat_id: g1, user_id: c.id } } });
+  let snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok((snap.json.chats || []).some((x) => x.id === g1), "group survives while an admin/owner remains");
+  await api("/api/sync", { token: b.token, body: { op: { kind: "member.remove", chat_id: g1, user_id: b.id } } });
+  snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(!(snap.json.chats || []).some((x) => x.id === g1), "last member leaving deletes the group");
+
+  /* создатель без админов уходит — чат удаляется */
+  const g2 = `grp-${crypto.randomUUID().slice(0, 18)}`;
+  r = await api("/api/sync", {
+    token: a.token,
+    body: { op: { kind: "chat.upsert", row: { id: g2, type: "group", title: "G2", created_by: a.id, created_at: Date.now() },
+      members: [{ chat_id: g2, user_id: a.id, role: "owner", joined_at: 1 }, { chat_id: g2, user_id: c.id, role: "member", joined_at: 2 }] } },
+  });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "member.remove", chat_id: g2, user_id: a.id } } });
+  assert.equal(r.status, 200, r.text);
+  snap = await api("/api/snapshot", { method: "GET", token: c.token });
+  assert.ok(!(snap.json.chats || []).some((x) => x.id === g2), "owner without admins leaving deletes group for remaining members");
+});
+
+test("direct chat delete: for me hides only me, new message reopens; for all removes for both", async () => {
+  const a = await register();
+  const b = await register();
+  const chatId = await createDirect(a, b);
+  const m1 = `m-${crypto.randomUUID()}`;
+  const m2 = `m-${crypto.randomUUID()}`;
+  const m3 = `m-${crypto.randomUUID()}`;
+  await api("/api/sync", { token: a.token, body: { op: { kind: "msg.upsert", row: { id: m1, chat_id: chatId, sender_id: a.id, kind: "text", text: "old message", created_at: Date.now() } } } });
+  let r = await api("/api/sync", { token: b.token, body: { op: { kind: "chat.delete", chat_id: chatId, scope: "me", user_id: b.id } } });
+  assert.equal(r.status, 200, r.text);
+  let sb = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok(!(sb.json.chats || []).some((x) => x.id === chatId), "deleted-for-me chat hidden for initiator");
+  assert.ok(!(sb.json.messages || []).some((m) => m.chat_id === chatId), "deleted-for-me history hidden for initiator");
+  let sa = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.ok((sa.json.chats || []).some((x) => x.id === chatId), "counterpart still sees direct chat");
+  assert.ok((sa.json.messages || []).some((m) => m.id === m1), "counterpart keeps history");
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.upsert", row: { id: m2, chat_id: chatId, sender_id: a.id, kind: "text", text: "new message", created_at: Date.now() } } } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(80);
+  sb = await api("/api/snapshot", { method: "GET", token: b.token });
+  assert.ok((sb.json.chats || []).some((x) => x.id === chatId), "new message reopens direct chat for me");
+  assert.ok((sb.json.messages || []).some((m) => m.id === m2), "new message visible after reopen");
+  assert.ok(!(sb.json.messages || []).some((m) => m.id === m1), "old history stays deleted for me");
+  r = await api("/api/sync", { token: b.token, body: { op: { kind: "chat.delete", chat_id: chatId, scope: "all" } } });
+  assert.equal(r.status, 200, r.text);
+  sa = await api("/api/snapshot", { method: "GET", token: a.token });
+  assert.ok(!(sa.json.chats || []).some((x) => x.id === chatId), "delete for all removes direct chat for both");
+  /* для группы «удалить у меня» запрещено */
+  const gid = `grp-${crypto.randomUUID().slice(0, 18)}`;
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.upsert", row: { id: gid, type: "group", title: "G", created_by: a.id, created_at: Date.now() }, members: [{ chat_id: gid, user_id: a.id, role: "owner", joined_at: 1 }] } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.delete", chat_id: gid, scope: "me" } } });
+  assert.equal(r.status, 403, "delete for me allowed only for direct chats");
+  void m3;
+});
+
+test("contact registration notification includes profile payload and does not duplicate", async () => {
+  const owner = await register();
+  const phone = `+7998${String(Date.now()).slice(-6)}${String(++userSeq).padStart(2, "0").slice(-2)}`;
+  let r = await api("/api/sync", { token: owner.token, body: { op: { kind: "phonecontacts.sync", contacts: [{ phone, name: "Book Alice" }] } } });
+  assert.equal(r.status, 200, r.text);
+  const username = `new_${Date.now().toString(36)}_${userSeq}`.slice(0, 24);
+  r = await api("/api/auth/register", { body: { name: "Newcomer", username, password: "StrongPass!123", email: "", phone, termsAccepted: true, privacyAccepted: true } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(200);
+  let n = await api("/api/notifications?limit=50", { method: "GET", token: owner.token });
+  const contacts = (n.json.notifications || []).filter((x) => x.type === "contact");
+  assert.equal(contacts.length, 1, "one contact notification created");
+  const payload = JSON.parse(contacts[0].payload || "{}");
+  assert.equal(payload.userId, r.json.user.id);
+  assert.equal(payload.username, username);
+  assert.ok(contacts[0].title && contacts[0].body);
+  await api("/api/sync", { token: owner.token, body: { op: { kind: "phonecontacts.sync", contacts: [{ phone, name: "Book Alice" }] } } });
+  await sleep(150);
+  n = await api("/api/notifications?limit=50", { method: "GET", token: owner.token });
+  assert.equal((n.json.notifications || []).filter((x) => x.type === "contact").length, 1, "contact sync does not duplicate notification");
+});
+
+test("multiple pinned messages in one chat and unpin one keeps the other", async () => {
+  const a = await register();
+  const b = await register();
+  const chatId = await createDirect(a, b);
+  const m1 = `pin-m-${crypto.randomUUID()}`;
+  const m2 = `pin-m-${crypto.randomUUID()}`;
+  for (const [id, rowid] of [[m1, 1], [m2, 2]]) {
+    const r = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.upsert", row: { id, chat_id: chatId, sender_id: a.id, kind: "text", text: "pin " + rowid, created_at: Date.now() + rowid } } } });
+    assert.equal(r.status, 200, r.text);
+  }
+  for (const [mid, pid] of [[m1, `pm-${crypto.randomUUID()}`], [m2, `pm-${crypto.randomUUID()}`]]) {
+    const r = await api("/api/sync", { token: a.token, body: { op: { kind: "pinmsg.add", row: { id: pid, chat_id: chatId, message_id: mid, pinned_by: a.id, pinned_at: Date.now() } } } });
+    assert.equal(r.status, 200, r.text);
+  }
+  let snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  let pins = (snap.json.pinnedMessages || []).filter((p) => p.chat_id === chatId);
+  assert.equal(pins.length, 2, "both pinned messages are returned");
+  let r = await api("/api/sync", { token: a.token, body: { op: { kind: "pinmsg.del", chat_id: chatId, message_id: m1 } } });
+  assert.equal(r.status, 200, r.text);
+  snap = await api("/api/snapshot", { method: "GET", token: b.token });
+  pins = (snap.json.pinnedMessages || []).filter((p) => p.chat_id === chatId);
+  assert.equal(pins.length, 1);
+  assert.equal(pins[0].message_id, m2);
+});

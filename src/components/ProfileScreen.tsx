@@ -334,9 +334,12 @@ export default function ProfileScreen() {
             <IconLogout size={18} /> {t("Выйти из аккаунта")}
           </GlassButton>
           <div className="text-center text-[12px] text-[var(--tx-faint)] mt-4 pb-2 flex flex-col items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full glass-soft px-3 py-1 text-[11px] font-semibold text-[var(--tx-dim)] select-none" title={__t("Установленная версия: {0}", { 0: appVersion })} data-app-version={appVersion}>
+            <button type="button" onClick={() => window.dispatchEvent(new Event("maxandra:check-update"))}
+              className="inline-flex items-center gap-1.5 rounded-full glass-soft px-3 py-1 text-[11px] font-semibold text-[var(--tx-dim)] hover:text-[var(--acc)] cursor-pointer control-motion"
+              title={`${__t("Установленная версия: {0}", { 0: appVersion })} · ${__t("Проверить обновления")}`}
+              aria-label={`${__t("Проверить обновления")} (v${appVersion})`} data-app-version={appVersion}>
               MAXandra <span className="text-[var(--tx-faint)]">·</span> v{appVersion}
-            </span>
+            </button>
             <div className="flex items-center gap-2 text-[11px]">
               <button onClick={() => setShowTerms(true)} className="text-[var(--acc)] hover:underline">{__t("Пользовательское соглашение")}</button>
               <span>·</span>

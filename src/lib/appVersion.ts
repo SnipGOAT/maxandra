@@ -19,19 +19,39 @@ function setVersion(next: string | null | undefined) {
 }
 
 /** Реальная версия установленного приложения: Tauri app.getVersion / Capacitor App.getInfo, иначе версия веб-сборки. */
-export function initAppVersion(): void {
-  if (started || typeof window === "undefined") return;
+export function initAppVersion(refresh = false): void {
+  if (typeof window === "undefined") return;
+  if (started && !refresh) return;
   started = true;
   try {
-    const w = window as unknown as { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown; Capacitor?: { isNativePlatform?: () => boolean } };
+    const w = window as unknown as { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown; Capacitor?: { isNativePlatform?: () => boolean; Plugins?: { App?: { getInfo?: () => Promise<{ version?: string }> } } } };
     if ("__TAURI_INTERNALS__" in w || "__TAURI__" in w) {
       void import("@tauri-apps/api/app").then((m) => m.getVersion()).then(setVersion).catch(() => undefined);
       return;
     }
     if (w.Capacitor?.isNativePlatform?.()) {
-      void import("@capacitor/app").then((m) => m.App.getInfo()).then((info) => setVersion(info.version)).catch(() => undefined);
+      void (async () => {
+        try {
+          const { App } = await import("@capacitor/app");
+          const info = await App.getInfo();
+          setVersion(info.version);
+        } catch { /* останется версия веб-сборки */ }
+      })();
     }
   } catch { /* версия веб-сборки останется */ }
+}
+
+let refreshHooked = false;
+function hookVersionRefresh(): void {
+  if (refreshHooked || typeof window === "undefined") return;
+  refreshHooked = true;
+  const refresh = () => { try { initAppVersion(true); } catch { /* noop */ } };
+  window.addEventListener("focus", refresh);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+}
+export function refreshAppVersion(): void {
+  hookVersionRefresh();
+  initAppVersion(true);
 }
 
 export function useAppVersion(): string {
@@ -40,6 +60,7 @@ export function useAppVersion(): string {
     const fn = () => setV(version);
     listeners.add(fn);
     setV(version);
+    hookVersionRefresh();
     initAppVersion();
     return () => { listeners.delete(fn); };
   }, []);

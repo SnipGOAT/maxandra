@@ -179,7 +179,7 @@ export interface AppActions {
   openChat: (id: string, opts?: { highlight?: string }) => void;
   closeChat: () => void;
   clearHighlight: () => void;
-  openUserProfile: (id: string) => void;
+  openUserProfile: (id: string, username?: string) => void;
   closeUserProfile: () => void;
   pushToast: (kind: Toast["kind"], title: string, text?: string) => void;
   dismissToast: (id: string) => void;
@@ -785,18 +785,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const login = useCallback(async (username: string, password: string, remember: boolean) => {
-    net.setTokenPersistLocal(remember);
+    const keep = remember || net.isNativeShell();
+    net.setTokenPersistLocal(keep);
     const r = await db.loginUser(username, password);
     const u = r.user;
     if (r.totp_required) {
       /* Требуется подтверждение 2FA — сохраняем пользователя во временном состоянии */
-      totpRememberRef.current = remember;
+      totpRememberRef.current = keep;
       setPendingTotpUser(u);
       setPendingTotpToken(r.totpToken ?? null);
       return;
     }
     try {
-      if (remember) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
+      if (keep) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
     const prevUid = db.getCurrentUser();
@@ -873,11 +874,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const u = pendingTotpUser;
     if (!u) throw new Error(__t("Нет пользователя для подтверждения 2FA"));
     const remember = totpRememberRef.current;
-    net.setTokenPersistLocal(remember);
+    const keep = remember || net.isNativeShell();
+    net.setTokenPersistLocal(keep);
     const r = await net.authVerifyTOTP(u.id, code, pendingTotpToken ?? undefined);
     net.setToken(r.token);
     try {
-      if (remember) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
+      if (keep) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
     const prevUid = db.getCurrentUser();
@@ -924,10 +926,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [pushToast]);
 
   const register = useCallback(async (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean, phone?: string) => {
-    net.setTokenPersistLocal(remember);
+    const keep = remember || net.isNativeShell();
+    net.setTokenPersistLocal(keep);
     const u = await db.registerUser(name, username, password, email || undefined, termsAccepted, privacyAccepted, phone);
     try {
-      if (remember) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
+      if (keep) { sessionStorage.removeItem(SESSION_KEY); localStorage.setItem(SESSION_KEY, u.id); }
       else { localStorage.removeItem(SESSION_KEY); sessionStorage.setItem(SESSION_KEY, u.id); }
     } catch { /* игнорируем */ }
     db.setCurrentUser(u.id);
@@ -1057,6 +1060,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
      публичные каналы/группы — /channel|group/<slug>, приватные — /+<slug>, иначе /chat/<id>. */
   const chatPath = useCallback((id: string) => {
     const me = userRef.current;
+    if (db.isPendingDirectId(id)) {
+      const otherId = db.pendingDirectOtherId(id);
+      const u = otherId ? db.getUser(otherId) : null;
+      return u ? router.directChatPath(u) : "/";
+    }
     const meta = me ? db.getChatMeta(id, me.id) : null;
     if (!meta) return "/chat/" + id;
     if (meta.type === "direct") return router.directChatPath(meta.other);
@@ -1066,10 +1074,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (opts?.highlight) setHighlight({ chatId: id, msgId: opts.highlight });
     router.navigate(chatPath(id));
   }, [chatPath]);
-  const closeChat = useCallback(() => router.navigate("/"), []);
+  const closeChat = useCallback(() => router.back("/"), []);
   const clearHighlight = useCallback(() => setHighlight(null), []);
-  const openUserProfile = useCallback((id: string) => {
-    const u = db.getUser(id);
+  const openUserProfile = useCallback((id: string, username?: string) => {
+    const u = db.getUser(id) ?? (username ? { id, username } : null);
     router.navigate(router.userProfilePath(u ?? { id }));
   }, []);
   /* Открыть личный чат по логину собеседника (адрес /chat/<логин>).
@@ -1103,7 +1111,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const backPaths: Record<Tab, string> = {
       chats: c ? chatPath(c) : "/", friends: "/friends", settings: "/settings", profile: "/profile", admin: "/admin",
     };
-    router.navigate(backPaths[t] ?? "/", true);
+    router.back(backPaths[t] ?? "/");
   }, [chatPath]);
   const setTabNav = useCallback((t: Tab) => {
     const pathMap: Record<Tab, string> = {
@@ -1204,7 +1212,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setInvitePreview(null);
     /* возвращаемся в тот чат, из которого была открыта ссылка (а не к списку чатов) */
     const c = chatIdRef.current;
-    router.navigate(c ? chatPath(c) : "/", true);
+    router.back(c ? chatPath(c) : "/");
   }, [chatPath]);
 
   /* ---------- синхронизация «URL → состояние» ---------- */

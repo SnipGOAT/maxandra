@@ -400,7 +400,13 @@ describe("glass surfaces and controls contract", () => {
       /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{\s*\.control-motion[\s\S]*?transition\s*:\s*none/
     );
     expect(cssNoComments).toMatch(
-      /html\[data-reduced-motion="1"\]\s+\.control-motion[\s\S]*?transition\s*:\s*none/
+      /html\[data-reduced-motion="1"\]\s+\.control-motion[\s\S]*?transition-duration\s*:\s*80ms/
+    );
+    expect(cssNoComments).toMatch(
+      /html\[data-reduced-motion="1"\]\s+\.control-motion[\s\S]*?animation-duration\s*:\s*140ms/
+    );
+    expect(cssNoComments).toMatch(
+      /html\[data-reduced-motion="1"\] \.sticker-anim \{ animation-duration: 0\.14s !important; animation-iteration-count: 1 !important; \}/
     );
   });
 
@@ -421,7 +427,8 @@ describe("glass surfaces and controls contract", () => {
     expect(css).toMatch(/@keyframes\s+screenSwapForward\s*\{[\s\S]*?translate3d\(22px/);
     expect(css).toMatch(/@keyframes\s+screenSwapBack\s*\{[\s\S]*?translate3d\(-22px/);
     expect(cssNoComments).toMatch(/prefers-reduced-motion:[\s\S]*?\.screen-veil[\s\S]*?animation:\s*none/);
-    expect(cssNoComments).toMatch(/data-reduced-motion="1"[\s\S]*?\.screen-veil[\s\S]*?animation:\s*none/);
+    expect(cssNoComments).toMatch(/data-reduced-motion="1"[\s\S]*?\.screen-veil[\s\S]*?display:\s*none/);
+    expect(cssNoComments).toMatch(/data-reduced-motion="1"[\s\S]*?animation-duration:\s*140ms\s*!important/);
     expect(cssNoComments).toMatch(/\.screen-veil\s*\{\s*display:\s*none/);
   });
 

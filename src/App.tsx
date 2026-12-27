@@ -38,7 +38,7 @@ const SettingsScreen = lazyAny(() => import("./components/SettingsScreen"));
 const GlobalSearch = lazyAny(() => import("./components/GlobalSearch"));
 /* Админка — лениво: тяжёлый раздел не попадает в стартовый бандл обычных пользователей. */
 const AdminApp = lazyAny(() => import("./components/admin/AdminApp").then((m) => ({ default: m.AdminApp })));
-import { navigate, useRoute } from "./lib/router";
+import { navigate, back as goBack, useRoute } from "./lib/router";
 import VerifyEmailScreen from "./components/VerifyEmailScreen";
 import ResetPasswordScreen from "./components/ResetPasswordScreen";
 import SupportChat from "./components/SupportChat";
@@ -291,8 +291,13 @@ function Root() {
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
     const onSwMessage = (e: MessageEvent) => {
-      const d = e.data as { type?: string; chatId?: string; messageId?: string } | null;
+      const d = e.data as { type?: string; chatId?: string; messageId?: string; userId?: string; username?: string } | null;
       if (d?.type === "NAVIGATE_TO_FRIENDS") { navigate("/friends"); return; }
+      if (d?.type === "NAVIGATE_TO_USER") {
+        const key = String(d.username || d.userId || "").trim();
+        if (key) navigate("/user/" + encodeURIComponent(key));
+        return;
+      }
       if (!d || d.type !== "NAVIGATE_TO_CHAT" || !d.chatId) return;
       setTab("chats");
       openChat(d.chatId, d.messageId ? { highlight: d.messageId } : undefined);
@@ -315,9 +320,16 @@ function Root() {
     window.addEventListener("maxandra:navigate-chat", onNavigateChat);
     const onNavigateFriends = () => { navigate("/friends"); };
     window.addEventListener("maxandra:navigate-friends", onNavigateFriends);
+    const onNavigateUser = (ev: Event) => {
+      const d = (ev as CustomEvent<{ userId?: string; username?: string }>).detail || {};
+      const key = String(d.username || d.userId || "").trim();
+      if (key) navigate("/user/" + encodeURIComponent(key));
+    };
+    window.addEventListener("maxandra:navigate-user", onNavigateUser);
     return () => {
       window.removeEventListener("maxandra:navigate-chat", onNavigateChat);
       window.removeEventListener("maxandra:navigate-friends", onNavigateFriends);
+      window.removeEventListener("maxandra:navigate-user", onNavigateUser);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -385,8 +397,9 @@ function Root() {
         {/* Уважаем системную настройку prefers-reduced-motion для доступности (WCAG).
             Always блокирует exit-анимации модалок, поэтому оставляем "never" по умолчанию,
             но отключаем анимации если пользователь 요청ил減 movement. */}
-        {/* reducedMotion: работает и системная настройка ОС, и ручной тумблер в Настройках */}
-        <MotionConfig reducedMotion={settings.prefs.reducedMotion || !normalizeEnergySaving(settings.prefs.energySaving).interfaceAnimations || (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? "always" : "never"}>
+        {/* reducedMotion: работает и системная настройка ОС, и ручной тумблер в Настройках.
+            Не замораживаем анимации полностью, а делаем их минимальными по длительности. */}
+        <MotionConfig reducedMotion="never" transition={(settings.prefs.reducedMotion || !normalizeEnergySaving(settings.prefs.energySaving).interfaceAnimations || (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) ? { duration: 0.1, ease: "linear" } : undefined}>
           <ErrorBoundary>
             <TitleManager />
             <AnimatePresence mode="wait">
@@ -525,7 +538,7 @@ function Shell() {
 
       {searchPage ? (
         <Suspense fallback={<div className="flex-1 flex items-center justify-center"><Spinner size={28} /></div>}>
-          <GlobalSearch onBack={() => navigate("/")} />
+          <GlobalSearch onBack={() => goBack("/")} />
         </Suspense>
       ) : (
       <>

@@ -778,18 +778,19 @@ html[data-reduced-motion="1"] button::after,
 html[data-reduced-motion="1"] [role="button"]::after,
 html[data-reduced-motion="1"] a::after,
 html[data-reduced-motion="1"] .liquid-hit::after {
-  transition: none !important;
-  animation: none !important;
+  transition-duration: 80ms !important;
+  animation-duration: 140ms !important;
+  animation-iteration-count: 1 !important;
 }
 html[data-reduced-motion="1"] .screen-veil { display: none; }
 html[data-reduced-motion="1"] .liquid-btn:not(:disabled):hover, html[data-reduced-motion="1"] .liquid-btn:not(:disabled):active,
 html[data-reduced-motion="1"] .nav-item:hover, html[data-reduced-motion="1"] .nav-item:active,
 html[data-reduced-motion="1"] .theme-card:hover, html[data-reduced-motion="1"] .theme-card:active,
 html[data-reduced-motion="1"] .mobile-tab:active,
-html[data-reduced-motion="1"] .liquid-segment:not(:disabled):active { transform: none !important; }
+html[data-reduced-motion="1"] .liquid-segment:not(:disabled):active { transform: scale(0.99) !important; }
 html[data-reduced-motion="1"] button svg,
 html[data-reduced-motion="1"] [role="button"] svg,
-html[data-reduced-motion="1"] a svg { transition: none !important; transform: none !important; }
+html[data-reduced-motion="1"] a svg { transition-duration: 80ms !important; transform: none !important; }
 /* content-visibility для длинных скроллящихся списков (фаза A6):
    внеэкранные строки/пузыри не рендерятся; размер запоминается после
    первого рендера («auto» в contain-intrinsic-size), цифры — стартовые оценки.
@@ -1199,7 +1200,8 @@ html[data-motion="off"] .app-root { --garland-zone: 0px; }
 @keyframes stickerPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
 @keyframes stickerBounce { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-8px); } 60% { transform: translateY(0) scaleY(0.95); } }
 @media (prefers-reduced-motion: reduce) { .sticker-anim { animation: none !important; } }
-html[data-reduced-motion="1"] .sticker-anim, html[data-motion="off"] .sticker-anim { animation: none !important; }
+html[data-reduced-motion="1"] .sticker-anim { animation-duration: 0.14s !important; animation-iteration-count: 1 !important; }
+html[data-motion="off"] .sticker-anim { animation: none !important; }
 
 /* Шторка плейлиста и полоса прогресса нижнего плеера: только transform/opacity. */
 .playlist-sheet { animation: playlistUp 260ms cubic-bezier(0.16, 1, 0.3, 1); }
@@ -1210,8 +1212,8 @@ html[data-reduced-motion="1"] .sticker-anim, html[data-motion="off"] .sticker-an
   .playlist-sheet { animation: none; }
   .pl-progress-fill, .pl-progress-buffer { transition: none; }
 }
-html[data-reduced-motion="1"] .playlist-sheet { animation: none; }
-html[data-reduced-motion="1"] .pl-progress-fill, html[data-reduced-motion="1"] .pl-progress-buffer { transition: none; }
+html[data-reduced-motion="1"] .playlist-sheet { animation-duration: 0.14s; }
+html[data-reduced-motion="1"] .pl-progress-fill, html[data-reduced-motion="1"] .pl-progress-buffer { transition-duration: 0.08s; }
 
 /* ============ Энергосбережение (продвинутые переключатели анимаций) ============ */
 .emoji-anim { display: inline-block; animation: emojiFloat 2.4s ease-in-out infinite; }
@@ -1294,7 +1296,7 @@ html[data-reduced-motion="1"] .emoji-anim,
 html[data-reduced-motion="1"] .energy-emoji-panel,
 html[data-reduced-motion="1"] .sticker-anim,
 html[data-reduced-motion="1"] .chat-wallpaper-layer,
-html[data-reduced-motion="1"] .message-highlight,
+html[data-reduced-motion="1"] .message-highlight { animation-duration: 0.14s !important; animation-iteration-count: 1 !important; }
 html[data-motion="off"] .emoji-anim,
 html[data-motion="off"] .energy-emoji-panel,
 html[data-motion="off"] .sticker-anim,

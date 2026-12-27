@@ -172,10 +172,25 @@ export function subscribe(fn: Listener): () => void {
   };
 }
 
+const HISTORY_DEPTH_KEY = "__mxDepth";
+function historyDepth(): number {
+  try {
+    const st = window.history.state as Record<string, unknown> | null;
+    return st && typeof st[HISTORY_DEPTH_KEY] === "number" ? (st[HISTORY_DEPTH_KEY] as number) : -1;
+  } catch { return -1; }
+}
+function stateWithDepth(depth: number): Record<string, unknown> {
+  try {
+    const cur = window.history.state;
+    return { ...(cur && typeof cur === "object" ? cur : {}), [HISTORY_DEPTH_KEY]: depth };
+  } catch { return { [HISTORY_DEPTH_KEY]: depth }; }
+}
+
 function init() {
   if (initialized) return;
   initialized = true;
   try {
+    if (historyDepth() < 0) window.history.replaceState(stateWithDepth(0), "");
     window.addEventListener("popstate", () => emit());
   } catch {
     /* среда без window */
@@ -185,16 +200,29 @@ function init() {
 /** Переход на страницу. replace=true — без добавления записи в историю. */
 export function navigate(path: string, replace = false) {
   try {
+    init();
     const target = path || "/";
     if (replace) {
-      window.history.replaceState({}, "", target);
+      window.history.replaceState(stateWithDepth(Math.max(0, historyDepth())), "", target);
     } else if (currentPath() !== target) {
-      window.history.pushState({}, "", target);
+      window.history.pushState(stateWithDepth(Math.max(0, historyDepth()) + 1), "", target);
     }
     emit();
   } catch {
     /* игнорируем */
   }
+}
+
+/** Возврат на предыдущее место в истории; fallback — если истории нет (прямой вход по ссылке). */
+export function back(fallback = "/") {
+  try {
+    init();
+    if (historyDepth() > 0) {
+      window.history.back();
+      return;
+    }
+  } catch { /* fallthrough */ }
+  navigate(fallback, true);
 }
 
 /** Проверяет, является ли маршрут админским */
