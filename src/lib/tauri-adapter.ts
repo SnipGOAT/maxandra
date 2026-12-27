@@ -120,6 +120,7 @@ let capacitorPushHandles: Array<{ remove?: () => Promise<void> }> = [];
 let capacitorPushInitInFlight: Promise<boolean> | null = null;
 let capacitorPushRetryTimer: number | null = null;
 let capacitorPushRetryCount = 0;
+let launchNotificationConsumed = false;
 function scheduleCapacitorPushRetry(userId?: string) {
   if (typeof window === "undefined" || capacitorPushRetryCount >= 4) return;
   capacitorPushRetryCount++;
@@ -180,9 +181,23 @@ export async function initCapacitorPush(): Promise<boolean> {
 
       let perm = await PushNotifications.checkPermissions();
       if (perm.receive === "prompt") perm = await PushNotifications.requestPermissions();
-      if (perm.receive === "granted") { await PushNotifications.register(); return true; }
-      console.warn("[Capacitor Push] permission not granted:", perm.receive);
-      return false;
+      const ready = perm.receive === "granted";
+      if (ready) await PushNotifications.register();
+      else console.warn("[Capacitor Push] permission not granted:", perm.receive);
+      /* На Android холодный старт по уведомлению не обрабатывается плагинами
+         Capacitor (только onNewIntent) — забираем данные стартового intent. */
+      if (capacitorPlatform() === "android" && !launchNotificationConsumed) {
+        try {
+          const { registerPlugin } = await import("@capacitor/core");
+          const LaunchNotification = registerPlugin<{ consume: () => Promise<Record<string, string>> }>("LaunchNotification");
+          const data = await LaunchNotification.consume();
+          launchNotificationConsumed = true;
+          if (data && Object.keys(data).length) {
+            window.setTimeout(() => handleNotificationActionData(data), 200);
+          }
+        } catch (e) { console.warn("[Capacitor Push] launch notification check failed:", e); }
+      }
+      return ready;
     } catch (e) {
       console.error("[Capacitor Push] Init error:", e);
       return false;

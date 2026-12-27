@@ -106,7 +106,8 @@ export function getDeclinedUpdateVersion(): string | null {
    возвращения из настроек автоматически продолжить установку без лишнего тапа. */
 export async function canInstallAndroidUpdate(): Promise<boolean> {
   try {
-    const plugin = await getAndroidPlugin() as AppUpdateNativePlugin & { canInstall?: () => Promise<{ granted: boolean }> };
+    const { plugin: base } = await getAndroidPlugin();
+    const plugin = base as AppUpdateNativePlugin & { canInstall?: () => Promise<{ granted: boolean }> };
     if (typeof plugin.canInstall !== "function") return true;
     const r = await plugin.canInstall();
     return !!r?.granted;
@@ -211,11 +212,15 @@ export function isUpdateCancelledError(e: unknown): boolean {
   return !!(e && typeof e === "object" && (e as { code?: string }).code === UPDATE_CANCELLED_CODE);
 }
 
-async function getAndroidPlugin(): Promise<AppUpdateNativePlugin> {
-  if (androidPlugin) return androidPlugin;
-  const { registerPlugin } = await import("@capacitor/core");
-  androidPlugin = registerPlugin<AppUpdateNativePlugin>("AppUpdate");
-  return androidPlugin;
+/* registerPlugin возвращает thenable-прокси: возврат его из async-функции
+   заставляет Promise вызвать .then() и упасть с "not implemented on android".
+   Поэтому наружу отдаём обычный объект-обёртку. */
+async function getAndroidPlugin(): Promise<{ plugin: AppUpdateNativePlugin }> {
+  if (!androidPlugin) {
+    const { registerPlugin } = await import("@capacitor/core");
+    androidPlugin = registerPlugin<AppUpdateNativePlugin>("AppUpdate");
+  }
+  return { plugin: androidPlugin };
 }
 
 /** Отменяет текущую загрузку обновления (Android — нативно, Tauri — закрытием ресурса). */
@@ -283,7 +288,7 @@ export async function downloadAppUpdate(
   if (info.platform === "android") {
     if (!info.downloadUrl) throw new Error("В релизе нет установочного APK. Загрузите приложение со страницы релиза на GitHub.");
     if (downloadedApkFor === info.downloadUrl) { onProgress?.(1); return; }
-    const plugin = await getAndroidPlugin();
+    const { plugin } = await getAndroidPlugin();
     let handle: { remove: () => Promise<void> } | null = null;
     try {
       handle = await plugin.addListener("progress", (e) => onProgress?.(Math.max(0, Math.min(1, e.percent / 100))));
@@ -326,7 +331,7 @@ export async function installAppUpdate(info: AppUpdateInfo): Promise<boolean> {
   }
   if (info.platform === "android") {
     if (!info.downloadUrl) throw new Error("В релизе нет установочного APK. Загрузите приложение со страницы релиза на GitHub.");
-    const plugin = await getAndroidPlugin();
+    const { plugin } = await getAndroidPlugin();
     try {
       await plugin.installApk();
     } catch (e) {

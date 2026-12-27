@@ -382,13 +382,17 @@ export function StoryViewer({ userId, authorIds, chatId, onClose, initialStoryId
   useEscapeClose(true, onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable) return;
+      if (replyOpen || showStats) return;
       if (e.key === "ArrowRight") advanceStory();
       else if (e.key === "ArrowLeft") previousStory();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose, idx, list.length, authorIds, authorId, authorIdx]);
+  }, [onClose, idx, list.length, authorIds, authorId, authorIdx, replyOpen, showStats]);
 
   const lastCurIdRef = useRef<string | null>(null);
   useEffect(() => {

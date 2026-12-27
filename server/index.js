@@ -5248,7 +5248,7 @@ app.post("/api/blocked-users/:userId", (req, res) => {
   if (!db.prepare("SELECT 1 FROM users WHERE id=?").get(req.params.userId)) return res.status(404).json({ error: "user not found" });
   db.prepare("INSERT OR IGNORE INTO blocked_users(user_id,blocked_user_id,blocked_at) VALUES(?,?,?)").run(me, req.params.userId, Date.now());
   try { presenceContactsCache.clear(); } catch { /* ещё не инициализирован */ }
-  sendToUsers([me, String(req.params.userId)], { t: "resync", src: null });
+  sendToUsers([me], { t: "resync", src: null });
   res.json({ ok: true });
 });
 app.delete("/api/blocked-users/:userId", (req, res) => {
@@ -5256,7 +5256,8 @@ app.delete("/api/blocked-users/:userId", (req, res) => {
   if (!me) return res.status(401).json({ error: "unauthorized" });
   db.prepare("DELETE FROM blocked_users WHERE user_id=? AND blocked_user_id=?").run(me, req.params.userId);
   try { presenceContactsCache.clear(); } catch { /* ещё не инициализирован */ }
-  sendToUsers([me, String(req.params.userId)], { t: "resync", src: null });
+  /* Уведомляем только себя: второй пользователь не должен узнавать о блокировке. */
+  sendToUsers([me], { t: "resync", src: null });
   res.json({ ok: true });
 });
 

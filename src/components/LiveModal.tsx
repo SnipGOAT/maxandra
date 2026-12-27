@@ -118,6 +118,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   };
   const cleanupRef = useRef(cleanupMedia);
   cleanupRef.current = cleanupMedia;
+  const endingRef = useRef(false);
 
   /* Загрузка текущего эфира и истории комментариев (зритель). */
   useEffect(() => {
@@ -204,6 +205,8 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
 
   const endHosting = async (notify = true) => {
     const cur = liveRef.current;
+    if (endingRef.current) { onClose(); return; }
+    endingRef.current = true;
     if (cur && notify) { try { await net.apiEndLive(cur.id); } catch { /* уже завершён */ } }
     cleanupMedia();
     onClose();
@@ -439,7 +442,16 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
 
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; cleanupRef.current(); };
+    return () => {
+      mountedRef.current = false;
+      /* Если ведущий закрыл окно/сменил чат, не завершив эфир кнопкой, гасим эфир на сервере. */
+      const info = liveRef.current;
+      if (hostMode && info && !endingRef.current) {
+        endingRef.current = true;
+        void net.apiEndLive(info.id).catch(() => undefined);
+      }
+      cleanupRef.current();
+    };
   }, []);
 
   const sendComment = async () => {

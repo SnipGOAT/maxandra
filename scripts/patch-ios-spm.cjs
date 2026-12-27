@@ -11,11 +11,17 @@ try {
   if (fs.existsSync(capCfgPath)) {
     const cfg = JSON.parse(fs.readFileSync(capCfgPath, "utf8"));
     const list = Array.isArray(cfg.packageClassList) ? cfg.packageClassList : [];
-    if (!list.includes("CacheManagerPlugin")) {
-      list.push("CacheManagerPlugin");
+    let changed = false;
+    for (const cls of ["CacheManagerPlugin", "ContactsPickerPlugin"]) {
+      if (!list.includes(cls)) {
+        list.push(cls);
+        changed = true;
+        console.log(`capacitor.config.json: added ${cls}`);
+      }
+    }
+    if (changed) {
       cfg.packageClassList = list;
       fs.writeFileSync(capCfgPath, JSON.stringify(cfg, null, "\t") + "\n");
-      console.log("capacitor.config.json: added CacheManagerPlugin");
     }
   }
 } catch (e) {

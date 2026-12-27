@@ -1230,8 +1230,11 @@ test("chat.auto_delete broadcasts to chat members and blocked friends do not get
   assert.equal(r.status, 200, r.text);
   await sleep(300);
   assert.ok(sockB.inbox.some((m) => m.t === "db" && m.op?.kind === "chat.auto_delete"), "auto_delete op should reach members");
+  sockB.inbox.length = 0;
   r = await api(`/api/blocked-users/${b.id}`, { token: a.token, body: {} });
   assert.equal(r.status, 200, r.text);
+  await sleep(250);
+  assert.equal(sockB.inbox.some((m) => m.t === "resync"), false, "blocked user must not be notified about the block");
   sockB.inbox.length = 0;
   r = await api("/api/sync", { token: a.token, body: { op: { kind: "story.add", row: { id: `story-${crypto.randomUUID()}`, data: "data:image/png;base64,iVBORw0KGgo=", created_at: Date.now(), duration_h: 24, privacy: "all" } } } });
   assert.equal(r.status, 200, r.text);

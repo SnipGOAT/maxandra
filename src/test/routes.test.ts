@@ -46,7 +46,7 @@ describe("routing: usernames, saved messages, public channel/group slugs", () =>
     const parts = readFileSync("src/components/ChatParts.tsx", "utf8");
     expect(parts).toContain('m?.myRole === "owner" || m?.myRole === "admin"');
     const view = readFileSync("src/components/ChatView.tsx", "utf8");
-    expect(view).toContain('label="Поделиться"');
+    expect(view).toContain('label={t("Поделиться")}');
     expect(view).toContain("shareMessage");
     expect(view).toContain("/channel/");
     expect(view).toContain("/group/");

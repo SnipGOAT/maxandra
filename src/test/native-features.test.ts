@@ -111,6 +111,32 @@ describe("native desktop and mobile reload/version/menu features", () => {
     expect(readFileSync("src/components/SettingsScreen.tsx", "utf8")).toContain("data-download-location");
   });
 
+  it("syncs phonebook contacts on iOS via native ContactsPickerPlugin", () => {
+    const swift = readFileSync("ios/App/App/ContactsPickerPlugin.swift", "utf8");
+    expect(swift).toContain('@objc(ContactsPickerPlugin)');
+    expect(swift).toContain('let jsName = "ContactsPicker"');
+    expect(swift).toContain("CNContactStore");
+    expect(swift).toContain('name: "pickContact"');
+    expect(swift).toContain('name: "listContacts"');
+    expect(readFileSync("ios/App/App/Info.plist", "utf8")).toContain("NSContactsUsageDescription");
+    expect(readFileSync("ios/App/App.xcodeproj/project.pbxproj", "utf8")).toContain("ContactsPickerPlugin.swift in Sources");
+    expect(readFileSync("scripts/patch-ios-spm.cjs", "utf8")).toContain('"ContactsPickerPlugin"');
+  });
+
+  it("handles cold-start notification taps on Android (FCM and local)", () => {
+    const main = readFileSync("android/app/src/main/java/com/maxandra/app/MainActivity.java", "utf8");
+    expect(main).toContain("captureLaunchNotification");
+    expect(main).toContain("registerPlugin(LaunchNotificationPlugin.class)");
+    expect(main).toContain("LocalNotficationObject");
+    expect(main).toContain("google.message_id");
+    const plugin = readFileSync("android/app/src/main/java/com/maxandra/app/LaunchNotificationPlugin.java", "utf8");
+    expect(plugin).toContain('@CapacitorPlugin(name = "LaunchNotification")');
+    expect(plugin).toContain("consumeLaunchNotification");
+    const adapter = readFileSync("src/lib/tauri-adapter.ts", "utf8");
+    expect(adapter).toContain('registerPlugin<{ consume: () => Promise<Record<string, string>> }>("LaunchNotification")');
+    expect(adapter).toContain("handleNotificationActionData(data)");
+  });
+
   it("expands the animated emoji palette with varied animations", () => {
     const chat = readFileSync("src/components/ChatView.tsx", "utf8");
     const block = chat.match(/const INPUT_EMOJIS = \[([\s\S]*?)\];/)?.[1] || "";

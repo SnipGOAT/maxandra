@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
+import { useApp } from "../state/store";
 import { IconBack, IconBan, IconSearch } from "./ui";
 
 /* Экран заблокированных пользователей. */
 export default function BlockedUsersScreen({ onClose, userId }: { onClose: () => void; userId: string }) {
+  const { pushToast } = useApp();
   const [blocked, setBlocked] = useState<db.BlockedUserRow[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -24,7 +26,14 @@ export default function BlockedUsersScreen({ onClose, userId }: { onClose: () =>
   }, [userId]);
 
   const unblock = async (targetId: string) => {
-    try { await net.apiUnblockUser(targetId); } catch { /* всё равно снимаем локально */ }
+    if (net.isServer()) {
+      try {
+        await net.apiUnblockUser(targetId);
+      } catch (e) {
+        pushToast("error", "Не удалось разблокировать", e instanceof Error ? e.message : undefined);
+        return;
+      }
+    }
     /* и локальную таблицу: ChatView проверяет блокировку через db.isBlocked,
        без этого композер оставался заблокированным после разблокировки */
     db.unblockUser(userId, targetId);

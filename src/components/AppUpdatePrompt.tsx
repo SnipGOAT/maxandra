@@ -35,7 +35,7 @@ export default function AppUpdatePrompt() {
   const { t } = useI18n();
   const autoUpdate = settings.prefs.autoUpdate !== false;
   const [info, setInfo] = useState<AppUpdateInfo | null>(null);
-  const [busy, setBusy] = useState<"idle" | "downloading" | "installing">("idle");
+  const [busy, setBusyRaw] = useState<"idle" | "downloading" | "installing">("idle");
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [declined, setDeclined] = useState(false);
@@ -45,7 +45,9 @@ export default function AppUpdatePrompt() {
   const infoRef = useRef<AppUpdateInfo | null>(null);
   infoRef.current = info;
   const busyRef = useRef(busy);
-  busyRef.current = busy;
+  /* Синхронно обновляем ref вместе со state: защищает от двойного старта
+     загрузки в одном тике до перерисовки. */
+  const setBusy = (v: "idle" | "downloading" | "installing") => { busyRef.current = v; setBusyRaw(v); };
   const permissionWaitRef = useRef(false);
   permissionWaitRef.current = permissionWait;
   const runIdRef = useRef(0);

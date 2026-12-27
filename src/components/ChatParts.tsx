@@ -11,6 +11,7 @@ import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import { stickerImageSrc, stickerLottieSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
 import { LottieSticker } from "./LottieSticker";
 import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
+import { translate } from "../lib/i18n";
 import {
   Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
   IconMicOff, IconPin, IconPictureInPicture, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, IconVolumeOff, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
@@ -666,6 +667,7 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
 function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subtitle?: string }) {
   const waveRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef(false);
+  const playBusyRef = useRef(false);
   const url = useMemo(() => (src.startsWith("data:") ? blobUrl(src) : src), [src]);
   useEffect(() => {
     globalPlayer.holdBlob(url);
@@ -706,9 +708,15 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
     return { queue: pairs.map((p) => p.track), idx };
   };
   const playFromChat = async (startFrac?: number) => {
-    const built = await buildChatQueue();
-    if (built) globalPlayer.playQueue(built.queue, built.idx, { type: "chat", chatId: m.chat_id }, startFrac);
-    else globalPlayer.playTrack({ src: url, title, subtitle, kind: "audio", fileRef: m.file_ref || undefined }, startFrac);
+    if (playBusyRef.current) return;
+    playBusyRef.current = true;
+    try {
+      const built = await buildChatQueue();
+      if (built) globalPlayer.playQueue(built.queue, built.idx, { type: "chat", chatId: m.chat_id }, startFrac);
+      else globalPlayer.playTrack({ src: url, title, subtitle, kind: "audio", fileRef: m.file_ref || undefined }, startFrac);
+    } finally {
+      playBusyRef.current = false;
+    }
   };
   const toggle = () => {
     if (isCurrent) globalPlayer.toggle();
@@ -997,7 +1005,7 @@ function BubbleInner(p: BubbleProps) {
           {m.kind === "file" && (
             attUrl ? (
               isPlayableVideoFile(m) ? <InlineVideo m={m} src={attUrl} onOpenModal={onOpenVideoModal} />
-              : isPlayableAudioFile(m) ? <InlineAudio m={m} src={attUrl} subtitle={mine ? "Вы" : senderName} />
+              : isPlayableAudioFile(m) ? <InlineAudio m={m} src={attUrl} subtitle={mine ? translate("Вы") : senderName} />
               : (
               <a href={attUrl} download={m.file_name ?? "file"} onClick={(e) => e.stopPropagation()} className="flex items-center gap-3 py-1 pr-2 cursor-pointer">
                 <span className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--acc-ink)] shrink-0" style={{ background: "var(--acc)" }}>
@@ -1005,7 +1013,7 @@ function BubbleInner(p: BubbleProps) {
                 </span>
                 <span className="min-w-0">
                   <span className="block font-bold text-[14px] text-[var(--tx)] truncate max-w-[200px]">{m.file_name}</span>
-                  <span className="block text-[12px] text-[var(--tx-dim)]">{formatBytes(fileSize)} · скачать</span>
+                  <span className="block text-[12px] text-[var(--tx-dim)]">{formatBytes(fileSize)} · {translate("скачать")}</span>
                 </span>
               </a>
               )

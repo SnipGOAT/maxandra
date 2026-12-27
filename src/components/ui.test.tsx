@@ -1,7 +1,20 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { readFileSync } from "node:fs";
-import { GlassButton, Toggle } from "./ui";
+import { ErrorBoundary, GlassButton, Toggle } from "./ui";
+
+describe("ErrorBoundary", () => {
+  it("catches a render error and shows the fallback", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const Boom = () => { throw new Error("boom"); };
+    try {
+      render(<ErrorBoundary fallback={<div>fallback-ok</div>}><Boom /></ErrorBoundary>);
+      expect(screen.getByText("fallback-ok")).toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
 
 describe("GlassButton", () => {
   it("stays an accessible button and respects disabled", () => {

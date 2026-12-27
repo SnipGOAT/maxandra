@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { GlassButton, IconFileText, IconCheck, IconBack, IconClock, IconShield, IconExternalLink, Toggle, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 import { ModalShell } from "./ChatParts";
 import { useApp } from "../state/store";
+import { useI18n } from "../lib/i18n";
 
 /* ============================================================
    УСЛОВИЯ ПОЛЬЗОВАТЕЛЬСКОГО СОГЛАШЕНИЯ (Terms of Service)
@@ -314,6 +315,7 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
   /* Нижний отступ зависит от контекста: на экране входа таб-бара нет (16px),
      в списке — над таб-баром (84px), в открытом чате — над композером (96px). */
   const { user, tab, chatId } = useApp();
+  const { t } = useI18n();
   const bottomOffset = !user
     ? "bottom-[calc(16px+env(safe-area-inset-bottom))]"
     : tab === "chats" && chatId
@@ -323,8 +325,8 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
   // Инициализация показа баннера
   useEffect(() => {
     if (hasCookieConsent()) return;
-    const t = setTimeout(() => setOpen(true), 800);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setOpen(true), 800);
+    return () => clearTimeout(timer);
   }, []);
 
   return (
@@ -345,11 +347,10 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
                   <IconClock size={20} />
               </span>
               <div className="flex-1 min-w-0">
-                <div className="font-bold text-[14px] text-[var(--tx)]">Cookies и локальное хранилище</div>
+                <div className="font-bold text-[14px] text-[var(--tx)]">{t("Cookies и локальное хранилище")}</div>
                 <div className="text-[12.5px] text-[var(--tx-dim)] mt-0.5 leading-snug">
-                  Мы используем обязательные cookies для работы мессенджера (сессия, кэш БД, настройки).
-                  Функциональные cookies сохраняют предпочтения оформления; при отключении оформление вернётся к стандартному.
-                  Мы <strong>не используем</strong> рекламные и аналитические трекеры.
+                  {t("Мы используем обязательные cookies для работы мессенджера (сессия, кэш БД, настройки). Функциональные cookies сохраняют предпочтения оформления; при отключении оформление вернётся к стандартному.")}
+                  {" "}{t("Мы")} <strong>{t("не используем")}</strong> {t("рекламные и аналитические трекеры.")}
                 </div>
               </div>
             </div>
@@ -363,23 +364,23 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
                   <IconShield size={20} />
                 </span>
                 <div>
-                  <div className="font-bold text-[13.5px] text-[var(--tx)]">Обязательные (всегда включены)</div>
-                  <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">Токен сессии, кэш базы данных (sql.js), CSRF-защита. Без них мессенджер не работает.</div>
+                  <div className="font-bold text-[13.5px] text-[var(--tx)]">{t("Обязательные (всегда включены)")}</div>
+                  <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">{t("Токен сессии, кэш базы данных (sql.js), CSRF-защита. Без них мессенджер не работает.")}</div>
                 </div>
               </div>
               <div className="flex items-center gap-3">
                 <span className="glass-soft rounded-xl p-2.5 text-[var(--acc-2)] shrink-0"><IconCheck size={20} /></span>
                 <div className="flex-1 min-w-0">
-                  <div className="font-bold text-[13.5px] text-[var(--tx)]">Функциональные</div>
-                  <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">Тема, интенсивность Liquid Glass, живой фон, контактные имена (псевдонимы контактов).</div>
+                  <div className="font-bold text-[13.5px] text-[var(--tx)]">{t("Функциональные")}</div>
+                  <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">{t("Тема, интенсивность Liquid Glass, живой фон, контактные имена (псевдонимы контактов).")}</div>
                 </div>
-                <Toggle checked={functionalOn} onChange={setFunctionalOn} label="Функциональные cookies" />
+                <Toggle checked={functionalOn} onChange={setFunctionalOn} label={t("Функциональные cookies")} />
               </div>
               <div className="flex items-center gap-3 opacity-50">
                 <span className="glass-soft rounded-xl p-2.5 text-[var(--tx-faint)] shrink-0"><IconFileText size={20} /></span>
                 <div>
-                  <div className="font-bold text-[13.5px] text-[var(--tx-faint)]">Аналитические (не используются)</div>
-                  <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">Мы не используем Google Analytics, Яндекс.Метрику и прочие трекеры.</div>
+                  <div className="font-bold text-[13.5px] text-[var(--tx-faint)]">{t("Аналитические (не используются)")}</div>
+                  <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">{t("Мы не используем Google Analytics, Яндекс.Метрику и прочие трекеры.")}</div>
                 </div>
               </div>
               <div className="flex items-center gap-3 opacity-50">
@@ -387,8 +388,8 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
                   <IconExternalLink size={20} />
                 </span>
                 <div>
-                  <div className="font-bold text-[13.5px] text-[var(--tx-faint)]">Маркетинговые (не используются)</div>
-                  <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">Мы не показываем рекламу и не делимся данными с рекламными сетями.</div>
+                  <div className="font-bold text-[13.5px] text-[var(--tx-faint)]">{t("Маркетинговые (не используются)")}</div>
+                  <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">{t("Мы не показываем рекламу и не делимся данными с рекламными сетями.")}</div>
                 </div>
               </div>
             </div>
@@ -399,22 +400,22 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
             {!expanded ? (
               <>
                 <GlassButton variant="primary" className="flex-1" onClick={() => { onAccept?.(); saveCookieConsent({ necessary: true, functional: true, analytics: false, marketing: false, timestamp: Date.now(), version: "1" }); setOpen(false); }}>
-                  Принять все
+                  {t("Принять все")}
                 </GlassButton>
                 <GlassButton variant="soft" className="flex-1" onClick={() => setExpanded(true)}>
-                  Настроить
+                  {t("Настроить")}
                 </GlassButton>
                 <GlassButton variant="soft" className="flex-1" onClick={() => { onDecline?.(); saveCookieConsent({ necessary: true, functional: false, analytics: false, marketing: false, timestamp: Date.now(), version: "1" }); setOpen(false); }}>
-                  Только обязательные
+                  {t("Только обязательные")}
                 </GlassButton>
               </>
             ) : (
               <>
                 <GlassButton variant="primary" className="flex-1" onClick={() => { if (functionalOn) onAccept?.(); else onDecline?.(); saveCookieConsent({ necessary: true, functional: functionalOn, analytics: false, marketing: false, timestamp: Date.now(), version: "1" }); setOpen(false); }}>
-                  Сохранить выбор
+                  {t("Сохранить выбор")}
                 </GlassButton>
                 <GlassButton variant="soft" className="flex-1" onClick={() => setExpanded(false)}>
-                  Назад
+                  {t("Назад")}
                 </GlassButton>
               </>
             )}
@@ -422,19 +423,19 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
 
           <div className="text-center pt-2">
             <a href="#privacy" onClick={(e) => { e.preventDefault(); onCustomize?.("privacy"); setShowPrivacy(true); }} className="text-[11.5px] text-[var(--acc)] hover:underline cursor-pointer">
-              Политика конфиденциальности
+              {t("Политика конфиденциальности")}
             </a>
             <span className="mx-2 text-[var(--tx-faint)]">·</span>
             <a href="#terms" onClick={(e) => { e.preventDefault(); onCustomize?.("terms"); setShowTerms(true); }} className="text-[11.5px] text-[var(--acc)] hover:underline cursor-pointer">
-              Пользовательское соглашение
+              {t("Пользовательское соглашение")}
             </a>
           </div>
         </div>
       </div>
       )}
     </motion.div>
-    <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
-    <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
+    <LegalDocumentModal title={t("Политика конфиденциальности")} content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
+    <LegalDocumentModal title={t("Пользовательское соглашение")} content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
     </>
   );
 }
@@ -442,46 +443,47 @@ export function CookieConsentBanner({ onAccept, onCustomize, onDecline }: {
 /* Модалка настроек cookies (открывается из Настроек): категории с тумблерами */
 export function CookieSettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { pushToast } = useApp();
+  const { t } = useI18n();
   const [functionalOn, setFunctionalOn] = useState<boolean>(() => getCookieConsent()?.functional ?? true);
   useEffect(() => { if (open) setFunctionalOn(getCookieConsent()?.functional ?? true); }, [open]);
   if (!open) return null;
   return (
     <ModalShell onClose={onClose} width={420}>
-      <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Настройки cookies</div>
+      <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">{t("Настройки cookies")}</div>
       <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
-        Обязательные cookies нужны для работы мессенджера и не отключаются. Функциональные можно выключить — оформление вернётся к стандартному.
+        {t("Обязательные cookies нужны для работы мессенджера и не отключаются. Функциональные можно выключить — оформление вернётся к стандартному.")}
       </p>
       <div className="space-y-3.5 mb-5">
         <div className="flex items-center gap-3">
           <div className="flex-1 min-w-0">
-            <div className="font-bold text-[13.5px] text-[var(--tx)]">Обязательные (всегда включены)</div>
-            <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">Токен сессии, кэш базы данных (sql.js), CSRF-защита.</div>
+            <div className="font-bold text-[13.5px] text-[var(--tx)]">{t("Обязательные (всегда включены)")}</div>
+            <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">{t("Токен сессии, кэш базы данных (sql.js), CSRF-защита.")}</div>
           </div>
-          <Toggle checked={true} onChange={() => {}} disabled label="Обязательные cookies" />
+          <Toggle checked={true} onChange={() => {}} disabled label={t("Обязательные cookies")} />
         </div>
         <div className="flex items-center gap-3">
           <div className="flex-1 min-w-0">
-            <div className="font-bold text-[13.5px] text-[var(--tx)]">Функциональные</div>
-            <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">Тема, интенсивность Liquid Glass, живой фон, контактные имена.</div>
+            <div className="font-bold text-[13.5px] text-[var(--tx)]">{t("Функциональные")}</div>
+            <div className="text-[12px] text-[var(--tx-dim)] mt-0.5">{t("Тема, интенсивность Liquid Glass, живой фон, контактные имена.")}</div>
           </div>
-          <Toggle checked={functionalOn} onChange={setFunctionalOn} label="Функциональные cookies" />
+          <Toggle checked={functionalOn} onChange={setFunctionalOn} label={t("Функциональные cookies")} />
         </div>
         <div className="flex items-center gap-3 opacity-50">
           <div className="flex-1 min-w-0">
-            <div className="font-bold text-[13.5px] text-[var(--tx-faint)]">Аналитические и маркетинговые</div>
-            <div className="text-[12px] text-[var(--tx-faint)] mt-0.5">Не используются: никаких трекеров и рекламы.</div>
+            <div className="font-bold text-[13.5px] text-[var(--tx-faint)]">{t("Аналитические и маркетинговые")}</div>
+            <div className="text-[12px] text-[var(--tx-faint)] mt-0.5">{t("Не используются: никаких трекеров и рекламы.")}</div>
           </div>
-          <Toggle checked={false} onChange={() => {}} disabled label="Аналитические cookies" />
+          <Toggle checked={false} onChange={() => {}} disabled label={t("Аналитические cookies")} />
         </div>
       </div>
       <div className="flex gap-2">
-        <GlassButton variant="soft" className="flex-1" onClick={onClose}>Отмена</GlassButton>
+        <GlassButton variant="soft" className="flex-1" onClick={onClose}>{t("Отмена")}</GlassButton>
         <GlassButton variant="primary" className="flex-1" onClick={() => {
           saveCookieConsent({ necessary: true, functional: functionalOn, analytics: false, marketing: false, timestamp: Date.now(), version: "1" });
-          pushToast("success", "Настройки cookies сохранены");
+          pushToast("success", t("Настройки cookies сохранены"));
           onClose();
         }}>
-          Сохранить
+          {t("Сохранить")}
         </GlassButton>
       </div>
     </ModalShell>

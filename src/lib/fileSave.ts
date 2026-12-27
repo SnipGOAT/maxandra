@@ -52,14 +52,12 @@ export async function browserDownload(url: string, fileName: string): Promise<bo
   return true;
 }
 
-async function getAndroidDownloadPlugin(): Promise<FileDownloadNativePlugin> {
-  const { registerPlugin } = await import("@capacitor/core");
-  return registerPlugin<FileDownloadNativePlugin>("FileDownload");
-}
-
 async function saveOnAndroid(opts: SaveDownloadOptions, location: DownloadLocation): Promise<SaveDownloadResult> {
   try {
-    const plugin = await getAndroidDownloadPlugin();
+    /* registerPlugin возвращает thenable-прокси: его нельзя возвращать из async-функции
+       и await-ить напрямую — Promise вызовет .then() и получит "not implemented". */
+    const { registerPlugin } = await import("@capacitor/core");
+    const plugin = registerPlugin<FileDownloadNativePlugin>("FileDownload");
     const r = await plugin.saveFile({
       url: opts.url,
       fileName: opts.fileName,

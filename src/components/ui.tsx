@@ -1,5 +1,5 @@
 import type { ReactNode, SVGProps, ButtonHTMLAttributes } from "react";
-import { useId, useState, useEffect } from "react";
+import { Component, useId, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { gradientFor, initialsOf } from "../lib/utils";
@@ -482,59 +482,68 @@ export interface ErrorBoundaryProps {
   name?: string;
 }
 
-export function ErrorBoundary({ children, fallback, onError, name = "Section" }: ErrorBoundaryProps) {
-  const [error, setError] = useState<Error | null>(null);
-  
-  useEffect(() => {
-    if (error) {
-      console.error(`[ErrorBoundary:${name}]`, error);
-      onError?.(error, { componentStack: "" });
-      // Report to server in production
-      if (typeof window !== "undefined" && window.location.hostname !== "localhost") {
-        try {
-          const token = localStorage.getItem("maxandra.token");
-          if (token) {
-            void (async () => {
-              try {
-                const csrf = await net.csrfHeaders();
-                const base = net.getApiBase() || "";
-                await fetch(base + "/api/error-report", {
-                  method: "POST",
-                  credentials: "include",
-                  headers: { "Content-Type": "application/json", ...csrf, Authorization: "Bearer " + token },
-                  body: JSON.stringify({
-                    message: error.message,
-                    stack: error.stack,
-                    boundary: name,
-                    timestamp: Date.now(),
-                    userAgent: navigator.userAgent,
-                  }),
-                });
-              } catch { /* ignore */ }
-            })();
-          }
-        } catch { /* ignore */ }
-      }
-    }
-  }, [error, name, onError]);
+/* React ловит ошибки рендера только классовым error boundary:
+   функциональный компонент с try/catch внутри render их не перехватывает. */
+export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
 
-  if (error) {
-    if (fallback) return fallback;
-    return (
-      <div className="relative z-20 h-full flex items-center justify-center p-6">
-        <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
-          <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в {name}</div>
-          <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
-            Не удалось загрузить этот раздел. Ваши данные в безопасности.
-          </p>
-          <GlassButton variant="primary" className="mt-5" onClick={() => { setError(null); window.location.reload(); }}>
-            Перезапустить
-          </GlassButton>
-        </div>
-      </div>
-    );
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
   }
-  return <>{children}</>;
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    const { name = "Section", onError } = this.props;
+    console.error(`[ErrorBoundary:${name}]`, error);
+    onError?.(error, info);
+    // Report to server in production
+    if (typeof window !== "undefined" && window.location.hostname !== "localhost") {
+      try {
+        const token = localStorage.getItem("maxandra.token");
+        if (token) {
+          void (async () => {
+            try {
+              const csrf = await net.csrfHeaders();
+              const base = net.getApiBase() || "";
+              await fetch(base + "/api/error-report", {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json", ...csrf, Authorization: "Bearer " + token },
+                body: JSON.stringify({
+                  message: error.message,
+                  stack: error.stack,
+                  boundary: name,
+                  timestamp: Date.now(),
+                  userAgent: navigator.userAgent,
+                }),
+              });
+            } catch { /* ignore */ }
+          })();
+        }
+      } catch { /* ignore */ }
+    }
+  }
+
+  render() {
+    const { children, fallback, name = "Section" } = this.props;
+    const { error } = this.state;
+    if (error) {
+      if (fallback) return fallback;
+      return (
+        <div className="relative z-20 h-full flex items-center justify-center p-6">
+          <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
+            <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в {name}</div>
+            <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
+              Не удалось загрузить этот раздел. Ваши данные в безопасности.
+            </p>
+            <GlassButton variant="primary" className="mt-5" onClick={() => { this.setState({ error: null }); window.location.reload(); }}>
+              Перезапустить
+            </GlassButton>
+          </div>
+        </div>
+      );
+    }
+    return <>{children}</>;
+  }
 }
 
 /* Helper: wrap a component with ErrorBoundary */

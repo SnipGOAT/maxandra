@@ -247,10 +247,11 @@ class GlobalPlayer {
     this.clearFallback();
     if (!a.paused) { a.pause(); return; }
     globalVideoPlayer.close();
-    if (this.state.error) this.emit({ error: false });
+    const hadError = this.state.error;
+    if (hadError) this.emit({ error: false });
     const track = this.state.track;
     /* После ошибки (в т.ч. истёкшего file_token) пробуем свежий URL файла. */
-    if (this.state.error && track.fileRef && net.isServer()) {
+    if (hadError && track.fileRef && net.isServer()) {
       const run = ++this.startRun;
       void this.resolveFreshSrc(track).then((src) => {
         if (this.startRun !== run) return;

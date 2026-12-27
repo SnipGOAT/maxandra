@@ -1026,9 +1026,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ...prev,
       theme: DEFAULT_SETTINGS.theme,
       glass: DEFAULT_SETTINGS.glass,
-      prefs: { ...prev.prefs, bgMotion: DEFAULT_SETTINGS.prefs.bgMotion },
+      prefs: { ...prev.prefs, bgMotion: DEFAULT_SETTINGS.prefs.bgMotion, language: DEFAULT_SETTINGS.prefs.language },
     };
-    if (next.theme === prev.theme && next.glass === prev.glass && next.prefs.bgMotion === prev.prefs.bgMotion) return;
+    if (next.theme === prev.theme && next.glass === prev.glass && next.prefs.bgMotion === prev.prefs.bgMotion && next.prefs.language === prev.prefs.language) return;
     settingsRef.current = next;
     setSettings(next);
     try { localStorage.removeItem(APPEARANCE_KEY); } catch { /* noop */ }

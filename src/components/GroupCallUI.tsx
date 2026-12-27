@@ -96,7 +96,10 @@ export function GroupCallUI() {
     return () => window.clearInterval(iv);
   }, [call.status]);
 
-  useEscapeClose(call.status === "incoming", () => groupCalls.declineGroupCall());
+  useEscapeClose(call.status !== "idle", () => {
+    if (call.status === "incoming") void groupCalls.declineGroupCall();
+    else void groupCalls.leaveGroupCall();
+  });
 
   /* Тап по push группового звонка — принимаем приглашение. */
   useEffect(() => {

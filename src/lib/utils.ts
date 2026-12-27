@@ -1,4 +1,5 @@
 /* Утилиты MAXandra */
+import { translate } from "./i18n";
 
 export function uid(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -46,20 +47,20 @@ function isSameDay(a: Date, b: Date) {
 }
 export function formatDayLabel(ts: number): string {
   const d = new Date(ts); const now = new Date(); const yest = new Date(now.getTime() - 86400000);
-  if (isSameDay(d, now)) return "Сегодня";
-  if (isSameDay(d, yest)) return "Вчера";
+  if (isSameDay(d, now)) return translate("Сегодня");
+  if (isSameDay(d, yest)) return translate("Вчера");
   return dayFmt.format(d);
 }
 /** «был(а) в 12:30» для сегодня и «был(а) Вчера в 12:30» для остальных дней. */
 export function formatLastSeen(ts: number): string {
   const sameDay = new Date(ts).toDateString() === new Date().toDateString();
-  return sameDay ? `в ${formatTime(ts)}` : `${formatDayLabel(ts)} в ${formatTime(ts)}`;
+  return sameDay ? `${translate("в")} ${formatTime(ts)}` : `${formatDayLabel(ts)} ${translate("в")} ${formatTime(ts)}`;
 }
 export function formatListTime(ts: number): string {
   const d = new Date(ts); const now = new Date();
   if (isSameDay(d, now)) return timeFmt.format(d);
   const yest = new Date(now.getTime() - 86400000);
-  if (isSameDay(d, yest)) return "Вчера";
+  if (isSameDay(d, yest)) return translate("Вчера");
   return dateFmt.format(d);
 }
 export function formatDuration(sec: number): string {

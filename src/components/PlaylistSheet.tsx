@@ -50,6 +50,7 @@ export default function PlaylistSheet() {
   const [busy, setBusy] = useState(false);
   const [reorderBusy, setReorderBusy] = useState(false);
   const [playBusy, setPlayBusy] = useState(false);
+  const playBusyRef = useRef(false);
   const [pinBusyId, setPinBusyId] = useState<string | null>(null);
   const [musicError, setMusicError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -141,7 +142,8 @@ export default function PlaylistSheet() {
       globalPlayer.toggle();
       return;
     }
-    if (playBusy) return;
+    if (playBusyRef.current) return;
+    playBusyRef.current = true;
     setPlayBusy(true);
     try {
       const pairs = await Promise.all(list.map(async (item) => ({ item, src: await resolveFileRefSrc(item.fileRef) })));
@@ -159,19 +161,21 @@ export default function PlaylistSheet() {
       }
       globalPlayer.playQueue(playerTracks, idx, { type: "user", userId: ownerId });
     } finally {
+      playBusyRef.current = false;
       setPlayBusy(false);
     }
   };
 
   const playChatAudio = async (clicked: ChatAudioItem, list: ChatAudioItem[]) => {
-    const clickedSrc = await resolveChatItemSrc(clicked);
-    if (st.track && clickedSrc && st.track.src === clickedSrc) {
-      globalPlayer.toggle();
-      return;
-    }
-    if (playBusy) return;
+    if (playBusyRef.current) return;
+    playBusyRef.current = true;
     setPlayBusy(true);
     try {
+      const clickedSrc = await resolveChatItemSrc(clicked);
+      if (st.track && clickedSrc && st.track.src === clickedSrc) {
+        globalPlayer.toggle();
+        return;
+      }
       const pairs = await Promise.all(list.map(async (item) => ({ item, src: await resolveChatItemSrc(item) })));
       const ok = pairs.filter((p) => p.src);
       const playerTracks: PlayerTrack[] = ok.map(({ item, src }) => ({
@@ -185,6 +189,7 @@ export default function PlaylistSheet() {
       }
       globalPlayer.playQueue(playerTracks, idx, { type: "chat", chatId: source.type === "chat" ? source.chatId : "" });
     } finally {
+      playBusyRef.current = false;
       setPlayBusy(false);
     }
   };

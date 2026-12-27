@@ -2147,42 +2147,42 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
                   aria-label={`Реакция ${e}`} className="text-[18px] w-7 h-7 flex items-center justify-center rounded-lg cursor-pointer hover:bg-[var(--g-hover)]">{e}</button>
               ))}
             </div>
-            <MenuRow icon={<IconReply size={16} />} label="Ответить" onClick={() => { setReplyTo(menu.msg); setEditing(null); setMenu(null); window.setTimeout(() => taRef.current?.focus(), 50); }} />
+            <MenuRow icon={<IconReply size={16} />} label={t("Ответить")} onClick={() => { setReplyTo(menu.msg); setEditing(null); setMenu(null); window.setTimeout(() => taRef.current?.focus(), 50); }} />
             {menu.msg.sender_id === user.id && (menu.msg.kind === "text" || menu.msg.kind === "image" || menu.msg.kind === "file") && !db.isScheduledPending(menu.msg) && (
-              <MenuRow icon={<IconEdit size={16} />} label="Изменить" onClick={() => startEdit(menu.msg)} />
+              <MenuRow icon={<IconEdit size={16} />} label={t("Изменить")} onClick={() => startEdit(menu.msg)} />
             )}
             {/* В ветке комментариев закрепление создавало бы мёртвую запись: панель закреплённых показывается только в чате. */}
             {!isThread && (isDirect || isManager) && menu.msg.kind !== "poll" && (
               pinnedIds.has(menu.msg.id)
-                ? <MenuRow icon={<IconPin size={16} />} label="Открепить" onClick={() => { db.unpinMessage(chatId, menu.msg.id); setMenu(null); }} />
-                : <MenuRow icon={<IconPin size={16} />} label="Закрепить" onClick={() => { db.pinMessage(chatId, menu.msg.id, user.id); setMenu(null); }} />
+                ? <MenuRow icon={<IconPin size={16} />} label={t("Открепить")} onClick={() => { db.unpinMessage(chatId, menu.msg.id); setMenu(null); }} />
+                : <MenuRow icon={<IconPin size={16} />} label={t("Закрепить")} onClick={() => { db.pinMessage(chatId, menu.msg.id, user.id); setMenu(null); }} />
             )}
-            <MenuRow icon={<IconForward size={16} />} label="Переслать" onClick={() => { setForwardMsg(menu.msg); setMenu(null); }} />
-            <MenuRow icon={<IconShare size={16} />} label="Поделиться" onClick={() => void shareMessage(menu.msg)} />
-            {menu.msg.kind === "text" && <MenuRow icon={<IconCopy size={16} />} label="Копировать" onClick={() => copyMsg(menu.msg)} />}
+            <MenuRow icon={<IconForward size={16} />} label={t("Переслать")} onClick={() => { setForwardMsg(menu.msg); setMenu(null); }} />
+            <MenuRow icon={<IconShare size={16} />} label={t("Поделиться")} onClick={() => void shareMessage(menu.msg)} />
+            {menu.msg.kind === "text" && <MenuRow icon={<IconCopy size={16} />} label={t("Копировать")} onClick={() => copyMsg(menu.msg)} />}
             {(menu.msg.kind === "image" || menu.msg.kind === "file" || menu.msg.kind === "voice" || menu.msg.kind === "video") && (menu.msg.file_data || menu.msg.file_ref) && (
-              <MenuRow icon={<IconDownload size={16} />} label="Скачать" onClick={() => { setMenu(null); void downloadAttachment(menu.msg); }} />
+              <MenuRow icon={<IconDownload size={16} />} label={t("Скачать")} onClick={() => { setMenu(null); void downloadAttachment(menu.msg); }} />
             )}
             {(menu.msg.kind === "audio" || (menu.msg.kind === "file" && String(menu.msg.file_mime || "").startsWith("audio/"))) && (menu.msg.file_ref || menu.msg.file_data) && (
               <>
-                <MenuRow icon={MUSIC_MENU_ICON} label="Закрепить в профиле" onClick={() => { const target = menu.msg; setMenu(null); void pinAudioToProfile(target, true); }} />
-                <MenuRow icon={MUSIC_MENU_ICON} label="В любимую музыку" onClick={() => { const target = menu.msg; setMenu(null); void pinAudioToProfile(target, false); }} />
+                <MenuRow icon={MUSIC_MENU_ICON} label={t("Закрепить в профиле")} onClick={() => { const target = menu.msg; setMenu(null); void pinAudioToProfile(target, true); }} />
+                <MenuRow icon={MUSIC_MENU_ICON} label={t("В любимую музыку")} onClick={() => { const target = menu.msg; setMenu(null); void pinAudioToProfile(target, false); }} />
               </>
             )}
             {menu.msg.sender_id === user.id && menu.msg.kind === "text" && !db.isScheduledPending(menu.msg) && (
-              <MenuRow icon={<IconInfo size={16} />} label="Отложить…" onClick={() => { setScheduleText(menu.msg.text); setMenu(null); }} />
+              <MenuRow icon={<IconInfo size={16} />} label={t("Отложить…")} onClick={() => { setScheduleText(menu.msg.text); setMenu(null); }} />
             )}
-            <MenuRow icon={<IconInfo size={16} />} label="Подробнее" onClick={() => { setInfoMsg(menu.msg); setMenu(null); }} />
+            <MenuRow icon={<IconInfo size={16} />} label={t("Подробнее")} onClick={() => { setInfoMsg(menu.msg); setMenu(null); }} />
             {saved ? (
-              <MenuRow danger icon={<IconTrash size={16} />} label="Удалить у меня" onClick={() => {
+              <MenuRow danger icon={<IconTrash size={16} />} label={t("Удалить у меня")} onClick={() => {
                 const id = menu.msg.id;
                 setMenu(null);
                 db.deleteMessage(id);
                 clearDeletedRefs(id);
-                pushToast("info", "Сообщение удалено");
+                pushToast("info", t("Сообщение удалено"));
               }} />
             ) : (
-              <MenuRow danger icon={<IconTrash size={16} />} label="Удалить" onClick={() => { setConfirmDel(menu.msg); setMenu(null); }} />
+              <MenuRow danger icon={<IconTrash size={16} />} label={t("Удалить")} onClick={() => { setConfirmDel(menu.msg); setMenu(null); }} />
             )}
           </motion.div>
         )}
@@ -2362,9 +2362,9 @@ function ChatViewInner({ chatId, threadPostId = null, onCloseThread }: { chatId:
             <video src={videoModal.src} poster={videoModal.poster ?? undefined} controls autoPlay playsInline
               className="w-full max-h-[62dvh] object-contain rounded-2xl bg-black" />
             <div className="flex items-center justify-between gap-3 mt-3 min-w-0">
-              <span className="text-[12px] text-[var(--tx-faint)] truncate">Браузер не поддерживает этот кодек? Скачайте файл:</span>
+              <span className="text-[12px] text-[var(--tx-faint)] truncate">{t("Браузер не поддерживает этот кодек? Скачайте файл:")}</span>
               <button type="button" onClick={(e) => { e.stopPropagation(); void saveUrlToDevice(videoModal.src, videoModal.name); }}
-                className="shrink-0 glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--acc)] cursor-pointer">Скачать</button>
+                className="shrink-0 glass-soft rounded-xl px-3 py-1.5 text-[12.5px] font-bold text-[var(--acc)] cursor-pointer">{t("Скачать")}</button>
             </div>
           </ModalShell>
         )}
@@ -2452,6 +2452,7 @@ function groupLinkPath(meta: { type: string; privacy: string; inviteLink: string
 }
 function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { chatId: string; meId: string; type: "group" | "channel"; onClose: () => void; onLeave?: () => void; onStartLive?: () => void }) {
   const { tick, pushToast, openUserProfile } = useApp();
+  const { t } = useI18n();
   const meta = useMemo(() => db.getChatMeta(chatId, meId), [chatId, meId, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const [name, setName] = useState(meta?.title ?? "");
   const [desc, setDesc] = useState(meta?.description ?? "");
@@ -3202,14 +3203,14 @@ function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { cha
               <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightboxSrc.src} alt="" onClick={(e) => e.stopPropagation()} className="max-w-full max-h-[85dvh] rounded-2xl" />
             ) : (
               <div className="glass-panel rounded-[var(--radius-panel)] p-6 max-w-[min(420px,90vw)] text-center" onClick={(e) => e.stopPropagation()}>
-                <div className="font-display font-bold text-[15px] text-[var(--tx)] truncate mb-1">{lightboxSrc.name || "Файл"}</div>
-                <div className="text-[12.5px] text-[var(--tx-dim)] mb-4">Файл можно скачать</div>
+                <div className="font-display font-bold text-[15px] text-[var(--tx)] truncate mb-1">{lightboxSrc.name || t("Файл")}</div>
+                <div className="text-[12.5px] text-[var(--tx-dim)] mb-4">{t("Файл можно скачать")}</div>
                 <button type="button" onClick={() => {
                   void saveFileToDevice({ url: lightboxSrc.src, fileName: lightboxSrc.name ?? "file" })
-                    .then((r) => { if (!r.cancelled) pushToast("success", "Скачивание началось", r.name || lightboxSrc.name || "file"); })
-                    .catch((e) => pushToast("error", "Не удалось скачать файл", e instanceof Error ? e.message : undefined));
+                    .then((r) => { if (!r.cancelled) pushToast("success", t("Скачивание началось"), r.name || lightboxSrc.name || "file"); })
+                    .catch((e) => pushToast("error", t("Не удалось скачать файл"), e instanceof Error ? e.message : undefined));
                 }}
-                  className="glass-soft rounded-xl px-4 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer">Скачать</button>
+                  className="glass-soft rounded-xl px-4 py-2 text-[13px] font-bold text-[var(--acc)] cursor-pointer">{t("Скачать")}</button>
               </div>
             )}
           </motion.div>

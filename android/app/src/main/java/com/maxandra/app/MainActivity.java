@@ -4,20 +4,68 @@ import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.ContentResolver;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
     private static final int REQ_PERMS = 1001;
+    /* Данные уведомления, которым запущено приложение (cold start): FCM или локальное. */
+    private static JSONObject launchNotificationData = null;
+
+    /** Вызывается из LaunchNotificationPlugin один раз при инициализации push в JS. */
+    public static synchronized JSONObject consumeLaunchNotification() {
+        JSONObject data = launchNotificationData;
+        launchNotificationData = null;
+        return data;
+    }
+
+    /** Штатные плагины не читают стартовый intent — сохраняем его данные сами. */
+    private void captureLaunchNotification(Intent intent) {
+        if (intent == null) return;
+        Bundle extras = intent.getExtras();
+        if (extras == null) return;
+        try {
+            JSONObject data = new JSONObject();
+            if (extras.containsKey("google.message_id")) {
+                for (String key : extras.keySet()) {
+                    if ("google.message_id".equals(key)) continue;
+                    Object value = extras.get(key);
+                    if (value != null) data.put(key, String.valueOf(value));
+                }
+                intent.removeExtra("google.message_id");
+                launchNotificationData = data;
+            } else if (extras.containsKey("LocalNotificationId") && extras.containsKey("LocalNotficationObject")) {
+                Object raw = extras.get("LocalNotficationObject");
+                if (raw != null) {
+                    JSONObject notif = new JSONObject(String.valueOf(raw));
+                    JSONObject extra = notif.optJSONObject("extra");
+                    if (extra != null) {
+                        Iterator<String> keys = extra.keys();
+                        while (keys.hasNext()) {
+                            String key = keys.next();
+                            data.put(key, String.valueOf(extra.opt(key)));
+                        }
+                    }
+                }
+                intent.removeExtra("LocalNotificationId");
+                intent.removeExtra("LocalNotficationObject");
+                intent.removeExtra("LocalNotificationUserAction");
+                if (data.length() > 0) launchNotificationData = data;
+            }
+        } catch (Exception ignored) { /* повреждённые extras не должны ронять запуск */ }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -28,7 +76,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ScreenCapturePlugin.class);
         registerPlugin(CacheManagerPlugin.class);
         registerPlugin(FileDownloadPlugin.class);
+        registerPlugin(LaunchNotificationPlugin.class);
         super.onCreate(savedInstanceState);
+        captureLaunchNotification(getIntent());
         ensureNotificationChannels();
         requestRuntimePermissions();
     }
