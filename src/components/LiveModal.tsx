@@ -353,7 +353,8 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
         return;
       }
       if (kind === "react") {
-        if (info && String(msg.liveId) === info.id && from !== uid) addFloater(String(msg.emoji || "❤️"), String(msg.name || ""));
+        const reactor = from || String(msg.userId || "");
+        if (info && String(msg.liveId) === info.id && from !== uid) addFloater(String(msg.emoji || "❤️"), (reactor && db.getContactName(reactor)) || String(msg.name || ""));
         return;
       }
       if (!info) return;
@@ -589,7 +590,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
             </span>
             <div className="min-w-0 flex-1">
               <div className="text-[13.5px] font-bold text-white truncate">{live?.title || title || t("Прямой эфир")}</div>
-              <div className="text-[11.5px] text-white/75 truncate">{hostMode ? chatTitle : (live?.host_name || chatTitle)}{(hostMode ? screenStream : remoteScreenStream) ? ` · ${t("Демонстрация экрана").toLowerCase()}` : ""}</div>
+              <div className="text-[11.5px] text-white/75 truncate">{hostMode ? chatTitle : (live ? (db.getContactName(live.host_id) ?? (live.host_name || chatTitle)) : chatTitle)}{(hostMode ? screenStream : remoteScreenStream) ? ` · ${t("Демонстрация экрана").toLowerCase()}` : ""}</div>
             </div>
             <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-bold text-white" style={{ background: "rgba(2,6,12,0.55)" }}>
               <IconUsers size={13} /> {viewers}

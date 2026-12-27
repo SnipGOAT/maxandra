@@ -288,7 +288,7 @@ function deserializeSDPData(data: unknown): unknown {
 async function loadPeerName(peerId: string): Promise<string> {
   try {
     const user = db.getUser(peerId);
-    return user?.name || __t("Абонент");
+    return user ? db.displayName(user) : __t("Абонент");
   } catch {
     return __t("Абонент");
   }

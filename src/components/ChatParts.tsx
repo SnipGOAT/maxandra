@@ -530,15 +530,22 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
 /* ---------- опрос ---------- */
 export function PollBubble({ m, meId, votes, onVote }: { m: db.MessageRow; meId: string; votes: db.VoteRow[]; onVote: (optionId: string) => void }) {
   const ex = db.parseExtra(m);
-  const poll = ex.poll;
-  if (!poll) return null;
+  const rawPoll = ex.poll as unknown;
+  if (!rawPoll || typeof rawPoll !== "object" || Array.isArray(rawPoll)) return null;
+  const poll = rawPoll as { question?: unknown; options?: unknown };
+  const question = typeof poll.question === "string" ? poll.question : "";
+  type PollOption = { id: string; text: string };
+  const options = Array.isArray(poll.options)
+    ? poll.options.filter((o: unknown): o is PollOption => !!o && typeof o === "object" && typeof (o as PollOption).id === "string" && typeof (o as PollOption).text === "string")
+    : [];
+  if (!options.length) return null;
   const total = votes.length;
   const myVote = votes.find((v) => v.user_id === meId)?.option_id ?? null;
   return (
     <div className="w-full min-w-0 max-w-[280px]">
-      <div className="font-bold text-[14.5px] text-[var(--tx)] mb-2 [overflow-wrap:anywhere]">{poll.question}</div>
+      <div className="font-bold text-[14.5px] text-[var(--tx)] mb-2 [overflow-wrap:anywhere]">{question}</div>
       <div className="space-y-1.5">
-        {poll.options.map((o) => {
+        {options.map((o) => {
           const n = votes.filter((v) => v.option_id === o.id).length;
           const pct = total ? Math.round((n / total) * 100) : 0;
           const mineV = myVote === o.id;
@@ -1051,7 +1058,19 @@ function BubbleInner(p: BubbleProps) {
             ? <VoicePlayer src={attUrl} dur={db.parseExtra(m).dur ?? 0} title={mine ? __t("Голосовое · Вы") : __t("Голосовое · {0}", { 0: senderName })} />
             : <div className="text-[12px] text-[var(--tx-dim)] flex items-center gap-2 py-1"><IconMic size={16} /> {__t("Голосовое недоступно")}</div>)}
           {m.kind === "video" && (attUrl
-            ? <VideoCircle src={attUrl} dur={db.parseExtra(m).dur ?? 0} poster={db.parseExtra(m).poster ?? null} />
+            ? ((autoLoadMedia || mediaUnlocked || mine)
+              ? <VideoCircle src={attUrl} dur={db.parseExtra(m).dur ?? 0} poster={db.parseExtra(m).poster ?? null} />
+              : (
+                <button type="button"
+                  onClick={(e) => { e.stopPropagation(); setMediaUnlocked(true); }}
+                  className="rounded-xl w-[180px] min-w-0 h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1.5 text-[var(--tx-faint)] cursor-pointer hover:text-[var(--tx-dim)]"
+                  style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}
+                  aria-label={__t("Загрузить видео")}>
+                  <IconVideo size={22} />
+                  <span className="text-[11px] font-bold">{__t("Видеосообщение")}{fileSize > 0 ? ` · ${formatBytes(fileSize)}` : ""}</span>
+                  <span className="text-[11px]">{__t("Нажмите, чтобы загрузить")}</span>
+                </button>
+              ))
             : <div className="text-[12px] text-[var(--tx-dim)] flex items-center gap-2 py-1"><IconVideo size={16} /> {__t("Видеосообщение недоступно")}</div>)}
           {m.kind === "poll" && <PollBubble m={m} meId={meId} votes={votes} onVote={onVote} />}
           {m.kind === "sticker" && (() => {

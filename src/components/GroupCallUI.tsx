@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import * as groupCalls from "../lib/groupCalls";
+import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconPhone, IconUsers, IconVideo, IconVideoOff, ModalPortal, useEscapeClose } from "./ui";
 
@@ -182,8 +183,9 @@ export function GroupCallUI() {
   const localScreen = call.screenSharing && !!call.localScreenStream;
   const hasScreenStage = !!remoteScreenPeer || anyRemoteSharing || localScreen;
   const localHasVideo = !!call.localStream?.getVideoTracks().length;
+  const selfName = user ? (db.getContactName(user.id) ?? user.name) : __t("Вы");
   const selfTile: TileData = {
-    id: user?.id || "me", name: user?.name || __t("Вы"), avatar: user?.avatar ?? null, videoAvatar: user?.video_avatar ?? null,
+    id: user?.id || "me", name: selfName, avatar: user?.avatar ?? null, videoAvatar: user?.video_avatar ?? null,
     stream: call.localStream, videoOff: call.videoOff || !localHasVideo, muted: call.muted, screenSharing: call.screenSharing, local: true,
   };
   const remoteTiles: TileData[] = remotes.map((p) => ({
@@ -194,7 +196,7 @@ export function GroupCallUI() {
   const total = tiles.length;
   const gridCols = total <= 1 ? "grid-cols-1" : total <= 4 ? "grid-cols-2" : total <= 9 ? "grid-cols-2 md:grid-cols-3" : "grid-cols-3";
   const stageStream = remoteScreenPeer?.screenStream ?? (localScreen ? call.localScreenStream : null);
-  const stageName = remoteScreenPeer ? remotes.find((p) => p.userId === remoteScreenPeer.userId)?.name : (user?.name ? __t("{0} (вы)", { 0: user.name }) : __t("Вы"));
+  const stageName = remoteScreenPeer ? remotes.find((p) => p.userId === remoteScreenPeer.userId)?.name : (user ? __t("{0} (вы)", { 0: selfName }) : __t("Вы"));
 
   return (
     <ModalPortal>

@@ -979,6 +979,20 @@ function storeContactNameLocal(userId: string, name: string | null): void {
   if (v) map[userId] = v; else delete map[userId];
   saveMapByKey(scopedKey(CONTACT_NAMES_PREFIX), map);
 }
+/** Полная замена локальной карты контактных имён авторитетным списком сервера. */
+function replaceContactNamesLocal(rows: unknown): void {
+  const map: Record<string, string> = {};
+  if (Array.isArray(rows)) {
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      const r = row as Record<string, unknown>;
+      const id = String(r.user_id ?? "").trim();
+      const nm = String(r.name ?? "").trim();
+      if (id && nm) map[id] = nm;
+    }
+  }
+  saveMapByKey(scopedKey(CONTACT_NAMES_PREFIX), map);
+}
 /** Возвращает контактное имя пользователя (с учётом телефонной книги), если задано. */
 export function getContactName(userId: string): string | null {
   const v = loadContactNames()[userId];
@@ -1628,6 +1642,10 @@ export function joinChannel(channelId: string, userId: string): void {
   net.push({ kind: "member.add", row: { chat_id: channelId, user_id: userId, role: "member", joined_at: nowTs } });
 }
 function wipeChatLocal(d: Database, chatId: string): void {
+  for (const table of ["reactions", "message_reads", "message_deliveries", "poll_votes", "message_hides"]) {
+    d.run(`DELETE FROM ${table} WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)`, [chatId]);
+  }
+  d.run("DELETE FROM comment_counts WHERE post_id IN (SELECT id FROM messages WHERE chat_id=?)", [chatId]);
   d.run("DELETE FROM messages WHERE chat_id=?", [chatId]);
   d.run("DELETE FROM chat_members WHERE chat_id=?", [chatId]);
   d.run("DELETE FROM pinned_chats WHERE chat_id=?", [chatId]);
@@ -1635,6 +1653,7 @@ function wipeChatLocal(d: Database, chatId: string): void {
   d.run("DELETE FROM muted_chats WHERE chat_id=?", [chatId]);
   d.run("DELETE FROM pinned_messages WHERE chat_id=?", [chatId]);
   d.run("DELETE FROM drafts WHERE chat_id=?", [chatId]);
+  d.run("DELETE FROM chat_folder_chats WHERE chat_id=?", [chatId]);
   d.run("DELETE FROM chats WHERE id=?", [chatId]);
 }
 /** Выйти из группы/канала. Владелец передаёт роль админу; без админов или если ушёл последний — чат удаляется. */
@@ -1775,12 +1794,21 @@ export function isChatBanned(chatId: string, userId: string): boolean {
 export function listChatMutes(chatId: string): Array<{ user_id: string; muted_until: number }> {
   return all<{ user_id: string; muted_until: number }>("SELECT user_id, muted_until FROM chat_mutes WHERE chat_id=?", [chatId]);
 }
+/** «Избранное» — системный чат пользователя: его нельзя удалить ни полностью, ни «у себя». */
+function isSavedChatLocal(chatId: string): boolean {
+  return !!get(
+    "SELECT 1 FROM chats c WHERE c.id=? AND c.type='direct' AND (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id=c.id)<=1",
+    [chatId]
+  );
+}
 export function deleteChat(chatId: string): void {
+  if (isSavedChatLocal(chatId)) return;
   mutate((d) => wipeChatLocal(d, chatId));
   net.push({ kind: "chat.delete", chat_id: chatId, scope: "all" });
 }
 /** Удалить личный чат только у себя: у собеседника переписка остаётся. */
 export function deleteChatForMe(chatId: string, userId: string): void {
+  if (isSavedChatLocal(chatId)) return;
   mutate((d) => wipeChatLocal(d, chatId));
   net.push({ kind: "chat.delete", chat_id: chatId, scope: "me", user_id: userId });
 }
@@ -3082,6 +3110,11 @@ function applyRemoteOp(op: SyncOpLike): void {
       if (target) { storeContactNameLocal(target, String(r.name ?? "").trim() || null); emit(); }
       return;
     }
+    if (op.kind === "contact.sync") {
+      replaceContactNamesLocal(op.rows);
+      emit();
+      return;
+    }
     /* Звуки прихода/удаления для открытого чата (событие обрабатывает стор). */
     let soundEvent: SoundEvent | null = null;
     if (op.kind === "msg.upsert") {
@@ -3290,11 +3323,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     /* Контактные имена (владельца + разрешённые по номеру из телефонной книги). */
     try {
       const cn = (s as { contactNames?: Array<{ user_id?: string; name?: string }> }).contactNames;
-      if (Array.isArray(cn)) {
-        const map: Record<string, string> = {};
-        for (const c of cn) if (c && c.user_id && c.name && String(c.name).trim()) map[String(c.user_id)] = String(c.name).trim();
-        saveMapByKey(scopedKey(CONTACT_NAMES_PREFIX), map);
-      }
+      if (Array.isArray(cn)) replaceContactNamesLocal(cn);
     } catch { /* noop */ }
     emit();
     /* Воспроизводим WS-операции, пришедшие во время импорта (были в очереди,

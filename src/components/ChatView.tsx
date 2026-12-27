@@ -449,13 +449,14 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
   /* В личных чатах имя — у собеседника (meta.title пустое), иначе — название чата/группы/канала */
   const title = isDirect ? (meta.other ? db.displayName(meta.other) : __t("Диалог")) : (meta.title || __t("Чат"));
   const otherSeenTs = isDirect && meta.other ? Math.max(meta.other.last_seen ?? 0, lastSeen[meta.other.id] ?? 0) : 0;
-  /* если собеседник скрывает время входа — показываем «был(а) недавно» */
+  /* если собеседник скрывает время входа — показываем «был(а) недавно» и не светим «в сети» */
   const otherHideSeen = isDirect && meta.other ? db.getSettings(meta.other.id).prefs.hideLastSeen : false;
+  const otherOnline = !!(isDirect && meta.other && presence[meta.other.id] !== undefined && !otherHideSeen);
   const subtitle = saved
     ? __t("ваши заметки и пересланные сообщения")
     : isDirect
       ? meta.other
-        ? presence[meta.other.id] !== undefined
+        ? otherOnline
           ? __t("в сети")
           : otherHideSeen
             ? __t("был(а) недавно")
@@ -1370,6 +1371,20 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
   };
 
   /* ---------- лента ---------- */
+  const clearDeletedRefs = (id: string) => {
+    if (replyTo?.id === id) setReplyTo(null);
+    if (editing?.id === id) { setEditing(null); setEditReplace(null); editReplaceRef.current = false; setText(""); }
+    setForwardMsg(null);
+    setInfoMsg(null);
+    if (pickerFor === id) setPickerFor(null);
+  };
+  /* «Избранное» — личные заметки: удаляем сразу и полностью из локальной и серверной БД,
+     без выбора «у всех / у меня» и без записи в message_hides. */
+  const deleteSavedMessage = (id: string) => {
+    db.deleteMessage(id);
+    clearDeletedRefs(id);
+    pushToast("info", t("Сообщение удалено"));
+  };
   const feed: FeedItem[] = [];
   let lastDay = "";
   for (const m of messages) {
@@ -1424,7 +1439,7 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
             e.stopPropagation();
             setMenu({ msg: item.m, x: Math.max(8, Math.min(e.clientX, window.innerWidth - 220)), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 360)) });
           }}
-          onDelete={() => setConfirmDel(item.m)}
+          onDelete={() => { if (saved) deleteSavedMessage(item.m.id); else setConfirmDel(item.m); }}
           onSenderClick={openUserProfile}
           onOpenVideoModal={(src, name, poster) => { globalPlayer.pause(); globalVideoPlayer.close(); setVideoModal({ src, name, poster }); }}
           autoLoadMedia={isMediaAutoLoadAllowed(settings.prefs.autoDownloadMedia)}
@@ -1455,13 +1470,6 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
     );
 
   const pinnedCur = pinnedMsgs.length ? pinnedMsgs[Math.min(pinnedIndex, pinnedMsgs.length - 1)] : null;
-  const clearDeletedRefs = (id: string) => {
-    if (replyTo?.id === id) setReplyTo(null);
-    if (editing?.id === id) { setEditing(null); setEditReplace(null); editReplaceRef.current = false; setText(""); }
-    setForwardMsg(null);
-    setInfoMsg(null);
-    if (pickerFor === id) setPickerFor(null);
-  };
 
   return (
     <div className="relative flex flex-col h-full min-h-0 chat-root" onClick={() => { setMenu(null); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); }}>
@@ -1486,10 +1494,10 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
         </button>
         {isDirect && !saved && meta.other ? (
           <button onClick={() => openUserProfile(meta.other!.id)} className="flex items-center gap-3 min-w-0 cursor-pointer group text-left">
-            <Avatar name={title} avatar={meta.other.avatar} video={meta.other.video_avatar} size={42} online={presence[meta.other.id] !== undefined} />
+            <Avatar name={title} avatar={meta.other.avatar} video={meta.other.video_avatar} size={42} online={otherOnline} />
             <span className="min-w-0">
               <span className="font-bold text-[15.5px] text-[var(--tx)] truncate block group-hover:text-[var(--acc)] control-motion">{title}</span>
-              <span className={`text-[12.5px] truncate block ${presence[meta.other.id] !== undefined ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-faint)]"}`}>{subtitle}</span>
+              <span className={`text-[12.5px] truncate block ${otherOnline ? "text-[var(--acc)] font-semibold" : "text-[var(--tx-faint)]"}`}>{subtitle}</span>
             </span>
           </button>
         ) : saved ? (
@@ -1739,7 +1747,7 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
           </span>
           <div className="min-w-0 flex-1">
             <div className="font-bold text-[13.5px] text-[var(--tx)] truncate">{liveInfo.title || __t("Прямой эфир")}</div>
-            <div className="text-[11.5px] text-[var(--tx-faint)] truncate">{liveInfo.host_name || __t("Ведущий")}</div>
+            <div className="text-[11.5px] text-[var(--tx-faint)] truncate">{db.getContactName(liveInfo.host_id) ?? (liveInfo.host_name || __t("Ведущий"))}</div>
           </div>
           <GlassButton variant="primary" size="sm" onClick={() => { setLiveViewLive(liveInfo); setLiveViewOpen(true); }} data-live-watch>{__t("Смотреть")}</GlassButton>
         </div>
@@ -2187,12 +2195,10 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
             )}
             <MenuRow icon={<IconInfo size={16} />} label={t("Подробнее")} onClick={() => { setInfoMsg(menu.msg); setMenu(null); }} />
             {saved ? (
-              <MenuRow danger icon={<IconTrash size={16} />} label={t("Удалить у меня")} onClick={() => {
+              <MenuRow danger icon={<IconTrash size={16} />} label={t("Удалить")} onClick={() => {
                 const id = menu.msg.id;
                 setMenu(null);
-                db.deleteMessage(id);
-                clearDeletedRefs(id);
-                pushToast("info", t("Сообщение удалено"));
+                deleteSavedMessage(id);
               }} />
             ) : (
               <MenuRow danger icon={<IconTrash size={16} />} label={t("Удалить")} onClick={() => { setConfirmDel(menu.msg); setMenu(null); }} />
@@ -2203,7 +2209,25 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
 
       {/* ======= Модалки ======= */}
       <AnimatePresence>{confirmDel && (() => {
-        const canDeleteForAll = confirmDel.sender_id === user.id || ((isManager || myRole === "moderator") && (meta.type === "group" || meta.type === "channel"));
+        const canDeleteForAll = !saved && (confirmDel.sender_id === user.id || ((isManager || myRole === "moderator") && (meta.type === "group" || meta.type === "channel")));
+        if (saved) {
+          return (
+            <ModalShell onClose={() => setConfirmDel(null)} width={380}>
+              <div className="font-display font-bold text-[18px] text-[var(--tx)]">{t("Удалить сообщение?")}</div>
+              <p className="text-[13.5px] text-[var(--tx-dim)] mt-2 leading-relaxed">
+                {__t("Сообщение будет удалено из «Избранного» без возможности восстановления.")}
+              </p>
+              <div className="flex flex-col gap-2 mt-5">
+                <GlassButton variant="danger" onClick={() => {
+                  const id = confirmDel.id;
+                  deleteSavedMessage(id);
+                  setConfirmDel(null);
+                }}>{t("Удалить")}</GlassButton>
+                <GlassButton variant="ghost" onClick={() => setConfirmDel(null)}>{t("Отмена")}</GlassButton>
+              </div>
+            </ModalShell>
+          );
+        }
         return (
         <ModalShell onClose={() => setConfirmDel(null)} width={380}>
           <div className="font-display font-bold text-[18px] text-[var(--tx)]">{t("Удалить сообщение?")}</div>

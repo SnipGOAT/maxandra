@@ -28,9 +28,10 @@ service-account-key.json
 android/.idea/
 ios/.idea/
 
-# Logs
+# Logs / device bug reports
 *.log
 logs/
+bugreport-*.zip
 
 # OS
 .DS_Store

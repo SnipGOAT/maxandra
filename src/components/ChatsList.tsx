@@ -381,10 +381,6 @@ export default function ChatsList() {
                 onClick={() => { db.setMuted(user.id, chatMenu.id, !chatMenu.muted); setChatMenu(null); }} />
               <MenuRow icon={<IconArchive size={16} />} label={chatMenu.archived ? __t("Вернуть из архива") : __t("В архив")}
                 onClick={() => { db.setArchived(user.id, chatMenu.id, !chatMenu.archived); setChatMenu(null); }} />
-              {chatMenu.saved && (
-                <MenuRow icon={<IconTrash size={16} />} label={__t("Удалить чат")}
-                  onClick={() => { setDirectDelete({ id: chatMenu.id, title: chatMenu.title }); setChatMenu(null); }} />
-              )}
               {chatMenu.type === "direct" && !chatMenu.saved && (
                 <MenuRow icon={<IconTrash size={16} />} label={__t("Удалить чат")}
                   onClick={() => { setDirectDelete({ id: chatMenu.id, title: chatMenu.title }); setChatMenu(null); }} />

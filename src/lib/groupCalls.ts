@@ -83,7 +83,7 @@ function emit(): void {
     const prev = snapshot.participants[id];
     next[id] = {
       userId: id,
-      name: info?.name || prev?.name || __t("Участник"),
+      name: info ? db.displayName(info) : (prev?.name || __t("Участник")),
       avatar: info?.avatar ?? prev?.avatar ?? null,
       videoAvatar: info?.video_avatar ?? prev?.videoAvatar ?? null,
       stream: peer.stream,
@@ -331,7 +331,7 @@ function handleSignal(msg: Record<string, unknown>): void {
       chatTitle: meta?.title || __t("Группа"),
       callId: String(data.callId || callId),
       incomingFrom: from,
-      incomingName: inviter?.name || __t("Участник"),
+      incomingName: inviter ? db.displayName(inviter) : __t("Участник"),
       incomingCallType: (data.callType === "audio" ? "audio" : "video"),
     };
     emit();
@@ -484,7 +484,8 @@ export async function acceptGroupCall(): Promise<void> {
   const memberIds = new Set<string>();
   if (from) memberIds.add(from);
   for (const m of meta?.members ?? []) if (m.id !== me) memberIds.add(m.id);
-  for (const id of memberIds) sendTo(id, "gcall-join", { chatId, callId, name: db.getUser(me)?.name || "" });
+  const meInfo = db.getUser(me);
+  for (const id of memberIds) sendTo(id, "gcall-join", { chatId, callId, name: meInfo ? db.displayName(meInfo) : "" });
 }
 
 export function declineGroupCall(): void {

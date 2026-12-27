@@ -331,11 +331,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!db.notifTypeEnabled(s.prefs, info.kind === "live" ? "live" : "message")) return;
     const chatOpen = chatIdRef.current === info.chatId;
     const chatVisible = chatOpen && typeof document !== "undefined" && !document.hidden && document.hasFocus();
+    const senderDisplay = db.getContactName(info.senderId) ?? info.senderName;
     /* В открытом чате звук приходит из onSoundEvent (работает независимо от
        переключателя уведомлений); здесь озвучиваем только сообщения других чатов. */
     if (s.sound && !chatOpen) dingNotification();
     if (!chatVisible)
-      pushToast("info", db.getContactName(info.senderId) ?? info.senderName, s.prefs.notifPreview ? info.preview : __t("Новое сообщение"));
+      pushToast("info", senderDisplay, s.prefs.notifPreview ? info.preview : __t("Новое сообщение"));
     /* На Tauri desktop в фоне/свёрнутом окне показываем системное уведомление:
        встроенный Web Push в WebView недоступен, а локальные уведомления работают.
        WebView2 на Windows не меняет document.hidden/hasFocus при сворачивании,
@@ -348,7 +349,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (nativeBg !== null) background = nativeBg;
         if (!background) return;
         await m.showLocalNotification({
-          title: info.senderName,
+          title: senderDisplay,
           body: s.prefs.notifPreview ? info.preview : __t("Новое сообщение"),
           notification_id: 70000 + Math.floor(Math.random() * 9999),
           channel_id: s.sound ? "messages" : "silent",

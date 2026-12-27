@@ -1925,6 +1925,8 @@ const EN: Record<string, string> = {
   "Чат удалён у вас": "Chat deleted for you",
   "Чат удалён у всех": "Chat deleted for everyone",
   "Контакт в MAXandra": "Contact on MAXandra",
+  "Сообщение будет удалено из «Избранного» без возможности восстановления.": "The message will be permanently deleted from Saved Messages.",
+  "Загрузить видео": "Load video",
 };
 
 /** Перевод русской строки. Поддерживает подстановки вида {name}. */

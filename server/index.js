@@ -343,7 +343,7 @@ const UPLOADS_QUARANTINE_DIR = path.join(DATA_DIR, "uploads-quarantine");
 fs.mkdirSync(UPLOADS_QUARANTINE_DIR, { recursive: true });
 /* Закрываем доступ к БД, бэкапам, ключам и вложениям для других пользователей ОС. */
 try {
-  for (const dir of [UPLOADS_DIR, UPLOADS_QUARANTINE_DIR, path.join(UPLOADS_DIR, "tmp"), BACKUP_DIR]) {
+  for (const dir of [DATA_DIR, UPLOADS_DIR, UPLOADS_QUARANTINE_DIR, path.join(UPLOADS_DIR, "tmp"), BACKUP_DIR]) {
     try {
       if (!fs.existsSync(dir)) continue;
       fs.chmodSync(dir, 0o700);
@@ -2085,6 +2085,29 @@ function validateProfileFields(r, me) {
   return null;
 }
 
+/** Проверяет структуру опроса до записи в БД: битый extra.poll больше не должен
+ *  ронять рендер чата у всех участников (PollBubble ожидает question/options). */
+function validatePollExtra(rawExtra) {
+  let ex = rawExtra;
+  if (typeof rawExtra === "string") {
+    if (!rawExtra.trim()) return "bad poll";
+    try { ex = JSON.parse(rawExtra); } catch { return "bad poll"; }
+  }
+  if (!ex || typeof ex !== "object" || Array.isArray(ex)) return "bad poll";
+  const poll = ex.poll;
+  if (!poll || typeof poll !== "object" || Array.isArray(poll)) return "bad poll";
+  if (typeof poll.question !== "string" || !poll.question.trim() || poll.question.length > 1000) return "bad poll";
+  if (!Array.isArray(poll.options) || poll.options.length < 2 || poll.options.length > 20) return "bad poll";
+  const ids = new Set();
+  for (const o of poll.options) {
+    if (!o || typeof o !== "object" || Array.isArray(o)) return "bad poll";
+    if (typeof o.id !== "string" || !o.id || o.id.length > 64 || ids.has(o.id)) return "bad poll";
+    if (typeof o.text !== "string" || !o.text.trim() || o.text.length > 300) return "bad poll";
+    ids.add(o.id);
+  }
+  return null;
+}
+
 function applyOp(op) {
   const deferredFileCleanup = [];
   const applyTransaction = db.transaction(() => {
@@ -2277,6 +2300,11 @@ function applyOp(op) {
     case "chat.delete": {
       const cid = g(op, "chat_id");
       const scope = String(op.scope ?? (op.row && op.row.scope) ?? "all");
+      if (scope !== "me") {
+        const cht = db.prepare("SELECT type FROM chats WHERE id=?").get(cid);
+        const cnt = Number(db.prepare("SELECT COUNT(*) AS n FROM chat_members WHERE chat_id=?").get(cid)?.n || 0);
+        if (cht && cht.type === "direct" && cnt <= 1) break;
+      }
       if (scope === "me") {
         const uid = String(op.actor_id ?? op.user_id ?? (op.row && (op.row.actor_id ?? op.row.user_id)) ?? "");
         if (!cid || !uid) break;
@@ -5044,14 +5072,15 @@ app.post("/api/call-notify", async (req, res) => {
       for (const uid of targets) {
         const en = notifLangFor(uid) === "en";
         const title = grp.title || (en ? "Group" : "Группа");
+        const displayFrom = contactAliasOf(uid, me) || fromName;
         void sendPushNotification(uid, {
           title: en ? `📹 Group call · ${title}` : `📹 Групповой звонок · ${title}`,
-          body: en ? `${fromName} invites you to a group call. Tap to join.` : `${fromName} приглашает в групповой звонок. Нажмите, чтобы присоединиться.`,
+          body: en ? `${displayFrom} invites you to a group call. Tap to join.` : `${displayFrom} приглашает в групповой звонок. Нажмите, чтобы присоединиться.`,
           chatId: gid,
           type: "call",
-          senderName: fromName,
+          senderName: displayFrom,
           lang: en ? "en" : "ru",
-          data: { chatId: gid, callId: String(callId), fromName, fromUserId: String(me), type: "call", group: true },
+          data: { chatId: gid, callId: String(callId), fromName: displayFrom, fromUserId: String(me), type: "call", group: true },
           sound: "default",
           badge: "1",
         }).catch((e) => console.error("❌ Ошибка отправки push о групповом звонке:", e.message));
@@ -5092,14 +5121,15 @@ app.post("/api/call-notify", async (req, res) => {
       return res.json({ ok: true, skipped: true });
     }
     const callEn = notifLangFor(userId) === "en";
+    const displayName = contactAliasOf(userId, me) || name;
     void sendPushNotification(userId, {
       title: callEn ? "📹 Incoming call" : "📹 Входящий звонок",
-      body: callEn ? `From ${name}. Tap to answer.` : `От ${name}. Нажмите, чтобы ответить.`,
+      body: callEn ? `From ${displayName}. Tap to answer.` : `От ${displayName}. Нажмите, чтобы ответить.`,
       chatId,
       type: "call",
-      senderName: name,
+      senderName: displayName,
       lang: callEn ? "en" : "ru",
-      data: { chatId, callId: String(callId), fromName: name, fromUserId: String(me), type: "call" },
+      data: { chatId, callId: String(callId), fromName: displayName, fromUserId: String(me), type: "call" },
       sound: "default",
       badge: "1",
     }).catch((e) => console.error(`❌ Ошибка отправки push о звонке:`, e.message));
@@ -7146,6 +7176,10 @@ app.post("/api/admin/chats/:id/delete", requireAdmin, (req, res) => {
   try {
     const chat = db.prepare("SELECT id, title, type FROM chats WHERE id=?").get(req.params.id);
     if (!chat) return res.status(404).json({ error: "chat not found" });
+    if (chat.type === "direct") {
+      const cnt = Number(db.prepare("SELECT COUNT(*) AS n FROM chat_members WHERE chat_id=?").get(chat.id)?.n || 0);
+      if (cnt <= 1) return res.status(403).json({ error: "saved chat cannot be deleted" });
+    }
     const members = deleteChatCascade(chat.id);
     broadcastAudience(members, { t: "db", src: null, op: { kind: "chat.delete", chat_id: chat.id }, info: null });
     logAdminAction(req.adminId, "delete_chat", chat.type || "chat", chat.id, { title: chat.title }, req);
@@ -7817,7 +7851,7 @@ app.get("/api/snapshot", (req, res) => {
     /* Свои блокировки: клиент проверяет их локально (db.isBlocked) — без этого
        после перезагрузки баннер «Заблокирован» пропадал, а сообщение получало 403. */
     blocked: db.prepare("SELECT * FROM blocked_users WHERE user_id=?").all(me),
-    contactNames: [...buildContactAliases(me).entries()].map(([user_id, v]) => ({ user_id, name: v.name })),
+    contactNames: contactAliasesPayload(me),
     commentCounts: (() => {
       try {
         return db.prepare(
@@ -8504,12 +8538,17 @@ function buildContactAliases(ownerId) {
           const hit = key ? byPhone.get(key) : null;
           if (!hit) continue;
           const cur = out.get(String(u.id));
+          /* Побеждает более свежее имя: обновлённая запись телефонной книги подхватывается,
+             а ручное переименование после неё — нет. */
           if (!cur || hit.ts >= cur.ts) out.set(String(u.id), hit);
         }
       }
     }
   } catch { /* таблицы ещё не созданы — пусто */ }
   return out;
+}
+function contactAliasesPayload(ownerId) {
+  return [...buildContactAliases(ownerId).entries()].map(([user_id, v]) => ({ user_id, name: v.name }));
 }
 function contactAliasOf(ownerId, targetId) {
   if (!ownerId || !targetId) return null;
@@ -8706,6 +8745,10 @@ app.post("/api/sync", async (req, res) => {
               return res.status(400).json({ error: "bad kind" });
             }
           }
+          if (String(opRow.kind ?? "text") === "poll") {
+            const pollErr = validatePollExtra(opRow.extra);
+            if (pollErr) return res.status(400).json({ error: pollErr });
+          }
           if (opRow.file_data != null && (typeof opRow.file_data !== "string" || opRow.file_data.length > 16000000)) {
             return res.status(413).json({ error: "file_data too large" });
           }
@@ -8747,7 +8790,7 @@ app.post("/api/sync", async (req, res) => {
       case "msg.delete": {
         const mid = op.id ?? opRow.id;
         if (op.kind === "msg.update" && opRow.thread_post_id !== undefined) return res.status(400).json({ error: "cannot change thread" });
-        const prev = db.prepare("SELECT sender_id, chat_id, extra, scheduled_ts FROM messages WHERE id=?").get(mid);
+        const prev = db.prepare("SELECT sender_id, chat_id, kind, extra, scheduled_ts FROM messages WHERE id=?").get(mid);
         if (!prev) return res.status(403).json({ error: "not a member" });
         const mChat = String(prev.chat_id);
         if (!memberOf(mChat)) return res.status(403).json({ error: "not a member" });
@@ -8790,6 +8833,10 @@ app.post("/api/sync", async (req, res) => {
             let exParsed;
             try { exParsed = JSON.parse(op.extra); } catch { return res.status(400).json({ error: "bad extra" }); }
             if (!exParsed || typeof exParsed !== "object" || Array.isArray(exParsed)) return res.status(400).json({ error: "bad extra" });
+          }
+          if (String(prev.kind) === "poll" && op.extra != null) {
+            const pollErr = validatePollExtra(op.extra);
+            if (pollErr) return res.status(400).json({ error: pollErr });
           }
           const fr = op.fileRef ?? op.file_ref ?? null;
           if (fr != null) {
@@ -9028,7 +9075,12 @@ app.post("/api/sync", async (req, res) => {
         const cht = chatTypeOf(cid);
         if (!cht) return res.status(404).json({ error: "chat not found" });
         if (!memberOf(cid)) return res.status(403).json({ error: "not a member" });
+        /* «Избранное» — системный чат пользователя: удалять его нельзя. */
+        const memberCount = Number(db.prepare("SELECT COUNT(*) AS n FROM chat_members WHERE chat_id=?").get(cid)?.n || 0);
+        const savedDirect = cht.type === "direct" && memberCount <= 1;
+        if (savedDirect) return res.status(403).json({ error: "saved chat cannot be deleted" });
         const scope = String(opRow.scope ?? op.scope ?? "all");
+        opRow.scope = scope; op.scope = scope;
         if (scope !== "all" && scope !== "me") return res.status(400).json({ error: "bad scope" });
         if (cht.type === "direct") {
           if (scope === "me") {
@@ -9528,20 +9580,21 @@ app.post("/api/sync", async (req, res) => {
       try {
         const meRow = db.prepare("SELECT name FROM users WHERE id=?").get(me);
         const myName = String(meRow?.name || "MAXandra");
+        const displayName = contactAliasOf(fid, me) || myName;
         const reverseExists = !!db.prepare("SELECT 1 FROM friends WHERE user_id=? AND friend_id=?").get(fid, me);
         const friendEn = notifLangFor(fid) === "en";
         const notifTitle = reverseExists
           ? (friendEn ? "Request accepted" : "Заявка принята")
           : (friendEn ? "New friend request" : "Новая заявка в друзья");
         const notifBody = reverseExists
-          ? (friendEn ? `${myName} accepted your request` : `${myName} принял(а) вашу заявку`)
-          : (friendEn ? `${myName} wants to add you as a friend` : `${myName} хочет добавить вас в друзья`);
-        void createNotification(fid, "friend", notifTitle, notifBody, { senderId: me, senderName: myName }).catch((err) => console.error("[createNotification] friend error:", err));
+          ? (friendEn ? `${displayName} accepted your request` : `${displayName} принял(а) вашу заявку`)
+          : (friendEn ? `${displayName} wants to add you as a friend` : `${displayName} хочет добавить вас в друзья`);
+        void createNotification(fid, "friend", notifTitle, notifBody, { senderId: me, senderName: displayName }).catch((err) => console.error("[createNotification] friend error:", err));
         void pushEventNotification(fid, {
           type: "friend",
           title: notifTitle,
           body: notifBody,
-          data: { senderId: me, senderName: myName, accepted: reverseExists ? "1" : "0" },
+          data: { senderId: me, senderName: displayName, accepted: reverseExists ? "1" : "0" },
         });
       } catch (e) { console.error("[friend notify] error:", e.message); }
     }
@@ -9596,6 +9649,12 @@ app.post("/api/sync", async (req, res) => {
     if (serverInfo && serverInfoRecipients.length) {
       sendToUsers(serverInfoRecipients, { t: "info", info: serverInfo, src }, req.wsExcept);
     }
+  }
+  if (op.kind === "contact.set" || op.kind === "phonecontact.set" || op.kind === "phonecontacts.sync") {
+    /* Единый авторитетный снимок контактных имён для всех устройств владельца отправляем
+       ПОСЛЕ исходной операции: иначе сброс явного имени (contact.set с пустым name)
+       приходил позже и затирал подставленное имя из телефонной книги. */
+    sendToUsers([me], { t: "db", src: null, op: { kind: "contact.sync", rows: contactAliasesPayload(me) }, info: null });
   }
   res.json({ ok: true });
 });
