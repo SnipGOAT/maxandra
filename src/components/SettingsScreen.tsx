@@ -3,7 +3,7 @@ import QRCode from "qrcode-generator";
 import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { useApp } from "../state/store";
-import { formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
+import { formatDayLabel, formatTime, fileToDataURL, uiLocale } from "../lib/utils";
 import { BIRTH_DATE_DISPLAY_OPTIONS, formatBirthDate, isValidBirthDate } from "../lib/birthDate";
 import { isNativeCacheManagementAvailable } from "../lib/nativeCache";
 import { detectNativePlatform } from "../lib/appUpdate";
@@ -13,8 +13,8 @@ import MemoryStorageModal from "./MemoryStorageModal";
 import EnergySavingModal from "./EnergySavingModal";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
-import { LegalDocumentModal, CookieSettingsModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
-import { GlassButton, IconBell, IconCheck, IconClose, IconEdit, IconGlass, IconMoon, IconVolume, Spinner, Toggle, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, IconPalette, IconType, IconChecks, IconRefreshCw, IconSearch, IconEnter, IconSmartphone, IconGauge, IconKeyboard, IconLock, IconCalendar, IconEye, IconProfile, IconBookmark, IconMusic, IconShieldCheck, IconCookie, IconActivity, IconDownload, IconDatabase, IconMessageCircle, IconMonitor, IconLaptop, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
+import { LegalDocumentModal, CookieSettingsModal, termsOfServiceText, privacyPolicyText } from "./LegalDocuments";
+import { GlassButton, IconBell, IconCheck, IconClose, IconEdit, IconGlass, IconMoon, IconVolume, IconSmile, IconActivity, IconUserPlus, Spinner, Toggle, MorphPill, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, IconPalette, IconType, IconChecks, IconRefreshCw, IconSearch, IconEnter, IconSmartphone, IconGauge, IconKeyboard, IconLock, IconCalendar, IconEye, IconProfile, IconBookmark, IconMusic, IconShieldCheck, IconCookie, IconDownload, IconDatabase, IconMessageCircle, IconMonitor, IconLaptop, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import { HotkeysSettingsModal } from "./HotkeysModal";
 import StickersScreen from "./StickersScreen";
@@ -22,6 +22,8 @@ import SecretChatsScreen from "./SecretChatsScreen";
 import ChatFoldersScreen from "./ChatFoldersScreen";
 import BlockedUsersScreen from "./BlockedUsersScreen";
 import ScheduledScreen from "./ScheduledScreen";
+
+import { translate as __t } from "../lib/i18n";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -75,7 +77,7 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
       try {
         const res = await net.apiSessions();
         setSessions(res);
-      } catch { pushToast("error", "Не удалось загрузить сессии"); }
+      } catch { pushToast("error", __t("Не удалось загрузить сессии")); }
       finally { setLoading(false); }
     })();
   }, [open, cloud]);
@@ -83,18 +85,18 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
   const revoke = async (id: string) => {
     try {
       const ok = await net.apiRevokeSession(id);
-      if (!ok) { pushToast("error", "Сессию не удалось отозвать (сервер отклонил)"); return; }
-      pushToast("success", "Сессия отозвана");
+      if (!ok) { pushToast("error", __t("Сессию не удалось отозвать (сервер отклонил)")); return; }
+      pushToast("success", __t("Сессия отозвана"));
       setSessions((s) => s.filter((x) => x.id !== id));
-    } catch { pushToast("error", "Не удалось отозвать"); }
+    } catch { pushToast("error", __t("Не удалось отозвать")); }
   };
   const revokeAll = async () => {
     try {
       const ok = await net.apiRevokeOthers();
-      if (!ok) { pushToast("error", "Не удалось отозвать все сессии"); return; }
-      pushToast("success", "Все сессии отозваны");
+      if (!ok) { pushToast("error", __t("Не удалось отозвать все сессии")); return; }
+      pushToast("success", __t("Все сессии отозваны"));
       setSessions((s) => s.filter((x) => x.current));
-    } catch { pushToast("error", "Не удалось отозвать все"); }
+    } catch { pushToast("error", __t("Не удалось отозвать все")); }
   };
   return (
     <ModalShell onClose={onClose} width={480}>
@@ -112,28 +114,27 @@ function SessionsModal({ open, cloud, onClose }: { open: boolean; cloud: boolean
                 </div>
                 <div className="min-w-0">
                   <div className="font-bold text-[14px] text-[var(--tx)] truncate">
-                    {s.device || "Неизвестное устройство"}
-                    {s.current && <span className="ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-bold align-middle" style={{ background: "var(--acc)", color: "var(--acc-ink)" }}>текущая</span>}
+                    {s.device || __t("Неизвестное устройство")}
+                    {s.current && <span className="ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-bold align-middle" style={{ background: "var(--acc)", color: "var(--acc-ink)" }}>{__t("текущая")}</span>}
                   </div>
                   <div className="text-[12px] text-[var(--tx-faint)] truncate">
-                    {s.app ? `${s.app} · ` : ""}{new Date(s.created_at).toLocaleString("ru-RU")}
+                    {s.app ? `${s.app} · ` : ""}{new Date(s.created_at).toLocaleString(uiLocale())}
                   </div>
                 </div>
               </div>
               {!s.current && (
-                <GlassButton variant="danger" size="sm" onClick={() => revoke(s.id)}>Отозвать</GlassButton>
+                <GlassButton variant="danger" size="sm" onClick={() => revoke(s.id)}>{__t("Отозвать")}</GlassButton>
               )}
             </div>
             );
           })}
           {sessions.length > 1 && (
-            <GlassButton variant="danger" size="sm" className="w-full mt-2" onClick={revokeAll}>Отозвать все остальные</GlassButton>
+            <GlassButton variant="danger" size="sm" className="w-full mt-2" onClick={revokeAll}>{__t("Отозвать все остальные")}</GlassButton>
           )}
         </div>
       )}
       <div className="px-4 py-3 text-center text-[12px] text-[var(--tx-faint)] border-t border-[var(--g-border)]">
-        Активные сессии
-      </div>
+        {__t("Активные сессии")}</div>
     </ModalShell>
   );
 }
@@ -178,7 +179,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
         setEnabled(!!s.enabled);
       } catch {
         /* Ошибка сети ≠ «2FA выключена»: показываем ошибку, не вводим в заблуждение. */
-        setError("Не удалось проверить статус 2FA — проверьте соединение");
+        setError(__t("Не удалось проверить статус 2FA — проверьте соединение"));
         setEnabled(false);
       }
     })();
@@ -194,7 +195,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
       setSecret(r.secret);
       setQrUrl(r.qrUrl || null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось подготовить 2FA");
+      setError(e instanceof Error ? e.message : __t("Не удалось подготовить 2FA"));
     } finally {
       setBusy(false);
     }
@@ -202,8 +203,8 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
 
   const confirmEnable = async () => {
     if (!secret) return;
-    if (!enablePassword) { setError("Введите пароль аккаунта"); return; }
-    if (!/^\d{6}$/.test(code)) { setError("Введите 6-значный код из приложения"); return; }
+    if (!enablePassword) { setError(__t("Введите пароль аккаунта")); return; }
+    if (!/^\d{6}$/.test(code)) { setError(__t("Введите 6-значный код из приложения")); return; }
     setBusy(true);
     setError(null);
     try {
@@ -212,16 +213,16 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
       setSecret(null);
       setCode("");
       setEnablePassword("");
-      pushToast("success", "Двухфакторная аутентификация включена");
+      pushToast("success", __t("Двухфакторная аутентификация включена"));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Неверный код или пароль");
+      setError(e instanceof Error ? e.message : __t("Неверный код или пароль"));
     } finally {
       setBusy(false);
     }
   };
 
   const disable = async () => {
-    if (!disablePassword) { setError("Введите пароль для отключения 2FA"); return; }
+    if (!disablePassword) { setError(__t("Введите пароль для отключения 2FA")); return; }
     setBusy(true);
     setError(null);
     try {
@@ -229,9 +230,9 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
       setEnabled(false);
       setConfirmingDisable(false);
       setDisablePassword("");
-      pushToast("success", "Двухфакторная аутентификация выключена");
+      pushToast("success", __t("Двухфакторная аутентификация выключена"));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось выключить 2FA");
+      setError(e instanceof Error ? e.message : __t("Не удалось выключить 2FA"));
     } finally {
       setBusy(false);
     }
@@ -240,10 +241,9 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
   return (
     <ModalShell onClose={onClose} width={440}>
       <div className="p-5">
-        <div className="font-display font-bold text-[18px] text-[var(--tx)] mb-1">Двухфакторная аутентификация</div>
+        <div className="font-display font-bold text-[18px] text-[var(--tx)] mb-1">{__t("Двухфакторная аутентификация")}</div>
         <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mb-4">
-          После входа приложение будет запрашивать одноразовый код из приложения-аутентификатора (Google Authenticator, Authy и др.).
-        </p>
+          {__t("После входа приложение будет запрашивать одноразовый код из приложения-аутентификатора (Google Authenticator, Authy и др.).")}</p>
 
         {enabled === null ? (
           <div className="flex h-24 items-center justify-center"><Spinner /></div>
@@ -252,12 +252,11 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
             <div className="glass-soft rounded-2xl p-3.5 mb-4 flex items-start gap-3">
               <span className="text-[var(--acc)] mt-0.5"><IconCheck size={19} sw={2.5} /></span>
               <span className="text-[13px] text-[var(--tx)] leading-relaxed">
-                <b>2FA включена.</b> При следующем входе потребуется код из приложения-аутентификатора.
-              </span>
+                <b>{__t("2FA включена.")}</b> {__t("При следующем входе потребуется код из приложения-аутентификатора.")}</span>
             </div>
             {confirmingDisable ? (
               <>
-                <input className="field mb-3" type="password" placeholder="Пароль для отключения 2FA" value={disablePassword}
+                <input className="field mb-3" type="password" placeholder={__t("Пароль для отключения 2FA")} value={disablePassword}
                   onChange={(e) => setDisablePassword(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && !busy && disablePassword) void disable(); }}
                   autoComplete="current-password" autoFocus />
@@ -267,32 +266,30 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
                   </div>
                 )}
                 <div className="flex gap-2">
-                  <GlassButton variant="soft" className="flex-1" onClick={() => { setConfirmingDisable(false); setDisablePassword(""); setError(null); }} disabled={busy}>Отмена</GlassButton>
+                  <GlassButton variant="soft" className="flex-1" onClick={() => { setConfirmingDisable(false); setDisablePassword(""); setError(null); }} disabled={busy}>{__t("Отмена")}</GlassButton>
                   <GlassButton variant="danger" className="flex-1" onClick={() => void disable()} disabled={busy || !disablePassword}>
-                    {busy ? <Spinner size={16} /> : "Выключить 2FA"}
+                    {busy ? <Spinner size={16} /> : __t("Выключить 2FA")}
                   </GlassButton>
                 </div>
               </>
             ) : (
               <GlassButton variant="danger" className="w-full" onClick={() => setConfirmingDisable(true)}>
-                Выключить двухфакторную аутентификацию
-              </GlassButton>
+                {__t("Выключить двухфакторную аутентификацию")}</GlassButton>
             )}
           </>
         ) : secret ? (
           <>
             <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mb-3">
-              Отсканируйте QR-код приложением-аутентификатором (Google Authenticator, Authy и др.) — или введите секрет вручную, затем укажите 6-значный код:
-            </p>
+              {__t("Отсканируйте QR-код приложением-аутентификатором (Google Authenticator, Authy и др.) — или введите секрет вручную, затем укажите 6-значный код:")}</p>
             {qrSvg && (
               <div className="flex justify-center mb-3">
-                <div className="bg-white rounded-2xl p-3 [&>svg]:w-[176px] [&>svg]:h-[176px] [&>svg]:block" dangerouslySetInnerHTML={{ __html: qrSvg }} aria-label="QR-код для 2FA" />
+                <div className="bg-white rounded-2xl p-3 [&>svg]:w-[176px] [&>svg]:h-[176px] [&>svg]:block" dangerouslySetInnerHTML={{ __html: qrSvg }} aria-label={__t("QR-код для 2FA")} />
               </div>
             )}
             <div className="glass-soft rounded-2xl p-3.5 mb-3 text-center">
               <span className="font-mono font-bold text-[15px]r text-[var(--tx)] break-all">{secret}</span>
             </div>
-            <input className="field mb-3" type="password" placeholder="Пароль аккаунта" value={enablePassword}
+            <input className="field mb-3" type="password" placeholder={__t("Пароль аккаунта")} value={enablePassword}
               onChange={(e) => setEnablePassword(e.target.value)}
               autoComplete="current-password" autoFocus />
             <input className="field mb-3" placeholder="123456" value={code}
@@ -304,9 +301,9 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
               </div>
             )}
             <div className="flex gap-2">
-              <GlassButton variant="soft" className="flex-1" onClick={() => { setSecret(null); setQrUrl(null); setCode(""); setError(null); }}>Отмена</GlassButton>
+              <GlassButton variant="soft" className="flex-1" onClick={() => { setSecret(null); setQrUrl(null); setCode(""); setError(null); }}>{__t("Отмена")}</GlassButton>
               <GlassButton variant="primary" className="flex-1" onClick={() => void confirmEnable()} disabled={busy || code.length !== 6}>
-                {busy ? <Spinner size={16} /> : "Включить 2FA"}
+                {busy ? <Spinner size={16} /> : __t("Включить 2FA")}
               </GlassButton>
             </div>
           </>
@@ -315,8 +312,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
             <div className="glass-soft rounded-2xl p-3.5 mb-4 flex items-start gap-3">
               <span className="text-[var(--tx-dim)] mt-0.5"><IconShield size={19} /></span>
               <span className="text-[13px] text-[var(--tx-dim)] leading-relaxed">
-                <b className="text-[var(--tx)]">2FA выключена.</b> Включение добавит второй уровень защиты входа по одноразовому коду.
-              </span>
+                <b className="text-[var(--tx)]">{__t("2FA выключена.")}</b> {__t("Включение добавит второй уровень защиты входа по одноразовому коду.")}</span>
             </div>
             {error && (
               <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold notice-error">
@@ -324,7 +320,7 @@ function TwoFactorModal({ open, onClose }: { open: boolean; onClose: () => void 
               </div>
             )}
             <GlassButton variant="primary" className="w-full" onClick={() => void startSetup()} disabled={busy}>
-              {busy ? <Spinner size={16} /> : "Включить двухфакторную аутентификацию"}
+              {busy ? <Spinner size={16} /> : __t("Включить двухфакторную аутентификацию")}
             </GlassButton>
           </>
         )}
@@ -346,16 +342,16 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
   if (!open) return null;
 
   const confirm = async () => {
-    if (!password) { setError("Введите пароль для подтверждения"); return; }
+    if (!password) { setError(__t("Введите пароль для подтверждения")); return; }
     setBusy(true);
     setError(null);
     try {
       await net.apiDeleteAccount(password);
-      pushToast("info", "Аккаунт удалён");
+      pushToast("info", __t("Аккаунт удалён"));
       logout();
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось удалить аккаунт");
+      setError(e instanceof Error ? e.message : __t("Не удалось удалить аккаунт"));
       setBusy(false);
     }
   };
@@ -363,11 +359,10 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
   return (
     <ModalShell onClose={onClose} width={440}>
       <div className="p-5">
-        <div className="font-display font-bold text-[18px] text-[var(--danger)] mb-1">Удалить аккаунт?</div>
+        <div className="font-display font-bold text-[18px] text-[var(--danger)] mb-1">{__t("Удалить аккаунт?")}</div>
         <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mb-4">
-          Действие <b className="text-[var(--tx)]">необратимо</b>: аккаунт, все сообщения, медиа и настройки будут удалены без возможности восстановления. Введите пароль, чтобы подтвердить.
-        </p>
-        <input className="field mb-3" type="password" placeholder="Пароль аккаунта" value={password}
+          {`${__t("Действие")} `}<b className="text-[var(--tx)]">{__t("необратимо")}</b>{__t(": аккаунт, все сообщения, медиа и настройки будут удалены без возможности восстановления. Введите пароль, чтобы подтвердить.")}</p>
+        <input className="field mb-3" type="password" placeholder={__t("Пароль аккаунта")} value={password}
           onChange={(e) => setPassword(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !busy) void confirm(); }}
           autoComplete="current-password" autoFocus />
@@ -377,9 +372,9 @@ function DeleteAccountModal({ open, onClose }: { open: boolean; onClose: () => v
           </div>
         )}
         <div className="flex gap-2">
-          <GlassButton variant="soft" className="flex-1" onClick={onClose} disabled={busy}>Отмена</GlassButton>
+          <GlassButton variant="soft" className="flex-1" onClick={onClose} disabled={busy}>{__t("Отмена")}</GlassButton>
           <GlassButton variant="danger" className="flex-1" onClick={() => void confirm()} disabled={busy || !password}>
-            {busy ? <Spinner size={16} /> : "Удалить навсегда"}
+            {busy ? <Spinner size={16} /> : __t("Удалить навсегда")}
           </GlassButton>
         </div>
       </div>
@@ -509,11 +504,11 @@ function SettingsScreenInner() {
       await net.apiPinMusic(t.id);
       setMyTracks(await net.apiUserMusic(user.id));
       window.dispatchEvent(new Event("maxandra:music-changed"));
-      if (t.pinned) pushToast("success", "Трек откреплён");
-      else pushToast("success", "Закреплённый трек обновлён", t.title);
+      if (t.pinned) pushToast("success", __t("Трек откреплён"));
+      else pushToast("success", __t("Закреплённый трек обновлён"), t.title);
       setPinModalOpen(false);
     } catch (e) {
-      pushToast("error", "Не удалось обновить закреплённый трек", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось обновить закреплённый трек"), e instanceof Error ? e.message : undefined);
     } finally {
       setPinBusy(false);
     }
@@ -522,20 +517,20 @@ function SettingsScreenInner() {
   const uploadAndPinTrack = async (f: File | undefined) => {
     if (!f || pinBusy || !user) return;
     const okMime = f.type.startsWith("audio/") || /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|webm)$/i.test(f.name || "");
-    if (!okMime) { pushToast("error", "Можно выбрать только аудиофайл"); return; }
-    if (f.size <= 0 || f.size > 20 * 1024 * 1024) { pushToast("error", "Аудиофайл до 20 МБ"); return; }
+    if (!okMime) { pushToast("error", __t("Можно выбрать только аудиофайл")); return; }
+    if (f.size <= 0 || f.size > 20 * 1024 * 1024) { pushToast("error", __t("Аудиофайл до 20 МБ")); return; }
     setPinBusy(true);
     try {
       const dataUrl = await fileToDataURL(f);
       const fileId = await net.uploadFile(f.name || "track.mp3", f.type || "audio/mpeg", dataUrl);
-      const title = (f.name || "Трек").replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 120) || "Трек";
+      const title = (f.name || __t("Трек")).replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 120) || __t("Трек");
       await net.apiAddMusic(fileId, title, "", { pin: true });
       setMyTracks(await net.apiUserMusic(user.id));
       window.dispatchEvent(new Event("maxandra:music-changed"));
-      pushToast("success", "Трек загружен и закреплён", title);
+      pushToast("success", __t("Трек загружен и закреплён"), title);
       setPinModalOpen(false);
     } catch (e) {
-      pushToast("error", "Не удалось загрузить трек", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось загрузить трек"), e instanceof Error ? e.message : undefined);
     } finally {
       setPinBusy(false);
       if (pinFileRef.current) pinFileRef.current.value = "";
@@ -552,22 +547,22 @@ function SettingsScreenInner() {
   };
   const saveBirth = async () => {
     const v = birthValue.trim();
-    if (v && !isValidBirthDate(v)) { setBirthError("Укажите корректную дату рождения (не в будущем)"); return; }
+    if (v && !isValidBirthDate(v)) { setBirthError(__t("Укажите корректную дату рождения (не в будущем)")); return; }
     if (!user) return;
     setBirthBusy(true); setBirthError(null);
     try {
       await saveProfile({ birthDate: v || null });
       const saved = db.getUser(user.id)?.birth_date ?? null;
-      if (saved !== (v || null)) { setBirthError("Не удалось сохранить дату рождения"); return; }
+      if (saved !== (v || null)) { setBirthError(__t("Не удалось сохранить дату рождения")); return; }
       setBirthOpen(false);
     } catch (e) {
-      setBirthError(e instanceof Error ? e.message : "Не удалось сохранить дату рождения");
+      setBirthError(e instanceof Error ? e.message : __t("Не удалось сохранить дату рождения"));
     } finally { setBirthBusy(false); }
   };
   const termsAccepted = userConsent?.terms_accepted === 1;
   const privacyAccepted = userConsent?.privacy_accepted === 1;
   const legalVersion = userConsent?.legal_version || "—";
-  const legalAcceptedAt = userConsent?.legal_accepted_at ? new Date(userConsent.legal_accepted_at).toLocaleDateString("ru-RU") : "—";
+  const legalAcceptedAt = userConsent?.legal_accepted_at ? new Date(userConsent.legal_accepted_at).toLocaleDateString(uiLocale()) : "—";
 
   const handleSupport = () => {
     setSupportOpen(true);
@@ -581,7 +576,7 @@ function SettingsScreenInner() {
         credentials: "include",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      if (!res.ok) throw new Error(`Ошибка сервера (${res.status})`);
+      if (!res.ok) throw new Error(__t("Ошибка сервера ({0})", { 0: res.status }));
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -592,9 +587,9 @@ function SettingsScreenInner() {
       a.remove();
       /* Отзываем с задержкой: мгновенный revoke в Safari/Firefox обрывает скачивание. */
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      pushToast("success", "Экспорт данных сохранён");
+      pushToast("success", __t("Экспорт данных сохранён"));
     } catch (e) {
-      pushToast("error", "Не удалось экспортировать данные", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось экспортировать данные"), e instanceof Error ? e.message : undefined);
     }
   };
 
@@ -647,9 +642,10 @@ function SettingsScreenInner() {
                   data-lang={l}
                   aria-pressed={prefs.language === l}
                   onClick={() => updateSettings({ ...settings, prefs: { ...prefs, language: l } })}
-                  className={`liquid-segment control-motion ${prefs.language === l ? "is-active" : "glass-soft"}`}
+                  className={`liquid-segment relative overflow-hidden control-motion ${prefs.language === l ? "is-active with-morph" : "glass-soft"}`}
                 >
-                  {l === "ru" ? t("Русский") : "English"}
+                  {prefs.language === l && <MorphPill layoutId="morph-lang-pill" className="inset-0 morph-seg-pill" />}
+                  <span className="relative z-10">{l === "ru" ? t("Русский") : "English"}</span>
                 </button>
               ))}
             </div>
@@ -719,6 +715,21 @@ function SettingsScreenInner() {
           >
             <Toggle checked={prefs.notifPreview} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifPreview: v } })} label={t("Текст в уведомлениях")} />
           </SettingRow>
+          <SettingRow icon={<IconMessageCircle size={19} />} title={t("Сообщения")} sub={t("Новые сообщения, упоминания и ответы в чатах")} last={false}>
+            <Toggle checked={prefs.notifyMessages !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifyMessages: v } })} label={t("Сообщения")} />
+          </SettingRow>
+          <SettingRow icon={<IconSmile size={19} />} title={t("Реакции")} sub={t("Реакции на ваши сообщения")} last={false}>
+            <Toggle checked={prefs.notifyReactions !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifyReactions: v } })} label={t("Реакции")} />
+          </SettingRow>
+          <SettingRow icon={<IconPhone size={19} />} title={t("Звонки")} sub={t("Входящие звонки")} last={false}>
+            <Toggle checked={prefs.notifyCalls !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifyCalls: v } })} label={t("Звонки")} />
+          </SettingRow>
+          <SettingRow icon={<IconActivity size={19} />} title={t("Прямые эфиры")} sub={t("Начало эфиров в ваших чатах")} last={false}>
+            <Toggle checked={prefs.notifyLive !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifyLive: v } })} label={t("Прямые эфиры")} />
+          </SettingRow>
+          <SettingRow icon={<IconUserPlus size={19} />} title={t("Заявки в друзья")} sub={t("Новые заявки и принятые приглашения")} last={false}>
+            <Toggle checked={prefs.notifyFriends !== false} onChange={(v) => updateSettings({ ...settings, prefs: { ...prefs, notifyFriends: v } })} label={t("Заявки в друзья")} />
+          </SettingRow>
           <SettingRow
             icon={<IconChecks size={19} />}
             title={t("Отчёты о прочтении")}
@@ -764,15 +775,15 @@ function SettingsScreenInner() {
         <LazySection title={t("Энергосбережение")} delay={110} estimate={160}>
           <SettingRow
             icon={<IconGauge size={19} />}
-            title="Энергосбережение"
+            title={__t("Энергосбережение")}
             sub={(() => {
               const e = normalizeEnergySaving(prefs.energySaving);
               const off = ENERGY_KEYS.filter((k) => !e[k]).length;
-              return off ? `Отключено анимаций: ${off} из ${ENERGY_KEYS.length}` : `Все анимации включены (${ENERGY_KEYS.length}) — настройте под устройство`;
+              return off ? __t("Отключено анимаций: {0} из {1}", { 0: off, 1: ENERGY_KEYS.length }) : __t("Все анимации включены ({0}) — настройте под устройство", { 0: ENERGY_KEYS.length });
             })()}
             last={true}
           >
-            <GlassButton variant="soft" size="sm" onClick={() => setEnergyOpen(true)}>Настроить</GlassButton>
+            <GlassButton variant="soft" size="sm" onClick={() => setEnergyOpen(true)}>{__t("Настроить")}</GlassButton>
           </SettingRow>
         </LazySection>
 
@@ -840,23 +851,23 @@ function SettingsScreenInner() {
               setPhoneError(null);
               setPhoneModalOpen(true);
             }}>
-              {user?.phone ? "Изменить" : "Добавить"}
+              {user?.phone ? __t("Изменить") : __t("Добавить")}
             </GlassButton>
           </SettingRow>
           <SettingRow
             icon={<IconCalendar size={19} />}
-            title="Дата рождения"
-            sub={myBirth ? `Указана: ${formatBirthDate(myBirth, "full") || myBirth}` : "Не указана — добавьте, чтобы показать в профиле"}
+            title={__t("Дата рождения")}
+            sub={myBirth ? __t("Указана: {0}", { 0: formatBirthDate(myBirth, "full") || myBirth }) : __t("Не указана — добавьте, чтобы показать в профиле")}
             last={false}
           >
             <GlassButton variant="ghost" size="sm" onClick={openBirthModal}>
-              {myBirth ? "Изменить" : "Указать"}
+              {myBirth ? __t("Изменить") : __t("Указать")}
             </GlassButton>
           </SettingRow>
           <SettingRow
             icon={<IconEye size={19} />}
-            title="Отображение даты рождения"
-            sub="Как дата рождения показывается в вашем профиле"
+            title={__t("Отображение даты рождения")}
+            sub={__t("Как дата рождения показывается в вашем профиле")}
             last={false}
           >
             <div className="flex flex-wrap items-center gap-1.5 justify-end">
@@ -868,19 +879,19 @@ function SettingsScreenInner() {
                   onClick={() => void saveProfile({ birthDateDisplay: v })}
                   className={`liquid-segment control-motion ${birthDisplayMode === v ? "is-active" : "glass-soft"}`}
                 >
-                  {label}
+                  {__t(label)}
                 </button>
               ))}
             </div>
           </SettingRow>
           <SettingRow
             icon={<IconProfile size={19} />}
-            title="Истории в профиле"
-            sub="Кому видны истории в вашем профиле и сохранённые истории"
+            title={__t("Истории в профиле")}
+            sub={__t("Кому видны истории в вашем профиле и сохранённые истории")}
             last={false}
           >
             <div className="flex flex-wrap items-center gap-1.5 justify-end">
-              {([["all", "Все"], ["friends", "Друзья"], ["none", "Никто"]] as const).map(([v, label]) => (
+              {([["all", __t("Все")], ["friends", __t("Друзья")], ["none", __t("Никто")]] as const).map(([v, label]) => (
                 <button
                   key={v}
                   type="button"
@@ -895,8 +906,8 @@ function SettingsScreenInner() {
           </SettingRow>
           <SettingRow
             icon={<IconBookmark size={19} />}
-            title="Сохранённые истории в профиле"
-            sub="Показывать другим людям сохранённые вами истории в разделе профиля"
+            title={__t("Сохранённые истории в профиле")}
+            sub={__t("Показывать другим людям сохранённые вами истории в разделе профиля")}
             last={false}
           >
             <div className="flex flex-wrap items-center gap-1.5 justify-end">
@@ -906,59 +917,57 @@ function SettingsScreenInner() {
                 onClick={() => void changeSavedStoriesVisible(true)}
                 className={`liquid-segment control-motion ${savedStoriesVisible ? "is-active" : "glass-soft"}`}
               >
-                Показывать
-              </button>
+                {__t("Показывать")}</button>
               <button
                 type="button"
                 aria-pressed={!savedStoriesVisible}
                 onClick={() => void changeSavedStoriesVisible(false)}
                 className={`liquid-segment control-motion ${!savedStoriesVisible ? "is-active" : "glass-soft"}`}
               >
-                Скрывать
-              </button>
+                {__t("Скрывать")}</button>
             </div>
           </SettingRow>
           <SettingRow
             icon={<IconMusic size={19} />}
-            title="Закреплённый трек"
+            title={__t("Закреплённый трек")}
             sub={(() => {
               const pinned = myTracks.find((t) => t.pinned);
-              return pinned ? (pinned.artist ? `${pinned.title} — ${pinned.artist}` : pinned.title) : "Не выбран";
+              return pinned ? (pinned.artist ? `${pinned.title} — ${pinned.artist}` : pinned.title) : __t("Не выбран");
             })()}
             last={false}
           >
-            <GlassButton variant="ghost" size="sm" aria-label="Изменить закреплённый трек" onClick={() => setPinModalOpen(true)}>
-              {myTracks.some((t) => t.pinned) ? "Изменить" : "Выбрать"}
+            <GlassButton variant="ghost" size="sm" aria-label={__t("Изменить закреплённый трек")} onClick={() => setPinModalOpen(true)}>
+              {myTracks.some((t) => t.pinned) ? __t("Изменить") : __t("Выбрать")}
             </GlassButton>
           </SettingRow>
           <SettingRow
             icon={<IconFileText size={19} />}
-            title="Условия использования"
-            sub={termsAccepted ? `Принято ${legalAcceptedAt} (v${legalVersion})` : "Не принято"}
+            title={__t("Условия использования")}
+            sub={termsAccepted ? __t("Принято {0} (v{1})", { 0: legalAcceptedAt, 1: legalVersion }) : __t("Не принято")}
             last={false}
           >
-            <GlassButton variant="ghost" size="sm" onClick={() => setShowTerms(true)}>Открыть</GlassButton>
+            <GlassButton variant="ghost" size="sm" onClick={() => setShowTerms(true)}>{__t("Открыть")}</GlassButton>
           </SettingRow>
           <SettingRow
             icon={<IconShieldCheck size={19} />}
-            title="Политика конфиденциальности"
-            sub={privacyAccepted ? `Принято ${legalAcceptedAt} (v${legalVersion})` : "Не принято"}
+            title={__t("Политика конфиденциальности")}
+            sub={privacyAccepted ? __t("Принято {0} (v{1})", { 0: legalAcceptedAt, 1: legalVersion }) : __t("Не принято")}
             last={false}
           >
-            <GlassButton variant="ghost" size="sm" onClick={() => setShowPrivacy(true)}>Открыть</GlassButton>
+            <GlassButton variant="ghost" size="sm" onClick={() => setShowPrivacy(true)}>{__t("Открыть")}</GlassButton>
           </SettingRow>
           <SettingRow
             icon={<IconClock size={19} />}
-            title="Таймер автоудаления сообщений"
-            sub="Применяется по умолчанию к новым чатам; в каждом чате можно изменить"
+            title={__t("Таймер автоудаления сообщений")}
+            sub={__t("Применяется по умолчанию к новым чатам; в каждом чате можно изменить")}
             last={false}
           >
             <div className="flex items-center gap-1.5 flex-wrap justify-end">
               {([
-                [0, "Выкл"],
-                [86400, "24 ч"],
-                [604800, "7 дн"],
-                [2592000, "30 дн"],
+                [0, __t("Выкл")],
+                [86400, __t("24 ч")],
+                [604800, __t("7 дн")],
+                [2592000, __t("30 дн")],
               ] as const).map(([v, label]) => (
                 <button
                   key={v}
@@ -974,24 +983,23 @@ function SettingsScreenInner() {
           </SettingRow>
           <SettingRow
             icon={<IconCookie size={19} />}
-            title="Настройки Cookies"
-            sub="Управление согласием на cookies"
+            title={__t("Настройки Cookies")}
+            sub={__t("Управление согласием на cookies")}
             last={true}
           >
-            <GlassButton variant="ghost" size="sm" onClick={() => setShowCookieSettings(true)}>Открыть</GlassButton>
+            <GlassButton variant="ghost" size="sm" onClick={() => setShowCookieSettings(true)}>{__t("Открыть")}</GlassButton>
           </SettingRow>
         </LazySection>
 
         <LazySection title={t("Устройства")} delay={250} estimate={170}>
           <SettingRow
             icon={<IconActivity size={19} />}
-            title="Активные сессии"
-            sub="Управление входами в аккаунт"
+            title={__t("Активные сессии")}
+            sub={__t("Управление входами в аккаунт")}
             last={true}
           >
             <GlassButton variant="ghost" size="sm" onClick={() => setSessionsOpen(true)}>
-              <IconSmartphone size={16} /> Открыть
-            </GlassButton>
+              <IconSmartphone size={16} /> {__t("Открыть")}</GlassButton>
           </SettingRow>
         </LazySection>
 
@@ -1004,7 +1012,7 @@ function SettingsScreenInner() {
               last={false}
             >
               <div className="flex flex-wrap items-center gap-1.5 justify-end" role="group" aria-label={t("Куда сохранять файлы")} data-download-location>
-                {([["ask", "Спрашивать каждый раз"], ["downloads", "Загрузки"], ["documents", "Документы"]] as const).map(([v, label]) => (
+                {([["ask", __t("Спрашивать каждый раз")], ["downloads", __t("Загрузки")], ["documents", __t("Документы")]] as const).map(([v, label]) => (
                   <button
                     key={v}
                     type="button"
@@ -1074,8 +1082,8 @@ function SettingsScreenInner() {
             </GlassButton>
           </SettingRow>
         </LazySection>
-        <LegalDocumentModal title="Условия использования" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
-        <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
+        <LegalDocumentModal title={__t("Условия использования")} content={termsOfServiceText()} onClose={() => setShowTerms(false)} open={showTerms} />
+        <LegalDocumentModal title={__t("Политика конфиденциальности")} content={privacyPolicyText()} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
         <CookieSettingsModal open={showCookieSettings} onClose={() => setShowCookieSettings(false)} />
         {supportOpen && <SupportChat onClose={() => setSupportOpen(false)} />}
         <SessionsModal open={sessionsOpen} cloud={cloud} onClose={() => setSessionsOpen(false)} />
@@ -1101,10 +1109,9 @@ function SettingsScreenInner() {
             <div
               role="dialog" aria-modal="true"
               className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
-              <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Номер телефона</div>
+              <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">{__t("Номер телефона")}</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
-                Номер сохраняется на аккаунте и используется только для того, чтобы вас могли найти в поиске контактов. Подтверждение по SMS не требуется и вход по телефону не даёт.
-              </p>
+                {__t("Номер сохраняется на аккаунте и используется только для того, чтобы вас могли найти в поиске контактов. Подтверждение по SMS не требуется и вход по телефону не даёт.")}</p>
               <input className="field mb-3" placeholder="+7 900 123-45-67" value={phone}
                 onChange={(e) => {
                   const v = e.target.value.replace(/[^0-9+]/g, "");
@@ -1117,27 +1124,26 @@ function SettingsScreenInner() {
                 </div>
               )}
               <div className="flex gap-2">
-                <GlassButton variant="soft" className="flex-1" onClick={() => setPhoneModalOpen(false)}>Отмена</GlassButton>
+                <GlassButton variant="soft" className="flex-1" onClick={() => setPhoneModalOpen(false)}>{__t("Отмена")}</GlassButton>
                 {user?.phone && (
                   <GlassButton variant="danger" size="sm" onClick={async () => {
                     setPhoneBusy(true); setPhoneError(null);
                     try { await setPhoneNumber(""); setPhoneModalOpen(false); }
-                    catch (e) { setPhoneError(e instanceof Error ? e.message : "Ошибка"); }
+                    catch (e) { setPhoneError(e instanceof Error ? e.message : __t("Ошибка")); }
                     finally { setPhoneBusy(false); }
                   }} disabled={phoneBusy}>
-                    Удалить
-                  </GlassButton>
+                    {__t("Удалить")}</GlassButton>
                 )}
                 <GlassButton variant="primary" className="flex-1" onClick={async () => {
-                  if (!/^\+\d{7,15}$/.test(phone)) { setPhoneError("Введите номер в формате +79001234567"); return; }
+                  if (!/^\+\d{7,15}$/.test(phone)) { setPhoneError(__t("Введите номер в формате +79001234567")); return; }
                   setPhoneBusy(true); setPhoneError(null);
                   try {
                     await setPhoneNumber(phone);
                     setPhoneModalOpen(false);
-                  } catch (e) { setPhoneError(e instanceof Error ? e.message : "Ошибка сохранения"); }
+                  } catch (e) { setPhoneError(e instanceof Error ? e.message : __t("Ошибка сохранения")); }
                   finally { setPhoneBusy(false); }
                 }} disabled={phoneBusy}>
-                  {phoneBusy ? <Spinner size={16} /> : "Сохранить"}
+                  {phoneBusy ? <Spinner size={16} /> : __t("Сохранить")}
                 </GlassButton>
               </div>
             </div>
@@ -1151,12 +1157,11 @@ function SettingsScreenInner() {
             className="screen-fade fixed inset-0 z-[80] flex items-center justify-center p-6"
             style={MODAL_BACKDROP} onClick={() => setBirthOpen(false)}>
             <div
-              role="dialog" aria-modal="true" aria-label="Дата рождения"
+              role="dialog" aria-modal="true" aria-label={__t("Дата рождения")}
               className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
-              <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Дата рождения</div>
+              <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">{__t("Дата рождения")}</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
-                Укажите дату рождения — она будет показываться в вашем профиле в выбранном ниже формате.
-              </p>
+                {__t("Укажите дату рождения — она будет показываться в вашем профиле в выбранном ниже формате.")}</p>
               <input
                 className="field mb-3"
                 type="date"
@@ -1164,7 +1169,7 @@ function SettingsScreenInner() {
                 max={new Date().toISOString().slice(0, 10)}
                 value={birthValue}
                 onChange={(e) => { setBirthValue(e.target.value); setBirthError(null); }}
-                aria-label="Дата рождения"
+                aria-label={__t("Дата рождения")}
                 autoFocus
               />
               {birthError && (
@@ -1173,14 +1178,13 @@ function SettingsScreenInner() {
                 </div>
               )}
               <div className="flex gap-2">
-                <GlassButton variant="soft" className="flex-1" onClick={() => setBirthOpen(false)}>Отмена</GlassButton>
+                <GlassButton variant="soft" className="flex-1" onClick={() => setBirthOpen(false)}>{__t("Отмена")}</GlassButton>
                 {myBirth && (
                   <GlassButton variant="danger" size="sm" onClick={() => { setBirthValue(""); setBirthError(null); }} disabled={birthBusy}>
-                    Очистить
-                  </GlassButton>
+                    {__t("Очистить")}</GlassButton>
                 )}
                 <GlassButton variant="primary" className="flex-1" onClick={() => void saveBirth()} disabled={birthBusy}>
-                  {birthBusy ? <Spinner size={16} /> : "Сохранить"}
+                  {birthBusy ? <Spinner size={16} /> : __t("Сохранить")}
                 </GlassButton>
               </div>
             </div>
@@ -1202,24 +1206,24 @@ function SettingsScreenInner() {
           ) : (
             <div className="flex-1 flex flex-col min-h-0">
               <header className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] glass-soft">
-                <button onClick={backFromSub} className="glass p-2 rounded-lg cursor-pointer" aria-label="Назад в настройки">
+                <button onClick={backFromSub} className="glass p-2 rounded-lg cursor-pointer" aria-label={__t("Назад в настройки")}>
                   <IconBack size={20} />
                 </button>
-                <div className="font-medium text-[var(--tx)]">Отложенные сообщения</div>
+                <div className="font-medium text-[var(--tx)]">{__t("Отложенные сообщения")}</div>
               </header>
               <div className="flex-1 overflow-y-auto scroll-slim p-4 space-y-2">
-                <div className="text-[12.5px] text-[var(--tx-faint)] px-1 pb-1">Выберите чат, чтобы посмотреть запланированные сообщения:</div>
+                <div className="text-[12.5px] text-[var(--tx-faint)] px-1 pb-1">{__t("Выберите чат, чтобы посмотреть запланированные сообщения:")}</div>
                 {db.listChats(user.id).map((c) => (
                   <button key={c.id} onClick={() => setScheduledChatId(c.id)}
                     className="w-full text-left glass rounded-2xl px-4 py-3 cursor-pointer hover:bg-[var(--g-hover)] control-motion">
                     <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{c.title}</span>
-                    <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">{c.type === "channel" ? "Канал" : c.type === "group" ? "Группа" : "Личный чат"}</span>
+                    <span className="block text-[12px] text-[var(--tx-faint)] mt-0.5">{c.type === "channel" ? __t("Канал") : c.type === "group" ? __t("Группа") : __t("Личный чат")}</span>
                   </button>
                 ))}
                 {chatId && !db.listChats(user.id).some((c) => c.id === chatId) && (
                   <button onClick={() => setScheduledChatId(chatId)}
                     className="w-full text-left glass rounded-2xl px-4 py-3 cursor-pointer">
-                    <span className="block font-bold text-[14px] text-[var(--tx)]">Текущий открытый чат</span>
+                    <span className="block font-bold text-[14px] text-[var(--tx)]">{__t("Текущий открытый чат")}</span>
                   </button>
                 )}
               </div>
@@ -1233,19 +1237,19 @@ function SettingsScreenInner() {
       <ModalPortal>
         <div className="fixed inset-0 z-[85] flex items-center justify-center p-4" style={MODAL_BACKDROP} onClick={() => { if (!pinBusy) setPinModalOpen(false); }}>
           <div
-            role="dialog" aria-modal="true" aria-label="Закреплённый трек"
+            role="dialog" aria-modal="true" aria-label={__t("Закреплённый трек")}
             className="glass-panel rounded-[24px] w-full max-w-[420px] max-h-[85dvh] flex flex-col p-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 mb-3">
-              <div className="font-display font-bold text-[17px] text-[var(--tx)]">Закреплённый трек</div>
-              <button type="button" onClick={() => setPinModalOpen(false)} aria-label="Закрыть выбор закреплённого трека" className="p-2 rounded-lg text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer">
+              <div className="font-display font-bold text-[17px] text-[var(--tx)]">{__t("Закреплённый трек")}</div>
+              <button type="button" onClick={() => setPinModalOpen(false)} aria-label={__t("Закрыть выбор закреплённого трека")} className="p-2 rounded-lg text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer">
                 <IconClose size={18} />
               </button>
             </div>
             <div className="flex-1 overflow-y-auto scroll-slim max-h-[45dvh] space-y-1.5">
               {myTracks.length === 0 ? (
-                <div className="text-[13px] text-[var(--tx-faint)] py-6 text-center">У вас пока нет добавленных треков</div>
+                <div className="text-[13px] text-[var(--tx-faint)] py-6 text-center">{__t("У вас пока нет добавленных треков")}</div>
               ) : myTracks.map((t) => (
                 <div key={t.id} className="glass-flat rounded-xl px-3 py-2.5 flex items-center gap-3">
                   <span className="min-w-0 flex-1">
@@ -1253,9 +1257,9 @@ function SettingsScreenInner() {
                     {t.artist && <span className="block text-[11.5px] text-[var(--tx-faint)] truncate">{t.artist}</span>}
                   </span>
                   {t.pinned ? (
-                    <GlassButton variant="soft" size="sm" disabled={pinBusy} aria-label={"Открепить трек: " + t.title} onClick={() => void toggleTrackPin(t)}>Открепить</GlassButton>
+                    <GlassButton variant="soft" size="sm" disabled={pinBusy} aria-label={__t("Открепить трек: ") + t.title} onClick={() => void toggleTrackPin(t)}>{__t("Открепить")}</GlassButton>
                   ) : (
-                    <GlassButton variant="ghost" size="sm" disabled={pinBusy} aria-label={"Выбрать закреплённым: " + t.title} onClick={() => void toggleTrackPin(t)}>Закрепить</GlassButton>
+                    <GlassButton variant="ghost" size="sm" disabled={pinBusy} aria-label={__t("Выбрать закреплённым: ") + t.title} onClick={() => void toggleTrackPin(t)}>{__t("Закрепить")}</GlassButton>
                   )}
                 </div>
               ))}
@@ -1264,12 +1268,12 @@ function SettingsScreenInner() {
               ref={pinFileRef}
               type="file"
               accept="audio/*"
-              aria-label="Аудиофайл для закрепления"
+              aria-label={__t("Аудиофайл для закрепления")}
               className="hidden"
               onChange={(e) => void uploadAndPinTrack(e.target.files?.[0])}
             />
             <GlassButton variant="primary" className="w-full mt-3" disabled={pinBusy} onClick={() => pinFileRef.current?.click()}>
-              {pinBusy ? <Spinner size={16} /> : "Загрузить с устройства и закрепить"}
+              {pinBusy ? <Spinner size={16} /> : __t("Загрузить с устройства и закрепить")}
             </GlassButton>
           </div>
         </div>
@@ -1284,13 +1288,11 @@ export default function SettingsScreen() {
     <ErrorBoundary name="SettingsScreen" fallback={
       <div className="flex-1 flex items-center justify-center p-6">
         <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
-          <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в настройках</div>
+          <div className="font-display font-bold text-[20px] text-[var(--tx)]">{__t("Ошибка в настройках")}</div>
           <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
-            Не удалось загрузить настройки. Попробуйте перезагрузить приложение.
-          </p>
+            {__t("Не удалось загрузить настройки. Попробуйте перезагрузить приложение.")}</p>
           <GlassButton variant="primary" className="mt-5" onClick={() => window.location.reload()}>
-            Перезагрузить
-          </GlassButton>
+            {__t("Перезагрузить")}</GlassButton>
         </div>
       </div>
     }>

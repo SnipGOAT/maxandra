@@ -18,6 +18,8 @@ import {
 } from "./tauri-adapter";
 import { isVibrationEnabled } from "./utils";
 
+import { translate as __t } from "./i18n";
+
 /* ================= WEB NOTIFICATIONS ================= */
 /** Запросить разрешение на web-уведомления. */
 export async function requestCallNotificationPermission(): Promise<boolean> {
@@ -96,7 +98,7 @@ export async function showNativeCallNotification(
   try {
     await tauriShowCallNotification(fromName, callId, fromUserId, isVibrationEnabled());
   } catch (e) {
-    console.warn("[notifications] Не удалось показать native notification:", e);
+    console.warn(__t("[notifications] Не удалось показать native notification:"), e);
   }
 }
 
@@ -105,7 +107,7 @@ export async function cancelCallNotification(callId: string): Promise<void> {
   try {
     await tauriCancelCallNotification(callId);
   } catch (e) {
-    console.warn("[notifications] Не удалось отменить уведомление о звонке:", e);
+    console.warn(__t("[notifications] Не удалось отменить уведомление о звонке:"), e);
   }
 }
 
@@ -136,8 +138,8 @@ export async function showCallNotification(
     await showNativeCallNotification(fromName, callId, fromUserId);
   } else {
     showWebCallNotification(
-      "📹 Входящий видеозвонок",
-      `От ${fromName}. Нажмите, чтобы принять.`
+      __t("📹 Входящий видеозвонок"),
+      __t("От {0}. Нажмите, чтобы принять.", { 0: fromName })
     );
   }
 }

@@ -1,6 +1,8 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { isCapacitorPlatform } from "./tauri-adapter";
 
+import { translate as __t } from "./i18n";
+
 interface FrameEvent { jpg: string; w: number; h: number }
 
 interface NativeScreenCapture {
@@ -26,7 +28,7 @@ export async function startNativeScreenShare(): Promise<MediaStream | null> {
   canvas.width = 360;
   canvas.height = 720;
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas недоступен");
+  if (!ctx) throw new Error(__t("Canvas недоступен"));
   const stream = canvas.captureStream(8);
   const track = stream.getVideoTracks()[0];
   let finished = false;
@@ -67,11 +69,11 @@ export async function startNativeScreenShare(): Promise<MediaStream | null> {
     res = await Native.start();
   } catch (e) {
     finish(true);
-    throw e instanceof Error ? e : new Error("Не удалось запустить захват экрана");
+    throw e instanceof Error ? e : new Error(__t("Не удалось запустить захват экрана"));
   }
   if (!res?.started) {
     finish(true);
-    throw new Error(res?.cancelled ? "Демонстрация экрана отменена" : "Не удалось запустить захват экрана");
+    throw new Error(res?.cancelled ? __t("Демонстрация экрана отменена") : __t("Не удалось запустить захват экрана"));
   }
   active = { stream, stop: async () => finish(true) };
   return stream;

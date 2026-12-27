@@ -1,5 +1,7 @@
 /* Утилиты MAXandra */
-import { translate } from "./i18n";
+import { getLanguage, translate } from "./i18n";
+
+import { translate as __t } from "./i18n";
 
 export function uid(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -38,10 +40,20 @@ export function phoneTailKey(phone: string): string {
 }
 
 /* ---------- время ---------- */
-const timeFmt = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
-const dayFmt = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" });
-const dateFmt = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit" });
-export function formatTime(ts: number): string { return timeFmt.format(new Date(ts)); }
+export function uiLocale(): string { return getLanguage() === "en" ? "en-US" : "ru-RU"; }
+const TIME_FMT: Record<string, Intl.DateTimeFormat> = {
+  ru: new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }),
+  en: new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hour12: false }),
+};
+const DAY_FMT: Record<string, Intl.DateTimeFormat> = {
+  ru: new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }),
+  en: new Intl.DateTimeFormat("en-US", { day: "numeric", month: "long" }),
+};
+const DATE_FMT: Record<string, Intl.DateTimeFormat> = {
+  ru: new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit" }),
+  en: new Intl.DateTimeFormat("en-US", { day: "2-digit", month: "2-digit", year: "2-digit" }),
+};
+export function formatTime(ts: number): string { return TIME_FMT[getLanguage()].format(new Date(ts)); }
 function isSameDay(a: Date, b: Date) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
@@ -49,7 +61,7 @@ export function formatDayLabel(ts: number): string {
   const d = new Date(ts); const now = new Date(); const yest = new Date(now.getTime() - 86400000);
   if (isSameDay(d, now)) return translate("Сегодня");
   if (isSameDay(d, yest)) return translate("Вчера");
-  return dayFmt.format(d);
+  return DAY_FMT[getLanguage()].format(d);
 }
 /** «был(а) в 12:30» для сегодня и «был(а) Вчера в 12:30» для остальных дней. */
 export function formatLastSeen(ts: number): string {
@@ -58,10 +70,10 @@ export function formatLastSeen(ts: number): string {
 }
 export function formatListTime(ts: number): string {
   const d = new Date(ts); const now = new Date();
-  if (isSameDay(d, now)) return timeFmt.format(d);
+  if (isSameDay(d, now)) return TIME_FMT[getLanguage()].format(d);
   const yest = new Date(now.getTime() - 86400000);
   if (isSameDay(d, yest)) return translate("Вчера");
-  return dateFmt.format(d);
+  return DATE_FMT[getLanguage()].format(d);
 }
 export function formatDuration(sec: number): string {
   if (sec < 60) return `0:${String(sec).padStart(2, "0")}`;
@@ -74,11 +86,21 @@ export function plural(n: number, one: string, few: string, many: string): strin
   if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
   return many;
 }
+/** Точный размер (в байтах) содержимого data URL после декодирования base64. */
+export function dataUrlBytes(dataUrl: string): number {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) return 0;
+  const b64 = dataUrl.slice(comma + 1).replace(/\s+/g, "");
+  let n = Math.floor((b64.length * 3) / 4);
+  if (b64.endsWith("==")) n -= 2;
+  else if (b64.endsWith("=")) n -= 1;
+  return Math.max(0, n);
+}
 export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} Б`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} КБ`;
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} МБ`;
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} ГБ`;
+  if (n < 1024) return __t("{0} Б", { 0: n });
+  if (n < 1024 * 1024) return __t("{0} КБ", { 0: (n / 1024).toFixed(1) });
+  if (n < 1024 * 1024 * 1024) return __t("{0} МБ", { 0: (n / 1024 / 1024).toFixed(1) });
+  return __t("{0} ГБ", { 0: (n / 1024 / 1024 / 1024).toFixed(2) });
 }
 
 /* ---------- аватары ---------- */
@@ -103,7 +125,7 @@ export function fileToDataURL(file: File | Blob, onProgress?: (p: number) => voi
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(new Error("Не удалось прочитать файл"));
+    r.onerror = () => reject(new Error(__t("Не удалось прочитать файл")));
     if (onProgress) r.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
     r.readAsDataURL(file);
   });
@@ -120,11 +142,11 @@ export function compressImage(file: File, maxSide = 1920, quality = 0.85): Promi
       const canvas = document.createElement("canvas");
       canvas.width = w; canvas.height = h;
       const ctx = canvas.getContext("2d");
-      if (!ctx) return reject(new Error("Canvas недоступен"));
+      if (!ctx) return reject(new Error(__t("Canvas недоступен")));
       ctx.drawImage(img, 0, 0, w, h);
       resolve(canvas.toDataURL("image/jpeg", quality));
     };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Не удалось обработать изображение")); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(__t("Не удалось обработать изображение"))); };
     img.src = url;
   });
 }

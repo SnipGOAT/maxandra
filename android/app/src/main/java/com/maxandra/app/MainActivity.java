@@ -93,17 +93,18 @@ public class MainActivity extends BridgeActivity {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm == null) return;
 
-        ensureChannel(nm, "messages", "Сообщения", "Уведомления о новых сообщениях", true, true);
-        ensureChannel(nm, "messages_no_vib", "Сообщения без вибрации", "Уведомления о новых сообщениях без вибрации", false, true);
-        ensureChannel(nm, "calls_v2", "Звонки", "Входящие звонки", true, true);
-        ensureChannel(nm, "calls_v2_no_vib", "Звонки без вибрации", "Входящие звонки без вибрации", false, true);
-        ensureChannel(nm, "silent", "Без звука", "Тихие уведомления", false, false);
+        ensureChannel(nm, "messages", "Messages", "New message notifications", true, true);
+        ensureChannel(nm, "messages_no_vib", "Messages (no vibration)", "New message notifications without vibration", false, true);
+        ensureChannel(nm, "calls_v2", "Calls", "Incoming calls", true, true);
+        ensureChannel(nm, "calls_v2_no_vib", "Calls (no vibration)", "Incoming calls without vibration", false, true);
+        ensureChannel(nm, "silent", "Silent", "Quiet notifications", false, false);
     }
 
     private void ensureChannel(NotificationManager nm, String id, String name, String description, boolean vibrate, boolean withSound) {
         NotificationChannel existing = nm.getNotificationChannel(id);
         boolean needsRecreate = false;
         if (existing != null) {
+            if (!name.contentEquals(existing.getName())) needsRecreate = true;
             if (withSound && existing.getSound() == null) needsRecreate = true;
             if (!withSound && existing.getSound() != null) needsRecreate = true;
             if (!vibrate && existing.shouldVibrate()) needsRecreate = true;

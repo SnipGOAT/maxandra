@@ -10,6 +10,8 @@ import {
 } from "../lib/nativeCache";
 import { GlassButton, IconBack, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 const CATEGORY_META: Array<{ key: CacheCategoryKey; label: string; color: string }> = [
   { key: "images", label: "Изображения", color: "#4DA6FF" },
   { key: "stickers", label: "Стикеры", color: "#38D1B9" },
@@ -44,7 +46,7 @@ export default function MemoryStorageModal({ open, onClose }: { open: boolean; o
     getNativeCacheStats()
       .then((next) => { if (alive) setStats(next); })
       .catch((e) => {
-        if (alive) pushToast("error", "Не удалось загрузить память", e instanceof Error ? e.message : undefined);
+        if (alive) pushToast("error", __t("Не удалось загрузить память"), e instanceof Error ? e.message : undefined);
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
@@ -83,9 +85,9 @@ export default function MemoryStorageModal({ open, onClose }: { open: boolean; o
     try {
       const res = await clearNativeCacheCategories(keys);
       setStats(res.stats);
-      pushToast("success", "Память очищена", `Освобождено ${formatStorageSize(res.freedBytes)}`);
+      pushToast("success", __t("Память очищена"), __t("Освобождено {0}", { 0: formatStorageSize(res.freedBytes) }));
     } catch (e) {
-      pushToast("error", "Не удалось очистить память", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось очистить память"), e instanceof Error ? e.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -101,7 +103,7 @@ export default function MemoryStorageModal({ open, onClose }: { open: boolean; o
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Память устройства"
+          aria-label={__t("Память устройства")}
           className="glass-panel rounded-[24px] w-full max-w-[430px] max-h-[90dvh] overflow-y-auto scroll-slim flex flex-col"
           onClick={(e) => e.stopPropagation()}
         >
@@ -109,18 +111,18 @@ export default function MemoryStorageModal({ open, onClose }: { open: boolean; o
             <button
               type="button"
               onClick={onClose}
-              aria-label="Закрыть память устройства"
-              title="Закрыть"
+              aria-label={__t("Закрыть память устройства")}
+              title={__t("Закрыть")}
               className="glass-flat rounded-xl p-2 text-[var(--tx-dim)] hover:text-[var(--tx)] shrink-0 cursor-pointer"
             >
               <IconBack size={20} />
             </button>
-            <div className="font-display font-bold text-[18px] text-[var(--tx)]">Память устройства</div>
+            <div className="font-display font-bold text-[18px] text-[var(--tx)]">{__t("Память устройства")}</div>
           </div>
 
           <div className="flex flex-col items-center px-5 pt-3 pb-4">
             <div className="relative w-[176px] h-[176px]">
-              <svg viewBox="0 0 180 180" width={176} height={176} aria-label="Диаграмма памяти">
+              <svg viewBox="0 0 180 180" width={176} height={176} aria-label={__t("Диаграмма памяти")}>
                 <circle
                   cx={90}
                   cy={90}
@@ -159,7 +161,7 @@ export default function MemoryStorageModal({ open, onClose }: { open: boolean; o
                       {amountPart}
                     </text>
                     <text x={90} y={108} textAnchor="middle" fontSize={12} fill="var(--tx-faint)">
-                      {unitPart || "МБ"}
+                      {unitPart || __t("МБ")}
                     </text>
                   </>
                 )}
@@ -171,7 +173,7 @@ export default function MemoryStorageModal({ open, onClose }: { open: boolean; o
               )}
             </div>
             <div className="mt-3 text-center text-[13px] text-[var(--tx-dim)]">
-              Медиа и файлы в кэше занимают{" "}
+              {__t("Медиа и файлы в кэше занимают")}{" "}
               <span className="font-bold text-[var(--tx)]">{formatStorageSize(totalBytes)}</span>
             </div>
           </div>
@@ -192,12 +194,12 @@ export default function MemoryStorageModal({ open, onClose }: { open: boolean; o
                     checked={checked}
                     onClick={(e) => e.stopPropagation()}
                     onChange={() => toggleCategory(meta.key)}
-                    aria-label={`Выбрать категорию: ${meta.label}`}
+                    aria-label={__t("Выбрать категорию: {0}", { 0: __t(meta.label) })}
                     className="w-5 h-5 accent-[var(--acc)] shrink-0 cursor-pointer"
                   />
                   <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: meta.color }} />
                   <div className="flex-1 min-w-0">
-                    <div className="font-semibold text-[14.5px] text-[var(--tx)]">{meta.label}</div>
+                    <div className="font-semibold text-[14.5px] text-[var(--tx)]">{__t(meta.label)}</div>
                     <div className="text-[12.5px] text-[var(--tx-faint)]">
                       {cacheCategoryPercent(cat.bytes, totalBytes)}%
                     </div>
@@ -219,11 +221,10 @@ export default function MemoryStorageModal({ open, onClose }: { open: boolean; o
               onClick={() => void handleClear()}
             >
               {busy && <Spinner size={16} />}
-              {`Очистить всё ${formatStorageSize(selectedBytes)}`}
+              {__t("Очистить всё {0}", { 0: formatStorageSize(selectedBytes) })}
             </GlassButton>
             <p className="text-[12px] leading-relaxed text-center text-[var(--tx-faint)]">
-              Медиафайлы и стикеры остаются в облаке и скачаются заново при открытии. Переписка, аккаунт и настройки не удаляются.
-            </p>
+              {__t("Медиафайлы и стикеры остаются в облаке и скачаются заново при открытии. Переписка, аккаунт и настройки не удаляются.")}</p>
           </div>
         </div>
       </div>

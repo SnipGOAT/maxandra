@@ -10,6 +10,8 @@ import {
 } from "./AdminUI";
 import { IconCheck, IconRefreshCw } from "../ui";
 
+import { translate as __t } from "../../lib/i18n";
+
 interface AdminSettingsShape {
   spam_messages_per_minute: number;
   spam_window_ms: number;
@@ -39,7 +41,7 @@ export function AdminSettings() {
       const data = await net.adminGet<{ settings?: AdminSettingsShape }>("/settings");
       setSettings(data.settings || null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить настройки");
+      setError(err instanceof Error ? err.message : __t("Не удалось загрузить настройки"));
     } finally {
       setLoading(false);
     }
@@ -55,30 +57,29 @@ export function AdminSettings() {
     try {
       const data = await net.adminPost<{ settings?: AdminSettingsShape }>("/settings", settings as unknown as Record<string, unknown>);
       if (data.settings) setSettings(data.settings);
-      pushToast("success", "Настройки сохранены", "Новые пороги применяются сразу");
+      pushToast("success", __t("Настройки сохранены"), __t("Новые пороги применяются сразу"));
     } catch (err) {
-      pushToast("error", "Ошибка сохранения", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка сохранения"), err instanceof Error ? err.message : "");
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading && !settings) return <AdminLoading text="Загружаем настройки…" />;
+  if (loading && !settings) return <AdminLoading text={__t("Загружаем настройки…")} />;
 
   return (
     <div className="space-y-4 max-w-[900px]">
       <AdminPageHeader
-        title="Настройки"
-        description="Пороги анти-спама и авто-действий. Изменения применяются без перезапуска сервера."
+        title={__t("Настройки")}
+        description={__t("Пороги анти-спама и авто-действий. Изменения применяются без перезапуска сервера.")}
         actions={
           <>
             <AdminButton onClick={() => void load()}>
               <IconRefreshCw size={15} />
-              Обновить
-            </AdminButton>
+              {__t("Обновить")}</AdminButton>
             <AdminButton variant="primary" onClick={() => void save()} disabled={saving || !settings}>
               <IconCheck size={15} />
-              {saving ? "Сохраняем…" : "Сохранить"}
+              {saving ? __t("Сохраняем…") : __t("Сохранить")}
             </AdminButton>
           </>
         }
@@ -88,11 +89,11 @@ export function AdminSettings() {
 
       {settings && (
         <>
-          <AdminCard title="Анти-спам и авто-модерация" hint="Разумные значения по умолчанию; слишком низкие пороги могут блокировать обычных пользователей">
+          <AdminCard title={__t("Анти-спам и авто-модерация")} hint={__t("Разумные значения по умолчанию; слишком низкие пороги могут блокировать обычных пользователей")}>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {FIELDS.map((f) => (
                 <label key={f.key} className="block">
-                  <span className="block text-[11px] font-bold text-[var(--tx-dim)] mb-1">{f.label}</span>
+                  <span className="block text-[11px] font-bold text-[var(--tx-dim)] mb-1">{__t(f.label)}</span>
                   <input
                     type="number"
                     min={f.min}
@@ -100,13 +101,13 @@ export function AdminSettings() {
                     value={Number(settings[f.key])}
                     onChange={(e) => setSettings({ ...settings, [f.key]: Number(e.target.value) } as AdminSettingsShape)}
                   />
-                  <span className="block text-[10px] text-[var(--tx-faint)] mt-1">{f.hint}</span>
+                  <span className="block text-[10px] text-[var(--tx-faint)] mt-1">{__t(f.hint)}</span>
                 </label>
               ))}
             </div>
           </AdminCard>
 
-          <AdminCard title="Фишинговая защита" hint="Домены через запятую: ссылки на них будут помечаться критическим инцидентом">
+          <AdminCard title={__t("Фишинговая защита")} hint={__t("Домены через запятую: ссылки на них будут помечаться критическим инцидентом")}>
             <textarea
               className="field min-h-[92px]"
               value={settings.phishing_domains}

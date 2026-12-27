@@ -1805,17 +1805,18 @@ function normalizeScheduledExtra(extra) {
 }
 /* Единый текст превью для push/in-app/WS info — строится на сервере, чтобы
    клиент не мог подменить имя отправителя или текст уведомления. */
-function messagePreviewFor(row) {
+function messagePreviewFor(row, lang = "ru") {
+  const en = lang === "en";
   const kind = String((row && row.kind) || "text");
   const text = String((row && row.text) || "");
   if (kind === "text") return text.slice(0, 100);
-  if (kind === "image") return "📷 Фото";
-  if (kind === "video") return "🎥 Видеосообщение";
-  if (kind === "voice" || kind === "audio") return "🎤 Голосовое сообщение";
-  if (kind === "file") return `📎 Файл: ${(row && row.file_name) || "вложение"}`;
-  if (kind === "poll") return "📊 Опрос";
-  if (kind === "sticker") return "Стикер";
-  return "Новое сообщение";
+  if (kind === "image") return en ? "📷 Photo" : "📷 Фото";
+  if (kind === "video") return en ? "🎥 Video message" : "🎥 Видеосообщение";
+  if (kind === "voice" || kind === "audio") return en ? "🎤 Voice message" : "🎤 Голосовое сообщение";
+  if (kind === "file") return en ? `📎 File: ${(row && row.file_name) || "attachment"}` : `📎 Файл: ${(row && row.file_name) || "вложение"}`;
+  if (kind === "poll") return en ? "📊 Poll" : "📊 Опрос";
+  if (kind === "sticker") return en ? "Sticker" : "Стикер";
+  return en ? "New message" : "Новое сообщение";
 }
 
 /* ================= КАНОНИЗАЦИЯ SYNC-ОПЕРАЦИИ ================= */
@@ -3354,7 +3355,7 @@ async function sendPushNotification(userId, payload) {
               token: sub.token,
               notification: {
                 title: payload.title || 'MAXandra',
-                body: payload.body || 'Новое сообщение'
+                body: payload.body || (payload.lang === 'en' ? 'New message' : 'Новое сообщение')
               },
               /* Пробрасываем data целиком (callId/fromName/type для звонков и т.п.) —
                  раньше здесь уходили только пустые chatId/messageId, и мобильный
@@ -3401,8 +3402,37 @@ async function sendPushNotification(userId, payload) {
   }
 }
 
+/* Типы уведомлений в prefs.notify*: false выключает только этот тип, остальные работают. */
+const NOTIF_TYPE_PREF = {
+  message: "notifyMessages", mention: "notifyMessages",
+  reaction: "notifyReactions", friend: "notifyFriends",
+  call: "notifyCalls", live: "notifyLive",
+};
+function notifTypeAllowed(prefs, type) {
+  const key = NOTIF_TYPE_PREF[String(type || "")];
+  return !key || !prefs || prefs[key] !== false;
+}
+function notifSettingsFor(userId) {
+  let notifications = true, sound = true, prefs = {};
+  try {
+    const st = prep("SELECT notifications, sound, prefs FROM settings WHERE user_id = ?").get(userId);
+    if (st) {
+      notifications = st.notifications == null ? true : Number(st.notifications) !== 0;
+      sound = st.sound == null ? true : Number(st.sound) !== 0;
+      prefs = parseJsonObject(st.prefs);
+    }
+  } catch { /* optional tables */ }
+  return { notifications, sound, prefs };
+}
+function notifLangFromPrefs(prefs) {
+  return prefs && prefs.language === "en" ? "en" : "ru";
+}
+function notifLangFor(userId) {
+  return notifLangFromPrefs(notifSettingsFor(userId).prefs);
+}
+
 // Отправка уведомления о новом сообщении
-async function notifyNewMessage(chatId, messageId, recipientIds, senderName, preview, senderId = "") {
+async function notifyNewMessage(chatId, messageId, recipientIds, senderName, preview, senderId = "", notifType = "message", previewEn = "") {
   console.log(`🔔 [notifyNewMessage] Начинаем отправку уведомлений для чата ${chatId}, сообщение ${messageId}`);
   console.log(`🔔 [notifyNewMessage] Получатели: ${recipientIds.join(', ')}`);
   /* текст сообщения и push-токены в логи НЕ пишем: только длины/хеши тел. */
@@ -3424,38 +3454,27 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
     }
 
     /* Настройки уведомлений получателя: общий тумблер («Уведомления» в настройках)
-       выключает и пуши, а не только тосты в приложении; «Текст в уведомлениях»
-       (prefs.notifPreview) решает, показывать ли текст сообщения в пуше. */
-    let notifOn = true;
-    let previewOn = true;
-    let soundOn = true;
-    let vibrationOn = true;
-    try {
-      const st = prep("SELECT notifications, prefs, sound FROM settings WHERE user_id = ?").get(recipientId);
-      if (st) {
-        notifOn = st.notifications == null ? true : Number(st.notifications) !== 0;
-        soundOn = st.sound == null ? true : Number(st.sound) !== 0;
-        if (st.prefs) {
-          const sp = parseJsonObject(st.prefs);
-          previewOn = sp.notifPreview !== false;
-          vibrationOn = sp.vibration !== false;
-        }
-      }
-    } catch (e) {
-      console.error(`⚠️ [notifyNewMessage] Не удалось прочитать настройки ${recipientId}:`, e.message);
-    }
-    if (!notifOn) {
-      console.log(`🔕 [notifyNewMessage] Уведомления выключены пользователем ${recipientId}, пропускаем`);
+       выключает и пуши, а не только тосты в приложении; тип события проверяется
+       по prefs.notify*; «Текст в уведомлениях» (prefs.notifPreview) решает,
+       показывать ли текст сообщения в пуше. */
+    const nset = notifSettingsFor(recipientId);
+    if (!nset.notifications || !notifTypeAllowed(nset.prefs, notifType)) {
+      console.log(`🔕 [notifyNewMessage] Уведомления выключены пользователем ${recipientId} (${notifType}), пропускаем`);
       continue;
     }
-    const rawPreview = preview || 'Новое сообщение';
+    const lang = notifLangFromPrefs(nset.prefs);
+    const en = lang === "en";
+    const soundOn = nset.sound;
+    const previewOn = nset.prefs.notifPreview !== false;
+    const vibrationOn = nset.prefs.vibration !== false;
+    const rawPreview = (en && previewEn ? previewEn : preview) || (en ? "New message" : "Новое сообщение");
     /* Имя отправителя в пуше — контактное имя получателя (если задано/из телефонной книги). */
     const displaySender = (senderId && contactAliasOf(recipientId, senderId)) || senderName || "";
     const pushTitleFor = isDirectChat ? (displaySender || "MAXandra") : (chatTitle || displaySender || "MAXandra");
     /* В группах в теле пуша добавляем автора: «Имя: текст». */
     const notifBody = previewOn
-      ? (isDirectChat || isChannelChat ? rawPreview : `${displaySender || "Сообщение"}: ${rawPreview}`)
-      : 'Новое сообщение';
+      ? (isDirectChat || isChannelChat ? rawPreview : `${displaySender || (en ? "Message" : "Сообщение")}: ${rawPreview}`)
+      : (en ? "New message" : "Новое сообщение");
     const bodyHash = crypto.createHash("sha256").update(String(notifBody || "")).digest("hex").slice(0, 16);
     console.log(`📱 [notifyNewMessage] Уведомление bodyLen=${String(notifBody || "").length} bodyHash=${bodyHash}`);
     const payload = {
@@ -3474,7 +3493,8 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
       requireInteraction: false,
       silent: !soundOn,
       vibrate: soundOn && vibrationOn ? [200, 100, 200] : [],
-      timestamp: Date.now()
+      timestamp: Date.now(),
+      lang
     };
 
     // Получаем подписки пользователя
@@ -3522,12 +3542,13 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
               token: sub.token,
               notification: {
                 title: payload.title || 'MAXandra',
-                body: payload.body || 'Новое сообщение'
+                body: payload.body || (payload.lang === 'en' ? 'New message' : 'Новое сообщение')
               },
               data: {
                 chatId: String(payload.chatId || ''),
                 messageId: String(payload.messageId || ''),
-                senderName: String(payload.senderName || '')
+                senderName: String(payload.senderName || ''),
+                lang: String(payload.lang || 'ru')
               },
               android: {
                 priority: 'high',
@@ -3572,9 +3593,10 @@ async function notifyNewMessage(chatId, messageId, recipientIds, senderName, pre
    уважает тумблер уведомлений и звука, канал/звук выбирает sendPushNotification. */
 async function pushEventNotification(userId, { type, title, body, data = {} }) {
   try {
-    const st = db.prepare("SELECT notifications, sound FROM settings WHERE user_id=?").get(userId);
-    if (st && st.notifications != null && Number(st.notifications) === 0) return;
-    const soundOn = !st || st.sound == null || Number(st.sound) !== 0;
+    const nset = notifSettingsFor(userId);
+    if (!nset.notifications || !notifTypeAllowed(nset.prefs, type)) return;
+    const lang = notifLangFromPrefs(nset.prefs);
+    const soundOn = nset.sound;
     const chatId = String(data.chatId || "");
     const payload = {
       title,
@@ -3591,6 +3613,7 @@ async function pushEventNotification(userId, { type, title, body, data = {} }) {
       silent: !soundOn,
       vibrate: soundOn ? [200, 100, 200] : [],
       timestamp: Date.now(),
+      lang,
       data: { type, ...data },
     };
     await sendPushNotification(userId, payload);
@@ -3612,8 +3635,8 @@ async function createNotification(userId, type, title, body, payload = {}) {
      не должны добавлять запись в колокольчик и WS-тост. */
   const notifChatId = payload && payload.chatId ? String(payload.chatId) : "";
   try {
-    const st = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(userId);
-    if (st && st.notifications != null && Number(st.notifications) === 0) return null;
+    const nset = notifSettingsFor(userId);
+    if (!nset.notifications || !notifTypeAllowed(nset.prefs, type)) return null;
     if (notifChatId && db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(userId, notifChatId)) return null;
   } catch { /* optional tables */ }
   const id = crypto.randomUUID();
@@ -3681,6 +3704,7 @@ function dispatchNewMessageNotifications(row, { includeInfo = true } = {}) {
     recipientIds = [...new Set([parent?.sender_id, ...managers].filter(Boolean).map(String))].filter((id) => id !== senderId);
   }
   const preview = messagePreviewFor(row);
+  const previewEn = messagePreviewFor(row, "en");
   const info = {
     chatId,
     senderId,
@@ -3707,23 +3731,27 @@ function dispatchNewMessageNotifications(row, { includeInfo = true } = {}) {
     }
   }
   if (includeInfo) broadcastAudience(allowed, { t: "info", info, src: null });
-  notifyNewMessage(chatId, String(row.id || ""), allowed, sender.name, preview, senderId).catch((err) => {
+  notifyNewMessage(chatId, String(row.id || ""), allowed, sender.name, preview, senderId, "message", previewEn).catch((err) => {
     console.error("[notify] error:", err);
   });
   for (const recipientId of allowed) {
     const muted = db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(recipientId, chatId);
     if (muted) continue;
-    const st = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(recipientId);
-    if (st && st.notifications != null && Number(st.notifications) === 0) continue;
+    const nset = notifSettingsFor(recipientId);
+    if (!nset.notifications || !notifTypeAllowed(nset.prefs, "message")) continue;
     /* Контактное имя получателя для уведомления (синхронизируется из телефонной книги). */
     const displaySender = contactAliasOf(recipientId, senderId) || String(sender.name || "MAXandra");
+    const en = notifLangFromPrefs(nset.prefs) === "en";
+    const localPreview = en ? previewEn : preview;
     if (mentionedIds.has(recipientId)) {
-      createNotification(recipientId, "mention", isDirectChat ? "Упоминание" : (chatTitle || "Упоминание"), `${displaySender} упомянул вас`, {
+      const mentionTitle = isDirectChat ? (en ? "Mention" : "Упоминание") : (chatTitle || (en ? "Mention" : "Упоминание"));
+      const mentionBody = en ? `${displaySender} mentioned you` : `${displaySender} упомянул вас`;
+      createNotification(recipientId, "mention", mentionTitle, mentionBody, {
         chatId, messageId: String(row.id || ""), senderId, senderName: displaySender,
       }).catch((err) => console.error("[createNotification] mention error:", err));
     } else {
       const inAppTitle = isDirectChat || !chatTitle ? displaySender : chatTitle;
-      const inAppBody = isDirectChat || !chatTitle ? preview : `${displaySender}: ${preview}`;
+      const inAppBody = isDirectChat || !chatTitle ? localPreview : `${displaySender}: ${localPreview}`;
       createNotification(recipientId, "message", inAppTitle, inAppBody, {
         chatId, messageId: String(row.id || ""), senderId, senderName: displaySender,
       }).catch((err) => console.error("[createNotification] error:", err));
@@ -4920,19 +4948,21 @@ app.post("/api/call-notify", async (req, res) => {
     try {
       const caller = db.prepare("SELECT name FROM users WHERE id=?").get(me);
       const fromName = caller?.name || "MAXandra";
-      const title = grp.title || "Группа";
       const targets = db.prepare("SELECT user_id FROM chat_members WHERE chat_id=? AND user_id<>?").all(gid, me)
         .map((t) => String(t.user_id))
         .filter((uid) => uid && !isBlockedBetween(uid, me)
           && !db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(uid, gid)
-          && !(Number(db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(uid)?.notifications ?? 1) === 0));
+          && (() => { const ns = notifSettingsFor(uid); return ns.notifications && notifTypeAllowed(ns.prefs, "call"); })());
       for (const uid of targets) {
+        const en = notifLangFor(uid) === "en";
+        const title = grp.title || (en ? "Group" : "Группа");
         void sendPushNotification(uid, {
-          title: `📹 Групповой звонок · ${title}`,
-          body: `${fromName} приглашает в групповой звонок. Нажмите, чтобы присоединиться.`,
+          title: en ? `📹 Group call · ${title}` : `📹 Групповой звонок · ${title}`,
+          body: en ? `${fromName} invites you to a group call. Tap to join.` : `${fromName} приглашает в групповой звонок. Нажмите, чтобы присоединиться.`,
           chatId: gid,
           type: "call",
           senderName: fromName,
+          lang: en ? "en" : "ru",
           data: { chatId: gid, callId: String(callId), fromName, fromUserId: String(me), type: "call", group: true },
           sound: "default",
           badge: "1",
@@ -4966,18 +4996,21 @@ app.post("/api/call-notify", async (req, res) => {
       WHERE c.type='direct' LIMIT 1
     `).get(me, userId);
     const chatId = directChat ? String(directChat.id) : "";
-    /* Уважаем настройки получателя: выключенные уведомления и заглушённый чат. */
+    /* Уважаем настройки получателя: выключенные уведомления, тип «Звонки» и заглушённый чат. */
     const recSettings = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(userId);
     if (recSettings && recSettings.notifications != null && Number(recSettings.notifications) === 0) return res.json({ ok: true, skipped: true });
+    if (!notifTypeAllowed(notifSettingsFor(userId).prefs, "call")) return res.json({ ok: true, skipped: true });
     if (chatId && db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(userId, chatId)) {
       return res.json({ ok: true, skipped: true });
     }
+    const callEn = notifLangFor(userId) === "en";
     void sendPushNotification(userId, {
-      title: "📹 Входящий звонок",
-      body: `От ${name}. Нажмите, чтобы ответить.`,
+      title: callEn ? "📹 Incoming call" : "📹 Входящий звонок",
+      body: callEn ? `From ${name}. Tap to answer.` : `От ${name}. Нажмите, чтобы ответить.`,
       chatId,
       type: "call",
       senderName: name,
+      lang: callEn ? "en" : "ru",
       data: { chatId, callId: String(callId), fromName: name, fromUserId: String(me), type: "call" },
       sound: "default",
       badge: "1",
@@ -5569,48 +5602,13 @@ const UPLOADS_TMP = path.join(UPLOADS_DIR, "tmp");
 fs.mkdirSync(UPLOADS_TMP, { recursive: true });
 try { fs.chmodSync(UPLOADS_TMP, 0o700); } catch { /* noop */ }
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024; // 10 ГБ
-/* Общая квота диска на пользователя (по метаданным сохранённых файлов). */
-const USER_STORAGE_QUOTA_BYTES = Math.max(1, Number(process.env.USER_STORAGE_QUOTA_MB || 20480)) * 1024 * 1024;
-function userStorageUsed(userId) {
-  let total = 0;
-  try {
-    for (const f of fs.readdirSync(UPLOADS_DIR)) {
-      if (!f.endsWith(".meta")) continue;
-      try {
-        const m = JSON.parse(fs.readFileSync(path.join(UPLOADS_DIR, f), "utf8"));
-        if (String(m.owner || "") === userId) total += Number(m.size) || 0;
-      } catch { /* битый meta пропускаем */ }
-    }
-  } catch { /* каталога ещё нет */ }
-  return total;
-}
-/* Резерв квоты под незавершённые загрузки: учитываем заявленный размер из tmp/meta,
-   иначе параллельные init/finish проходят проверку по одному и тому же остатку. */
-function userUploadsReservedBytes(userId) {
-  let total = 0;
-  try {
-    for (const f of fs.readdirSync(UPLOADS_TMP)) {
-      if (!f.endsWith(".meta")) continue;
-      try {
-        const m = JSON.parse(fs.readFileSync(path.join(UPLOADS_TMP, f), "utf8"));
-        if (String(m.owner || "") === userId) total += Math.max(0, Number(m.size) || 0);
-      } catch { /* битый meta пропускаем */ }
-    }
-  } catch { /* каталога ещё нет */ }
-  return total;
-}
-
-/* In-memory учёт параллельных загрузок (B4): раньше каждый init читал все *.meta
-   из tmp. Теперь счётчик по пользователю + карта uploadId→owner, чтобы release
-   срабатывал ровно один раз на загрузку (повторные finish/cleanup не уводят
-   счётчик в минус). Загрузки, пережившие рестарт сервера, в счётчик не попадают
-   (их .meta/.part подберёт таймер чистки через 30 мин) — это осознанный компромисс. */
+/* In-memory учёт параллельных загрузок (B4): счётчик по пользователю + карта
+   uploadId→owner, чтобы release срабатывал ровно один раз на загрузку (повторные
+   finish/cleanup не уводят счётчик в минус). Загрузки, пережившие рестарт сервера,
+   в счётчик не попадают (их .meta/.part подберёт таймер чистки через 30 мин). */
 const activeUploadsByUser = new Map(); /* userId -> число активных загрузок */
 const activeUploadOwners = new Map(); /* uploadId -> userId */
-const { createUploadQuota, quotaAllows } = require("./upload-quota.cjs");
-const activeUploadQuota = createUploadQuota();
-function trackActiveUpload(id, userId, size) {
-  activeUploadQuota.track(id, userId, size);
+function trackActiveUpload(id, userId) {
   activeUploadOwners.set(id, userId);
   activeUploadsByUser.set(userId, (activeUploadsByUser.get(userId) || 0) + 1);
 }
@@ -5618,7 +5616,6 @@ function releaseActiveUpload(id, expectedUserId) {
   const owner = activeUploadOwners.get(id);
   if (!owner) return false;
   if (expectedUserId && owner !== expectedUserId) return false;
-  activeUploadQuota.release(id, expectedUserId);
   activeUploadOwners.delete(id);
   const n = (activeUploadsByUser.get(owner) || 0) - 1;
   if (n <= 0) activeUploadsByUser.delete(owner);
@@ -5641,9 +5638,6 @@ app.post("/api/upload/init", (req, res) => {
   if (sz > MAX_UPLOAD_BYTES) {
     return res.status(413).json({ error: "Файл слишком большой (максимум 10 ГБ)" });
   }
-  if (!quotaAllows(userStorageUsed(me), activeUploadQuota.reservedFor(me), sz, USER_STORAGE_QUOTA_BYTES)) {
-    return res.status(413).json({ error: "Исчерпана квота хранилища пользователя" });
-  }
   if (dangerousExtension(name)) {
     return res.status(400).json({ error: "Загрузка файлов с таким расширением запрещена" });
   }
@@ -5654,7 +5648,7 @@ app.post("/api/upload/init", (req, res) => {
   fs.writeFileSync(path.join(UPLOADS_TMP, id + ".meta"), JSON.stringify({
     name: String(name).slice(0, 255), mime: String(mime).slice(0, 127), size: sz, owner: me,
   }), { mode: 0o600 });
-  trackActiveUpload(id, me, sz);
+  trackActiveUpload(id, me);
   res.json({ id });
 });
 
@@ -5707,12 +5701,6 @@ app.post("/api/upload/finish", async (req, res) => {
       fs.rm(metaPath, { force: true }, () => {});
       releaseActiveUpload(id, me);
       return res.status(400).json({ error: `Файл получен не полностью (${got} из ${meta.size} байт)` });
-    }
-    if (!quotaAllows(userStorageUsed(me), activeUploadQuota.reservedFor(me, id), got, USER_STORAGE_QUOTA_BYTES)) {
-      fs.rm(part, { force: true }, () => {});
-      fs.rm(metaPath, { force: true }, () => {});
-      releaseActiveUpload(id, me);
-      return res.status(413).json({ error: "Исчерпана квота хранилища пользователя" });
     }
     /* --- антивирусное сканирование перед сохранением --- */
     const scanResult = await scanFileForViruses(part);
@@ -5802,6 +5790,48 @@ app.post("/api/upload/cleanup", (req, res) => {
     releaseActiveUpload(id, me);
     res.json({ ok: true });
   } catch (e) {
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
+/* --- реальный размер вложения без скачивания (старые сообщения без extra.size) --- */
+app.get("/api/file-info/:id", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const id = String(req.params.id || "");
+    if (!/^[0-9a-f-]{36}$/.test(id)) return res.status(400).json({ error: "bad file id" });
+    const metaPath = path.join(UPLOADS_DIR, id + ".meta");
+    if (!fs.existsSync(metaPath)) return res.status(404).json({ error: "not found" });
+    let meta = {};
+    try { meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) || {}; } catch { /* без метаданных */ }
+    let allowed = String(meta.owner || "") === me;
+    if (!allowed) {
+      try {
+        allowed = !!db.prepare(
+          `SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
+           WHERE (m.file_ref=? OR (m.extra LIKE ? AND m.sender_id=?)) AND cm.user_id=? LIMIT 1`
+        ).get(id, `%"thumbFileId":"${id}"%`, String(meta.owner || ""), me);
+      } catch { allowed = false; }
+    }
+    if (!allowed) allowed = isSharedAssetFile(id, me);
+    if (!allowed) {
+      try {
+        const isAdm = db.prepare("SELECT 1 FROM users WHERE id=? AND is_admin=1").get(me);
+        if (isAdm) allowed = !!db.prepare("SELECT 1 FROM messages WHERE file_ref=? OR extra LIKE ? LIMIT 1").get(id, `%"thumbFileId":"${id}"%`);
+      } catch { /* noop */ }
+    }
+    if (!allowed) return res.status(403).json({ error: "forbidden" });
+    let size = Number(meta.size) || 0;
+    if (!size) {
+      try {
+        const st = fs.statSync(path.join(UPLOADS_DIR, id));
+        size = meta.encrypted ? Math.max(0, st.size - 28) : st.size;
+      } catch { size = 0; }
+    }
+    res.json({ size });
+  } catch (e) {
+    console.error("File info error:", e);
     res.status(500).json({ error: "internal error" });
   }
 });
@@ -8072,13 +8102,19 @@ app.post("/api/chats/:id/live/start", (req, res) => {
         .map((r) => String(r.user_id))
         .filter((uid) => uid && !isBlockedBetween(uid, me)
           && !db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(uid, chatId)
-          && !(Number(db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(uid)?.notifications ?? 1) === 0));
+          && (() => { const ns = notifSettingsFor(uid); return ns.notifications && notifTypeAllowed(ns.prefs, "live"); })());
       if (recipients.length) {
-        const hostName = String(host?.name || "Ведущий");
-        const preview = `Прямой эфир: ${title || "Прямой эфир"}`;
+        const hostName = String(host?.name || "MAXandra");
+        const liveTitleRu = title || "Прямой эфир";
+        const liveTitleEn = title || "Live stream";
+        const preview = `Прямой эфир: ${liveTitleRu}`;
+        const previewEn = `Live stream: ${liveTitleEn}`;
         const chat = db.prepare("SELECT title FROM chats WHERE id=?").get(chatId);
-        notifyNewMessage(chatId, "live-" + id, recipients, hostName, preview, me).catch((err) => console.error("[live notify] error:", err));
-        createNotifications(recipients, "live", String(chat?.title || hostName), preview, { chatId, liveId: id, senderId: me, senderName: hostName }).catch((err) => console.error("[live notification] error:", err));
+        notifyNewMessage(chatId, "live-" + id, recipients, hostName, preview, me, "live", previewEn).catch((err) => console.error("[live notify] error:", err));
+        for (const uid of recipients) {
+          const en = notifLangFor(uid) === "en";
+          createNotification(uid, "live", String(chat?.title || hostName), en ? previewEn : preview, { chatId, liveId: id, senderId: me, senderName: hostName }).catch((err) => console.error("[live notification] error:", err));
+        }
         broadcastAudience(recipients, { t: "info", info: { chatId, senderId: me, senderName: hostName, preview, kind: "live", liveId: id }, src: null });
       }
     } catch (e) { console.error("[live notify] error:", e); }
@@ -9316,12 +9352,14 @@ app.post("/api/sync", async (req, res) => {
       const msg = db.prepare("SELECT sender_id, chat_id FROM messages WHERE id = ?").get(messageId);
       if (msg && opKindPrevReactionEmoji !== String(emoji) && msg.sender_id !== reactorId) {
         const muted = db.prepare("SELECT 1 FROM muted_chats WHERE user_id=? AND chat_id=?").get(msg.sender_id, msg.chat_id);
-        const stRow = db.prepare("SELECT notifications FROM settings WHERE user_id=?").get(msg.sender_id);
-        if (!muted && !(stRow && stRow.notifications != null && Number(stRow.notifications) === 0) && !isBlockedBetween(msg.sender_id, reactorId)) {
+        const stRow = db.prepare("SELECT notifications, prefs FROM settings WHERE user_id=?").get(msg.sender_id);
+        const reactorPrefs = parseJsonObject(stRow?.prefs);
+        if (!muted && !(stRow && stRow.notifications != null && Number(stRow.notifications) === 0) && notifTypeAllowed(reactorPrefs, "reaction") && !isBlockedBetween(msg.sender_id, reactorId)) {
           const reactor = db.prepare("SELECT name FROM users WHERE id = ?").get(reactorId);
           if (reactor) {
             const reactorDisplay = contactAliasOf(msg.sender_id, reactorId) || reactor.name;
-            const reactionBody = `реагировал ${emoji} на ваше сообщение`;
+            const reactionEn = notifLangFor(msg.sender_id) === "en";
+            const reactionBody = reactionEn ? `reacted ${emoji} to your message` : `реагировал ${emoji} на ваше сообщение`;
             createNotification(msg.sender_id, 'reaction', reactorDisplay, reactionBody, {
               chatId: msg.chat_id,
               messageId,
@@ -9346,8 +9384,13 @@ app.post("/api/sync", async (req, res) => {
         const meRow = db.prepare("SELECT name FROM users WHERE id=?").get(me);
         const myName = String(meRow?.name || "MAXandra");
         const reverseExists = !!db.prepare("SELECT 1 FROM friends WHERE user_id=? AND friend_id=?").get(fid, me);
-        const notifTitle = reverseExists ? "Заявка принята" : "Новая заявка в друзья";
-        const notifBody = reverseExists ? `${myName} принял(а) вашу заявку` : `${myName} хочет добавить вас в друзья`;
+        const friendEn = notifLangFor(fid) === "en";
+        const notifTitle = reverseExists
+          ? (friendEn ? "Request accepted" : "Заявка принята")
+          : (friendEn ? "New friend request" : "Новая заявка в друзья");
+        const notifBody = reverseExists
+          ? (friendEn ? `${myName} accepted your request` : `${myName} принял(а) вашу заявку`)
+          : (friendEn ? `${myName} wants to add you as a friend` : `${myName} хочет добавить вас в друзья`);
         void createNotification(fid, "friend", notifTitle, notifBody, { senderId: me, senderName: myName }).catch((err) => console.error("[createNotification] friend error:", err));
         void pushEventNotification(fid, {
           type: "friend",

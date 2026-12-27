@@ -15,6 +15,8 @@ import {
 } from "./AdminUI";
 import { IconRefreshCw, IconTrash, IconWarning } from "../ui";
 
+import { translate as __t } from "../../lib/i18n";
+
 interface Report {
   id: string;
   reporter_id: string;
@@ -62,7 +64,7 @@ export function AdminModeration() {
       setTotal(data.total || 0);
       setPages(Math.max(1, data.pages || 1));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить жалобы");
+      setError(err instanceof Error ? err.message : __t("Не удалось загрузить жалобы"));
     } finally {
       setLoading(false);
     }
@@ -81,72 +83,71 @@ export function AdminModeration() {
 
   const act = async (report: Report, action: "dismiss" | "ban_user" | "delete_chat" | "delete_message") => {
     const labels: Record<string, string> = {
-      dismiss: "Отклонить жалобу?",
-      ban_user: "Заблокировать нарушителя?",
-      delete_chat: "Удалить чат вместе с сообщениями?",
-      delete_message: "Удалить сообщение?",
+      dismiss: __t("Отклонить жалобу?"),
+      ban_user: __t("Заблокировать нарушителя?"),
+      delete_chat: __t("Удалить чат вместе с сообщениями?"),
+      delete_message: __t("Удалить сообщение?"),
     };
     if (!window.confirm(labels[action])) return;
     try {
       await net.adminPost(`/reports/${report.id}/action`, { action });
-      pushToast("success", "Жалоба обработана");
+      pushToast("success", __t("Жалоба обработана"));
       await load();
     } catch (err) {
-      pushToast("error", "Ошибка обработки жалобы", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка обработки жалобы"), err instanceof Error ? err.message : "");
     }
   };
 
   return (
     <div className="space-y-4 max-w-[1200px]">
       <AdminPageHeader
-        title="Жалобы"
-        description="Сигналы от пользователей о спаме, мошенничестве и взломах. Одно действие — и нарушитель остановлен."
+        title={__t("Жалобы")}
+        description={__t("Сигналы от пользователей о спаме, мошенничестве и взломах. Одно действие — и нарушитель остановлен.")}
         actions={
           <AdminButton onClick={() => void load()}>
             <IconRefreshCw size={15} />
-            Обновить
-          </AdminButton>
+            {__t("Обновить")}</AdminButton>
         }
       />
 
       <AdminCard>
         <div className="flex flex-wrap gap-2">
           <select className="field md:w-[190px]" value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="open">Открытые</option>
-            <option value="resolved">Обработанные</option>
-            <option value="">Все</option>
+            <option value="open">{__t("Открытые")}</option>
+            <option value="resolved">{__t("Обработанные")}</option>
+            <option value="">{__t("Все")}</option>
           </select>
           <select className="field md:w-[190px]" value={targetType} onChange={(e) => setTargetType(e.target.value)}>
-            <option value="">Все цели</option>
-            <option value="user">Пользователь</option>
-            <option value="chat">Чат / канал</option>
-            <option value="message">Сообщение</option>
+            <option value="">{__t("Все цели")}</option>
+            <option value="user">{__t("Пользователь")}</option>
+            <option value="chat">{__t("Чат / канал")}</option>
+            <option value="message">{__t("Сообщение")}</option>
           </select>
         </div>
 
         <div className="mt-3 text-[11px] text-[var(--tx-faint)]">
-          Жалоб: <span className="font-bold text-[var(--tx-dim)]">{total}</span>
+          {`${__t("Жалоб:")} `}<span className="font-bold text-[var(--tx-dim)]">{total}</span>
         </div>
 
         {error && <div className="mt-3"><AdminError text={error} onRetry={() => void load()} /></div>}
         {loading ? (
           <AdminLoading />
         ) : reports.length === 0 ? (
-          <AdminEmpty text="Жалоб нет." />
+          <AdminEmpty text={__t("Жалоб нет.")} />
         ) : (
           <div className="mt-2">
-            <AdminTable head={["Жалоба", "Причина", "Цель", "От кого", "Когда", "Действие"]}>
+            <AdminTable head={[__t("Жалоба"), __t("Причина"), __t("Цель"), __t("От кого"), __t("Когда"), __t("Действие")]}>
               {reports.map((r) => (
                 <tr key={r.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                   <td className="px-3 py-2.5 max-w-[320px]">
                     <div className="text-[12px] text-[var(--tx)] break-words">
-                      {r.target_text || r.details || `Тип цели: ${r.target_type}`}
+                      {r.target_text || r.details || __t("Тип цели: {0}", { 0: r.target_type })}
                     </div>
-                    {r.status !== "open" && <div className="text-[10px] text-[var(--tx-faint)] mt-0.5">статус: {r.status}</div>}
+                    {r.status !== "open" && <div className="text-[10px] text-[var(--tx-faint)] mt-0.5">{`${__t("статус:")} `}{r.status}</div>}
                   </td>
                   <td className="px-3 py-2.5">
                     <AdminBadge tone={r.reason === "scam" || r.reason === "illegal" ? "danger" : "warning"}>
-                      {REPORT_REASON_LABEL[r.reason] || r.reason}
+                      {__t(REPORT_REASON_LABEL[r.reason] || r.reason)}
                     </AdminBadge>
                   </td>
                   <td className="px-3 py-2.5 text-[11.5px] text-[var(--tx-dim)] truncate max-w-[180px]">
@@ -157,23 +158,21 @@ export function AdminModeration() {
                   <td className="px-3 py-2.5">
                     {r.status === "open" ? (
                       <div className="flex flex-wrap gap-1.5">
-                        <AdminButton variant="ghost" onClick={() => void act(r, "dismiss")}>Отклонить</AdminButton>
-                        {r.target_type === "user" && <AdminButton variant="danger" onClick={() => void act(r, "ban_user")}>Забанить</AdminButton>}
+                        <AdminButton variant="ghost" onClick={() => void act(r, "dismiss")}>{__t("Отклонить")}</AdminButton>
+                        {r.target_type === "user" && <AdminButton variant="danger" onClick={() => void act(r, "ban_user")}>{__t("Забанить")}</AdminButton>}
                         {r.target_type === "chat" && (
                           <AdminButton variant="danger" onClick={() => void act(r, "delete_chat")}>
                             <IconTrash size={13} />
-                            Удалить чат
-                          </AdminButton>
+                            {__t("Удалить чат")}</AdminButton>
                         )}
                         {r.target_type === "message" && (
                           <AdminButton variant="danger" onClick={() => void act(r, "delete_message")}>
                             <IconTrash size={13} />
-                            Удалить сообщение
-                          </AdminButton>
+                            {__t("Удалить сообщение")}</AdminButton>
                         )}
                       </div>
                     ) : (
-                      <span className="text-[11px] text-[var(--tx-faint)]">обработана</span>
+                      <span className="text-[11px] text-[var(--tx-faint)]">{__t("обработана")}</span>
                     )}
                   </td>
                 </tr>
@@ -181,23 +180,21 @@ export function AdminModeration() {
             </AdminTable>
 
             <div className="flex items-center justify-between mt-3">
-              <span className="text-[11px] text-[var(--tx-faint)]">Страница {page} из {pages}</span>
+              <span className="text-[11px] text-[var(--tx-faint)]">{`${__t("Страница")} `}{page} {`${__t("из")} `}{pages}</span>
               <div className="flex gap-2">
-                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Назад</AdminButton>
-                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>Вперёд</AdminButton>
+                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{__t("Назад")}</AdminButton>
+                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>{__t("Вперёд")}</AdminButton>
               </div>
             </div>
           </div>
         )}
       </AdminCard>
 
-      <AdminCard title="Как это работает" hint="Быстрая реакция на угрозы">
+      <AdminCard title={__t("Как это работает")} hint={__t("Быстрая реакция на угрозы")}>
         <div className="flex items-start gap-2.5 text-[12px] text-[var(--tx-dim)] leading-relaxed">
           <span className="text-[var(--warning)] mt-0.5"><IconWarning size={16} /></span>
           <p>
-            При жалобе на пользователя можно сразу заблокировать аккаунт и завершить его сессии. Для каналов и групп доступно удаление
-            вместе с контентом, а для сообщений — точечное удаление. Все действия попадают в журнал аудита.
-          </p>
+            {__t("При жалобе на пользователя можно сразу заблокировать аккаунт и завершить его сессии. Для каналов и групп доступно удаление вместе с контентом, а для сообщений — точечное удаление. Все действия попадают в журнал аудита.")}</p>
         </div>
       </AdminCard>
     </div>

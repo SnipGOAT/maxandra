@@ -11,6 +11,8 @@ import {
 } from "./ui";
 import { useApp } from "../state/store";
 
+import { translate as __t } from "../lib/i18n";
+
 interface ChatAudioItem {
   id: string;
   fileRef?: string;
@@ -70,7 +72,7 @@ export default function PlaylistSheet() {
       setLoading(true);
       void net.apiUserMusic(source.userId)
         .then((list) => { if (seq === reqSeqRef.current) { setTracks(list); setMusicError(null); } })
-        .catch((e: unknown) => { if (seq === reqSeqRef.current) { setTracks([]); setMusicError(e instanceof Error ? e.message : "Не удалось загрузить плейлист"); } })
+        .catch((e: unknown) => { if (seq === reqSeqRef.current) { setTracks([]); setMusicError(e instanceof Error ? e.message : __t("Не удалось загрузить плейлист")); } })
         .finally(() => { if (seq === reqSeqRef.current) setLoading(false); });
     } else {
       setTracks([]);
@@ -82,7 +84,7 @@ export default function PlaylistSheet() {
     if (!st.playlistOpen || source.type !== "user") return;
     const uid = source.userId;
     const onChange = () => {
-      void net.apiUserMusic(uid).then((list) => { setTracks(list); setMusicError(null); }).catch((e: unknown) => setMusicError(e instanceof Error ? e.message : "Не удалось загрузить плейлист"));
+      void net.apiUserMusic(uid).then((list) => { setTracks(list); setMusicError(null); }).catch((e: unknown) => setMusicError(e instanceof Error ? e.message : __t("Не удалось загрузить плейлист")));
     };
     window.addEventListener("maxandra:music-changed", onChange);
     return () => window.removeEventListener("maxandra:music-changed", onChange);
@@ -93,7 +95,7 @@ export default function PlaylistSheet() {
   const chatItems = useMemo<ChatAudioItem[]>(() => {
     if (source.type !== "chat" || !st.playlistOpen) return [];
     return db.chatAudioMessages(source.chatId).map((m) => {
-      const raw = m.file_name || m.text || "Аудио";
+      const raw = m.file_name || m.text || __t("Аудио");
       const title = m.file_name ? (m.file_name.replace(/\.[^.]+$/, "") || raw) : raw;
       return {
         id: m.id,
@@ -102,7 +104,7 @@ export default function PlaylistSheet() {
         fileName: m.file_name || `${title}.mp3`,
         mime: m.file_mime || "audio/mpeg",
         title,
-        artist: (() => { const u = db.getUser(m.sender_id); return u ? db.displayName(u) : "Чат"; })(),
+        artist: (() => { const u = db.getUser(m.sender_id); return u ? db.displayName(u) : __t("Чат"); })(),
       };
     });
   }, [source, st.playlistOpen, tick]);
@@ -110,7 +112,7 @@ export default function PlaylistSheet() {
   const ownerName = useMemo(() => {
     if (source.type !== "user") return "";
     const u = db.getUser(source.userId);
-    return u ? db.displayName(u) : "Пользователь";
+    return u ? db.displayName(u) : __t("Пользователь");
   }, [source, tick]);
 
   const q = query.trim().toLowerCase();
@@ -132,10 +134,10 @@ export default function PlaylistSheet() {
   if (!st.playlistOpen) return null;
 
   const headerTitle = source.type === "user"
-    ? (ownProfile ? "Ваш плейлист" : `Плейлист ${ownerName.split(" ")[0] || "Пользователь"}`)
+    ? (ownProfile ? __t("Ваш плейлист") : __t("Плейлист {0}", { 0: ownerName.split(" ")[0] || __t("Пользователь") }))
     : source.type === "chat"
-      ? "Музыка чата"
-      : "Очередь плеера";
+      ? __t("Музыка чата")
+      : __t("Очередь плеера");
 
   const playUserTrack = async (clicked: net.MusicTrack, list: net.MusicTrack[], ownerId: string) => {
     if (st.track && (st.track.userTrackId === clicked.id || st.track.fileRef === clicked.fileRef)) {
@@ -155,7 +157,7 @@ export default function PlaylistSheet() {
       let idx = ok.findIndex((p) => p.item.id === clicked.id);
       if (idx < 0) {
         const src = await resolveFileRefSrc(clicked.fileRef);
-        if (!src) { pushToast("error", "Не удалось открыть аудиофайл"); return; }
+        if (!src) { pushToast("error", __t("Не удалось открыть аудиофайл")); return; }
         playerTracks.push({ src, title: clicked.title, subtitle: clicked.artist || undefined, kind: "audio", userTrackId: clicked.id, fileRef: clicked.fileRef, ownerId });
         idx = playerTracks.length - 1;
       }
@@ -183,7 +185,7 @@ export default function PlaylistSheet() {
       }));
       let idx = ok.findIndex((p) => p.item.id === clicked.id);
       if (idx < 0) {
-        if (!clickedSrc) { pushToast("error", "Не удалось открыть аудиофайл"); return; }
+        if (!clickedSrc) { pushToast("error", __t("Не удалось открыть аудиофайл")); return; }
         playerTracks.push({ src: clickedSrc, title: clicked.title, subtitle: clicked.artist || undefined, kind: "audio", fileRef: clicked.fileRef });
         idx = playerTracks.length - 1;
       }
@@ -207,7 +209,7 @@ export default function PlaylistSheet() {
       if (saved.length === next.length) setTracks(saved);
     } catch (e) {
       setTracks(prevOrder);
-      pushToast("error", "Не удалось изменить порядок", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось изменить порядок"), e instanceof Error ? e.message : undefined);
     } finally {
       setReorderBusy(false);
     }
@@ -222,10 +224,10 @@ export default function PlaylistSheet() {
       /* Убираем трек и из очереди глобального плеера (раньше играл дальше/падал). */
       if (st.track && st.track.userTrackId === t.id) globalPlayer.close();
       else globalPlayer.removeByFileRef(t.fileRef);
-      pushToast("success", "Трек удалён из плейлиста", t.title);
+      pushToast("success", __t("Трек удалён из плейлиста"), t.title);
       window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
-      pushToast("error", "Не удалось удалить трек", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось удалить трек"), e instanceof Error ? e.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -236,10 +238,10 @@ export default function PlaylistSheet() {
     setBusy(true);
     try {
       await net.apiAddMusicFromUserTrack(t.id);
-      pushToast("success", "Добавлено в вашу музыку", t.title);
+      pushToast("success", __t("Добавлено в вашу музыку"), t.title);
       window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
-      pushToast("error", "Не удалось добавить трек", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось добавить трек"), e instanceof Error ? e.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -253,12 +255,12 @@ export default function PlaylistSheet() {
       if (!fileRef && item.inline) {
         fileRef = await net.uploadFile(item.fileName, item.mime, item.inline);
       }
-      if (!fileRef) throw new Error("Аудиофайл недоступен");
+      if (!fileRef) throw new Error(__t("Аудиофайл недоступен"));
       await net.apiAddMusic(fileRef, item.title, item.artist || "", { pin: true });
-      pushToast("success", "Трек закреплён в профиле", item.title);
+      pushToast("success", __t("Трек закреплён в профиле"), item.title);
       window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
-      pushToast("error", "Не удалось закрепить трек", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось закрепить трек"), e instanceof Error ? e.message : undefined);
     } finally {
       setPinBusyId(null);
     }
@@ -273,12 +275,12 @@ export default function PlaylistSheet() {
       } else if (st.track.fileRef) {
         await net.apiAddMusic(st.track.fileRef, st.track.title, st.track.subtitle || "");
       } else {
-        throw new Error("Файл трека недоступен");
+        throw new Error(__t("Файл трека недоступен"));
       }
-      pushToast("success", "Добавлено в профиль", st.track.title);
+      pushToast("success", __t("Добавлено в профиль"), st.track.title);
       window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
-      pushToast("error", "Не удалось добавить в профиль", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось добавить в профиль"), e instanceof Error ? e.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -287,21 +289,21 @@ export default function PlaylistSheet() {
   const uploadLocalTrack = async (f: File | undefined) => {
     if (!f || busy || !user) return;
     const okMime = (f.type || "").startsWith("audio/") || /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|webm)$/i.test(f.name || "");
-    if (!okMime) { pushToast("error", "Можно добавить только аудиофайл"); return; }
-    if (f.size <= 0) { pushToast("error", "Пустой аудиофайл"); return; }
-    if (f.size > 20 * 1024 * 1024) { pushToast("error", "Аудиофайл больше 20 МБ", "Выберите файл поменьше"); return; }
+    if (!okMime) { pushToast("error", __t("Можно добавить только аудиофайл")); return; }
+    if (f.size <= 0) { pushToast("error", __t("Пустой аудиофайл")); return; }
+    if (f.size > 20 * 1024 * 1024) { pushToast("error", __t("Аудиофайл больше 20 МБ"), __t("Выберите файл поменьше")); return; }
     setBusy(true);
     try {
-      const title = (f.name || "Трек").replace(/\.[^.]+$/, "").trim().slice(0, 120) || "Трек";
+      const title = (f.name || __t("Трек")).replace(/\.[^.]+$/, "").trim().slice(0, 120) || __t("Трек");
       const dataUrl = await fileToDataURL(f);
       const fileRef = await net.uploadFile(f.name || "track.mp3", f.type || "audio/mpeg", dataUrl);
       await net.apiAddMusic(fileRef, title, "");
       const list = await net.apiUserMusic(user.id);
       setTracks(list);
-      pushToast("success", "Трек добавлен в плейлист", title);
+      pushToast("success", __t("Трек добавлен в плейлист"), title);
       window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
-      pushToast("error", "Не удалось добавить трек", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось добавить трек"), e instanceof Error ? e.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -316,7 +318,7 @@ export default function PlaylistSheet() {
   return (
     <ModalPortal>
       <div className="fixed inset-0 z-[80] flex items-end justify-center p-0 sm:p-4" style={MODAL_BACKDROP} onClick={() => globalPlayer.closePlaylist()}>
-        <div role="dialog" aria-modal="true" aria-label="Плейлист"
+        <div role="dialog" aria-modal="true" aria-label={__t("Плейлист")}
           className="playlist-sheet glass-panel w-full max-w-[540px] max-h-[88dvh] sm:rounded-[24px] rounded-t-[24px] flex flex-col overflow-hidden"
           onClick={(e) => e.stopPropagation()}>
 
@@ -328,28 +330,28 @@ export default function PlaylistSheet() {
               {source.type === "user" && ownProfile && (
                 <>
                   <button type="button" onClick={() => fileInputRef.current?.click()} disabled={busy}
-                    aria-label="Добавить трек" title="Добавить трек из устройства"
+                    aria-label={__t("Добавить трек")} title={__t("Добавить трек из устройства")}
                     className="w-9 h-9 rounded-xl glass-soft flex items-center justify-center text-[var(--acc)] shrink-0 cursor-pointer control-motion disabled:opacity-50">
                     <IconPlus size={18} />
                   </button>
                   <input ref={fileInputRef} type="file" accept="audio/*,.mp3,.wav,.ogg,.opus,.m4a,.aac,.flac,.weba,.webm" hidden
-                    aria-label="Файл для плейлиста"
+                    aria-label={__t("Файл для плейлиста")}
                     onChange={(e) => { void uploadLocalTrack(e.target.files?.[0]); e.target.value = ""; }} />
                 </>
               )}
               <button type="button" onClick={() => setSearchOpen((v) => !v)}
-                aria-label="Поиск по плейлисту" aria-pressed={searchOpen} title="Поиск по плейлисту"
+                aria-label={__t("Поиск по плейлисту")} aria-pressed={searchOpen} title={__t("Поиск по плейлисту")}
                 className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 cursor-pointer control-motion ${searchOpen ? "text-[var(--acc)] glass-soft" : "text-[var(--tx-dim)] hover:text-[var(--acc)]"}`}>
                 <IconSearch size={18} />
               </button>
               <button type="button" onClick={() => globalPlayer.closePlaylist()}
-                aria-label="Закрыть плейлист" title="Закрыть плейлист"
+                aria-label={__t("Закрыть плейлист")} title={__t("Закрыть плейлист")}
                 className="w-9 h-9 rounded-xl flex items-center justify-center text-[var(--tx-dim)] hover:text-[var(--tx)] shrink-0 cursor-pointer control-motion">
                 <IconClose size={18} />
               </button>
             </div>
             {searchOpen && (
-              <input className="field mt-2 !py-2" placeholder="Поиск в плейлисте" aria-label="Поиск в плейлисте"
+              <input className="field mt-2 !py-2" placeholder={__t("Поиск в плейлисте")} aria-label={__t("Поиск в плейлисте")}
                 value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
             )}
           </div>
@@ -360,7 +362,7 @@ export default function PlaylistSheet() {
             ) : source.type === "user" ? (
               visibleTracks.length === 0 ? (
                 <div className="text-center text-[12.5px] text-[var(--tx-faint)] py-8">
-                  {musicError ? `Не удалось загрузить плейлист: ${musicError}` : q ? "Ничего не найдено" : ownProfile ? "Плейлист пуст — нажмите «+», чтобы добавить трек" : "Треков пока нет"}
+                  {musicError ? __t("Не удалось загрузить плейлист: {0}", { 0: musicError }) : q ? __t("Ничего не найдено") : ownProfile ? __t("Плейлист пуст — нажмите «+», чтобы добавить трек") : __t("Треков пока нет")}
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -377,7 +379,7 @@ export default function PlaylistSheet() {
                         className={`flex items-center gap-3 px-2.5 py-2 rounded-2xl control-motion ${active ? "bg-[var(--g-hover)]" : "hover:bg-[var(--g-hover)]"}`}>
                         <button type="button" onClick={() => void playUserTrack(t, tracks, source.type === "user" ? source.userId : "")}
                           disabled={playBusy}
-                          aria-label={isPlayingThis ? `Пауза: ${t.title}` : `Воспроизвести: ${t.title}`}
+                          aria-label={isPlayingThis ? __t("Пауза: {0}", { 0: t.title }) : __t("Воспроизвести: {0}", { 0: t.title })}
                           className={playBtnClass(active)}>
                           {isPlayingThis ? <IconPause size={17} /> : <IconPlay size={17} sw={2.2} />}
                         </button>
@@ -388,27 +390,27 @@ export default function PlaylistSheet() {
                         {ownProfile ? (
                           <div className="flex items-center gap-0.5 shrink-0">
                             <button type="button" onClick={() => void deleteUserTrack(t)} disabled={busy}
-                              aria-label={`Удалить из плейлиста: ${t.title}`} title="Удалить из плейлиста"
+                              aria-label={__t("Удалить из плейлиста: {0}", { 0: t.title })} title={__t("Удалить из плейлиста")}
                               className="p-2 rounded-lg text-[var(--tx-faint)] hover:text-[var(--danger)] cursor-pointer control-motion disabled:opacity-50">
                               <IconTrash size={15} />
                             </button>
-                            <span title="Перетащить или кнопки порядка" className="px-0.5 text-[var(--tx-dim)] cursor-grab select-none inline-flex items-center shrink-0">
+                            <span title={__t("Перетащить или кнопки порядка")} className="px-0.5 text-[var(--tx-dim)] cursor-grab select-none inline-flex items-center shrink-0">
                               <IconGripVertical size={14} />
                             </span>
                             <button type="button" onClick={() => void moveTrack(realIdx, realIdx - 1)} disabled={reorderBusy || realIdx <= 0 || !!q}
-                              aria-label={`Переместить выше: ${t.title}`} title="Переместить выше"
+                              aria-label={__t("Переместить выше: {0}", { 0: t.title })} title={__t("Переместить выше")}
                               className="p-1.5 rounded-lg text-[var(--tx-dim)] hover:text-[var(--acc)] cursor-pointer control-motion disabled:opacity-30">
                               <IconChevronUp size={16} sw={2.2} />
                             </button>
                             <button type="button" onClick={() => void moveTrack(realIdx, realIdx + 1)} disabled={reorderBusy || realIdx >= tracks.length - 1 || !!q}
-                              aria-label={`Переместить ниже: ${t.title}`} title="Переместить ниже"
+                              aria-label={__t("Переместить ниже: {0}", { 0: t.title })} title={__t("Переместить ниже")}
                               className="p-1.5 rounded-lg text-[var(--tx-dim)] hover:text-[var(--acc)] cursor-pointer control-motion disabled:opacity-30">
                               <IconChevronDown size={16} sw={2.2} />
                             </button>
                           </div>
                         ) : (
                           <button type="button" onClick={() => void addFromUserTrack(t)} disabled={busy}
-                            aria-label={`Добавить в профиль: ${t.title}`} title="Добавить в мою музыку"
+                            aria-label={__t("Добавить в профиль: {0}", { 0: t.title })} title={__t("Добавить в мою музыку")}
                             className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer control-motion bg-[var(--acc)] text-[var(--acc-ink)] disabled:opacity-50">
                             <IconPlus size={16} sw={2.4} />
                           </button>
@@ -420,7 +422,7 @@ export default function PlaylistSheet() {
               )
             ) : source.type === "chat" ? (
               visibleChatItems.length === 0 ? (
-                <div className="text-center text-[12.5px] text-[var(--tx-faint)] py-8">{q ? "Ничего не найдено" : "В этом чате пока нет аудиофайлов"}</div>
+                <div className="text-center text-[12.5px] text-[var(--tx-faint)] py-8">{q ? __t("Ничего не найдено") : __t("В этом чате пока нет аудиофайлов")}</div>
               ) : (
                 <div className="space-y-1">
                   {visibleChatItems.map((item) => {
@@ -429,7 +431,7 @@ export default function PlaylistSheet() {
                     return (
                       <div key={item.id} className={`flex items-center gap-3 px-2.5 py-2 rounded-2xl control-motion ${active ? "bg-[var(--g-hover)]" : "hover:bg-[var(--g-hover)]"}`}>
                         <button type="button" onClick={() => void playChatAudio(item, chatItems)} disabled={playBusy}
-                          aria-label={isPlayingThis ? `Пауза: ${item.title}` : `Воспроизвести: ${item.title}`}
+                          aria-label={isPlayingThis ? __t("Пауза: {0}", { 0: item.title }) : __t("Воспроизвести: {0}", { 0: item.title })}
                           className={playBtnClass(active)}>
                           {isPlayingThis ? <IconPause size={17} /> : <IconPlay size={17} sw={2.2} />}
                         </button>
@@ -438,7 +440,7 @@ export default function PlaylistSheet() {
                           <div className="truncate text-[12.5px] text-[var(--tx-faint)]">{item.artist}</div>
                         </div>
                         <button type="button" onClick={() => void pinChatItem(item)} disabled={pinBusyId !== null}
-                          aria-label={`Закрепить в профиле: ${item.title}`} title="Закрепить в профиле"
+                          aria-label={__t("Закрепить в профиле: {0}", { 0: item.title })} title={__t("Закрепить в профиле")}
                           className="p-2 rounded-xl glass-soft text-[var(--acc)] shrink-0 cursor-pointer control-motion disabled:opacity-50">
                           {pinBusyId === item.id ? <Spinner size={14} /> : <IconPin size={15} />}
                         </button>
@@ -450,7 +452,7 @@ export default function PlaylistSheet() {
             ) : (
               visibleQueue.length === 0 ? (
                 <div className="text-center text-[12.5px] text-[var(--tx-faint)] py-8">
-                  {q ? "Ничего не найдено" : "Плейлист пуст — включите музыку в профиле или в чате"}
+                  {q ? __t("Ничего не найдено") : __t("Плейлист пуст — включите музыку в профиле или в чате")}
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -461,7 +463,7 @@ export default function PlaylistSheet() {
                       <div key={`${track.src}-${index}`} className={`flex items-center gap-3 px-2.5 py-2 rounded-2xl control-motion ${active ? "bg-[var(--g-hover)]" : "hover:bg-[var(--g-hover)]"}`}>
                         <button type="button"
                           onClick={() => { if (active) globalPlayer.toggle(); else globalPlayer.playAt(index); }}
-                          aria-label={isPlayingThis ? `Пауза: ${track.title}` : `Воспроизвести: ${track.title}`}
+                          aria-label={isPlayingThis ? __t("Пауза: {0}", { 0: track.title }) : __t("Воспроизвести: {0}", { 0: track.title })}
                           className={playBtnClass(active)}>
                           {isPlayingThis ? <IconPause size={17} /> : <IconPlay size={17} sw={2.2} />}
                         </button>
@@ -484,7 +486,7 @@ export default function PlaylistSheet() {
                   <div className="flex-1 min-w-0">
                     <div className="font-bold text-[16px] text-[var(--tx)] truncate">{st.track.title}</div>
                     <div className="text-[12.5px] text-[var(--tx-faint)] truncate mt-0.5">{st.track.subtitle || ""}</div>
-                    {st.error && <div className="text-[11px] font-bold text-[var(--danger)] mt-0.5">Не воспроизводится — нажмите кнопку ещё раз</div>}
+                    {st.error && <div className="text-[11px] font-bold text-[var(--danger)] mt-0.5">{__t("Не воспроизводится — нажмите кнопку ещё раз")}</div>}
                   </div>
                   <div className="glass-soft rounded-lg w-11 h-11 shrink-0 flex items-center justify-center text-[var(--acc)]">
                     <NoteIcon size={22} />
@@ -494,7 +496,7 @@ export default function PlaylistSheet() {
                 <div className="flex items-center gap-2.5 mt-2.5">
                   <span className="text-[11px] font-semibold text-[var(--tx-faint)] w-9 shrink-0 tabular-nums">{formatDuration(Math.round(st.currentTime))}</span>
                   <div className="pl-progress relative flex-1 h-6 flex items-center cursor-pointer touch-pan-y select-none"
-                    role="slider" aria-label="Позиция воспроизведения" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frac * 100)}
+                    role="slider" aria-label={__t("Позиция воспроизведения")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frac * 100)}
                     onPointerDown={(e) => {
                       const el = e.currentTarget as HTMLElement;
                       el.setPointerCapture(e.pointerId);
@@ -522,28 +524,28 @@ export default function PlaylistSheet() {
 
                 <div className="flex items-center justify-between mt-1.5">
                   <button type="button" onClick={() => globalPlayer.toggleRepeat()}
-                    aria-label={st.repeatMode === "off" ? "Повтор выключен" : st.repeatMode === "all" ? "Повтор списка" : "Повтор одного трека"}
+                    aria-label={st.repeatMode === "off" ? __t("Повтор выключен") : st.repeatMode === "all" ? __t("Повтор списка") : __t("Повтор одного трека")}
                     aria-pressed={st.repeatMode !== "off"}
-                    title={st.repeatMode === "off" ? "Повтор выключен" : st.repeatMode === "all" ? "Повтор списка" : "Повтор одного трека"}
+                    title={st.repeatMode === "off" ? __t("Повтор выключен") : st.repeatMode === "all" ? __t("Повтор списка") : __t("Повтор одного трека")}
                     className={`relative p-2.5 rounded-xl cursor-pointer control-motion ${st.repeatMode !== "off" ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)]"}`}>
                     <IconRepeat size={22} />
                     {st.repeatMode === "one" && (
                       <span className="absolute inset-0 flex items-center justify-center text-[10px] font-extrabold leading-none pointer-events-none" aria-hidden>1</span>
                     )}
                   </button>
-                  <button type="button" onClick={() => globalPlayer.prev()} aria-label="Предыдущий трек" title="Предыдущий трек"
+                  <button type="button" onClick={() => globalPlayer.prev()} aria-label={__t("Предыдущий трек")} title={__t("Предыдущий трек")}
                     className="p-2 text-[var(--tx)] cursor-pointer control-motion">
                     <IconSkipBack size={27} />
                   </button>
-                  <button type="button" onClick={() => globalPlayer.toggle()} aria-label={st.playing ? "Пауза" : "Играть"} title={st.playing ? "Пауза" : "Играть"}
+                  <button type="button" onClick={() => globalPlayer.toggle()} aria-label={st.playing ? __t("Пауза") : __t("Играть")} title={st.playing ? __t("Пауза") : __t("Играть")}
                     className="w-12 h-12 rounded-full flex items-center justify-center bg-[var(--acc)] text-[var(--acc-ink)] cursor-pointer control-motion shrink-0">
                     {st.playing ? <IconPause size={24} /> : <IconPlay size={26} sw={2.2} />}
                   </button>
-                  <button type="button" onClick={() => globalPlayer.next()} aria-label="Следующий трек" title="Следующий трек"
+                  <button type="button" onClick={() => globalPlayer.next()} aria-label={__t("Следующий трек")} title={__t("Следующий трек")}
                     className="p-2 text-[var(--tx)] cursor-pointer control-motion">
                     <IconSkipForward size={27} />
                   </button>
-                  <button type="button" onClick={() => globalPlayer.toggleShuffle()} aria-label="Перемешать треки" aria-pressed={st.shuffle} title="Перемешать треки"
+                  <button type="button" onClick={() => globalPlayer.toggleShuffle()} aria-label={__t("Перемешать треки")} aria-pressed={st.shuffle} title={__t("Перемешать треки")}
                     className={`p-2.5 rounded-xl cursor-pointer control-motion ${st.shuffle ? "text-[var(--acc)]" : "text-[var(--tx-dim)]"}`}>
                     <IconShuffle size={22} />
                   </button>
@@ -551,13 +553,12 @@ export default function PlaylistSheet() {
 
                 {!ownProfile && (
                   <GlassButton variant="primary" size="lg" className="w-full mt-3" onClick={() => void addCurrentToProfile()} disabled={busy || !user}
-                    aria-label="Добавить в профиль">
-                    <IconPlus size={17} /> Добавить в профиль
-                  </GlassButton>
+                    aria-label={__t("Добавить в профиль")}>
+                    <IconPlus size={17} /> {__t("Добавить в профиль")}</GlassButton>
                 )}
               </>
             ) : (
-              <div className="text-center text-[12.5px] text-[var(--tx-faint)] py-2">Выберите трек из списка</div>
+              <div className="text-center text-[12.5px] text-[var(--tx-faint)] py-2">{__t("Выберите трек из списка")}</div>
             )}
           </div>
         </div>

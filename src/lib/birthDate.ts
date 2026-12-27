@@ -1,3 +1,4 @@
+import { getLanguage, translate as __t } from "./i18n";
 /* Дата рождения: хранение в формате YYYY-MM-DD, форматирование для профиля и
    параметры отображения в Настройках (полная дата / день и месяц / возраст / скрыть). */
 export type BirthDateDisplay = "full" | "dayMonth" | "age" | "hidden";
@@ -12,6 +13,10 @@ export const BIRTH_DATE_DISPLAY_OPTIONS: Array<[BirthDateDisplay, string]> = [
 const MONTHS_GENITIVE = [
   "января", "февраля", "марта", "апреля", "мая", "июня",
   "июля", "августа", "сентября", "октября", "ноября", "декабря",
+];
+const MONTHS_EN = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
 ];
 
 export interface ParsedBirthDate { year: number; month: number; day: number }
@@ -37,12 +42,13 @@ export function isValidBirthDate(value: string | null | undefined): boolean {
 }
 
 export function pluralYears(n: number): string {
+  if (getLanguage() === "en") return Math.abs(n) === 1 ? "year" : "years";
   const abs = Math.abs(n) % 100;
   const last = abs % 10;
-  if (abs > 10 && abs < 20) return "лет";
-  if (last === 1) return "год";
-  if (last >= 2 && last <= 4) return "года";
-  return "лет";
+  if (abs > 10 && abs < 20) return __t("лет");
+  if (last === 1) return __t("год");
+  if (last >= 2 && last <= 4) return __t("года");
+  return __t("лет");
 }
 
 export function calculateAge(value: string | null | undefined, now = new Date()): number | null {
@@ -62,8 +68,12 @@ export function formatBirthDate(value: string | null | undefined, mode: BirthDat
     const age = calculateAge(value, now);
     return age == null ? null : `${age} ${pluralYears(age)}`;
   }
-  if (mode === "dayMonth") return `${p.day} ${MONTHS_GENITIVE[p.month - 1]}`;
-  return `${p.day} ${MONTHS_GENITIVE[p.month - 1]} ${p.year}`;
+  if (mode === "dayMonth") return getLanguage() === "en"
+    ? `${MONTHS_EN[p.month - 1]} ${p.day}`
+    : `${p.day} ${MONTHS_GENITIVE[p.month - 1]}`;
+  return getLanguage() === "en"
+    ? `${MONTHS_EN[p.month - 1]} ${p.day}, ${p.year}`
+    : `${p.day} ${MONTHS_GENITIVE[p.month - 1]} ${p.year}`;
 }
 
 /** День рождения сегодня (29 февраля в невисокосный год празднуем 28 февраля). */

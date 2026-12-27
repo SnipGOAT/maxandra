@@ -335,6 +335,17 @@ export function LogoMark({ size = 40, className = "", festive = true }: { size?:
 }
 
 /* ================= ПРИМИТИВЫ ================= */
+/** Подложка активного элемента, плавно перетекающая между позициями (shared layout morph). */
+export function MorphPill({ layoutId, className = "" }: { layoutId: string; className?: string }) {
+  return (
+    <motion.span
+      layoutId={layoutId}
+      aria-hidden="true"
+      className={`pointer-events-none absolute ${className}`}
+      transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.7 }}
+    />
+  );
+}
 interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "primary" | "soft" | "ghost" | "danger";
   size?: "sm" | "md" | "lg";
@@ -451,7 +462,7 @@ export function ConfirmModal({ title, text, confirmLabel, onCancel, onConfirm }:
         <div className="font-display font-bold text-[17px] text-[var(--tx)]">{title}</div>
         <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">{text}</p>
         <div className="flex gap-2 mt-5">
-          <GlassButton variant="soft" className="flex-1" onClick={onCancel}>Отмена</GlassButton>
+          <GlassButton variant="soft" className="flex-1" onClick={onCancel}>{__t("Отмена")}</GlassButton>
           <GlassButton variant="danger" className="flex-1" onClick={onConfirm}>{confirmLabel}</GlassButton>
         </div>
       </motion.div>
@@ -474,6 +485,8 @@ export function MenuRow({ icon, label, onClick, danger = false }: { icon: ReactN
 
 /* ================= Error Boundary ================= */
 import type { ComponentType, ErrorInfo } from "react";
+
+import { translate as __t } from "../lib/i18n";
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
@@ -531,13 +544,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: Error 
       return (
         <div className="relative z-20 h-full flex items-center justify-center p-6">
           <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
-            <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в {name}</div>
+            <div className="font-display font-bold text-[20px] text-[var(--tx)]">{`${__t("Ошибка в")} `}{name}</div>
             <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
-              Не удалось загрузить этот раздел. Ваши данные в безопасности.
-            </p>
+              {__t("Не удалось загрузить этот раздел. Ваши данные в безопасности.")}</p>
             <GlassButton variant="primary" className="mt-5" onClick={() => { this.setState({ error: null }); window.location.reload(); }}>
-              Перезапустить
-            </GlassButton>
+              {__t("Перезапустить")}</GlassButton>
           </div>
         </div>
       );

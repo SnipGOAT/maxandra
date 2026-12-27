@@ -51,3 +51,8 @@ test-results/
 # Android signing (CI secrets only, never commit)
 *.keystore
 android/keystore.properties
+
+# Tauri build outputs
+src-tauri/target/
+src-tauri/gen/
+src-tauri/Cargo.lock

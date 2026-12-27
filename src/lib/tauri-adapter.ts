@@ -7,6 +7,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentUser, getSettings } from "./db";
 import { isRealtimeOpen } from "./net";
 
+import { translate as __t } from "./i18n";
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -165,7 +167,7 @@ export async function initCapacitorPush(): Promise<boolean> {
         if (!notifOn) return;
         void showLocalNotification({
           title: n.title || "MAXandra",
-          body: n.body || "Новое сообщение",
+          body: n.body || __t("Новое сообщение"),
           channel_id: soundOn ? "messages" : "silent",
           sound: soundOn ? "notification_sound" : undefined,
           vibration,
@@ -347,11 +349,11 @@ export async function initLocalNotifications(): Promise<void> {
           /* createChannel есть только на Android: на iOS он reject-ит и раньше
              ломал всю инициализацию (listener и флаг initialized). */
           try {
-            await LocalNotifications.createChannel({ id: "messages", name: "Сообщения", description: "Уведомления о новых сообщениях", importance: 5, sound: "notification_sound", vibration: true });
-            await LocalNotifications.createChannel({ id: "messages_no_vib", name: "Сообщения без вибрации", description: "Уведомления о новых сообщениях без вибрации", importance: 5, sound: "notification_sound", vibration: false });
-            await LocalNotifications.createChannel({ id: "calls_v2", name: "Звонки", description: "Входящие звонки", importance: 5, sound: "notification_sound", vibration: true });
-            await LocalNotifications.createChannel({ id: "calls_v2_no_vib", name: "Звонки без вибрации", description: "Входящие звонки без вибрации", importance: 5, sound: "notification_sound", vibration: false });
-            await LocalNotifications.createChannel({ id: "silent", name: "Без звука", description: "Тихие уведомления", importance: 3, vibration: false });
+            await LocalNotifications.createChannel({ id: "messages", name: __t("Сообщения"), description: __t("Уведомления о новых сообщениях"), importance: 5, sound: "notification_sound", vibration: true });
+            await LocalNotifications.createChannel({ id: "messages_no_vib", name: __t("Сообщения без вибрации"), description: __t("Уведомления о новых сообщениях без вибрации"), importance: 5, sound: "notification_sound", vibration: false });
+            await LocalNotifications.createChannel({ id: "calls_v2", name: __t("Звонки"), description: __t("Входящие звонки"), importance: 5, sound: "notification_sound", vibration: true });
+            await LocalNotifications.createChannel({ id: "calls_v2_no_vib", name: __t("Звонки без вибрации"), description: __t("Входящие звонки без вибрации"), importance: 5, sound: "notification_sound", vibration: false });
+            await LocalNotifications.createChannel({ id: "silent", name: __t("Без звука"), description: __t("Тихие уведомления"), importance: 3, vibration: false });
           } catch (e) { console.warn('[Local Notifications] Channel setup failed:', e); }
         }
         if (!localNotifActionBound) {
@@ -498,17 +500,17 @@ export async function showCallNotification(fromName: string, callId: string, fro
       const { plugin: LocalNotifications } = await loadCapacitorLocal();
       const sound = capacitorPlatform() === "ios" ? "default" : "notification_sound";
       const channelId = capacitorPlatform() === "android" ? androidChannelFor("calls", vibration) : "calls_v2";
-      await LocalNotifications.schedule({ notifications: [{ id: callNotifId(callId), title: "📹 Входящий видеозвонок", body: `От ${fromName}. Нажмите, чтобы принять.`, channelId, sound, ongoing: true, autoCancel: false, extra: { callId, fromUserId, type: "call" } }] });
+      await LocalNotifications.schedule({ notifications: [{ id: callNotifId(callId), title: __t("📹 Входящий видеозвонок"), body: __t("От {0}. Нажмите, чтобы принять.", { 0: fromName }), channelId, sound, ongoing: true, autoCancel: false, extra: { callId, fromUserId, type: "call" } }] });
     } catch (e) { console.warn("[Call Notifications] Capacitor show failed:", e); }
     return;
   }
   const inTauri = ("__TAURI__" in window) || ("__TAURI_INTERNALS__" in window);
   if (!inTauri && "Notification" in window && Notification.permission === "granted") {
-    new Notification("📹 Входящий видеозвонок", { body: `От ${fromName}. Нажмите, чтобы принять.`, icon: "/favicon.ico", badge: "/favicon.ico", tag: "call-notification", requireInteraction: true });
+    new Notification(__t("📹 Входящий видеозвонок"), { body: __t("От {0}. Нажмите, чтобы принять.", { 0: fromName }), icon: "/favicon.ico", badge: "/favicon.ico", tag: "call-notification", requireInteraction: true });
   }
   if (!inTauri) return;
   try {
-    await invoke('show_local_notification', { title: "📹 Входящий видеозвонок", body: `От ${fromName}`, notificationId: callNotifId(callId) });
+    await invoke('show_local_notification', { title: __t("📹 Входящий видеозвонок"), body: __t("От {0}", { 0: fromName }), notificationId: callNotifId(callId) });
   } catch { /* не Tauri-окружение — web Notification уже показан */ }
 }
 

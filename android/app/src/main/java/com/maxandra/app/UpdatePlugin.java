@@ -1,11 +1,19 @@
 package com.maxandra.app;
 
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 
-import androidx.core.content.FileProvider;
+import androidx.core.content.ContextCompat;
+import androidx.core.content.IntentCompat;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -14,36 +22,40 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * Скачивание и установка обновления приложения (APK из GitHub Releases).
- * Скачивание идёт в фоне в cacheDir/update.apk, прогресс — событием "progress"
- * (percent 0..100). Установка открывает системный установщик Android
- * (пользователь подтверждает сам — так требует Android для sideload).
+ * Downloads and installs app updates (APK from GitHub Releases).
+ * Download runs on a background thread into cacheDir/update.apk with "progress" events.
+ * Install uses the PackageInstaller session API (instead of a FileProvider ACTION_VIEW
+ * intent): the system installer reads the APK itself, avoids MIUI "couldn't parse the
+ * package" FileProvider failures and shows its normal confirmation dialog.
  */
 @CapacitorPlugin(name = "AppUpdate")
 public class UpdatePlugin extends Plugin {
 
     private static final String APK_NAME = "update.apk";
-    private static final long MAX_APK_BYTES = 300L * 1024 * 1024; // 300 МБ — защита от бесконечной/подменённой загрузки
+    private static final long MAX_APK_BYTES = 300L * 1024 * 1024;
     private File downloadedFile;
     private volatile boolean downloadCancelled = false;
     private volatile HttpURLConnection activeConnection = null;
     private volatile Thread downloadThread = null;
+    private BroadcastReceiver installReceiver = null;
 
     @PluginMethod
     public void downloadApk(PluginCall call) {
         String urlStr = call.getString("url");
         if (urlStr == null || urlStr.isEmpty()) {
-            call.reject("Не указан URL обновления");
+            call.reject("Update URL is missing");
             return;
         }
-        /* Сериализуем попытки: старый поток отменяется и должен завершиться до
-           старта нового, иначе он удалит/перезапишет уже новый update.apk. */
+        /* Serialize attempts: cancel the previous download and wait for it to stop
+           before starting a new one, otherwise it could delete/overwrite update.apk. */
         Thread prev = downloadThread;
         if (prev != null && prev.isAlive()) {
             downloadCancelled = true;
@@ -53,7 +65,7 @@ public class UpdatePlugin extends Plugin {
             }
             try { prev.join(2500); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
             if (prev.isAlive()) {
-                call.reject("Предыдущая загрузка ещё останавливается. Повторите попытку.");
+                call.reject("Previous download is still stopping. Please try again.");
                 return;
             }
         }
@@ -67,10 +79,10 @@ public class UpdatePlugin extends Plugin {
                     out.delete();
                 }
                 URL url = new URL(urlStr);
-                /* Только HTTPS (исключение — локальная отладка localhost/10.0.2.2). */
+                /* HTTPS only (localhost/emulator loopback is allowed for local debugging). */
                 boolean local = "localhost".equals(url.getHost()) || "127.0.0.1".equals(url.getHost()) || "10.0.2.2".equals(url.getHost());
                 if (!"https".equalsIgnoreCase(url.getProtocol()) && !local) {
-                    savedCall.reject("Обновление можно скачать только по HTTPS");
+                    savedCall.reject("Updates can only be downloaded over HTTPS");
                     return;
                 }
                 conn = (HttpURLConnection) url.openConnection();
@@ -81,21 +93,21 @@ public class UpdatePlugin extends Plugin {
                 conn.setRequestProperty("User-Agent", "MAXandra-Updater");
                 if (downloadCancelled) {
                     out.delete();
-                    savedCall.reject("Загрузка отменена", "DOWNLOAD_CANCELLED");
+                    savedCall.reject("Download cancelled", "DOWNLOAD_CANCELLED");
                     return;
                 }
                 int code = conn.getResponseCode();
                 if (code < 200 || code >= 300) {
-                    savedCall.reject("Сервер обновления ответил с кодом " + code);
+                    savedCall.reject("Update server responded with code " + code);
                     return;
                 }
                 if (!"https".equalsIgnoreCase(conn.getURL().getProtocol()) && !local) {
-                    savedCall.reject("Редирект обновления не на HTTPS");
+                    savedCall.reject("Update redirect is not HTTPS");
                     return;
                 }
                 long total = conn.getContentLengthLong();
                 if (total > MAX_APK_BYTES) {
-                    savedCall.reject("Файл обновления слишком большой");
+                    savedCall.reject("Update file is too large");
                     return;
                 }
                 long downloaded = 0;
@@ -109,7 +121,7 @@ public class UpdatePlugin extends Plugin {
                         if (downloadCancelled) {
                             fos.close();
                             out.delete();
-                            savedCall.reject("Загрузка отменена", "DOWNLOAD_CANCELLED");
+                            savedCall.reject("Download cancelled", "DOWNLOAD_CANCELLED");
                             return;
                         }
                         fos.write(buf, 0, n);
@@ -117,7 +129,7 @@ public class UpdatePlugin extends Plugin {
                         if (downloaded > MAX_APK_BYTES) {
                             fos.close();
                             out.delete();
-                            savedCall.reject("Файл обновления слишком большой");
+                            savedCall.reject("Update file is too large");
                             return;
                         }
                         if (total > 0) {
@@ -135,7 +147,18 @@ public class UpdatePlugin extends Plugin {
                 }
                 if (downloadCancelled) {
                     out.delete();
-                    savedCall.reject("Загрузка отменена", "DOWNLOAD_CANCELLED");
+                    savedCall.reject("Download cancelled", "DOWNLOAD_CANCELLED");
+                    return;
+                }
+                /* Reject truncated/corrupted downloads before handing them to the installer. */
+                if (total > 0 && downloaded != total) {
+                    out.delete();
+                    savedCall.reject("Update download is incomplete (" + downloaded + " of " + total + " bytes)");
+                    return;
+                }
+                if (!isValidUpdateApk(out)) {
+                    out.delete();
+                    savedCall.reject("Downloaded file is not a valid MAXandra update package");
                     return;
                 }
                 downloadedFile = out;
@@ -146,10 +169,10 @@ public class UpdatePlugin extends Plugin {
             } catch (Exception e) {
                 if (downloadCancelled) {
                     out.delete();
-                    savedCall.reject("Загрузка отменена", "DOWNLOAD_CANCELLED");
+                    savedCall.reject("Download cancelled", "DOWNLOAD_CANCELLED");
                 } else {
                     out.delete();
-                    savedCall.reject("Не удалось скачать обновление: " + e.getMessage());
+                    savedCall.reject("Could not download update: " + e.getMessage());
                 }
             } finally {
                 activeConnection = null;
@@ -158,6 +181,19 @@ public class UpdatePlugin extends Plugin {
         }, "maxandra-update-download");
         downloadThread = worker;
         worker.start();
+    }
+
+    /** Parses the APK archive and checks it is a package for this app. */
+    private boolean isValidUpdateApk(File apk) {
+        try {
+            apk.setReadable(true, false);
+            PackageManager pm = getContext().getPackageManager();
+            PackageInfo info = pm.getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+            return info != null && info.packageName != null
+                    && getContext().getPackageName().equals(info.packageName);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @PluginMethod
@@ -188,31 +224,158 @@ public class UpdatePlugin extends Plugin {
             apk = new File(getContext().getCacheDir(), APK_NAME);
         }
         if (!apk.exists() || apk.length() == 0) {
-            call.reject("Файл обновления не найден. Скачайте обновление ещё раз.");
+            call.reject("Update file not found. Please download the update again.");
             return;
         }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    && !getContext().getPackageManager().canRequestPackageInstalls()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !getContext().getPackageManager().canRequestPackageInstalls()) {
+            try {
                 Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + getContext().getPackageName()));
                 settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 getContext().startActivity(settings);
-                call.reject("Разрешите установку из MAXandra в настройках Android и нажмите «Установить» ещё раз.",
-                        "INSTALL_PERMISSION");
-                return;
-            }
-            Uri uri = FileProvider.getUriForFile(getContext(),
-                    getContext().getPackageName() + ".fileprovider", apk);
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
-            JSObject obj = new JSObject();
-            obj.put("opened", true);
-            call.resolve(obj);
-        } catch (Exception e) {
-            call.reject("Не удалось открыть установщик: " + e.getMessage());
+            } catch (Exception ignored) { /* settings screen unavailable */ }
+            call.reject("Allow installs from MAXandra in Android settings, then tap Install again.",
+                    "INSTALL_PERMISSION");
+            return;
         }
+        final File apkFile = apk;
+        final long expectedSize = apkFile.length();
+        new Thread(() -> {
+            PackageInstaller.Session session = null;
+            try {
+                if (!isValidUpdateApk(apkFile)) {
+                    apkFile.delete();
+                    downloadedFile = null;
+                    call.reject("The update file is corrupted. Please download it again.");
+                    return;
+                }
+                Context ctx = getContext();
+                PackageInstaller installer = ctx.getPackageManager().getPackageInstaller();
+                if (installer == null) {
+                    call.reject("The system installer is unavailable");
+                    return;
+                }
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setSize(expectedSize);
+                int sessionId = installer.createSession(params);
+                session = installer.openSession(sessionId);
+                long written = 0;
+                try (InputStream in = new FileInputStream(apkFile);
+                     OutputStream out = session.openWrite("base.apk", 0, expectedSize)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                        written += n;
+                    }
+                    out.flush();
+                    session.fsync(out);
+                }
+                if (written != expectedSize) {
+                    throw new IllegalStateException("APK copy is incomplete");
+                }
+                registerInstallReceiver(call, sessionId);
+                Intent statusIntent = new Intent(ctx.getPackageName() + ".INSTALL_STATUS");
+                statusIntent.setPackage(ctx.getPackageName());
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE;
+                PendingIntent pending = PendingIntent.getBroadcast(ctx, sessionId, statusIntent, piFlags);
+                session.commit(pending.getIntentSender());
+                session = null;
+                JSObject obj = new JSObject();
+                obj.put("opened", true);
+                obj.put("sessionId", sessionId);
+                call.resolve(obj);
+            } catch (Exception e) {
+                if (session != null) {
+                    try { session.abandon(); } catch (Exception ignored) { /* noop */ }
+                }
+                String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                call.reject("Could not start the installer: " + msg);
+            }
+        }, "maxandra-update-install").start();
+    }
+
+    private void registerInstallReceiver(PluginCall call, int sessionId) {
+        unregisterInstallReceiver();
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+                String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    /* System confirmation dialog: launch the installer's own activity. */
+                    Intent confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent.class);
+                    if (confirm != null) {
+                        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        try { context.startActivity(confirm); } catch (Exception e) {
+                            emitInstallStatus("failure", "Could not open the confirmation dialog", status);
+                            unregisterInstallReceiver();
+                        }
+                    } else {
+                        emitInstallStatus("failure", "Installer confirmation is missing", status);
+                        unregisterInstallReceiver();
+                    }
+                    return;
+                }
+                unregisterInstallReceiver();
+                if (status == PackageInstaller.STATUS_SUCCESS) {
+                    emitInstallStatus("success", "", status);
+                } else {
+                    emitInstallStatus("failure", installErrorMessage(status, message), status);
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(getContext().getPackageName() + ".INSTALL_STATUS");
+        try {
+            ContextCompat.registerReceiver(getContext(), receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+            installReceiver = receiver;
+        } catch (Exception e) {
+            installReceiver = null;
+        }
+    }
+
+    private void unregisterInstallReceiver() {
+        BroadcastReceiver r = installReceiver;
+        installReceiver = null;
+        if (r != null) {
+            try { getContext().unregisterReceiver(r); } catch (Exception ignored) { /* noop */ }
+        }
+    }
+
+    private void emitInstallStatus(String status, String message, int code) {
+        JSObject data = new JSObject();
+        data.put("status", status);
+        data.put("message", message == null ? "" : message);
+        data.put("code", code);
+        notifyListeners("installStatus", data);
+    }
+
+    private String installErrorMessage(int status, String fallback) {
+        switch (status) {
+            case PackageInstaller.STATUS_FAILURE_BLOCKED:
+                return "Install was blocked by the system";
+            case PackageInstaller.STATUS_FAILURE_ABORTED:
+                return "Install was cancelled";
+            case PackageInstaller.STATUS_FAILURE_CONFLICT:
+                return "The update conflicts with the installed app";
+            case PackageInstaller.STATUS_FAILURE_STORAGE:
+                return "Not enough storage to install the update";
+            case PackageInstaller.STATUS_FAILURE_INCOMPATIBLE:
+                return "The update is not compatible with this device";
+            case PackageInstaller.STATUS_FAILURE_TIMEOUT:
+                return "Install timed out";
+            case PackageInstaller.STATUS_FAILURE_INVALID:
+                return "The update package is invalid or corrupted";
+            default:
+                return fallback != null && !fallback.isEmpty() ? fallback : "The update could not be installed";
+        }
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        unregisterInstallReceiver();
+        super.handleOnDestroy();
     }
 }

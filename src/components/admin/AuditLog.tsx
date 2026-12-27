@@ -13,6 +13,8 @@ import {
 } from "./AdminUI";
 import { IconDownload, IconRefreshCw, IconSearch } from "../ui";
 
+import { translate as __t } from "../../lib/i18n";
+
 interface AuditEntry {
   id: string;
   admin_id: string;
@@ -78,7 +80,7 @@ export function AdminAudit() {
       setTotal(data.total || 0);
       setPages(Math.max(1, data.pages || 1));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить аудит");
+      setError(err instanceof Error ? err.message : __t("Не удалось загрузить аудит"));
     } finally {
       setLoading(false);
     }
@@ -115,11 +117,11 @@ export function AdminAudit() {
         all.push(...chunk);
         if (!chunk.length) break;
       }
-      const head = ["Время", "Админ", "Действие", "Тип цели", "Цель", "IP", "Детали"];
+      const head = [__t("Время"), __t("Админ"), __t("Действие"), __t("Тип цели"), __t("Цель"), "IP", __t("Детали")];
       const rows = all.map((l) => [
         new Date(l.created_at).toISOString(),
         l.admin_username || l.admin_id,
-        ACTION_LABEL[l.action] || l.action,
+        __t(ACTION_LABEL[l.action] || l.action),
         l.target_type || "",
         l.target_id || "",
         l.ip || "",
@@ -136,7 +138,7 @@ export function AdminAudit() {
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось экспортировать журнал");
+      setError(err instanceof Error ? err.message : __t("Не удалось экспортировать журнал"));
     } finally {
       setExporting(false);
     }
@@ -145,18 +147,16 @@ export function AdminAudit() {
   return (
     <div className="space-y-4 max-w-[1200px]">
       <AdminPageHeader
-        title="Аудит действий"
-        description="Каждое действие администратора фиксируется: кто, что, когда, с какого IP."
+        title={__t("Аудит действий")}
+        description={__t("Каждое действие администратора фиксируется: кто, что, когда, с какого IP.")}
         actions={
           <>
             <AdminButton onClick={() => void exportCsv()} disabled={logs.length === 0 || exporting}>
               <IconDownload size={15} />
-              Экспорт CSV
-            </AdminButton>
+              {__t("Экспорт CSV")}</AdminButton>
             <AdminButton onClick={() => void load()}>
               <IconRefreshCw size={15} />
-              Обновить
-            </AdminButton>
+              {__t("Обновить")}</AdminButton>
           </>
         }
       />
@@ -167,43 +167,43 @@ export function AdminAudit() {
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]">
               <IconSearch size={16} />
             </span>
-            <input className="field pl-9" placeholder="ID администратора" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input className="field pl-9" placeholder={__t("ID администратора")} value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           <select className="field md:w-[230px]" value={action} onChange={(e) => setAction(e.target.value)}>
-            <option value="">Все действия</option>
+            <option value="">{__t("Все действия")}</option>
             {Object.entries(ACTION_LABEL).map(([id, label]) => (
-              <option key={id} value={id}>{label}</option>
+              <option key={id} value={id}>{__t(label)}</option>
             ))}
           </select>
           <select className="field md:w-[160px]" value={targetType} onChange={(e) => setTargetType(e.target.value)}>
-            <option value="">Все цели</option>
-            <option value="user">Пользователь</option>
-            <option value="chat">Чат</option>
-            <option value="message">Сообщение</option>
-            <option value="system">Система</option>
-            <option value="settings">Настройки</option>
+            <option value="">{__t("Все цели")}</option>
+            <option value="user">{__t("Пользователь")}</option>
+            <option value="chat">{__t("Чат")}</option>
+            <option value="message">{__t("Сообщение")}</option>
+            <option value="system">{__t("Система")}</option>
+            <option value="settings">{__t("Настройки")}</option>
           </select>
         </div>
 
         <div className="mt-3 text-[11px] text-[var(--tx-faint)]">
-          Записей: <span className="font-bold text-[var(--tx-dim)]">{total}</span>
+          {`${__t("Записей:")} `}<span className="font-bold text-[var(--tx-dim)]">{total}</span>
         </div>
 
         {error && <div className="mt-3"><AdminError text={error} onRetry={() => void load()} /></div>}
         {loading ? (
           <AdminLoading />
         ) : logs.length === 0 ? (
-          <AdminEmpty text="Журнал пока пуст." />
+          <AdminEmpty text={__t("Журнал пока пуст.")} />
         ) : (
           <div className="mt-2">
-            <AdminTable head={["Время", "Администратор", "Действие", "Цель", "IP"]}>
+            <AdminTable head={[__t("Время"), __t("Администратор"), __t("Действие"), __t("Цель"), "IP"]}>
               {logs.map((l) => (
                 <tr key={l.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                   <td className="px-3 py-2.5 text-[11px] text-[var(--tx-dim)] whitespace-nowrap">{adminDate(l.created_at)}</td>
                   <td className="px-3 py-2.5 text-[11.5px] text-[var(--tx-dim)] truncate max-w-[160px]">@{l.admin_username || l.admin_id}</td>
                   <td className="px-3 py-2.5">
                     <AdminBadge tone={l.action.startsWith("delete") || l.action === "ban_user" ? "danger" : "neutral"}>
-                      {ACTION_LABEL[l.action] || l.action}
+                      {__t(ACTION_LABEL[l.action] || l.action)}
                     </AdminBadge>
                     {l.details && <div className="text-[10px] text-[var(--tx-faint)] truncate max-w-[280px] mt-0.5" title={l.details}>{l.details}</div>}
                   </td>
@@ -216,10 +216,10 @@ export function AdminAudit() {
             </AdminTable>
 
             <div className="flex items-center justify-between mt-3">
-              <span className="text-[11px] text-[var(--tx-faint)]">Страница {page} из {pages}</span>
+              <span className="text-[11px] text-[var(--tx-faint)]">{`${__t("Страница")} `}{page} {`${__t("из")} `}{pages}</span>
               <div className="flex gap-2">
-                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Назад</AdminButton>
-                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>Вперёд</AdminButton>
+                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{__t("Назад")}</AdminButton>
+                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>{__t("Вперёд")}</AdminButton>
               </div>
             </div>
           </div>

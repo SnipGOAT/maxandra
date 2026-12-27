@@ -6,6 +6,8 @@ import { fileToDataURL, formatBytes } from "../lib/utils";
 import { GlassButton, IconListMusic, IconMusic, IconPause, IconPin, IconPlay, IconPlus, IconTrash, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose } from "./ui";
 import { useApp } from "../state/store";
 
+import { translate as __t } from "../lib/i18n";
+
 /* Любимая музыка в профиле: закреплённый трек + все добавленные песни.
    Любой пользователь может открыть чужой профиль и воспроизвести треки —
    звук идёт через общий глобальный плеер (GlobalPlayerBar). */
@@ -33,7 +35,7 @@ function TrackItem({ track, own, featured, busy, playBusy, onPlayTrack, onPin, o
   const toggle = () => {
     if (isCurrent) { globalPlayer.toggle(); return; }
     if (onPlayTrack) { onPlayTrack(track); return; }
-    if (url) globalPlayer.playTrack({ src: url, title: track.title, subtitle: track.artist || "Любимая музыка", kind: "audio", fileRef: track.fileRef });
+    if (url) globalPlayer.playTrack({ src: url, title: track.title, subtitle: track.artist || __t("Любимая музыка"), kind: "audio", fileRef: track.fileRef });
   };
   const playClass = featured
     ? "w-12 h-12 rounded-full flex items-center justify-center shrink-0 control-motion cursor-pointer bg-[var(--acc)] text-[var(--acc-ink)] disabled:opacity-50 disabled:cursor-not-allowed"
@@ -47,32 +49,31 @@ function TrackItem({ track, own, featured, busy, playBusy, onPlayTrack, onPin, o
         ? "glass-soft rounded-2xl p-3 flex items-center gap-3"
         : "rounded-xl px-1.5 py-2 flex items-center gap-2.5 hover:bg-[var(--g-hover)] control-motion"}
     >
-      <button type="button" onClick={toggle} disabled={(!url && !track.fileRef) || !!playBusy} aria-label={playing ? `Пауза: ${track.title}` : `Воспроизвести: ${track.title}`}
-        title={playing ? "Пауза" : "Воспроизвести"} className={playClass}>
+      <button type="button" onClick={toggle} disabled={(!url && !track.fileRef) || !!playBusy} aria-label={playing ? __t("Пауза: {0}", { 0: track.title }) : __t("Воспроизвести: {0}", { 0: track.title })}
+        title={playing ? __t("Пауза") : __t("Воспроизвести")} className={playClass}>
         {playBusy ? <Spinner size={featured ? 18 : 13} /> : playing ? <IconPause size={iconSize} /> : <IconPlay size={iconSize} />}
       </button>
       <div className="min-w-0 flex-1">
         {featured && (
           <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-[var(--acc)] mb-0.5">
-            <IconPin size={12} /> Закреплённый трек
-          </div>
+            <IconPin size={12} /> {__t("Закреплённый трек")}</div>
         )}
         <div className={`font-bold text-[var(--tx)] truncate ${featured ? "text-[14.5px]" : "text-[13px]"}`} title={track.title}>{track.title}</div>
         <div className="text-[11.5px] text-[var(--tx-dim)] truncate mt-0.5" title={track.artist || undefined}>
-          {track.artist || "Без исполнителя"}
+          {track.artist || __t("Без исполнителя")}
         </div>
       </div>
       {own && (
         <div className="flex items-center gap-1 shrink-0">
           <button type="button" onClick={() => onPin?.(track)} disabled={busy}
-            aria-label={track.pinned ? `Открепить трек: ${track.title}` : `Закрепить трек: ${track.title}`}
+            aria-label={track.pinned ? __t("Открепить трек: {0}", { 0: track.title }) : __t("Закрепить трек: {0}", { 0: track.title })}
             aria-pressed={track.pinned}
-            title={track.pinned ? "Открепить" : "Закрепить"}
+            title={track.pinned ? __t("Открепить") : __t("Закрепить")}
             className={`p-2 rounded-full glass-soft control-motion cursor-pointer disabled:opacity-50 ${track.pinned ? "text-[var(--acc)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)]"}`}>
             <IconPin size={15} />
           </button>
           <button type="button" onClick={() => onDelete?.(track)} disabled={busy}
-            aria-label={`Удалить трек: ${track.title}`} title="Удалить трек"
+            aria-label={__t("Удалить трек: {0}", { 0: track.title })} title={__t("Удалить трек")}
             className="p-2 rounded-full glass-soft text-[var(--tx-dim)] hover:text-[var(--danger)] control-motion cursor-pointer disabled:opacity-50">
             <IconTrash size={15} />
           </button>
@@ -99,7 +100,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
     setLoading(true);
     void net.apiUserMusic(userId)
       .then((list) => { if (alive) { setTracks(list); setLoadError(null); } })
-      .catch((e: unknown) => { if (alive) setLoadError(e instanceof Error ? e.message : "Не удалось загрузить музыку"); })
+      .catch((e: unknown) => { if (alive) setLoadError(e instanceof Error ? e.message : __t("Не удалось загрузить музыку")); })
       .finally(() => { if (alive) setLoading(false); });
     const onChanged = () => { void net.apiUserMusic(userId).then((list) => { if (alive) { setTracks(list); setLoadError(null); } }).catch(() => { /* временная ошибка */ }); };
     window.addEventListener("maxandra:music-changed", onChanged);
@@ -110,19 +111,19 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
 
   const pickFile = (f: File | undefined) => {
     if (!f) return;
-    if (!net.isServer()) { pushToast("error", "Добавление музыки доступно при подключении к серверу"); return; }
+    if (!net.isServer()) { pushToast("error", __t("Добавление музыки доступно при подключении к серверу")); return; }
     const okMime = f.type.startsWith("audio/") || /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|webm)$/i.test(f.name || "");
-    if (!okMime) { pushToast("error", "Можно добавить только аудиофайл"); return; }
-    if (f.size <= 0) { pushToast("error", "Пустой аудиофайл"); return; }
-    if (f.size > 20 * 1024 * 1024) { pushToast("error", "Аудиофайл до 20 МБ"); return; }
-    const base = (f.name || "Трек").replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 120) || "Трек";
+    if (!okMime) { pushToast("error", __t("Можно добавить только аудиофайл")); return; }
+    if (f.size <= 0) { pushToast("error", __t("Пустой аудиофайл")); return; }
+    if (f.size > 20 * 1024 * 1024) { pushToast("error", __t("Аудиофайл до 20 МБ")); return; }
+    const base = (f.name || __t("Трек")).replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 120) || __t("Трек");
     setPinNow(false);
     setPending({ file: f, title: base, artist: "" });
   };
 
   const submitTrack = async () => {
     if (!pending || busy) return;
-    const title = pending.title.trim().slice(0, 120) || pending.file.name.replace(/\.[^.]+$/, "").slice(0, 120) || "Трек";
+    const title = pending.title.trim().slice(0, 120) || pending.file.name.replace(/\.[^.]+$/, "").slice(0, 120) || __t("Трек");
     const artist = pending.artist.trim().slice(0, 120);
     setBusy(true);
     try {
@@ -133,10 +134,10 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
       setTracks(list);
       setPending(null);
       setPinNow(false);
-      pushToast("success", pinNow ? "Трек добавлен и закреплён" : "Трек добавлен в профиль", title);
+      pushToast("success", pinNow ? __t("Трек добавлен и закреплён") : __t("Трек добавлен в профиль"), title);
       window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
-      pushToast("error", "Не удалось добавить трек", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось добавить трек"), e instanceof Error ? e.message : undefined);
     } finally { setBusy(false); }
   };
 
@@ -152,7 +153,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
       }));
       const ok = pairs.filter((p) => p.src);
       let idx = ok.findIndex((p) => p.item.id === clicked.id);
-      if (idx < 0) { pushToast("error", "Не удалось открыть аудиофайл"); return; }
+      if (idx < 0) { pushToast("error", __t("Не удалось открыть аудиофайл")); return; }
       const queue = ok.map(({ item, src }) => ({
         src, title: item.title, subtitle: item.artist || undefined, kind: "audio" as const,
         userTrackId: item.id, fileRef: item.fileRef, ownerId: userId,
@@ -171,10 +172,10 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
       setTracks((prev) => prev.map((t) => ({ ...t, pinned: pinned && t.id === track.id })));
       const list = await net.apiUserMusic(userId);
       if (list.length) setTracks(list);
-      pushToast("success", pinned ? "Трек закреплён" : "Закрепление снято", track.title);
+      pushToast("success", pinned ? __t("Трек закреплён") : __t("Закрепление снято"), track.title);
       window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
-      pushToast("error", "Не удалось изменить закрепление", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось изменить закрепление"), e instanceof Error ? e.message : undefined);
     } finally { setBusyId(null); }
   };
 
@@ -186,10 +187,10 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
       setTracks((prev) => prev.filter((t) => t.id !== track.id));
       if (globalPlayer.getState().track?.userTrackId === track.id) globalPlayer.close();
       else globalPlayer.removeByFileRef(track.fileRef);
-      pushToast("success", "Трек удалён из профиля", track.title);
+      pushToast("success", __t("Трек удалён из профиля"), track.title);
       window.dispatchEvent(new Event("maxandra:music-changed"));
     } catch (e) {
-      pushToast("error", "Не удалось удалить трек", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось удалить трек"), e instanceof Error ? e.message : undefined);
     } finally { setBusyId(null); }
   };
 
@@ -203,22 +204,21 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
           <IconMusic size={18} />
         </span>
         <span className="min-w-[140px] flex-1">
-          <span className="block font-bold text-[14px] text-[var(--tx)]">Любимая музыка</span>
+          <span className="block font-bold text-[14px] text-[var(--tx)]">{__t("Любимая музыка")}</span>
           <span className="block text-[11.5px] text-[var(--tx-faint)] mt-0.5">
-            {loadError ? loadError : tracks.length > 0 ? "Закреплённый трек и все добавленные песни" : own ? "Добавьте любимые треки — их увидят в вашем профиле" : "Пользователь пока не добавил треки"}
+            {loadError ? loadError : tracks.length > 0 ? __t("Закреплённый трек и все добавленные песни") : own ? __t("Добавьте любимые треки — их увидят в вашем профиле") : __t("Пользователь пока не добавил треки")}
           </span>
         </span>
         <div className="flex items-center gap-1.5 shrink-0">
-          <GlassButton variant="ghost" size="sm" onClick={() => globalPlayer.openPlaylist({ type: "user", userId })} aria-label="Открыть плейлист" title="Открыть плейлист">
+          <GlassButton variant="ghost" size="sm" onClick={() => globalPlayer.openPlaylist({ type: "user", userId })} aria-label={__t("Открыть плейлист")} title={__t("Открыть плейлист")}>
             <IconListMusic size={15} />
           </GlassButton>
           {own && (
             <>
-              <GlassButton variant="soft" size="sm" onClick={() => fileRef.current?.click()} aria-label="Добавить трек в профиль">
-                <IconPlus size={15} /> Добавить
-              </GlassButton>
+              <GlassButton variant="soft" size="sm" onClick={() => fileRef.current?.click()} aria-label={__t("Добавить трек в профиль")}>
+                <IconPlus size={15} /> {__t("Добавить")}</GlassButton>
               <input ref={fileRef} type="file" accept="audio/*,.mp3,.wav,.ogg,.opus,.m4a,.aac,.flac,.weba,.webm" hidden
-                aria-label="Аудиофайл для профиля"
+                aria-label={__t("Аудиофайл для профиля")}
                 onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ""; }} />
             </>
           )}
@@ -229,7 +229,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
           <div className="flex items-center justify-center py-5"><Spinner size={22} /></div>
         ) : tracks.length === 0 ? (
           <div className="text-center text-[12.5px] text-[var(--tx-faint)] py-3">
-            {own ? "Любимой музыки пока нет — нажмите «Добавить»" : "Треков пока нет"}
+            {own ? __t("Любимой музыки пока нет — нажмите «Добавить»") : __t("Треков пока нет")}
           </div>
         ) : (
           <div className="space-y-2">
@@ -238,7 +238,7 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
             )}
             {rest.length > 0 && (
               <div className="space-y-1">
-                {pinned && <div className="text-[11px] font-bold text-[var(--tx-faint)] px-1.5 pt-1">Ранее добавленные</div>}
+                {pinned && <div className="text-[11px] font-bold text-[var(--tx-faint)] px-1.5 pt-1">{__t("Ранее добавленные")}</div>}
                 {rest.map((t) => (
                   <TrackItem key={t.id} track={t} own={own} busy={busyId === t.id} playBusy={playBusyId === t.id} onPlayTrack={(t) => void playTrackInQueue(t)} onPin={togglePin} onDelete={deleteTrack} />
                 ))}
@@ -251,26 +251,26 @@ export default function ProfileMusic({ userId, own = false }: { userId: string; 
       {pending && (
         <ModalPortal>
         <div className="fixed inset-0 z-[85] flex items-center justify-center p-4" style={MODAL_BACKDROP} onClick={() => { if (!busy) setPending(null); }}>
-          <div role="dialog" aria-modal="true" aria-label="Добавить трек в профиль"
+          <div role="dialog" aria-modal="true" aria-label={__t("Добавить трек в профиль")}
             className="glass-panel rounded-[var(--radius-panel)] p-5 w-full max-w-[420px]" onClick={(e) => e.stopPropagation()}>
-            <div className="font-display font-bold text-[17px] text-[var(--tx)]">Добавить трек</div>
+            <div className="font-display font-bold text-[17px] text-[var(--tx)]">{__t("Добавить трек")}</div>
             <p className="text-[12px] text-[var(--tx-faint)] mt-1 mb-4 truncate">{pending.file.name} · {formatBytes(pending.file.size)}</p>
-            <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">Название трека</label>
-            <input className="field mb-3" value={pending.title} maxLength={120} autoFocus aria-label="Название трека"
+            <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">{__t("Название трека")}</label>
+            <input className="field mb-3" value={pending.title} maxLength={120} autoFocus aria-label={__t("Название трека")}
               onChange={(e) => setPending((p) => p ? { ...p, title: e.target.value } : p)} />
-            <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">Исполнитель (необязательно)</label>
-            <input className="field mb-3" value={pending.artist} maxLength={120} aria-label="Исполнитель"
+            <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">{__t("Исполнитель (необязательно)")}</label>
+            <input className="field mb-3" value={pending.artist} maxLength={120} aria-label={__t("Исполнитель")}
               onChange={(e) => setPending((p) => p ? { ...p, artist: e.target.value } : p)} />
             <div className="glass-soft rounded-xl p-1 flex gap-1 mb-4">
               <button type="button" disabled={busy} aria-pressed={!pinNow} onClick={() => setPinNow(false)}
-                className={`liquid-segment flex-1 ${!pinNow ? "is-active" : ""}`}>Просто в список</button>
+                className={`liquid-segment flex-1 ${!pinNow ? "is-active" : ""}`}>{__t("Просто в список")}</button>
               <button type="button" disabled={busy} aria-pressed={pinNow} onClick={() => setPinNow(true)}
-                className={`liquid-segment flex-1 ${pinNow ? "is-active" : ""}`}>Закрепить сразу</button>
+                className={`liquid-segment flex-1 ${pinNow ? "is-active" : ""}`}>{__t("Закрепить сразу")}</button>
             </div>
             <div className="flex gap-2">
-              <GlassButton variant="soft" className="flex-1" onClick={() => setPending(null)} disabled={busy}>Отмена</GlassButton>
+              <GlassButton variant="soft" className="flex-1" onClick={() => setPending(null)} disabled={busy}>{__t("Отмена")}</GlassButton>
               <GlassButton variant="primary" className="flex-1" onClick={() => void submitTrack()} disabled={busy}>
-                {busy ? <Spinner size={16} /> : "Добавить в профиль"}
+                {busy ? <Spinner size={16} /> : __t("Добавить в профиль")}
               </GlassButton>
             </div>
           </div>
@@ -300,7 +300,7 @@ export function PinnedMusicPill({ userId }: { userId: string }) {
 
   return (
     <button type="button" onClick={() => globalPlayer.openPlaylist({ type: "user", userId })} data-music-pill
-      aria-label={`Открыть плейлист: ${track.title}`} title="Открыть плейлист"
+      aria-label={__t("Открыть плейлист: {0}", { 0: track.title })} title={__t("Открыть плейлист")}
       className="mt-2.5 max-w-full inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 glass-soft text-[12px] font-semibold text-[var(--tx)] cursor-pointer control-motion">
       <span className="text-[var(--acc)] shrink-0"><IconMusic size={14} /></span>
       <span className="truncate min-w-0">{track.artist ? `${track.artist} - ` : ""}{track.title}</span>

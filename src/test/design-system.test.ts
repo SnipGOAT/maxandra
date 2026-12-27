@@ -490,24 +490,29 @@ describe("ChatParts bubble source contract", () => {
 
 describe("all production screens follow the glass performance contract", () => {
   const sources = [
-    ...productionComponentSources("src/components").map((item) => item.source),
-    readFileSync("src/App.tsx", "utf8"),
+    ...productionComponentSources("src/components").map((item) => ({ path: item.path, source: item.source })),
+    { path: "src/App.tsx", source: readFileSync("src/App.tsx", "utf8") },
   ];
 
   it("has no inline blur, heavy shadows, layout animations or unsupported transitions", () => {
-    for (const source of sources) {
+    for (const { path, source } of sources) {
       expect(source).not.toMatch(/\bbackdropFilter\b|backdrop-filter\s*:/);
       expect(source).not.toMatch(/\bboxShadow\s*:/);
       expect(source).not.toMatch(/\btransition-(?:all|colors|shadow|transform)\b/);
       expect(source).not.toMatch(/\btransition-\[/);
-      expect(source).not.toMatch(/\blayoutId\s*=/);
+      /* Shared-layout Morph (layoutId) разрешён только в едином примитиве MorphPill (ui.tsx):
+         он используется для маленьких подложек вкладок/сегментов, а не для тяжёлых списков. */
+      if (path.endsWith("ui.tsx")) expect(source.match(/\blayoutId\s*=/g)?.length ?? 0).toBe(1);
+      else for (const line of source.split("\n")) {
+        if (/\blayoutId\s*=/.test(line)) expect(line).toMatch(/<MorphPill\b[^>]*\blayoutId\s*=/);
+      }
       expect(source).not.toMatch(/\b(?:initial|animate|exit)=\{\{[^}]*(?:width|height)\b/);
       expect(source).not.toMatch(/(?:group-)?hover:scale-/);
     }
   });
 
   it("does not use inline decorative gradients outside theme previews", () => {
-    for (const source of sources) {
+    for (const { source } of sources) {
       const withoutSwatches = source.replace(/const THEME_SWATCHES[\s\S]*?\n\];/, "");
       expect(withoutSwatches).not.toMatch(/(?:linear|radial)-gradient\(/i);
       expect(withoutSwatches).not.toMatch(/bg-gradient-to-/);
@@ -515,7 +520,7 @@ describe("all production screens follow the glass performance contract", () => {
   });
 
   it("does not reference the removed legacy accent gradient token", () => {
-    for (const source of sources) expect(source).not.toMatch(/--acc-grad/);
+    for (const { source } of sources) expect(source).not.toMatch(/--acc-grad/);
     expect(css).not.toMatch(/--acc-grad/);
   });
 });
@@ -527,7 +532,7 @@ describe("production Toggle accessibility contract", () => {
     );
     const byFile = (name: string) => callers.filter((caller) => caller.path.endsWith(name));
 
-    expect(byFile("SettingsScreen.tsx")).toHaveLength(11);
+    expect(byFile("SettingsScreen.tsx")).toHaveLength(16);
     expect(byFile("AuthScreen.tsx")).toHaveLength(1);
     expect(callers.length).toBeGreaterThan(11);
     for (const caller of callers) {

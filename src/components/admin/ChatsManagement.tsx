@@ -17,6 +17,8 @@ import {
 } from "./AdminUI";
 import { IconClose, IconEye, IconLock, IconLockOpen, IconRefreshCw, IconSearch, IconTrash } from "../ui";
 
+import { translate as __t } from "../../lib/i18n";
+
 type ChatMode = "all" | "group" | "channel";
 
 interface AdminChat {
@@ -79,7 +81,7 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
       setTotal(data.total || 0);
       setPages(Math.max(1, data.pages || 1));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить чаты");
+      setError(err instanceof Error ? err.message : __t("Не удалось загрузить чаты"));
     } finally {
       setLoading(false);
     }
@@ -119,7 +121,7 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
       if (data.chat) setSelected({ ...chat, ...data.chat });
     } catch (err) {
       if (seq !== detailSeqRef.current) return;
-      pushToast("error", "Не удалось открыть чат", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Не удалось открыть чат"), err instanceof Error ? err.message : "");
     } finally {
       if (seq === detailSeqRef.current) setDetailLoading(false);
     }
@@ -137,7 +139,7 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
         setDetail(data);
         if (data.chat) setSelected(data.chat);
       })
-      .catch((err) => pushToast("error", "Чат не найден", err instanceof Error ? err.message : ""))
+      .catch((err) => pushToast("error", __t("Чат не найден"), err instanceof Error ? err.message : ""))
       .finally(() => { if (!cancelled) setDetailLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -148,81 +150,80 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
     try {
       await net.adminPost(`/chats/${chat.id}/freeze`, { frozen: !frozen });
       setSelected((s) => (s && s.id === chat.id ? { ...s, frozen: frozen ? 0 : 1 } : s));
-      pushToast("success", frozen ? "Чат разморожен" : "Чат заморожен: отправка сообщений запрещена");
+      pushToast("success", frozen ? __t("Чат разморожен") : __t("Чат заморожен: отправка сообщений запрещена"));
       await load();
       if (selected?.id === chat.id) void openDetail(chat);
     } catch (err) {
-      pushToast("error", "Ошибка заморозки", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка заморозки"), err instanceof Error ? err.message : "");
     }
   };
 
   const deleteChat = async (chat: AdminChat) => {
-    if (!window.confirm(`Удалить чат «${chat.title || chat.id}» со всеми сообщениями?`)) return;
+    if (!window.confirm(__t("Удалить чат «{0}» со всеми сообщениями?", { 0: chat.title || chat.id }))) return;
     try {
       await net.adminPost(`/chats/${chat.id}/delete`, {});
-      pushToast("success", "Чат удалён");
+      pushToast("success", __t("Чат удалён"));
       setSelected(null);
       await load();
     } catch (err) {
-      pushToast("error", "Ошибка удаления чата", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка удаления чата"), err instanceof Error ? err.message : "");
     }
   };
 
   const removeMember = async (chatId: string, userId: string) => {
     try {
       await net.adminPost(`/chats/${chatId}/members/${userId}/remove`, {});
-      pushToast("success", "Участник исключён");
+      pushToast("success", __t("Участник исключён"));
       const chat = chats.find((c) => c.id === chatId) || selected;
       if (chat) void openDetail(chat);
     } catch (err) {
-      pushToast("error", "Ошибка исключения", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка исключения"), err instanceof Error ? err.message : "");
     }
   };
 
   const deleteMessage = async (chat: AdminChat, messageId: string) => {
     try {
       await net.adminPost(`/messages/${messageId}/delete`, {});
-      pushToast("success", "Сообщение удалено");
+      pushToast("success", __t("Сообщение удалено"));
       void openDetail(chat);
     } catch (err) {
-      pushToast("error", "Ошибка удаления сообщения", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка удаления сообщения"), err instanceof Error ? err.message : "");
     }
   };
 
   const changeRole = async (chatId: string, userId: string, role: string) => {
     try {
       await net.adminPost(`/chats/${chatId}/members/${userId}/role`, { role });
-      pushToast("success", "Роль изменена");
+      pushToast("success", __t("Роль изменена"));
       const chat = chats.find((c) => c.id === chatId) || selected;
       if (chat) void openDetail(chat);
     } catch (err) {
-      pushToast("error", "Не удалось изменить роль", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Не удалось изменить роль"), err instanceof Error ? err.message : "");
     }
   };
 
   const publishToChannel = async (chatId: string, text: string) => {
     try {
       await net.adminPost(`/chats/${chatId}/publish`, { text });
-      pushToast("success", "Опубликовано");
+      pushToast("success", __t("Опубликовано"));
       const chat = chats.find((c) => c.id === chatId) || selected;
       if (chat) void openDetail(chat);
     } catch (err) {
-      pushToast("error", "Не удалось опубликовать", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Не удалось опубликовать"), err instanceof Error ? err.message : "");
     }
   };
 
-  const title = mode === "channel" ? "Каналы" : mode === "group" ? "Группы" : "Чаты";
+  const title = mode === "channel" ? __t("Каналы") : mode === "group" ? __t("Группы") : __t("Чаты");
 
   return (
     <div className="space-y-4 max-w-[1200px]">
       <AdminPageHeader
         title={title}
-        description="Модерация диалогов, групп и каналов: заморозка, удаление, участники и сообщения."
+        description={__t("Модерация диалогов, групп и каналов: заморозка, удаление, участники и сообщения.")}
         actions={
           <AdminButton onClick={() => void load()}>
             <IconRefreshCw size={15} />
-            Обновить
-          </AdminButton>
+            {__t("Обновить")}</AdminButton>
         }
       />
 
@@ -232,15 +233,15 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]">
               <IconSearch size={16} />
             </span>
-            <input className="field pl-9" placeholder="Поиск по названию или ID чата" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input className="field pl-9" placeholder={__t("Поиск по названию или ID чата")} value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           {mode === "all" && (
             <div className="flex gap-1.5 flex-wrap">
               {([
-                ["all", "Все"],
-                ["group", "Группы"],
-                ["channel", "Каналы"],
-                ["suspicious", "Подозрительные"],
+                ["all", __t("Все")],
+                ["group", __t("Группы")],
+                ["channel", __t("Каналы")],
+                ["suspicious", __t("Подозрительные")],
               ] as const).map(([id, label]) => (
                 <button
                   key={id}
@@ -257,43 +258,42 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
         </div>
 
         <div className="mt-3 text-[11px] text-[var(--tx-faint)]">
-          Найдено: <span className="font-bold text-[var(--tx-dim)]">{adminNum(total)}</span>
+          {`${__t("Найдено:")} `}<span className="font-bold text-[var(--tx-dim)]">{adminNum(total)}</span>
         </div>
 
         {error && <div className="mt-3"><AdminError text={error} onRetry={() => void load()} /></div>}
         {loading ? (
           <AdminLoading />
         ) : chats.length === 0 ? (
-          <AdminEmpty text="Чаты не найдены." />
+          <AdminEmpty text={__t("Чаты не найдены.")} />
         ) : (
           <div className="mt-2">
-            <AdminTable head={["Чат", "Тип", "Участники", "Последнее", "Статус", "Действия"]}>
+            <AdminTable head={[__t("Чат"), __t("Тип"), __t("Участники"), __t("Последнее"), __t("Статус"), __t("Действия")]}>
               {chats.map((c) => (
                 <tr key={c.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                   <td className="px-3 py-2.5">
-                    <div className="text-[12.5px] font-bold text-[var(--tx)] truncate max-w-[260px]">{c.title || "Без названия"}</div>
+                    <div className="text-[12.5px] font-bold text-[var(--tx)] truncate max-w-[260px]">{c.title || __t("Без названия")}</div>
                     <div className="text-[10.5px] text-[var(--tx-faint)] truncate max-w-[260px]">{c.last_text || c.id}</div>
                   </td>
                   <td className="px-3 py-2.5">
                     <AdminBadge tone={c.type === "channel" ? "info" : c.type === "group" ? "warning" : "neutral"}>
-                      {c.type === "channel" ? "канал" : c.type === "group" ? "группа" : "диалог"}
+                      {c.type === "channel" ? __t("канал") : c.type === "group" ? __t("группа") : __t("диалог")}
                     </AdminBadge>
                   </td>
                   <td className="px-3 py-2.5 text-[11.5px] text-[var(--tx-dim)]">{adminNum(c.members)}</td>
                   <td className="px-3 py-2.5 text-[11px] text-[var(--tx-dim)]">{adminDate(c.last_at || c.created_at)}</td>
                   <td className="px-3 py-2.5">
-                    {c.frozen === 1 ? <AdminBadge tone="warning">заморожен</AdminBadge> : <AdminBadge tone="success">активен</AdminBadge>}
-                    {Number(c.reports || 0) > 0 && <span className="ml-1"><AdminBadge tone="danger">{c.reports} жалоб</AdminBadge></span>}
+                    {c.frozen === 1 ? <AdminBadge tone="warning">{__t("заморожен")}</AdminBadge> : <AdminBadge tone="success">{__t("активен")}</AdminBadge>}
+                    {Number(c.reports || 0) > 0 && <span className="ml-1"><AdminBadge tone="danger">{c.reports} {__t("жалоб")}</AdminBadge></span>}
                   </td>
                   <td className="px-3 py-2.5">
                     <div className="flex flex-wrap gap-1.5">
                       <AdminButton variant="ghost" onClick={() => void openDetail(c)}>
                         <IconEye size={14} />
-                        Открыть
-                      </AdminButton>
+                        {__t("Открыть")}</AdminButton>
                       <AdminButton variant={c.frozen === 1 ? "secondary" : "ghost"} onClick={() => void toggleFreeze(c)}>
                         {c.frozen === 1 ? <IconLockOpen size={14} /> : <IconLock size={14} />}
-                        {c.frozen === 1 ? "Разморозить" : "Заморозить"}
+                        {c.frozen === 1 ? __t("Разморозить") : __t("Заморозить")}
                       </AdminButton>
                       <AdminButton variant="danger" onClick={() => void deleteChat(c)}>
                         <IconTrash size={14} />
@@ -305,10 +305,10 @@ export function AdminChats({ mode }: { mode: ChatMode }) {
             </AdminTable>
 
             <div className="flex items-center justify-between mt-3">
-              <span className="text-[11px] text-[var(--tx-faint)]">Страница {page} из {pages}</span>
+              <span className="text-[11px] text-[var(--tx-faint)]">{`${__t("Страница")} `}{page} {`${__t("из")} `}{pages}</span>
               <div className="flex gap-2">
-                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Назад</AdminButton>
-                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>Вперёд</AdminButton>
+                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{__t("Назад")}</AdminButton>
+                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>{__t("Вперёд")}</AdminButton>
               </div>
             </div>
           </div>
@@ -364,45 +364,45 @@ function ChatDrawer({
       <div className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[760px] max-h-[85dvh] overflow-y-auto scroll-slim p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="font-display font-bold text-[19px] text-[var(--tx)] truncate">{chat.title || "Без названия"}</h2>
+            <h2 className="font-display font-bold text-[19px] text-[var(--tx)] truncate">{chat.title || __t("Без названия")}</h2>
             <p className="text-[12px] text-[var(--tx-dim)]">
-              {chat.type === "channel" ? "канал" : chat.type === "group" ? "группа" : "диалог"} · участников {adminNum(chat.members)} · {chat.id}
+              {chat.type === "channel" ? __t("канал") : chat.type === "group" ? __t("группа") : __t("диалог")} {`${__t("· участников")} `}{adminNum(chat.members)} · {chat.id}
             </p>
           </div>
-          <button onClick={onClose} className="text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer" aria-label="Закрыть">
+          <button onClick={onClose} className="text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer" aria-label={__t("Закрыть")}>
             <IconClose size={20} />
           </button>
         </div>
 
         <div className="flex flex-wrap gap-1.5 mt-3">
-          {frozen ? <AdminBadge tone="warning">заморожен</AdminBadge> : <AdminBadge tone="success">активен</AdminBadge>}
-          {chat.privacy === "private" ? <AdminBadge>приватный</AdminBadge> : <AdminBadge tone="info">публичный</AdminBadge>}
-          {Number(detail?.reports || 0) > 0 && <AdminBadge tone="danger">{detail?.reports} жалоб</AdminBadge>}
+          {frozen ? <AdminBadge tone="warning">{__t("заморожен")}</AdminBadge> : <AdminBadge tone="success">{__t("активен")}</AdminBadge>}
+          {chat.privacy === "private" ? <AdminBadge>{__t("приватный")}</AdminBadge> : <AdminBadge tone="info">{__t("публичный")}</AdminBadge>}
+          {Number(detail?.reports || 0) > 0 && <AdminBadge tone="danger">{detail?.reports} {__t("жалоб")}</AdminBadge>}
         </div>
 
         {loading ? (
-          <AdminLoading text="Загружаем участников и сообщения…" />
+          <AdminLoading text={__t("Загружаем участников и сообщения…")} />
         ) : (
           <>
-            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">Участники</h3>
+            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">{__t("Участники")}</h3>
             {(detail?.members || []).length === 0 ? (
-              <p className="text-[12px] text-[var(--tx-dim)] mt-2">Участников нет.</p>
+              <p className="text-[12px] text-[var(--tx-dim)] mt-2">{__t("Участников нет.")}</p>
             ) : (
               <ul className="mt-2 space-y-1.5 max-h-[180px] overflow-y-auto scroll-slim">
                 {detail!.members!.map((m) => (
                   <li key={m.id} className="rounded-xl border border-[var(--g-border)] px-3 py-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-[12px] font-bold text-[var(--tx)] truncate">{m.name}</div>
-                      <div className="text-[10.5px] text-[var(--tx-faint)]">@{m.username} · {m.role === "owner" ? "владелец" : m.role === "admin" ? "админ" : "участник"}</div>
+                      <div className="text-[10.5px] text-[var(--tx-faint)]">@{m.username} · {m.role === "owner" ? __t("владелец") : m.role === "admin" ? __t("админ") : __t("участник")}</div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <select value={m.role} onChange={(e) => onChangeRole(m.id, e.target.value)} aria-label={`Роль ${m.name}`}
+                      <select value={m.role} onChange={(e) => onChangeRole(m.id, e.target.value)} aria-label={__t("Роль {0}", { 0: m.name })}
                         className="bg-[var(--g-panel)] border border-[var(--g-border)] rounded-lg px-2 py-1.5 text-[11.5px] text-[var(--tx)]">
-                        <option value="member">Участник</option>
-                        <option value="admin">Админ</option>
-                        <option value="owner">Владелец</option>
+                        <option value="member">{__t("Участник")}</option>
+                        <option value="admin">{__t("Админ")}</option>
+                        <option value="owner">{__t("Владелец")}</option>
                       </select>
-                      <AdminButton variant="danger" onClick={() => onRemoveMember(m.id)}>Исключить</AdminButton>
+                      <AdminButton variant="danger" onClick={() => onRemoveMember(m.id)}>{__t("Исключить")}</AdminButton>
                     </div>
                   </li>
                 ))}
@@ -411,20 +411,20 @@ function ChatDrawer({
 
             {chat.type === "channel" && (
               <div className="mt-5 rounded-xl border border-[var(--g-border)] p-3">
-                <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mb-2">Публикация в канал</h3>
+                <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mb-2">{__t("Публикация в канал")}</h3>
                 <div className="flex flex-col sm:flex-row gap-2">
-                  <textarea value={publishText} onChange={(e) => setPublishText(e.target.value)} rows={2} placeholder="Текст публикации…" className="flex-1 min-w-0 field resize-none" />
+                  <textarea value={publishText} onChange={(e) => setPublishText(e.target.value)} rows={2} placeholder={__t("Текст публикации…")} className="flex-1 min-w-0 field resize-none" />
                   <AdminButton variant="primary" disabled={!publishText.trim() || publishing} onClick={async () => {
                     setPublishing(true);
                     try { await onPublish(publishText.trim()); setPublishText(""); } finally { setPublishing(false); }
-                  }}>{publishing ? "Публикация…" : "Опубликовать"}</AdminButton>
+                  }}>{publishing ? __t("Публикация…") : __t("Опубликовать")}</AdminButton>
                 </div>
               </div>
             )}
 
-            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">Последние сообщения</h3>
+            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">{__t("Последние сообщения")}</h3>
             {(detail?.messages || []).length === 0 ? (
-              <p className="text-[12px] text-[var(--tx-dim)] mt-2">Сообщений нет.</p>
+              <p className="text-[12px] text-[var(--tx-dim)] mt-2">{__t("Сообщений нет.")}</p>
             ) : (
               <ul className="mt-2 space-y-1.5 max-h-[220px] overflow-y-auto scroll-slim">
 {detail!.messages!.map((m) => (
@@ -451,12 +451,11 @@ function ChatDrawer({
         <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-[var(--g-border)]">
           <AdminButton variant={frozen ? "secondary" : "danger"} onClick={onFreeze}>
             {frozen ? <IconLockOpen size={14} /> : <IconLock size={14} />}
-            {frozen ? "Разморозить чат" : "Заморозить чат"}
+            {frozen ? __t("Разморозить чат") : __t("Заморозить чат")}
           </AdminButton>
           <AdminButton variant="danger" onClick={onDelete}>
             <IconTrash size={14} />
-            Удалить чат
-          </AdminButton>
+            {__t("Удалить чат")}</AdminButton>
         </div>
       </div>
     </div>

@@ -14,6 +14,8 @@ import {
 } from "./AdminUI";
 import { IconRefreshCw, IconSend } from "../ui";
 
+import { translate as __t } from "../../lib/i18n";
+
 interface Ticket {
   chat_id: string;
   user_id: string;
@@ -71,7 +73,7 @@ export function AdminSupport() {
       const data = await net.adminGet<SupportResponse>("/support");
       setTickets(data.tickets || []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить обращения");
+      setError(err instanceof Error ? err.message : __t("Не удалось загрузить обращения"));
     } finally {
       setLoading(false);
     }
@@ -117,7 +119,7 @@ export function AdminSupport() {
       }
     } catch (err) {
       if (seq !== openSeqRef.current) return;
-      pushToast("error", "Не удалось открыть обращение", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Не удалось открыть обращение"), err instanceof Error ? err.message : "");
     } finally {
       if (seq === openSeqRef.current) setDetailLoading(false);
     }
@@ -129,11 +131,11 @@ export function AdminSupport() {
     try {
       await net.adminPost(`/support/${selected.chat_id}/reply`, { text: reply.trim() });
       setReply("");
-      pushToast("success", "Ответ отправлен");
+      pushToast("success", __t("Ответ отправлен"));
       await openTicket(selected);
       await load();
     } catch (err) {
-      pushToast("error", "Ошибка отправки", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка отправки"), err instanceof Error ? err.message : "");
     } finally {
       setSending(false);
     }
@@ -142,12 +144,12 @@ export function AdminSupport() {
   const changeStatus = async (ticket: Ticket, status: string) => {
     try {
       await net.adminPost(`/support/${ticket.chat_id}/status`, { status });
-      pushToast("success", "Статус обновлён");
+      pushToast("success", __t("Статус обновлён"));
       const updated = { ...ticket, status };
       setSelected(updated);
       await load();
     } catch (err) {
-      pushToast("error", "Ошибка смены статуса", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка смены статуса"), err instanceof Error ? err.message : "");
     }
   };
 
@@ -156,25 +158,24 @@ export function AdminSupport() {
   return (
     <div className="space-y-4 max-w-[1200px]">
       <AdminPageHeader
-        title="Поддержка"
-        description="Обращения пользователей: отвечайте, назначайте статусы и закрывайте тикеты."
+        title={__t("Поддержка")}
+        description={__t("Обращения пользователей: отвечайте, назначайте статусы и закрывайте тикеты.")}
         actions={
           <AdminButton onClick={() => void load()}>
             <IconRefreshCw size={15} />
-            Обновить
-          </AdminButton>
+            {__t("Обновить")}</AdminButton>
         }
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-4 items-start">
-        <AdminCard title="Обращения" hint={`Всего: ${tickets.length}`}>
+        <AdminCard title={__t("Обращения")} hint={__t("Всего: {0}", { 0: tickets.length })}>
           <div className="flex flex-wrap gap-1.5 mb-3">
             {[
-              ["", "Все"],
-              ["new", "Новые"],
-              ["in_progress", "В работе"],
-              ["resolved", "Решённые"],
-              ["closed", "Закрытые"],
+              ["", __t("Все")],
+              ["new", __t("Новые")],
+              ["in_progress", __t("В работе")],
+              ["resolved", __t("Решённые")],
+              ["closed", __t("Закрытые")],
             ].map(([id, label]) => (
               <button
                 key={id || "all"}
@@ -192,7 +193,7 @@ export function AdminSupport() {
           {loading ? (
             <AdminLoading />
           ) : filtered.length === 0 ? (
-            <AdminEmpty text="Обращений нет." />
+            <AdminEmpty text={__t("Обращений нет.")} />
           ) : (
             <ul className="space-y-1.5 max-h-[60dvh] overflow-y-auto scroll-slim">
               {filtered.map((t) => (
@@ -203,10 +204,10 @@ export function AdminSupport() {
                       selected?.chat_id === t.chat_id ? "border-[var(--acc)] bg-[var(--g-hover)]" : "border-[var(--g-border)] hover:bg-[var(--g-hover)]"
                     }`}>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12.5px] font-bold text-[var(--tx)] truncate">{t.user_name || t.user_username || "Пользователь"}</span>
-                      <AdminBadge tone={STATUS_TONE[t.status] || "neutral"}>{STATUS_LABEL[t.status] || t.status}</AdminBadge>
+                      <span className="text-[12.5px] font-bold text-[var(--tx)] truncate">{t.user_name || t.user_username || __t("Пользователь")}</span>
+                      <AdminBadge tone={STATUS_TONE[t.status] || "neutral"}>{__t(STATUS_LABEL[t.status] || t.status)}</AdminBadge>
                     </div>
-                    <div className="text-[11px] text-[var(--tx-faint)] truncate mt-0.5">{t.last_text || t.subject || "Без сообщений"}</div>
+                    <div className="text-[11px] text-[var(--tx-faint)] truncate mt-0.5">{t.last_text || t.subject || __t("Без сообщений")}</div>
                     <div className="text-[10px] text-[var(--tx-faint)] mt-0.5">{adminDate(t.last_at)}</div>
                   </button>
                 </li>
@@ -217,13 +218,13 @@ export function AdminSupport() {
 
         <AdminCard>
           {!selected ? (
-            <AdminEmpty text="Выберите обращение слева, чтобы открыть переписку." />
+            <AdminEmpty text={__t("Выберите обращение слева, чтобы открыть переписку.")} />
           ) : (
             <div className="flex flex-col min-h-[420px]">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--g-border)]">
                 <div className="min-w-0">
-                  <h2 className="font-bold text-[15px] text-[var(--tx)] truncate">{selected.user_name || selected.user_username || "Пользователь"}</h2>
-                  <p className="text-[11px] text-[var(--tx-faint)]">@{selected.user_username || "—"} · чат {selected.chat_id}</p>
+                  <h2 className="font-bold text-[15px] text-[var(--tx)] truncate">{selected.user_name || selected.user_username || __t("Пользователь")}</h2>
+                  <p className="text-[11px] text-[var(--tx-faint)]">@{selected.user_username || "—"} {`${__t("· чат")} `}{selected.chat_id}</p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {["new", "in_progress", "resolved", "closed"].map((s) => (
@@ -234,7 +235,7 @@ export function AdminSupport() {
                         selected.status === s ? "text-[var(--acc-ink)]" : "text-[var(--tx-dim)] border border-[var(--g-border)]"
                       }`}
                       style={selected.status === s ? { background: "var(--acc)" } : undefined}>
-                      {STATUS_LABEL[s]}
+                      {__t(STATUS_LABEL[s])}
                     </button>
                   ))}
                 </div>
@@ -245,7 +246,7 @@ export function AdminSupport() {
               ) : (
                 <div className="flex-1 overflow-y-auto scroll-slim py-3 space-y-2 max-h-[55dvh]">
                   {(detail?.messages || []).length === 0 ? (
-                    <p className="text-[12px] text-[var(--tx-dim)] text-center py-6">Сообщений пока нет.</p>
+                    <p className="text-[12px] text-[var(--tx-dim)] text-center py-6">{__t("Сообщений пока нет.")}</p>
                   ) : (
                     detail!.messages!.map((m) => (
                       <div
@@ -265,14 +266,14 @@ export function AdminSupport() {
                 <textarea
                   rows={1}
                   className="field flex-1 resize-none"
-                  placeholder="Ответ пользователю…"
+                  placeholder={__t("Ответ пользователю…")}
                   value={reply}
                   onChange={(e) => setReply(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendReply(); } }}
                 />
                 <AdminButton variant="primary" onClick={() => void sendReply()} disabled={sending || !reply.trim()}>
                   <IconSend size={14} />
-                  {sending ? "Отправка…" : "Ответить"}
+                  {sending ? __t("Отправка…") : __t("Ответить")}
                 </AdminButton>
               </div>
             </div>

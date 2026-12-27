@@ -1,3 +1,4 @@
+import { translate as __t } from "./i18n";
 /* Нативное меню верхнего уровня для desktop-приложения (Tauri Windows/macOS/Linux):
    Файл, Правка, Вид, Помощь + настройки/перезагрузка/поиск. Веб-версия не затрагивается. */
 const isTauri = () => typeof window !== "undefined" && (("__TAURI_INTERNALS__" in window) || ("__TAURI__" in window));
@@ -19,43 +20,43 @@ async function buildMenu(): Promise<void> {
   const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
   const sep = async () => PredefinedMenuItem.new({ item: "Separator" });
 
-  const about = await PredefinedMenuItem.new({ item: { About: null }, text: "О программе MAXandra" });
-  const settings = await MenuItem.new({ id: "settings", text: "Настройки…", accelerator: "CmdOrCtrl+,", action: () => emit("maxandra:menu-settings") });
-  const newChat = await MenuItem.new({ id: "new-chat", text: "Новый чат", accelerator: "Alt+N", action: () => emit("maxandra:menu-new-chat") });
-  const search = await MenuItem.new({ id: "search", text: "Глобальный поиск", accelerator: "CmdOrCtrl+K", action: () => emit("maxandra:open-search") });
-  const chatSearch = await MenuItem.new({ id: "chat-search", text: "Поиск в чате", accelerator: "CmdOrCtrl+F", action: () => emit("maxandra:chat-search") });
-  const reload = await MenuItem.new({ id: "reload", text: "Перезагрузить мессенджер", accelerator: "CmdOrCtrl+R", action: () => emit("maxandra:menu-reload") });
-  const hotkeys = await MenuItem.new({ id: "hotkeys", text: "Горячие клавиши", accelerator: "CmdOrCtrl+/", action: () => emit("maxandra:menu-hotkeys") });
-  const updates = await MenuItem.new({ id: "updates", text: "Проверить обновления", action: () => emit("maxandra:check-update") });
-  const quit = await MenuItem.new({ id: "quit", text: "Выйти из MAXandra", action: quitApp });
+  const about = await PredefinedMenuItem.new({ item: { About: null }, text: __t("О программе MAXandra") });
+  const settings = await MenuItem.new({ id: "settings", text: __t("Настройки…"), accelerator: "CmdOrCtrl+,", action: () => emit("maxandra:menu-settings") });
+  const newChat = await MenuItem.new({ id: "new-chat", text: __t("Новый чат"), accelerator: "Alt+N", action: () => emit("maxandra:menu-new-chat") });
+  const search = await MenuItem.new({ id: "search", text: __t("Глобальный поиск"), accelerator: "CmdOrCtrl+K", action: () => emit("maxandra:open-search") });
+  const chatSearch = await MenuItem.new({ id: "chat-search", text: __t("Поиск в чате"), accelerator: "CmdOrCtrl+F", action: () => emit("maxandra:chat-search") });
+  const reload = await MenuItem.new({ id: "reload", text: __t("Перезагрузить мессенджер"), accelerator: "CmdOrCtrl+R", action: () => emit("maxandra:menu-reload") });
+  const hotkeys = await MenuItem.new({ id: "hotkeys", text: __t("Горячие клавиши"), accelerator: "CmdOrCtrl+/", action: () => emit("maxandra:menu-hotkeys") });
+  const updates = await MenuItem.new({ id: "updates", text: __t("Проверить обновления"), action: () => emit("maxandra:check-update") });
+  const quit = await MenuItem.new({ id: "quit", text: __t("Выйти из MAXandra"), action: quitApp });
 
   const appItems = [about, await sep(), settings, await sep()];
   if (isMac) {
-    const hide = await PredefinedMenuItem.new({ item: "Hide", text: "Скрыть MAXandra" });
-    const hideOthers = await PredefinedMenuItem.new({ item: "HideOthers", text: "Скрыть остальные" });
-    const showAll = await PredefinedMenuItem.new({ item: "ShowAll", text: "Показать все" });
+    const hide = await PredefinedMenuItem.new({ item: "Hide", text: __t("Скрыть MAXandra") });
+    const hideOthers = await PredefinedMenuItem.new({ item: "HideOthers", text: __t("Скрыть остальные") });
+    const showAll = await PredefinedMenuItem.new({ item: "ShowAll", text: __t("Показать все") });
     appItems.push(hide, hideOthers, showAll, await sep());
   }
   appItems.push(quit);
   const appMenu = await Submenu.new({ text: "MAXandra", items: appItems });
 
-  const fileMenu = await Submenu.new({ text: "Файл", items: [newChat] });
+  const fileMenu = await Submenu.new({ text: __t("Файл"), items: [newChat] });
 
   const editItems = [];
   if (isMac) {
-    const undo = await PredefinedMenuItem.new({ item: "Undo", text: "Отменить" });
-    const redo = await PredefinedMenuItem.new({ item: "Redo", text: "Повторить" });
+    const undo = await PredefinedMenuItem.new({ item: "Undo", text: __t("Отменить") });
+    const redo = await PredefinedMenuItem.new({ item: "Redo", text: __t("Повторить") });
     editItems.push(undo, redo, await sep());
   }
-  const cut = await PredefinedMenuItem.new({ item: "Cut", text: "Вырезать" });
-  const copy = await PredefinedMenuItem.new({ item: "Copy", text: "Копировать" });
-  const paste = await PredefinedMenuItem.new({ item: "Paste", text: "Вставить" });
-  const selectAll = await PredefinedMenuItem.new({ item: "SelectAll", text: "Выделить всё" });
+  const cut = await PredefinedMenuItem.new({ item: "Cut", text: __t("Вырезать") });
+  const copy = await PredefinedMenuItem.new({ item: "Copy", text: __t("Копировать") });
+  const paste = await PredefinedMenuItem.new({ item: "Paste", text: __t("Вставить") });
+  const selectAll = await PredefinedMenuItem.new({ item: "SelectAll", text: __t("Выделить всё") });
   editItems.push(cut, copy, paste, selectAll);
-  const editMenu = await Submenu.new({ text: "Правка", items: editItems });
+  const editMenu = await Submenu.new({ text: __t("Правка"), items: editItems });
 
-  const viewMenu = await Submenu.new({ text: "Вид", items: [search, chatSearch, await sep(), reload] });
-  const helpMenu = await Submenu.new({ text: "Помощь", items: [hotkeys, updates] });
+  const viewMenu = await Submenu.new({ text: __t("Вид"), items: [search, chatSearch, await sep(), reload] });
+  const helpMenu = await Submenu.new({ text: __t("Помощь"), items: [hotkeys, updates] });
 
   const menu = await Menu.new({ items: [appMenu, fileMenu, editMenu, viewMenu, helpMenu] });
   keepAlive.push(menu, appMenu, fileMenu, editMenu, viewMenu, helpMenu);

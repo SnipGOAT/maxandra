@@ -4,10 +4,12 @@ import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { navigate } from "../lib/router";
 import { GlassButton, IconBack, IconChats, IconCheck, IconGlass, IconImage, IconMegaphone, IconMoon, IconPoll, LogoMark, MODAL_BACKDROP, Spinner, Toggle } from "./ui";
-import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
+import { LegalDocumentModal, termsOfServiceText, privacyPolicyText } from "./LegalDocuments";
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import SupportChat from "./SupportChat";
 import { useI18n } from "../lib/i18n";
+
+import { translate as __t } from "../lib/i18n";
 
 const FEATURES = [
   { icon: <IconChats size={19} />, t: "Реальные аккаунты и чаты", d: "Безопасный вход, «Избранное», папки и поиск" },
@@ -70,7 +72,7 @@ export default function AuthScreen() {
     if (!user) {
       // Не залогинен — ставим флаг и переходим к входу
       localStorage.setItem("pendingSupportChat", "true");
-      pushToast("info", "Требуется вход", "Авторизуйтесь, чтобы написать в поддержку");
+      pushToast("info", __t("Требуется вход"), __t("Авторизуйтесь, чтобы написать в поддержку"));
       go(2); // Переходим к шагу входа
       return;
     }
@@ -80,10 +82,10 @@ export default function AuthScreen() {
   const submit = async () => {
     if (busy) return;
     if (mode === "register") {
-      if (!termsAccepted) { setError("Необходимо согласие с Пользовательским соглашением"); return; }
-      if (!privacyAccepted) { setError("Необходимо согласие с Политикой конфиденциальности"); return; }
+      if (!termsAccepted) { setError(__t("Необходимо согласие с Пользовательским соглашением")); return; }
+      if (!privacyAccepted) { setError(__t("Необходимо согласие с Политикой конфиденциальности")); return; }
       const phoneDigits = phone.replace(/\D/g, "");
-      if (phoneDigits.length < 10 || phoneDigits.length > 15) { setError("Укажите номер телефона (10–15 цифр) — он нужен, чтобы вас находили в контактах"); return; }
+      if (phoneDigits.length < 10 || phoneDigits.length > 15) { setError(__t("Укажите номер телефона (10–15 цифр) — он нужен, чтобы вас находили в контактах")); return; }
     }
     setBusy(true);
     setError(null);
@@ -93,7 +95,7 @@ export default function AuthScreen() {
       
       // pendingSupportChat и maxandra.inviteRef обрабатывает Root после появления user.
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Что-то пошло не так");
+      setError(e instanceof Error ? e.message : __t("Что-то пошло не так"));
     } finally {
       setBusy(false);
     }
@@ -112,7 +114,7 @@ export default function AuthScreen() {
         setResetDone(true);
       }
     } catch (e) {
-      setResetError(e instanceof Error ? e.message : "Не удалось сбросить пароль");
+      setResetError(e instanceof Error ? e.message : __t("Не удалось сбросить пароль"));
     } finally {
       setResetBusy(false);
     }
@@ -135,7 +137,7 @@ export default function AuthScreen() {
       {/* ===== Индикатор шагов ===== */}
       <div className="relative mb-7">
         <div className="flex items-start">
-          {["Знакомство", "Оформление", "Вход"].map((label, i) => (
+          {[__t("Знакомство"), __t("Оформление"), __t("Вход")].map((label, i) => (
             <div key={label} className="flex items-start">
               {i > 0 && (
                 <div className="w-8 sm:w-14 h-[2px] mx-2 mt-2 rounded-full overflow-hidden bg-[var(--g-border)]">
@@ -146,7 +148,7 @@ export default function AuthScreen() {
                 </div>
               )}
               <div
-                aria-label={`Шаг ${i + 1}: ${label}`}
+                aria-label={__t("Шаг {0}: {1}", { 0: i + 1, 1: label })}
                 aria-current={step === i ? "step" : undefined}
                 className="flex flex-col items-center gap-1.5 cursor-default"
               >
@@ -267,7 +269,7 @@ export default function AuthScreen() {
                 </div>
 
                 <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 mb-5">
-                  {([["login", "Вход"], ["register", "Регистрация"]] as const).map(([m, label]) => (
+                  {([["login", __t("Вход")], ["register", __t("Регистрация")]] as const).map(([m, label]) => (
                     <button key={m} type="button" onClick={() => { setMode(m); setError(null); }}
                       className={`liquid-segment control-motion py-2.5 text-[14px] font-bold cursor-pointer ${mode === m ? "is-active" : ""}`}>
                       <span className="relative z-10">{t(label)}</span>
@@ -313,7 +315,7 @@ export default function AuthScreen() {
                   {mode === "register" && (
                     <div className="space-y-2 pt-1">
                       <label className="flex items-start gap-3 cursor-pointer select-none">
-                        <button type="button" role="checkbox" aria-checked={termsAccepted} aria-label="Согласен с Пользовательским соглашением" onClick={() => setTermsAccepted((v) => !v)}
+                        <button type="button" role="checkbox" aria-checked={termsAccepted} aria-label={__t("Согласен с Пользовательским соглашением")} onClick={() => setTermsAccepted((v) => !v)}
                           className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer shrink-0 mt-0.5 ${termsAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
                           style={termsAccepted ? { background: "var(--acc)" } : undefined}>
                           <IconCheck size={13} sw={3.4} />
@@ -323,7 +325,7 @@ export default function AuthScreen() {
                         </span>
                       </label>
                       <label className="flex items-start gap-3 cursor-pointer select-none">
-                        <button type="button" role="checkbox" aria-checked={privacyAccepted} aria-label="Согласен с Политикой конфиденциальности" onClick={() => setPrivacyAccepted((v) => !v)}
+                        <button type="button" role="checkbox" aria-checked={privacyAccepted} aria-label={__t("Согласен с Политикой конфиденциальности")} onClick={() => setPrivacyAccepted((v) => !v)}
                           className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer shrink-0 mt-0.5 ${privacyAccepted ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
                           style={privacyAccepted ? { background: "var(--acc)" } : undefined}>
                           <IconCheck size={13} sw={3.4} />
@@ -336,7 +338,7 @@ export default function AuthScreen() {
                   )}
 
                   <label className="flex items-center gap-3 cursor-pointer select-none pt-1">
-                    <button type="button" role="checkbox" aria-checked={remember} aria-label="Запомнить меня на этом устройстве" onClick={() => setRemember((v) => !v)}
+                    <button type="button" role="checkbox" aria-checked={remember} aria-label={__t("Запомнить меня на этом устройстве")} onClick={() => setRemember((v) => !v)}
                       className={`w-[22px] h-[22px] rounded-md flex items-center justify-center control-motion cursor-pointer ${remember ? "text-[var(--acc-ink)]" : "glass-soft text-transparent"}`}
                       style={remember ? { background: "var(--acc)" } : undefined}>
                       <IconCheck size={13} sw={3.4} />
@@ -359,8 +361,8 @@ export default function AuthScreen() {
                           className="mt-2 block text-[12px] font-semibold text-[var(--acc)] underline cursor-pointer"
                           onClick={() => {
                             void net.authRequestVerification(username)
-                              .then(() => pushToast("info", "Письмо отправлено", "Проверьте почту"))
-                              .catch((e) => pushToast("error", "Не удалось отправить письмо", e instanceof Error ? e.message : undefined));
+                              .then(() => pushToast("info", __t("Письмо отправлено"), __t("Проверьте почту")))
+                              .catch((e) => pushToast("error", __t("Не удалось отправить письмо"), e instanceof Error ? e.message : undefined));
                           }}>
                           {t("Отправить письмо повторно")}
                         </button>
@@ -375,7 +377,7 @@ export default function AuthScreen() {
                       </GlassButton>
                       <GlassButton variant="primary" size="lg" className="flex-1" onClick={() => void submit()} disabled={busy}>
                         {busy ? <Spinner size={19} /> :
-                          t(mode === "login" ? "Войти" : "Создать аккаунт")}
+                          t(mode === "login" ? __t("Войти") : __t("Создать аккаунт"))}
                       </GlassButton>
                     </>
                   </div>
@@ -402,27 +404,23 @@ export default function AuthScreen() {
             style={MODAL_BACKDROP} onClick={() => setResetOpen(false)}>
             <div
               className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]" onClick={(e) => e.stopPropagation()}>
-              <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Восстановление пароля</div>
+              <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">{__t("Восстановление пароля")}</div>
               <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
-                Введите логин и новый пароль — все устройства будут разлогинены, войдите заново.
-              </p>
+                {__t("Введите логин и новый пароль — все устройства будут разлогинены, войдите заново.")}</p>
               {resetDone ? (
                 <div className="glass-soft rounded-2xl p-5 text-center">
-                  <div className="text-[14px] font-bold text-[var(--acc)] mb-1">Пароль сброшен</div>
+                  <div className="text-[14px] font-bold text-[var(--acc)] mb-1">{__t("Пароль сброшен")}</div>
                   <div className="text-[12.5px] text-[var(--tx-dim)] leading-relaxed">
-                    Войдите с новым паролем.
-                  </div>
+                    {__t("Войдите с новым паролем.")}</div>
                   <GlassButton variant="primary" size="md" className="w-full mt-4"
                     onClick={() => { setResetOpen(false); setResetDone(false); setResetStep("request"); setPassword(""); }}>
-                    Войти
-                  </GlassButton>
+                    {__t("Войти")}</GlassButton>
                 </div>
               ) : resetStep === "request" ? (
                 <>
                   <div className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
-                    Введите логин — на него придёт письмо со ссылкой для сброса пароля.
-                  </div>
-                  <input className="field mb-3" placeholder="Логин" value={resetUser} maxLength={24}
+                    {__t("Введите логин — на него придёт письмо со ссылкой для сброса пароля.")}</div>
+                  <input className="field mb-3" placeholder={__t("Логин")} value={resetUser} maxLength={24}
                     onChange={(e) => setResetUser(e.target.value)} autoComplete="username" autoFocus />
                   {resetError && (
                     <div className="rounded-xl px-3.5 py-2.5 mb-3 text-[13px] font-semibold notice-error">
@@ -430,20 +428,19 @@ export default function AuthScreen() {
                     </div>
                   )}
                   <div className="flex gap-2">
-                    <GlassButton variant="soft" className="flex-1" onClick={() => setResetOpen(false)}>Отмена</GlassButton>
+                    <GlassButton variant="soft" className="flex-1" onClick={() => setResetOpen(false)}>{__t("Отмена")}</GlassButton>
                     <GlassButton variant="primary" className="flex-1" onClick={() => void doReset()} disabled={resetBusy || !resetUser}>
-                      {resetBusy ? <Spinner size={16} /> : "Отправить ссылку"}
+                      {resetBusy ? <Spinner size={16} /> : __t("Отправить ссылку")}
                     </GlassButton>
                   </div>
                 </>
               ) : (
                 <>
                   <div className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
-                    Введите код из письма и новый пароль (минимум 8 символов).
-                  </div>
-                  <input className="field mb-3" placeholder="Код подтверждения (токен)" value={resetToken} maxLength={128}
+                    {__t("Введите код из письма и новый пароль (минимум 8 символов).")}</div>
+                  <input className="field mb-3" placeholder={__t("Код подтверждения (токен)")} value={resetToken} maxLength={128}
                     onChange={(e) => setResetToken(e.target.value)} autoComplete="off" />
-                  <input className="field mb-3" placeholder="Новый пароль (минимум 8 символов)" type="password"
+                  <input className="field mb-3" placeholder={__t("Новый пароль (минимум 8 символов)")} type="password"
                     value={resetPass} onChange={(e) => setResetPass(e.target.value)}
                     autoComplete="new-password"
                     onKeyDown={(e) => e.key === "Enter" && void doReset()} />
@@ -453,9 +450,9 @@ export default function AuthScreen() {
                     </div>
                   )}
                   <div className="flex gap-2">
-                    <GlassButton variant="soft" className="flex-1" onClick={() => { setResetStep("request"); setResetError(null); }}>Назад</GlassButton>
+                    <GlassButton variant="soft" className="flex-1" onClick={() => { setResetStep("request"); setResetError(null); }}>{__t("Назад")}</GlassButton>
                     <GlassButton variant="primary" className="flex-1" onClick={() => void doReset()} disabled={resetBusy || !resetToken || !resetPass}>
-                      {resetBusy ? <Spinner size={16} /> : "Сбросить"}
+                      {resetBusy ? <Spinner size={16} /> : __t("Сбросить")}
                     </GlassButton>
                   </div>
                 </>
@@ -475,13 +472,13 @@ export default function AuthScreen() {
             className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[400px]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Подтверждение 2FA</div>
+            <div className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">{__t("Подтверждение 2FA")}</div>
             <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
-              Введите код из приложения аутентификации для {pendingTotpUser.username}.
+              {`${__t("Введите код из приложения аутентификации для")} `}{pendingTotpUser.username}.
             </p>
             <input
               className="field mb-3"
-              placeholder="6-значный код"
+              placeholder={__t("6-значный код")}
               value={totpCode}
               maxLength={6}
               onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -489,11 +486,11 @@ export default function AuthScreen() {
               autoFocus
             />
             {totpCode.length !== 6 && (
-              <div className="text-[11px] text-[var(--danger)] mb-3">Введите все 6 цифр кода</div>
+              <div className="text-[11px] text-[var(--danger)] mb-3">{__t("Введите все 6 цифр кода")}</div>
             )}
             {error && <div className="text-[12px] text-[var(--danger)] mb-3">{error}</div>}
             <div className="flex gap-2">
-              <GlassButton variant="soft" className="flex-1" onClick={() => { setTotpCode(""); cancelTotp(); }}>Отмена</GlassButton>
+              <GlassButton variant="soft" className="flex-1" onClick={() => { setTotpCode(""); cancelTotp(); }}>{__t("Отмена")}</GlassButton>
               <GlassButton
                 variant="primary"
                 className="flex-1"
@@ -504,22 +501,22 @@ export default function AuthScreen() {
                     await verifyTotp(totpCode);
                     setTotpCode("");
                   } catch (e) {
-                    setError(e instanceof Error ? e.message : "Неверный код");
+                    setError(e instanceof Error ? e.message : __t("Неверный код"));
                   } finally {
                     setTotpBusy(false);
                   }
                 }}
                 disabled={totpBusy || totpCode.length !== 6}
               >
-                {totpBusy ? <Spinner size={16} /> : "Подтвердить"}
+                {totpBusy ? <Spinner size={16} /> : __t("Подтвердить")}
               </GlassButton>
             </div>
           </div>
         </div>
       )}
       {/* ===== Модалки документов ===== */}
-      <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
-      <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
+      <LegalDocumentModal title={__t("Пользовательское соглашение")} content={termsOfServiceText()} onClose={() => setShowTerms(false)} open={showTerms} />
+      <LegalDocumentModal title={__t("Политика конфиденциальности")} content={privacyPolicyText()} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
       {supportOpen && <SupportChat onClose={() => setSupportOpen(false)} />}
     </div>
   );

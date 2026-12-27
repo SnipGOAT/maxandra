@@ -1,3 +1,4 @@
+import { translate as __t } from "./i18n";
 /** Перезагрузка мессенджера: клавиша/меню на ПК и свайп вниз у верхней границы на телефонах. */
 export function reloadMessenger(): void {
   try { window.location.reload(); } catch { /* noop */ }
@@ -49,7 +50,7 @@ export function installPullToRefresh(): () => void {
     indicator = document.createElement("div");
     indicator.setAttribute("aria-hidden", "true");
     indicator.style.cssText = "position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 12px);transform:translate(-50%,-12px);z-index:95;pointer-events:none;opacity:0;padding:6px 14px;border-radius:999px;background:var(--bg-2);color:var(--tx);font:600 12px/1.2 Manrope,system-ui,sans-serif;border:1px solid var(--g-border);transition:opacity 120ms ease,transform 120ms ease;white-space:nowrap";
-    indicator.textContent = "Потяните вниз, чтобы обновить";
+    indicator.textContent = __t("Потяните вниз, чтобы обновить");
     (document.querySelector(".app-root") || document.body).appendChild(indicator);
     return indicator;
   };
@@ -57,7 +58,7 @@ export function installPullToRefresh(): () => void {
     if (dy < 8) { if (indicator) { indicator.style.opacity = "0"; indicator.style.transform = "translate(-50%,-12px)"; } return; }
     const el = ensureIndicator();
     const ready = dy >= 96;
-    el.textContent = ready ? "Отпустите, чтобы обновить" : "Потяните вниз, чтобы обновить";
+    el.textContent = ready ? __t("Отпустите, чтобы обновить") : __t("Потяните вниз, чтобы обновить");
     el.style.opacity = String(Math.min(1, dy / 54));
     el.style.transform = `translate(-50%, ${Math.min(28, Math.max(0, dy - 8) * 0.35)}px)`;
   };

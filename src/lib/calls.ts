@@ -30,6 +30,8 @@ import { recordCallState } from "./callLog";
 import { globalPlayer } from "./globalPlayer";
 import { globalVideoPlayer } from "./globalVideoPlayer";
 
+import { translate as __t } from "./i18n";
+
 /** Публичные ICE-серверы — без ключей, без своего сервера, без оплаты. */
 const ICE_SERVERS: RTCIceServer[] = [
   /* TURN Metered Open Relay: TCP 80/443 пробивают почти любой файрвол,
@@ -286,9 +288,9 @@ function deserializeSDPData(data: unknown): unknown {
 async function loadPeerName(peerId: string): Promise<string> {
   try {
     const user = db.getUser(peerId);
-    return user?.name || "Абонент";
+    return user?.name || __t("Абонент");
   } catch {
-    return "Абонент";
+    return __t("Абонент");
   }
 }
 
@@ -572,7 +574,7 @@ function createPeerConnection(): RTCPeerConnection {
   pc.onicecandidate = (ev: { candidate: RTCIceCandidate | null }) => {
     if (ev.candidate?.type) iceTypes.add(ev.candidate.type);
     if (!ev.candidate) {
-      console.log(`[call] ICE candidates gathered: ${[...iceTypes].join(", ") || "нет"}`);
+      console.log(`[call] ICE candidates gathered: ${[...iceTypes].join(", ") || __t("нет")}`);
     }
     if (ev.candidate && currentPeerId && currentCallId) {
       console.log(`[call] ICE candidate ready, sending to ${currentPeerId}`);
@@ -707,12 +709,12 @@ export async function startCall(myId: string, peerId: string, callType: CallType
       } catch {
         notify("idle");
         cleanup();
-        throw new Error("Нет доступа к камере и микрофону");
+        throw new Error(__t("Нет доступа к камере и микрофону"));
       }
     } else {
       notify("idle");
       cleanup();
-      throw new Error("Нет доступа к микрофону");
+      throw new Error(__t("Нет доступа к микрофону"));
     }
   }
 
@@ -740,7 +742,7 @@ export async function startCall(myId: string, peerId: string, callType: CallType
       if (!res.ok && res.status >= 400 && res.status < 500) {
         let msg = "";
         try { msg = String(((await res.json()) as { error?: string }).error || ""); } catch { /* noop */ }
-        callBlockedReason = res.status === 404 ? "Пользователь не найден" : res.status === 403 ? "Звонок недоступен: нет общего чата или дружбы" : (msg || "Звонок недоступен");
+        callBlockedReason = res.status === 404 ? __t("Пользователь не найден") : res.status === 403 ? __t("Звонок недоступен: нет общего чата или дружбы") : (msg || __t("Звонок недоступен"));
       }
     }
   } catch { /* звонок важнее пуша */ }
@@ -867,7 +869,7 @@ async function acceptCallInner(): Promise<void> {
 /** Включить демонстрацию экрана (вкладки/окна на ПК или всего экрана на телефоне). */
 export async function startScreenShare(): Promise<void> {
   if (currentState !== "connected" || !pc || !currentPeerId || !currentCallId) {
-    throw new Error("Звонок не активен");
+    throw new Error(__t("Звонок не активен"));
   }
   if (localScreenActive || screenStream) return;
   const md = navigator.mediaDevices as MediaDevices & { getDisplayMedia?: (constraints?: DisplayMediaStreamOptions) => Promise<MediaStream> };
@@ -877,16 +879,16 @@ export async function startScreenShare(): Promise<void> {
   } else if (supportsNativeScreenShare()) {
     /* Android WebView без getDisplayMedia: нативный MediaProjection → canvas.captureStream. */
     const native = await startNativeScreenShare();
-    if (!native) throw new Error("Демонстрация экрана не поддерживается на этом устройстве");
+    if (!native) throw new Error(__t("Демонстрация экрана не поддерживается на этом устройстве"));
     stream = native;
   } else {
-    throw new Error("Демонстрация экрана не поддерживается на этом устройстве");
+    throw new Error(__t("Демонстрация экрана не поддерживается на этом устройстве"));
   }
   const track = stream.getVideoTracks()[0];
   if (!track || getCallState() !== "connected" || !pc || !currentCallId) {
     stream.getTracks().forEach((t) => t.stop());
-    if (!track) throw new Error("Не удалось захватить экран");
-    throw new Error("Звонок не активен");
+    if (!track) throw new Error(__t("Не удалось захватить экран"));
+    throw new Error(__t("Звонок не активен"));
   }
   screenStream = stream;
   track.addEventListener("ended", () => { stopScreenShare(); });

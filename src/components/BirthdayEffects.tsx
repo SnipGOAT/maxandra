@@ -3,6 +3,8 @@ import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { IconCake, IconClose, ModalPortal } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 function todayLocalKey(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -38,7 +40,7 @@ export function BirthdayFriendsBanner() {
         key={f.id}
         type="button"
         onClick={() => openUserProfile(f.id)}
-        aria-label={"Открыть профиль: " + f.name}
+        aria-label={__t("Открыть профиль: ") + f.name}
         className="text-[var(--acc)] font-semibold hover:underline cursor-pointer [overflow-wrap:anywhere]"
       >
         {label}
@@ -52,17 +54,17 @@ export function BirthdayFriendsBanner() {
         <IconCake size={18} aria-hidden="true" />
       </span>
       <div className="flex-1 min-w-0">
-        <div className="font-bold text-[13px] text-[var(--tx)]">День рождения сегодня</div>
+        <div className="font-bold text-[13px] text-[var(--tx)]">{__t("День рождения сегодня")}</div>
         <div className="text-[12.5px] text-[var(--tx-dim)] leading-snug">
-          <span>Сегодня отмечают: </span>
+          <span>{`${__t("Сегодня отмечают:")} `}</span>
           {parts}
         </div>
       </div>
       <button
         type="button"
         onClick={hideForToday}
-        aria-label="Скрыть уведомление о дне рождения"
-        title="Скрыть на сегодня"
+        aria-label={__t("Скрыть уведомление о дне рождения")}
+        title={__t("Скрыть на сегодня")}
         className="p-1.5 rounded-lg text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer shrink-0"
       >
         <IconClose size={16} />
@@ -231,8 +233,7 @@ export default function BirthdayCelebration({ active, userId }: { active: boolea
     return (
       <ModalPortal>
         <div className="fixed top-24 left-1/2 -translate-x-1/2 z-[95] glass-panel rounded-full px-5 py-2 font-bold text-[14px] text-[var(--tx)] pointer-events-none" style={{ zIndex: 95 }}>
-          С днём рождения! 🎉
-        </div>
+          {__t("С днём рождения! 🎉")}</div>
       </ModalPortal>
     );
   }

@@ -18,6 +18,8 @@ import {
 } from "./AdminUI";
 import { IconActivity, IconRefreshCw, IconShield, IconWarning } from "../ui";
 
+import { translate as __t } from "../../lib/i18n";
+
 interface SecurityEvent {
   id: string;
   type: string;
@@ -79,7 +81,7 @@ export function AdminSecurity() {
       setPages(Math.max(1, list.pages || 1));
       setStats(summary || {});
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить инциденты");
+      setError(err instanceof Error ? err.message : __t("Не удалось загрузить инциденты"));
     } finally {
       setLoading(false);
     }
@@ -100,11 +102,11 @@ export function AdminSecurity() {
     setScanning(true);
     try {
       const res = await net.adminPost<{ created?: number }>("/security/scan", {});
-      pushToast("success", "Сканирование завершено", `Новых инцидентов: ${res.created ?? 0}`);
+      pushToast("success", __t("Сканирование завершено"), __t("Новых инцидентов: {0}", { 0: res.created ?? 0 }));
       if (page !== 1) setPage(1);
       else await load(1);
     } catch (err) {
-      pushToast("error", "Ошибка сканирования", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка сканирования"), err instanceof Error ? err.message : "");
     } finally {
       setScanning(false);
     }
@@ -113,70 +115,69 @@ export function AdminSecurity() {
   const resolve = async (event: SecurityEvent) => {
     try {
       await net.adminPost(`/security/events/${event.id}/resolve`, {});
-      pushToast("success", "Инцидент закрыт");
+      pushToast("success", __t("Инцидент закрыт"));
       await load();
     } catch (err) {
-      pushToast("error", "Ошибка", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка"), err instanceof Error ? err.message : "");
     }
   };
 
   const banUser = async (event: SecurityEvent) => {
     if (!event.user_id) return;
-    if (!window.confirm("Заблокировать пользователя по этому инциденту?")) return;
+    if (!window.confirm(__t("Заблокировать пользователя по этому инциденту?"))) return;
     try {
       await net.adminPost(`/users/${event.user_id}/ban`, {});
       await net.adminPost(`/security/events/${event.id}/resolve`, {});
-      pushToast("success", "Пользователь заблокирован, инцидент закрыт");
+      pushToast("success", __t("Пользователь заблокирован, инцидент закрыт"));
       await load();
     } catch (err) {
-      pushToast("error", "Ошибка блокировки", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка блокировки"), err instanceof Error ? err.message : "");
     }
   };
 
   return (
     <div className="space-y-4 max-w-[1200px]">
       <AdminPageHeader
-        title="Безопасность"
-        description="Взломы, фишинг, массовый спам и аномальные входы. Реагируйте до того, как пострадают пользователи."
+        title={__t("Безопасность")}
+        description={__t("Взломы, фишинг, массовый спам и аномальные входы. Реагируйте до того, как пострадают пользователи.")}
         actions={
           <>
             <AdminButton onClick={() => void scan()} disabled={scanning}>
               <IconActivity size={15} />
-              {scanning ? "Сканируем…" : "Сканировать"}
+              {scanning ? __t("Сканируем…") : __t("Сканировать")}
             </AdminButton>
             <AdminButton onClick={() => void load()}>
               <IconRefreshCw size={15} />
-              Обновить
-            </AdminButton>
+              {__t("Обновить")}</AdminButton>
           </>
         }
       />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <SecurityStat label="Открытые" value={adminNum(stats.open)} tone="warning" />
-        <SecurityStat label="Критические" value={adminNum(stats.critical)} tone="danger" />
-        <SecurityStat label="За 24 часа" value={adminNum(stats.last24h)} tone="info" />
-        <SecurityStat label="Всего событий" value={adminNum(total)} tone="neutral" />
+        <SecurityStat label={__t("Открытые")} value={adminNum(stats.open)} tone="warning" />
+        <SecurityStat label={__t("Критические")} value={adminNum(stats.critical)} tone="danger" />
+        <SecurityStat label={__t("За 24 часа")} value={adminNum(stats.last24h)} tone="info" />
+        <SecurityStat label={__t("Всего событий")} value={adminNum(total)} tone="neutral" />
       </div>
 
       <AdminCard>
         <div className="flex flex-wrap gap-2 md:items-center">
           <select className="field md:w-[190px]" value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="open">Открытые</option>
-            <option value="resolved">Закрытые</option>
-            <option value="">Все</option>
+            <option value="open">{__t("Открытые")}</option>
+            <option value="resolved">{__t("Закрытые")}</option>
+            <option value="">{__t("Все")}</option>
           </select>
           <select className="field md:w-[170px]" value={severity} onChange={(e) => setSeverity(e.target.value)}>
-            <option value="">Любая важность</option>
-            <option value="critical">Критично</option>
-            <option value="high">Высокий</option>
-            <option value="medium">Средний</option>
-            <option value="low">Низкий</option>
+            <option value="">{__t("Любая важность")}</option>
+            <option value="critical">{__t("Критично")}</option>
+            <option value="high">{__t("Высокий")}</option>
+            <option value="medium">{__t("Средний")}</option>
+            <option value="low">{__t("Низкий")}</option>
           </select>
           <select className="field md:w-[220px]" value={type} onChange={(e) => setType(e.target.value)}>
-            <option value="">Все типы</option>
+            <option value="">{__t("Все типы")}</option>
             {Object.entries(EVENT_TYPE_LABEL).map(([id, label]) => (
-              <option key={id} value={id}>{label}</option>
+              <option key={id} value={id}>{__t(label)}</option>
             ))}
           </select>
         </div>
@@ -185,18 +186,18 @@ export function AdminSecurity() {
         {loading ? (
           <AdminLoading />
         ) : events.length === 0 ? (
-          <AdminEmpty text="Инцидентов нет — это хороший знак." action={<AdminButton onClick={() => void scan()}>Запустить проверку</AdminButton>} />
+          <AdminEmpty text={__t("Инцидентов нет — это хороший знак.")} action={<AdminButton onClick={() => void scan()}>{__t("Запустить проверку")}</AdminButton>} />
         ) : (
           <div className="mt-2">
-            <AdminTable head={["Инцидент", "Важность", "Кто / где", "Когда", "Действия"]}>
+            <AdminTable head={[__t("Инцидент"), __t("Важность"), __t("Кто / где"), __t("Когда"), __t("Действия")]}>
               {events.map((e) => (
                 <tr key={e.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                   <td className="px-3 py-2.5">
-                    <div className="text-[12.5px] font-bold text-[var(--tx)]">{EVENT_TYPE_LABEL[e.type] || e.type}</div>
+                    <div className="text-[12.5px] font-bold text-[var(--tx)]">{__t(EVENT_TYPE_LABEL[e.type] || e.type)}</div>
                     <div className="text-[10.5px] text-[var(--tx-faint)] truncate max-w-[320px]">{e.details || e.id}</div>
                   </td>
                   <td className="px-3 py-2.5">
-                    <AdminBadge tone={SEVERITY_TONE[e.severity] || "neutral"}>{SEVERITY_LABEL[e.severity] || e.severity}</AdminBadge>
+                    <AdminBadge tone={SEVERITY_TONE[e.severity] || "neutral"}>{__t(SEVERITY_LABEL[e.severity] || e.severity)}</AdminBadge>
                   </td>
                   <td className="px-3 py-2.5 text-[11.5px] text-[var(--tx-dim)]">
                     {e.user_name || e.user_username ? <div className="truncate">@{e.user_username || e.user_name}</div> : <div>—</div>}
@@ -206,10 +207,10 @@ export function AdminSecurity() {
                   <td className="px-3 py-2.5">
                     <div className="flex flex-wrap gap-1.5">
                       {e.status === "open" && (
-                        <AdminButton variant="ghost" onClick={() => void resolve(e)}>Закрыть</AdminButton>
+                        <AdminButton variant="ghost" onClick={() => void resolve(e)}>{__t("Закрыть")}</AdminButton>
                       )}
                       {e.user_id && (
-                        <AdminButton variant="danger" onClick={() => void banUser(e)}>Забанить</AdminButton>
+                        <AdminButton variant="danger" onClick={() => void banUser(e)}>{__t("Забанить")}</AdminButton>
                       )}
                     </div>
                   </td>
@@ -218,10 +219,10 @@ export function AdminSecurity() {
             </AdminTable>
 
             <div className="flex items-center justify-between mt-3">
-              <span className="text-[11px] text-[var(--tx-faint)]">Страница {page} из {pages}</span>
+              <span className="text-[11px] text-[var(--tx-faint)]">{`${__t("Страница")} `}{page} {`${__t("из")} `}{pages}</span>
               <div className="flex gap-2">
-                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Назад</AdminButton>
-                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>Вперёд</AdminButton>
+                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{__t("Назад")}</AdminButton>
+                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>{__t("Вперёд")}</AdminButton>
               </div>
             </div>
           </div>

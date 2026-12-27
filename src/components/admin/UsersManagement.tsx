@@ -16,6 +16,8 @@ import {
 } from "./AdminUI";
 import { IconBan, IconClose, IconEye, IconLockOpen, IconRefreshCw, IconSearch, IconShield, IconTrash } from "../ui";
 
+import { translate as __t } from "../../lib/i18n";
+
 interface AdminUser {
   id: string;
   name: string;
@@ -74,7 +76,7 @@ export function AdminUsers() {
       setTotal(data.total || 0);
       setPages(Math.max(1, data.pages || 1));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить пользователей");
+      setError(err instanceof Error ? err.message : __t("Не удалось загрузить пользователей"));
     } finally {
       setLoading(false);
     }
@@ -104,7 +106,7 @@ export function AdminUsers() {
       if (data.user) setSelected(data.user);
     } catch (err) {
       if (seq !== detailSeqRef.current) return;
-      pushToast("error", "Не удалось открыть профиль", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Не удалось открыть профиль"), err instanceof Error ? err.message : "");
     } finally {
       if (seq === detailSeqRef.current) setDetailLoading(false);
     }
@@ -122,7 +124,7 @@ export function AdminUsers() {
         setDetail(data);
         if (data.user) setSelected(data.user);
       })
-      .catch((err) => pushToast("error", "Пользователь не найден", err instanceof Error ? err.message : ""))
+      .catch((err) => pushToast("error", __t("Пользователь не найден"), err instanceof Error ? err.message : ""))
       .finally(() => { if (!cancelled) setDetailLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -130,64 +132,63 @@ export function AdminUsers() {
 
   const toggleBan = async (user: AdminUser) => {
     const banned = isBanned(user);
-    if (!banned && !window.confirm(`Заблокировать @${user.username}? Все сессии будут завершены.`)) return;
+    if (!banned && !window.confirm(__t("Заблокировать @{0}? Все сессии будут завершены.", { 0: user.username }))) return;
     try {
       const res = await net.adminPost<{ banned_until?: number }>(`/users/${user.id}/ban`, {});
       setSelected((s) => (s && s.id === user.id ? { ...s, banned_until: res.banned_until ?? 0 } : s));
-      pushToast("success", banned ? "Пользователь разблокирован" : "Пользователь заблокирован");
+      pushToast("success", banned ? __t("Пользователь разблокирован") : __t("Пользователь заблокирован"));
       await load();
       if (selected?.id === user.id) void openDetail(user);
     } catch (err) {
-      pushToast("error", "Ошибка блокировки", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка блокировки"), err instanceof Error ? err.message : "");
     }
   };
 
   const toggleAdmin = async (user: AdminUser) => {
-    if (!window.confirm(`${user.is_admin === 1 ? "Снять" : "Выдать"} права администратора @${user.username}?`)) return;
+    if (!window.confirm(__t("{0} права администратора @{1}?", { 0: user.is_admin === 1 ? __t("Снять") : __t("Выдать"), 1: user.username }))) return;
     try {
       const res = await net.adminPost<{ is_admin?: number }>(`/users/${user.id}/admin`, {});
       setSelected((s) => (s && s.id === user.id ? { ...s, is_admin: res.is_admin ?? 0 } : s));
-      pushToast("success", user.is_admin === 1 ? "Права администратора сняты" : "Права администратора выданы");
+      pushToast("success", user.is_admin === 1 ? __t("Права администратора сняты") : __t("Права администратора выданы"));
       await load();
       if (selected?.id === user.id) void openDetail(user);
     } catch (err) {
-      pushToast("error", "Ошибка смены роли", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка смены роли"), err instanceof Error ? err.message : "");
     }
   };
 
   const revokeSessions = async (user: AdminUser) => {
-    if (!window.confirm(`Завершить все сессии @${user.username}?`)) return;
+    if (!window.confirm(__t("Завершить все сессии @{0}?", { 0: user.username }))) return;
     try {
       await net.adminPost(`/users/${user.id}/sessions/revoke`, {});
-      pushToast("success", "Все сессии завершены");
+      pushToast("success", __t("Все сессии завершены"));
       void openDetail(user);
     } catch (err) {
-      pushToast("error", "Ошибка завершения сессий", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка завершения сессий"), err instanceof Error ? err.message : "");
     }
   };
 
   const removeUser = async (user: AdminUser) => {
-    if (!window.confirm(`Удалить @${user.username} навсегда? Будут удалены чаты и сообщения.`)) return;
+    if (!window.confirm(__t("Удалить @{0} навсегда? Будут удалены чаты и сообщения.", { 0: user.username }))) return;
     try {
       await net.adminPost(`/users/${user.id}/delete`, {});
-      pushToast("success", "Пользователь удалён");
+      pushToast("success", __t("Пользователь удалён"));
       setSelected(null);
       await load();
     } catch (err) {
-      pushToast("error", "Ошибка удаления", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка удаления"), err instanceof Error ? err.message : "");
     }
   };
 
   return (
     <div className="space-y-4 max-w-[1200px]">
       <AdminPageHeader
-        title="Пользователи"
-        description="Поиск аккаунтов, блокировка, выдача прав, завершение сессий и удаление."
+        title={__t("Пользователи")}
+        description={__t("Поиск аккаунтов, блокировка, выдача прав, завершение сессий и удаление.")}
         actions={
           <AdminButton onClick={() => void load()}>
             <IconRefreshCw size={15} />
-            Обновить
-          </AdminButton>
+            {__t("Обновить")}</AdminButton>
         }
       />
 
@@ -199,35 +200,35 @@ export function AdminUsers() {
             </span>
             <input
               className="field pl-9"
-              placeholder="Поиск по имени, логину или ID"
+              placeholder={__t("Поиск по имени, логину или ID")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
           <select className="field md:w-[170px]" value={filterAdmin} onChange={(e) => setFilterAdmin(e.target.value)}>
-            <option value="">Все роли</option>
-            <option value="1">Только админы</option>
-            <option value="0">Обычные</option>
+            <option value="">{__t("Все роли")}</option>
+            <option value="1">{__t("Только админы")}</option>
+            <option value="0">{__t("Обычные")}</option>
           </select>
           <select className="field md:w-[180px]" value={filterBanned} onChange={(e) => setFilterBanned(e.target.value)}>
-            <option value="">Все статусы</option>
-            <option value="1">Заблокированные</option>
-            <option value="0">Активные</option>
+            <option value="">{__t("Все статусы")}</option>
+            <option value="1">{__t("Заблокированные")}</option>
+            <option value="0">{__t("Активные")}</option>
           </select>
         </div>
 
         <div className="mt-3 text-[11px] text-[var(--tx-faint)]">
-          Найдено: <span className="font-bold text-[var(--tx-dim)]">{adminNum(total)}</span>
+          {`${__t("Найдено:")} `}<span className="font-bold text-[var(--tx-dim)]">{adminNum(total)}</span>
         </div>
 
         {error && <div className="mt-3"><AdminError text={error} onRetry={() => void load()} /></div>}
         {loading ? (
           <AdminLoading />
         ) : users.length === 0 ? (
-          <AdminEmpty text="Пользователи не найдены." />
+          <AdminEmpty text={__t("Пользователи не найдены.")} />
         ) : (
           <div className="mt-2">
-            <AdminTable head={["Пользователь", "Роль", "Статус", "Регистрация", "Действия"]}>
+            <AdminTable head={[__t("Пользователь"), __t("Роль"), __t("Статус"), __t("Регистрация"), __t("Действия")]}>
               {users.map((u) => {
                 const banned = isBanned(u);
                 return (
@@ -244,23 +245,22 @@ export function AdminUsers() {
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
-                      {u.is_admin === 1 ? <AdminBadge tone="info">админ</AdminBadge> : <AdminBadge>пользователь</AdminBadge>}
+                      {u.is_admin === 1 ? <AdminBadge tone="info">{__t("админ")}</AdminBadge> : <AdminBadge>{__t("пользователь")}</AdminBadge>}
                     </td>
                     <td className="px-3 py-2.5">
-                      {banned ? <AdminBadge tone="danger">заблокирован</AdminBadge> : <AdminBadge tone="success">активен</AdminBadge>}
+                      {banned ? <AdminBadge tone="danger">{__t("заблокирован")}</AdminBadge> : <AdminBadge tone="success">{__t("активен")}</AdminBadge>}
                     </td>
                     <td className="px-3 py-2.5 text-[11px] text-[var(--tx-dim)]">{adminDate(u.created_at)}</td>
                     <td className="px-3 py-2.5">
                       <div className="flex flex-wrap gap-1.5">
-                        <AdminButton variant="ghost" onClick={() => void openDetail(u)} title="Детали">
+                        <AdminButton variant="ghost" onClick={() => void openDetail(u)} title={__t("Детали")}>
                           <IconEye size={14} />
-                          Детали
-                        </AdminButton>
+                          {__t("Детали")}</AdminButton>
                         <AdminButton variant={banned ? "secondary" : "danger"} onClick={() => void toggleBan(u)}>
                           {banned ? <IconLockOpen size={14} /> : <IconBan size={14} />}
-                          {banned ? "Разблокировать" : "Блок"}
+                          {banned ? __t("Разблокировать") : __t("Блок")}
                         </AdminButton>
-                        <AdminButton variant="ghost" onClick={() => void toggleAdmin(u)} title="Права администратора">
+                        <AdminButton variant="ghost" onClick={() => void toggleAdmin(u)} title={__t("Права администратора")}>
                           <IconShield size={14} />
                         </AdminButton>
                       </div>
@@ -271,10 +271,10 @@ export function AdminUsers() {
             </AdminTable>
 
             <div className="flex items-center justify-between mt-3">
-              <span className="text-[11px] text-[var(--tx-faint)]">Страница {page} из {pages}</span>
+              <span className="text-[11px] text-[var(--tx-faint)]">{`${__t("Страница")} `}{page} {`${__t("из")} `}{pages}</span>
               <div className="flex gap-2">
-                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Назад</AdminButton>
-                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>Вперёд</AdminButton>
+                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{__t("Назад")}</AdminButton>
+                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>{__t("Вперёд")}</AdminButton>
               </div>
             </div>
           </div>
@@ -325,46 +325,46 @@ function UserDrawer({
             <h2 className="font-display font-bold text-[19px] text-[var(--tx)] truncate">{user.name}</h2>
             <p className="text-[12px] text-[var(--tx-dim)]">@{user.username} · ID {user.id}</p>
           </div>
-          <button onClick={onClose} className="text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer" aria-label="Закрыть">
+          <button onClick={onClose} className="text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer" aria-label={__t("Закрыть")}>
             <IconClose size={20} />
           </button>
         </div>
 
         <div className="flex flex-wrap gap-1.5 mt-3">
-          {user.is_admin === 1 ? <AdminBadge tone="info">администратор</AdminBadge> : <AdminBadge>пользователь</AdminBadge>}
-          {banned ? <AdminBadge tone="danger">заблокирован</AdminBadge> : <AdminBadge tone="success">активен</AdminBadge>}
-          {user.email ? <AdminBadge tone={user.email_verified === 1 ? "success" : "warning"}>{user.email_verified === 1 ? "email подтверждён" : "email не подтверждён"}</AdminBadge> : null}
+          {user.is_admin === 1 ? <AdminBadge tone="info">{__t("администратор")}</AdminBadge> : <AdminBadge>{__t("пользователь")}</AdminBadge>}
+          {banned ? <AdminBadge tone="danger">{__t("заблокирован")}</AdminBadge> : <AdminBadge tone="success">{__t("активен")}</AdminBadge>}
+          {user.email ? <AdminBadge tone={user.email_verified === 1 ? "success" : "warning"}>{user.email_verified === 1 ? __t("email подтверждён") : __t("email не подтверждён")}</AdminBadge> : null}
         </div>
 
         {loading ? (
-          <AdminLoading text="Загружаем сессии и историю…" />
+          <AdminLoading text={__t("Загружаем сессии и историю…")} />
         ) : (
           <>
             <div className="grid grid-cols-3 gap-2 mt-4">
-              <SmallStat label="Сообщений" value={adminNum(detail?.stats?.messages)} />
-              <SmallStat label="Чатов" value={adminNum(detail?.stats?.chats)} />
-              <SmallStat label="Блокировка" value={detail?.user?.banned_until && Number(detail.user.banned_until) > Date.now() ? "аккаунт заблокирован" : detail?.user?.locked_until ? adminDate(detail.user.locked_until) : "нет"} />
+              <SmallStat label={__t("Сообщений")} value={adminNum(detail?.stats?.messages)} />
+              <SmallStat label={__t("Чатов")} value={adminNum(detail?.stats?.chats)} />
+              <SmallStat label={__t("Блокировка")} value={detail?.user?.banned_until && Number(detail.user.banned_until) > Date.now() ? __t("аккаунт заблокирован") : detail?.user?.locked_until ? adminDate(detail.user.locked_until) : __t("нет")} />
             </div>
 
-            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">Сессии и устройства</h3>
+            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">{__t("Сессии и устройства")}</h3>
             {(detail?.sessions || []).length === 0 ? (
-              <p className="text-[12px] text-[var(--tx-dim)] mt-2">Активных сессий нет.</p>
+              <p className="text-[12px] text-[var(--tx-dim)] mt-2">{__t("Активных сессий нет.")}</p>
             ) : (
               <ul className="mt-2 space-y-1.5">
                 {detail!.sessions!.map((s, i) => (
                   <li key={s.id || i} className="rounded-xl border border-[var(--g-border)] px-3 py-2 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-[12px] font-bold text-[var(--tx)] truncate">{s.device || s.ua || "Устройство"}</div>
-                      <div className="text-[10.5px] text-[var(--tx-faint)] truncate">{s.ip || "IP неизвестен"} · {adminDate(s.created_at)}</div>
+                      <div className="text-[12px] font-bold text-[var(--tx)] truncate">{s.device || s.ua || __t("Устройство")}</div>
+                      <div className="text-[10.5px] text-[var(--tx-faint)] truncate">{s.ip || __t("IP неизвестен")} · {adminDate(s.created_at)}</div>
                     </div>
                   </li>
                 ))}
               </ul>
             )}
 
-            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">Последние действия с аккаунтом</h3>
+            <h3 className="text-[12px] font-bold text-[var(--tx-faint)] mt-5">{__t("Последние действия с аккаунтом")}</h3>
             {(detail?.audit || []).length === 0 ? (
-              <p className="text-[12px] text-[var(--tx-dim)] mt-2">История пуста.</p>
+              <p className="text-[12px] text-[var(--tx-dim)] mt-2">{__t("История пуста.")}</p>
             ) : (
               <ul className="mt-2 space-y-1">
                 {detail!.audit!.slice(0, 12).map((a) => (
@@ -381,17 +381,16 @@ function UserDrawer({
         <div className="flex flex-wrap gap-2 mt-5 pt-4 border-t border-[var(--g-border)]">
           <AdminButton variant={banned ? "secondary" : "danger"} onClick={onBan}>
             {banned ? <IconLockOpen size={14} /> : <IconBan size={14} />}
-            {banned ? "Разблокировать" : "Заблокировать"}
+            {banned ? __t("Разблокировать") : __t("Заблокировать")}
           </AdminButton>
           <AdminButton onClick={onAdmin}>
             <IconShield size={14} />
-            {user.is_admin === 1 ? "Снять админа" : "Сделать админом"}
+            {user.is_admin === 1 ? __t("Снять админа") : __t("Сделать админом")}
           </AdminButton>
-          <AdminButton onClick={onRevoke}>Завершить сессии</AdminButton>
+          <AdminButton onClick={onRevoke}>{__t("Завершить сессии")}</AdminButton>
           <AdminButton variant="danger" onClick={onDelete}>
             <IconTrash size={14} />
-            Удалить аккаунт
-          </AdminButton>
+            {__t("Удалить аккаунт")}</AdminButton>
         </div>
       </div>
     </div>

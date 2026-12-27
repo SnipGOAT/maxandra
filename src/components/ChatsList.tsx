@@ -19,6 +19,8 @@ import { NotificationBell } from "./NotificationBell";
 import { StoriesBar } from "./Stories";
 import { BirthdayFriendsBanner } from "./BirthdayEffects";
 
+import { translate as __t } from "../lib/i18n";
+
 type Folder = "all" | "direct" | "group" | "channel" | `custom:${string}`;
 interface CustomFolder { id: string; title: string; emoji: string; chat_ids: string[] }
 
@@ -42,7 +44,7 @@ export default function ChatsList() {
     const load = () => {
       if (!net.isServer()) {
         setCustomFolders(db.listChatFolders(user.id).map((f) => ({
-          id: f.id, title: f.title || "Папка", emoji: f.emoji || "📁",
+          id: f.id, title: f.title || __t("Папка"), emoji: f.emoji || "📁",
           chat_ids: db.listChatsInFolder(f.id),
         })));
         return;
@@ -51,7 +53,7 @@ export default function ChatsList() {
         if (!alive) return;
         const rows = (Array.isArray(res?.folders) ? res.folders : []) as Array<Record<string, unknown>>;
         setCustomFolders(rows.map((f) => ({
-          id: String(f.id), title: String(f.title || "Папка"), emoji: String(f.emoji || "📁"),
+          id: String(f.id), title: String(f.title || __t("Папка")), emoji: String(f.emoji || "📁"),
           chat_ids: Array.isArray(f.chat_ids) ? (f.chat_ids as string[]).map(String) : [],
         })));
       }).catch(() => { /* нет сети */ });
@@ -139,7 +141,7 @@ export default function ChatsList() {
   const matchesQuery = (c: db.ChatListItem) => {
     if (!q) return true;
     const name = c.type === "direct"
-      ? (c.other ? (db.getContactName(c.other.id) ?? c.other.name) : "Избранное")
+      ? (c.other ? (db.getContactName(c.other.id) ?? c.other.name) : __t("Избранное"))
       : (c.title ?? "");
     const uname = c.type === "direct" ? (c.other?.username ?? "") : "";
     const last = c.last?.text ?? c.draft ?? "";
@@ -164,7 +166,7 @@ export default function ChatsList() {
     setChatMenu({
       id: c.id, pinned: c.pinned, archived: c.archived, muted: c.muted, type: c.type,
       saved: c.type === "direct" && !c.other,
-      title: c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "Диалог") : c.title,
+      title: c.type === "direct" && !c.other ? __t("Избранное") : c.type === "direct" ? (c.other ? db.displayName(c.other) : __t("Диалог")) : c.title,
       x, y,
     });
 
@@ -183,9 +185,9 @@ export default function ChatsList() {
       setNewFolderEmoji("📁");
       setNewFolderOpen(false);
       window.dispatchEvent(new CustomEvent("maxandra:folders-changed"));
-      pushToast("success", "Папка создана", title);
+      pushToast("success", __t("Папка создана"), title);
     } catch (e) {
-      pushToast("error", "Не удалось создать папку", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось создать папку"), e instanceof Error ? e.message : undefined);
     } finally {
       setFolderCreating(false);
     }
@@ -371,17 +373,17 @@ export default function ChatsList() {
             <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.92 }}
               transition={{ duration: 0.14 }} className="fixed z-50 glass-deep rounded-2xl p-1.5 w-56"
               style={{ left: chatMenu.x, top: chatMenu.y }} onClick={(e) => e.stopPropagation()}>
-              <MenuRow icon={<IconPin size={16} />} label={chatMenu.pinned ? "Открепить" : "Закрепить"}
+              <MenuRow icon={<IconPin size={16} />} label={chatMenu.pinned ? __t("Открепить") : __t("Закрепить")}
                 onClick={() => { db.togglePin(user.id, chatMenu.id); setChatMenu(null); }} />
-              <MenuRow icon={<IconBellOff size={16} />} label={chatMenu.muted ? "Включить звук" : "Без звука"}
+              <MenuRow icon={<IconBellOff size={16} />} label={chatMenu.muted ? __t("Включить звук") : __t("Без звука")}
                 onClick={() => { db.setMuted(user.id, chatMenu.id, !chatMenu.muted); setChatMenu(null); }} />
-              <MenuRow icon={<IconArchive size={16} />} label={chatMenu.archived ? "Вернуть из архива" : "В архив"}
+              <MenuRow icon={<IconArchive size={16} />} label={chatMenu.archived ? __t("Вернуть из архива") : __t("В архив")}
                 onClick={() => { db.setArchived(user.id, chatMenu.id, !chatMenu.archived); setChatMenu(null); }} />
               {/* Удалить чат может только владелец группы/канала (сервер разрешает
                   chat.delete лишь owner; личные чаты не удаляются, у них нет владельца). */}
               {!chatMenu.saved && chatMenu.type !== "direct" && db.getChatMeta(chatMenu.id, user.id)?.myRole === "owner" && (
                 <MenuRow danger icon={<IconTrash size={16} />}
-                  label={chatMenu.type === "channel" ? "Удалить канал" : "Удалить группу"}
+                  label={chatMenu.type === "channel" ? __t("Удалить канал") : __t("Удалить группу")}
                   onClick={() => { setConfirmDel({ id: chatMenu.id, title: chatMenu.title, type: chatMenu.type }); setChatMenu(null); }} />
               )}
             </motion.div>
@@ -393,13 +395,13 @@ export default function ChatsList() {
       <AnimatePresence>
         {confirmDel && (
           <ConfirmModal
-            title={confirmDel.type === "channel" ? "Удалить канал?" : confirmDel.type === "group" ? "Удалить группу?" : "Удалить чат?"}
-            text={`«${confirmDel.title}» и вся история сообщений будут удалены без возможности восстановления.`}
-            confirmLabel="Удалить"
+            title={confirmDel.type === "channel" ? __t("Удалить канал?") : confirmDel.type === "group" ? __t("Удалить группу?") : __t("Удалить чат?")}
+            text={__t("«{0}» и вся история сообщений будут удалены без возможности восстановления.", { 0: confirmDel.title })}
+            confirmLabel={__t("Удалить")}
             onCancel={() => setConfirmDel(null)}
             onConfirm={() => {
               db.deleteChat(confirmDel.id);
-              pushToast("info", confirmDel.type === "channel" ? "Канал удалён" : confirmDel.type === "group" ? "Группа удалена" : "Чат удалён");
+              pushToast("info", confirmDel.type === "channel" ? __t("Канал удалён") : confirmDel.type === "group" ? __t("Группа удалена") : __t("Чат удалён"));
               setConfirmDel(null);
             }} />
         )}
@@ -419,26 +421,26 @@ export default function ChatsList() {
                 exit={{ opacity: 0, y: 8, scale: 0.985 }} transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
                 className="glass-panel rounded-[var(--radius-panel)] p-5 w-full max-w-[360px]"
                 onClick={(e) => e.stopPropagation()}>
-                <h3 className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">Новая папка</h3>
-                <p className="text-[12.5px] text-[var(--tx-dim)] mb-3">Название и значок для вкладки в списке чатов.</p>
+                <h3 className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">{__t("Новая папка")}</h3>
+                <p className="text-[12.5px] text-[var(--tx-dim)] mb-3">{__t("Название и значок для вкладки в списке чатов.")}</p>
                 <div className="flex gap-1.5 mb-3 flex-wrap">
                   {["📁", "⭐", "💼", "👥", "🏠", "❤️"].map((em) => (
                     <button key={em} type="button" onClick={() => setNewFolderEmoji(em)}
-                      aria-label={`Значок ${em}`} aria-pressed={newFolderEmoji === em}
+                      aria-label={__t("Значок {0}", { 0: em })} aria-pressed={newFolderEmoji === em}
                       className={`w-9 h-9 rounded-xl flex items-center justify-center text-[18px] control-motion cursor-pointer border ${newFolderEmoji === em ? "border-[var(--acc)] bg-[var(--g-hover)]" : "glass-flat border-transparent"}`}>
                       {em}
                     </button>
                   ))}
                 </div>
-                <input className="field mb-4" placeholder="Название папки" aria-label="Название папки"
+                <input className="field mb-4" placeholder={__t("Название папки")} aria-label={__t("Название папки")}
                   value={newFolderTitle} maxLength={60} autoFocus
                   onChange={(e) => setNewFolderTitle(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") void createFolderFromBar(); }} />
                 <div className="flex gap-2">
-                  <GlassButton variant="soft" className="flex-1" onClick={() => setNewFolderOpen(false)} disabled={folderCreating}>Отмена</GlassButton>
+                  <GlassButton variant="soft" className="flex-1" onClick={() => setNewFolderOpen(false)} disabled={folderCreating}>{__t("Отмена")}</GlassButton>
                   <GlassButton variant="primary" className="flex-1" disabled={!newFolderTitle.trim() || folderCreating}
                     onClick={() => void createFolderFromBar()}>
-                    {folderCreating ? "Создание…" : "Создать"}
+                    {folderCreating ? __t("Создание…") : __t("Создать")}
                   </GlassButton>
                 </div>
               </motion.div>
@@ -460,7 +462,7 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
   const pressStart = useRef({ x: 0, y: 0 });
   const isDirect = c.type === "direct";
   const saved = isDirect && !c.other;
-  const name = saved ? "Избранное" : isDirect ? (c.other ? db.displayName(c.other) : "Диалог") : c.title;
+  const name = saved ? __t("Избранное") : isDirect ? (c.other ? db.displayName(c.other) : __t("Диалог")) : c.title;
   const avatar = isDirect ? c.other?.avatar : c.avatar;
   const avatarVideo = isDirect ? c.other?.video_avatar : c.videoAvatar;
   const hasDraft = c.draft.length > 0;
@@ -470,13 +472,13 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
   const typingActive = typingLabel !== null;
   /* В группах, как в Telegram, перед превью показываем имя автора сообщения. */
   const groupSender = c.type === "group" && c.last && c.last.sender_id !== meId ? db.getUser(c.last.sender_id) : null;
-  const previewPrefix = c.last && c.last.sender_id === meId ? "Вы: " : groupSender ? `${db.displayName(groupSender)}: ` : "";
+  const previewPrefix = c.last && c.last.sender_id === meId ? __t("Вы: ") : groupSender ? `${db.displayName(groupSender)}: ` : "";
   const preview = typingLabel ?? (hasDraft
-      ? `Черновик: ${c.draft}`
+      ? __t("Черновик: {0}", { 0: c.draft })
       : c.last
         ? previewPrefix +
-          (c.last.kind === "image" ? "Фотография" : c.last.kind === "voice" ? "Голосовое" : c.last.kind === "video" ? "Видеосообщение" : c.last.kind === "poll" ? "Опрос" : c.last.kind === "file" ? `Файл · ${c.last.file_name}` : c.last.kind === "sticker" ? stickerPreviewText(c.last.text) : c.last.text)
-        : "Нет сообщений");
+          (c.last.kind === "image" ? __t("Фотография") : c.last.kind === "voice" ? __t("Голосовое") : c.last.kind === "video" ? __t("Видеосообщение") : c.last.kind === "poll" ? __t("Опрос") : c.last.kind === "file" ? __t("Файл · {0}", { 0: c.last.file_name }) : c.last.kind === "sticker" ? stickerPreviewText(c.last.text) : c.last.text)
+        : __t("Нет сообщений"));
   /* Как в Telegram: «Вы:» / «Черновик:» в превью подсвечиваются акцентом. */
   const previewMatch = !typingActive ? preview.match(/^([^:]{1,24}):\s+([\s\S]*)$/) : null;
 
@@ -533,7 +535,7 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
                 {/* статус последнего сообщения, если оно моё: отправлено / доставлено / прочитано */}
                 {c.last.sender_id === meId && (
                   <span className={c.lastRead ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}
-                    title={c.lastRead ? "Прочитано" : c.lastDelivered ? "Доставлено" : "Отправлено"}>
+                    title={c.lastRead ? __t("Прочитано") : c.lastDelivered ? __t("Доставлено") : __t("Отправлено")}>
                     {c.lastRead || c.lastDelivered ? <IconChecks size={13} sw={2.2} /> : <IconCheck size={13} sw={2.2} />}
                   </span>
                 )}
@@ -630,9 +632,9 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
     try {
       const id = db.createGroup(user.id, title, picked, groupPublic ? "public" : "private");
       openChat(id);
-      pushToast("success", "Группа создана", `«${title.trim()}» · ${picked.length + 1} ${plural(picked.length + 1, "участник", "участника", "участников")}`);
+      pushToast("success", __t("Группа создана"), `«${title.trim()}» · ${picked.length + 1} ${plural(picked.length + 1, __t("участник"), __t("участника"), __t("участников"))}`);
       onClose();
-    } catch (e) { pushToast("error", "Не получилось", e instanceof Error ? e.message : undefined); }
+    } catch (e) { pushToast("error", __t("Не получилось"), e instanceof Error ? e.message : undefined); }
   };
   const joinByLink = async () => {
     if (!inviteLink || !user) return;
@@ -648,14 +650,14 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
         if (chatId) name = db.getChatMeta(chatId, user.id)?.title ?? "";
       }
       if (chatId) {
-        pushToast("success", "Вы подписались", name || "Канал");
+        pushToast("success", __t("Вы подписались"), name || __t("Канал"));
         openChat(chatId);
         onClose();
       } else {
-        pushToast("error", "Канал не найден", "Проверьте ссылку — возможно, она устарела");
+        pushToast("error", __t("Канал не найден"), __t("Проверьте ссылку — возможно, она устарела"));
       }
     } catch (e) {
-      pushToast("error", "Не удалось вступить", e instanceof Error ? e.message : "Ошибка сети");
+      pushToast("error", __t("Не удалось вступить"), e instanceof Error ? e.message : __t("Ошибка сети"));
     } finally {
       setJoining(false);
     }
@@ -665,9 +667,9 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
     try {
       const id = db.createChannel(user.id, title);
       openChat(id);
-      pushToast("success", "Канал создан", `«${title.trim()}» · писать можете только вы`);
+      pushToast("success", __t("Канал создан"), __t("«{0}» · писать можете только вы", { 0: title.trim() }));
       onClose();
-    } catch (e) { pushToast("error", "Не получилось", e instanceof Error ? e.message : undefined); }
+    } catch (e) { pushToast("error", __t("Не получилось"), e instanceof Error ? e.message : undefined); }
   };
 
   return (
@@ -680,13 +682,13 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
         transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} onClick={(e) => e.stopPropagation()}
         className="glass-panel rounded-[var(--radius-panel)] w-full max-w-[440px] max-h-[85dvh] flex flex-col overflow-hidden">
         <div className="px-6 pt-5 pb-4 flex items-center justify-between">
-          <h3 className="font-display font-bold text-[18px] text-[var(--tx)]">Новое сообщение</h3>
-          <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-faint)] hover:text-[var(--tx)] control-motion cursor-pointer"><IconClose size={20} /></button>
+          <h3 className="font-display font-bold text-[18px] text-[var(--tx)]">{__t("Новое сообщение")}</h3>
+          <button onClick={onClose} aria-label={__t("Закрыть")} className="text-[var(--tx-faint)] hover:text-[var(--tx)] control-motion cursor-pointer"><IconClose size={20} /></button>
         </div>
 
         <div className="px-6">
           <div className="glass-soft rounded-2xl p-1.5 grid grid-cols-3 gap-1.5">
-            {([["direct", "Чат"], ["group", "Группа"], ["channel", "Канал"]] as const).map(([m, label]) => (
+            {([["direct", __t("Чат")], ["group", __t("Группа")], ["channel", __t("Канал")]] as const).map(([m, label]) => (
               <button key={m} onClick={() => setMode(m)}
                 className={`rounded-[var(--radius-control)] py-2 text-[13.5px] font-bold control-motion cursor-pointer ${mode === m ? "text-[var(--acc-ink)] bg-[var(--acc)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                 <span className="relative z-10">{label}</span>
@@ -700,13 +702,13 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
             <>
               <div className="relative mb-3">
                 <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={16} /></span>
-                <input autoFocus className="field pl-10" placeholder="Имя или логин" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <input autoFocus className="field pl-10" placeholder={__t("Имя или логин")} value={query} onChange={(e) => setQuery(e.target.value)} />
               </div>
               {people.length === 0 ? (
                 <div className="text-center py-8">
                   <div className="glass-soft w-14 h-14 rounded-2xl mx-auto flex items-center justify-center text-[var(--acc)] mb-3"><IconUsers size={26} /></div>
                   <p className="text-[14px] text-[var(--tx-dim)] max-w-[260px] mx-auto leading-relaxed">
-                    {query ? "Пользователи не найдены." : "Начните вводить имя или логин, чтобы найти людей."}
+                    {query ? __t("Пользователи не найдены.") : __t("Начните вводить имя или логин, чтобы найти людей.")}
                   </p>
                 </div>
               ) : (
@@ -730,21 +732,20 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
             </>
           ) : mode === "group" ? (
             <>
-              <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Название группы</label>
-              <input autoFocus className="field mb-3" placeholder="Например, Команда мечты" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
+              <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">{__t("Название группы")}</label>
+              <input autoFocus className="field mb-3" placeholder={__t("Например, Команда мечты")} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
               <label className="flex items-center gap-2 mb-3 text-[12.5px] text-[var(--tx-dim)] cursor-pointer">
                 <input type="checkbox" checked={groupPublic} onChange={(e) => setGroupPublic(e.target.checked)} />
-                Публичная группа — видна в глобальном поиске
-              </label>
+                {__t("Публичная группа — видна в глобальном поиске")}</label>
               <div className="relative mb-3">
                 <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={16} /></span>
-                <input className="field pl-10" placeholder="Поиск участников по имени или логину" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <input className="field pl-10" placeholder={__t("Поиск участников по имени или логину")} value={query} onChange={(e) => setQuery(e.target.value)} />
               </div>
               <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">
-                Участники {picked.length > 0 && <span className="text-[var(--acc)]">· {picked.length}</span>}
+                {`${__t("Участники")} `}{picked.length > 0 && <span className="text-[var(--acc)]">· {picked.length}</span>}
               </label>
               {people.length === 0 ? (
-                <p className="text-[13.5px] text-[var(--tx-dim)] text-center py-6">Нет пользователей для добавления.</p>
+                <p className="text-[13.5px] text-[var(--tx-dim)] text-center py-6">{__t("Нет пользователей для добавления.")}</p>
               ) : (
                 <div className="space-y-1">
                   {people.map((p) => {
@@ -773,33 +774,32 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
               <div className="flex items-center gap-3 mb-4">
                 <span className="glass-soft rounded-2xl p-3 text-[var(--acc)]"><IconMegaphone size={26} /></span>
                 <div>
-                  <div className="font-bold text-[15px] text-[var(--tx)]">Канал</div>
-                  <div className="text-[12.5px] text-[var(--tx-dim)]">Публикуйте посты — подписчики читают</div>
+                  <div className="font-bold text-[15px] text-[var(--tx)]">{__t("Канал")}</div>
+                  <div className="text-[12.5px] text-[var(--tx-dim)]">{__t("Публикуйте посты — подписчики читают")}</div>
                 </div>
               </div>
               {/* Вход по ссылке-приглашению */}
               <div className="glass-soft rounded-2xl p-3.5 mb-4">
-                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Есть ссылка на канал?</label>
+                <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">{__t("Есть ссылка на канал?")}</label>
                 <div className="flex gap-2">
                   <div className="field flex items-center gap-1 !py-2.5 flex-1">
                     <span className="text-[var(--tx-faint)] font-bold text-[14px] shrink-0">/+</span>
-                    <input className="bg-transparent outline-none w-full text-[14px] text-[var(--tx)]" placeholder="ссылка_или_приглашение"
+                    <input className="bg-transparent outline-none w-full text-[14px] text-[var(--tx)]" placeholder={__t("ссылка_или_приглашение")}
                       value={inviteLink} onChange={(e) => setInviteLink(e.target.value.trim().replace(/^\+/, ""))} maxLength={24} />
                   </div>
                   <GlassButton variant="primary" size="md" disabled={!inviteLink || joining} onClick={() => void joinByLink()}>
-                    {joining ? <Spinner size={16} /> : "Войти"}
+                    {joining ? <Spinner size={16} /> : __t("Войти")}
                   </GlassButton>
                 </div>
               </div>
 
-              <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Название канала</label>
-              <input autoFocus className="field" placeholder="Например, Новости MAXandra" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
+              <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">{__t("Название канала")}</label>
+              <input autoFocus className="field" placeholder={__t("Например, Новости MAXandra")} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={48} />
               <p className="text-[12.5px] text-[var(--tx-faint)] mt-3 leading-relaxed">
-                В канале писать можете только вы и админы. Подписчики найдут канал в каталоге ниже или по вашей ссылке.
-              </p>
+                {__t("В канале писать можете только вы и админы. Подписчики найдут канал в каталоге ниже или по вашей ссылке.")}</p>
               {channels.length > 0 && (
                 <div className="mt-4">
-                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">Каталог каналов</label>
+                  <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1.5">{__t("Каталог каналов")}</label>
                   <div className="space-y-1">
                     {channels.map((ch) => (
                       <div key={ch.id} className="flex items-center gap-3 rounded-2xl px-3 py-2.5 glass-soft">
@@ -809,23 +809,23 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
                         <span className="flex-1 font-bold text-[14px] text-[var(--tx)] truncate">{ch.title}</span>
                         {ch.subscribed ? (
                           <button onClick={() => { openChat(ch.id); onClose(); }}
-                            className="text-[12px] font-bold text-[var(--acc)] cursor-pointer">Открыть</button>
+                            className="text-[12px] font-bold text-[var(--acc)] cursor-pointer">{__t("Открыть")}</button>
                         ) : (
                           <button onClick={async () => {
                             if (db.isServer() && ch.invite_link) {
                               try {
                                 const res = await net.apiJoinChannel(ch.invite_link);
-                                if (!res?.chatId) { pushToast("error", "Не удалось подписаться", "Попробуйте позже"); return; }
+                                if (!res?.chatId) { pushToast("error", __t("Не удалось подписаться"), __t("Попробуйте позже")); return; }
                                 await db.resyncNow();
                                 openChat(res.chatId);
                                 onClose();
-                              } catch { pushToast("error", "Не удалось подписаться", "Проверьте соединение"); }
+                              } catch { pushToast("error", __t("Не удалось подписаться"), __t("Проверьте соединение")); }
                               return;
                             }
                             db.joinChannel(ch.id, user.id);
-                            pushToast("success", "Вы подписались", ch.title);
+                            pushToast("success", __t("Вы подписались"), ch.title);
                           }}
-                            className="text-[12px] font-bold text-[var(--acc)] glass-soft rounded-lg px-2.5 py-1 cursor-pointer">Подписаться</button>
+                            className="text-[12px] font-bold text-[var(--acc)] glass-soft rounded-lg px-2.5 py-1 cursor-pointer">{__t("Подписаться")}</button>
                         )}
                       </div>
                     ))}
@@ -839,15 +839,13 @@ function NewChatModal({ onClose }: { onClose: () => void }) {
         {mode === "group" && (
           <div className="px-6 pb-5">
             <GlassButton variant="primary" size="lg" className="w-full" onClick={makeGroup} disabled={picked.length === 0 || title.trim().length < 2}>
-              <IconUsers size={18} /> Создать группу
-            </GlassButton>
+              <IconUsers size={18} /> {__t("Создать группу")}</GlassButton>
           </div>
         )}
         {mode === "channel" && (
           <div className="px-6 pb-5">
             <GlassButton variant="primary" size="lg" className="w-full" onClick={makeChannel} disabled={title.trim().length < 2}>
-              <IconMegaphone size={18} /> Создать канал
-            </GlassButton>
+              <IconMegaphone size={18} /> {__t("Создать канал")}</GlassButton>
           </div>
         )}
       </motion.div>

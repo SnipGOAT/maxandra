@@ -1,3 +1,4 @@
+import { translate as __t } from "./i18n";
 /** Журнал недавних звонков (локально на устройстве, последние 50). */
 
 export type CallLogType = "audio" | "video";
@@ -68,7 +69,7 @@ export function recordCallState(state: string, info: CallStateInfo, ownerId: str
     active = { ownerId, id, connectedAt: 0 };
     const entry: CallLogEntry = {
       id, ownerId, peerId: info.peerId,
-      peerName: info.peerName || "Абонент",
+      peerName: info.peerName || __t("Абонент"),
       callType: info.callType === "audio" ? "audio" : "video",
       direction: state === "incoming" ? "incoming" : "outgoing",
       status: "missed", startedAt: Date.now(), durationSec: 0,

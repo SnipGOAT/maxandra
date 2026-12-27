@@ -4,6 +4,8 @@ import * as groupCalls from "../lib/groupCalls";
 import { useApp } from "../state/store";
 import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconPhone, IconUsers, IconVideo, IconVideoOff, ModalPortal, useEscapeClose } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 function fmtTime(sec: number) {
   const m = Math.floor(sec / 60), s = sec % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
@@ -60,7 +62,7 @@ function Tile({ t, compact = false }: { t: TileData; compact?: boolean }) {
       )}
       <div className="absolute left-2 bottom-2 right-2 flex items-center gap-1.5 pointer-events-none">
         <span className="call-pill rounded-full px-2.5 py-1 text-[10.5px] font-bold text-white/95 truncate max-w-[calc(100%-26px)]">
-          {t.name}{t.local ? " (вы)" : ""}
+          {t.name}{t.local ? __t(" (вы)") : ""}
         </span>
         {t.muted && <span className="w-6 h-6 rounded-full flex items-center justify-center bg-[rgba(184,58,87,0.86)] text-white shrink-0"><IconMicOff size={12} /></span>}
         {t.screenSharing && <span className="w-6 h-6 rounded-full flex items-center justify-center bg-[rgba(56,209,185,0.85)] text-[#06241f] shrink-0"><IconVideo size={12} /></span>}
@@ -119,19 +121,19 @@ export function GroupCallUI() {
   const accept = async () => {
     setBusy(true);
     try { await groupCalls.acceptGroupCall(); }
-    catch (e) { pushToast("error", "Не удалось присоединиться к звонку", e instanceof Error ? e.message : undefined); }
+    catch (e) { pushToast("error", __t("Не удалось присоединиться к звонку"), e instanceof Error ? e.message : undefined); }
     finally { setBusy(false); }
   };
   const shareScreen = async () => {
     if (call.screenSharing) { groupCalls.stopGroupScreenShare(); return; }
     setBusy(true);
     try { await groupCalls.startGroupScreenShare(); }
-    catch (e) { pushToast("error", "Не удалось показать экран", e instanceof Error ? e.message : undefined); }
+    catch (e) { pushToast("error", __t("Не удалось показать экран"), e instanceof Error ? e.message : undefined); }
     finally { setBusy(false); }
   };
   const invite = () => {
     groupCalls.reinviteGroupCall();
-    pushToast("success", "Приглашение отправлено", "Участники группы получат уведомление о звонке");
+    pushToast("success", __t("Приглашение отправлено"), __t("Участники группы получат уведомление о звонке"));
   };
 
   if (call.status === "incoming") {
@@ -139,33 +141,33 @@ export function GroupCallUI() {
       <ModalPortal>
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           className="call-screen fixed inset-0 z-[86] flex flex-col overflow-hidden"
-          role="dialog" aria-modal="true" aria-label="Входящий групповой звонок">
+          role="dialog" aria-modal="true" aria-label={__t("Входящий групповой звонок")}>
           <div className="call-backdrop absolute inset-0" aria-hidden="true" />
           <div className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-center px-6 text-center">
             <div className="call-avatar-wrap is-ringing">
               <span className="call-ring" aria-hidden="true" />
               <span className="call-ring call-ring--lg" aria-hidden="true" />
-              <Avatar name={call.incomingName || "Г"} size={104} />
+              <Avatar name={call.incomingName || __t("Г")} size={104} />
             </div>
             <div className="mt-5 call-pill rounded-full px-4 py-1.5 text-[12px] font-bold text-white/80">{call.chatTitle}</div>
-            <div className="font-display font-bold text-[26px] text-white mt-3 max-w-[86vw] truncate">{call.incomingName || "Участник"}</div>
+            <div className="font-display font-bold text-[26px] text-white mt-3 max-w-[86vw] truncate">{call.incomingName || __t("Участник")}</div>
             <div className="text-[14px] text-white/70 mt-1.5 font-semibold">
-              Входящий групповой {call.incomingCallType === "video" ? "видеозвонок" : "аудиозвонок"}
+              {`${__t("Входящий групповой")} `}{call.incomingCallType === "video" ? __t("видеозвонок") : __t("аудиозвонок")}
             </div>
             <div className="call-dock mt-8 rounded-[28px] px-6 py-4 flex items-center justify-around gap-6 w-full max-w-[340px]">
               <div className="flex flex-col items-center gap-2">
                 <GlassButton variant="danger" size="lg" onClick={() => groupCalls.declineGroupCall()}
-                  title="Отклонить звонок" aria-label="Отклонить звонок" className="w-16 h-16 rounded-full flex items-center justify-center">
+                  title={__t("Отклонить звонок")} aria-label={__t("Отклонить звонок")} className="w-16 h-16 rounded-full flex items-center justify-center">
                   <IconClose size={28} />
                 </GlassButton>
-                <span className="text-[11.5px] font-bold text-white/75">Отклонить</span>
+                <span className="text-[11.5px] font-bold text-white/75">{__t("Отклонить")}</span>
               </div>
               <div className="flex flex-col items-center gap-2">
                 <GlassButton variant="primary" size="lg" onClick={() => void accept()} disabled={busy}
-                  title="Принять звонок" aria-label="Принять звонок" className="w-16 h-16 rounded-full flex items-center justify-center">
+                  title={__t("Принять звонок")} aria-label={__t("Принять звонок")} className="w-16 h-16 rounded-full flex items-center justify-center">
                   <IconPhone size={28} />
                 </GlassButton>
-                <span className="text-[11.5px] font-bold text-white/75">Принять</span>
+                <span className="text-[11.5px] font-bold text-white/75">{__t("Принять")}</span>
               </div>
             </div>
           </div>
@@ -181,7 +183,7 @@ export function GroupCallUI() {
   const hasScreenStage = !!remoteScreenPeer || anyRemoteSharing || localScreen;
   const localHasVideo = !!call.localStream?.getVideoTracks().length;
   const selfTile: TileData = {
-    id: user?.id || "me", name: user?.name || "Вы", avatar: user?.avatar ?? null, videoAvatar: user?.video_avatar ?? null,
+    id: user?.id || "me", name: user?.name || __t("Вы"), avatar: user?.avatar ?? null, videoAvatar: user?.video_avatar ?? null,
     stream: call.localStream, videoOff: call.videoOff || !localHasVideo, muted: call.muted, screenSharing: call.screenSharing, local: true,
   };
   const remoteTiles: TileData[] = remotes.map((p) => ({
@@ -192,13 +194,13 @@ export function GroupCallUI() {
   const total = tiles.length;
   const gridCols = total <= 1 ? "grid-cols-1" : total <= 4 ? "grid-cols-2" : total <= 9 ? "grid-cols-2 md:grid-cols-3" : "grid-cols-3";
   const stageStream = remoteScreenPeer?.screenStream ?? (localScreen ? call.localScreenStream : null);
-  const stageName = remoteScreenPeer ? remotes.find((p) => p.userId === remoteScreenPeer.userId)?.name : (user?.name ? `${user.name} (вы)` : "Вы");
+  const stageName = remoteScreenPeer ? remotes.find((p) => p.userId === remoteScreenPeer.userId)?.name : (user?.name ? __t("{0} (вы)", { 0: user.name }) : __t("Вы"));
 
   return (
     <ModalPortal>
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}
         className="call-screen fixed inset-0 z-[86] flex flex-col overflow-hidden"
-        role="dialog" aria-modal="true" aria-label="Групповой звонок">
+        role="dialog" aria-modal="true" aria-label={__t("Групповой звонок")}>
         <div className="call-backdrop absolute inset-0" aria-hidden="true" />
         {remotes.map((p) => <RemoteAudio key={p.userId} stream={p.stream} />)}
 
@@ -207,14 +209,14 @@ export function GroupCallUI() {
           <div className="call-pill rounded-2xl px-3 py-1.5 flex items-center gap-2 min-w-0">
             <span className="w-2 h-2 rounded-full shrink-0" style={{ background: "var(--success)" }} />
             <span className="text-[12px] font-bold text-white/90 truncate">
-              {call.chatTitle || "Групповой звонок"} · {total} {total === 1 ? "участник" : total < 5 ? "участника" : "участников"} · {fmtTime(elapsed)}
+              {call.chatTitle || __t("Групповой звонок")} · {total} {total === 1 ? __t("участник") : total < 5 ? __t("участника") : __t("участников")} · {fmtTime(elapsed)}
             </span>
           </div>
-          <button type="button" onClick={() => setShowPeople((v) => !v)} aria-label="Участники" title="Участники"
+          <button type="button" onClick={() => setShowPeople((v) => !v)} aria-label={__t("Участники")} title={__t("Участники")}
             className={`ml-auto lg:hidden call-pill rounded-xl p-2 text-white/85 cursor-pointer ${showPeople ? "!bg-[var(--acc)] !text-[var(--acc-ink)]" : ""}`}>
             <IconUsers size={18} />
           </button>
-          <div className="hidden lg:block call-pill rounded-2xl px-3 py-1.5 text-[11.5px] font-bold text-white/75">MAXandra · Групповой звонок</div>
+          <div className="hidden lg:block call-pill rounded-2xl px-3 py-1.5 text-[11.5px] font-bold text-white/75">{__t("MAXandra · Групповой звонок")}</div>
         </div>
 
         {/* Основная область + список участников */}
@@ -227,10 +229,10 @@ export function GroupCallUI() {
                   {stageStream ? (
                     <VideoView stream={stageStream} className="absolute inset-0 w-full h-full object-contain" />
                   ) : (
-                    <div className="absolute inset-0 flex items-center justify-center text-[13px] font-bold text-white/70">Демонстрация экрана…</div>
+                    <div className="absolute inset-0 flex items-center justify-center text-[13px] font-bold text-white/70">{__t("Демонстрация экрана…")}</div>
                   )}
                   <div className="absolute left-3 top-3 call-pill rounded-full px-3 py-1 text-[11px] font-bold text-white/90">
-                    {remoteScreenPeer ? `Экран · ${stageName || "участник"}` : "Ваш экран"}
+                    {remoteScreenPeer ? __t("Экран · {0}", { 0: stageName || __t("участник") }) : __t("Ваш экран")}
                   </div>
                 </div>
                 {/* Полоса камер: все участники видны и не перекрывают экран */}
@@ -245,21 +247,20 @@ export function GroupCallUI() {
             )}
             {remotes.length === 0 && (
               <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-3 call-pill rounded-full px-4 py-1.5 text-[12px] font-bold text-white/80">
-                Ожидаем участников… Пригласите их кнопкой ниже
-              </div>
+                {__t("Ожидаем участников… Пригласите их кнопкой ниже")}</div>
             )}
           </div>
 
           {/* Список участников (Discord-панель справа на десктопе, шторка на мобильном) */}
           <aside className={`${showPeople ? "flex" : "hidden"} lg:flex flex-col w-[220px] shrink-0 rounded-2xl call-dock overflow-hidden max-lg:absolute max-lg:right-3 max-lg:top-0 max-lg:bottom-0 max-lg:z-30 max-lg:w-[240px]`}>
             <div className="px-3.5 py-3 text-[12px] font-bold text-white/75 border-b border-[rgba(255,255,255,0.12)]">
-              Участники · {total}
+              {`${__t("Участники ·")} `}{total}
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto scroll-slim p-2 space-y-1">
               {tiles.map((t) => (
                 <div key={t.id} className="flex items-center gap-2 rounded-xl px-2 py-1.5 bg-[rgba(255,255,255,0.04)]">
                   <Avatar name={t.name} avatar={t.avatar} video={t.videoAvatar} size={30} />
-                  <span className="min-w-0 flex-1 text-[12px] font-bold text-white/90 truncate">{t.name}{t.local ? " (вы)" : ""}</span>
+                  <span className="min-w-0 flex-1 text-[12px] font-bold text-white/90 truncate">{t.name}{t.local ? __t(" (вы)") : ""}</span>
                   {t.muted && <span className="text-white/55 shrink-0"><IconMicOff size={13} /></span>}
                   {t.screenSharing && <span className="text-[var(--acc)] shrink-0"><IconVideo size={13} /></span>}
                 </div>
@@ -273,46 +274,46 @@ export function GroupCallUI() {
           <div className="call-dock mx-auto w-fit max-w-full rounded-[28px] px-3 py-3 flex items-start justify-center gap-1 sm:gap-2 overflow-x-auto scroll-slim">
             <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
               <GlassButton variant="soft" size="lg" onClick={() => groupCalls.toggleGroupMute()}
-                title={call.muted ? "Включить микрофон" : "Выключить микрофон"}
-                aria-label={call.muted ? "Включить микрофон" : "Выключить микрофон"} aria-pressed={call.muted}
+                title={call.muted ? __t("Включить микрофон") : __t("Выключить микрофон")}
+                aria-label={call.muted ? __t("Включить микрофон") : __t("Выключить микрофон")} aria-pressed={call.muted}
                 className={`w-14 h-14 rounded-full flex items-center justify-center ${call.muted ? "bg-[var(--g-hover)] text-[var(--danger)]" : ""}`}>
                 {call.muted ? <IconMicOff size={23} /> : <IconMic size={23} />}
               </GlassButton>
-              <span className="text-[10.5px] font-bold text-white/70">{call.muted ? "Вкл. звук" : "Микрофон"}</span>
+              <span className="text-[10.5px] font-bold text-white/70">{call.muted ? __t("Вкл. звук") : __t("Микрофон")}</span>
             </div>
             <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
               <GlassButton variant="soft" size="lg" onClick={() => groupCalls.toggleGroupVideo()} disabled={!localHasVideo}
-                title={call.videoOff ? "Включить камеру" : "Выключить камеру"}
-                aria-label={call.videoOff ? "Включить камеру" : "Выключить камеру"} aria-pressed={call.videoOff || !localHasVideo}
+                title={call.videoOff ? __t("Включить камеру") : __t("Выключить камеру")}
+                aria-label={call.videoOff ? __t("Включить камеру") : __t("Выключить камеру")} aria-pressed={call.videoOff || !localHasVideo}
                 className={`w-14 h-14 rounded-full flex items-center justify-center ${call.videoOff || !localHasVideo ? "bg-[var(--g-hover)] text-[var(--danger)]" : ""}`}>
                 {call.videoOff || !localHasVideo ? <IconVideoOff size={23} /> : <IconVideo size={23} />}
               </GlassButton>
-              <span className="text-[10.5px] font-bold text-white/70">{call.videoOff || !localHasVideo ? "Камера выкл." : "Камера"}</span>
+              <span className="text-[10.5px] font-bold text-white/70">{call.videoOff || !localHasVideo ? __t("Камера выкл.") : __t("Камера")}</span>
             </div>
             <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
               <GlassButton variant="soft" size="lg" onClick={() => void shareScreen()} disabled={busy}
-                title={call.screenSharing ? "Остановить демонстрацию экрана" : "Демонстрация экрана"}
-                aria-label={call.screenSharing ? "Остановить демонстрацию экрана" : "Демонстрация экрана"} aria-pressed={call.screenSharing}
+                title={call.screenSharing ? __t("Остановить демонстрацию экрана") : __t("Демонстрация экрана")}
+                aria-label={call.screenSharing ? __t("Остановить демонстрацию экрана") : __t("Демонстрация экрана")} aria-pressed={call.screenSharing}
                 className={`w-14 h-14 rounded-full flex items-center justify-center ${call.screenSharing ? "!bg-[var(--acc)] !text-[var(--acc-ink)]" : ""}`}>
                 <IconMonitorUp size={23} sw={1.8} />
               </GlassButton>
-              <span className="text-[10.5px] font-bold text-white/70">{call.screenSharing ? "Стоп экран" : "Экран"}</span>
+              <span className="text-[10.5px] font-bold text-white/70">{call.screenSharing ? __t("Стоп экран") : __t("Экран")}</span>
             </div>
             <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
               <GlassButton variant="soft" size="lg" onClick={invite}
-                title="Пригласить участников" aria-label="Пригласить участников"
+                title={__t("Пригласить участников")} aria-label={__t("Пригласить участников")}
                 className="w-14 h-14 rounded-full flex items-center justify-center">
                 <IconUsers size={23} />
               </GlassButton>
-              <span className="text-[10.5px] font-bold text-white/70">Позвать</span>
+              <span className="text-[10.5px] font-bold text-white/70">{__t("Позвать")}</span>
             </div>
             <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
               <GlassButton variant="danger" size="lg" onClick={() => groupCalls.leaveGroupCall()}
-                title="Завершить звонок" aria-label="Завершить звонок"
+                title={__t("Завершить звонок")} aria-label={__t("Завершить звонок")}
                 className="w-14 h-14 rounded-full flex items-center justify-center">
                 <IconClose size={24} />
               </GlassButton>
-              <span className="text-[10.5px] font-bold text-white/70">Выйти</span>
+              <span className="text-[10.5px] font-bold text-white/70">{__t("Выйти")}</span>
             </div>
           </div>
         </div>

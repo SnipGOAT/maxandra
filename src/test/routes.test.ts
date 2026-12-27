@@ -58,7 +58,7 @@ describe("routing: usernames, saved messages, public channel/group slugs", () =>
     const css = readFileSync("src/index.css", "utf8");
     expect(css).not.toContain("shell-garland-band");
     expect(css).toMatch(/\.glass-panel--side,\s*\.glass-panel--top,\s*\.glass-panel--bar\s*\{[^}]*background:\s*transparent\s*!important/);
-    expect(css).toContain("--garland-zone: 78px");
-    expect(css).toContain("--garland-zone: 82px");
+    expect(css).toContain("--garland-zone: 64px");
+    expect(css).toContain("--garland-zone: 56px");
   });
 });

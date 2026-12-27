@@ -5,6 +5,8 @@ import * as calls from "../lib/calls";
 import * as db from "../lib/db";
 import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconPhone, IconRefreshCw, IconVideo, IconVideoOff, ModalPortal, useEscapeClose } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 function fmtTime(sec: number) {
   const m = Math.floor(sec / 60), s = sec % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
@@ -46,7 +48,7 @@ export function CallUI() {
       const peerId = ev.from || calls.getCurrentPeerId();
       if (peerId) {
         const peer = db.getUser(peerId);
-        setPeerName(peer?.name || calls.getCurrentPeerName() || "Абонент");
+        setPeerName(peer?.name || calls.getCurrentPeerName() || __t("Абонент"));
       }
       if (ev.state === "incoming" || ev.state === "outgoing") {
         setMuted(false); setVideoOff(false); setRemoteVideoOff(false);
@@ -138,8 +140,8 @@ export function CallUI() {
   if (state === "idle") return null;
 
   const statusText = isConnected
-    ? (screenRemote ? "Экран собеседника" : screenLocal ? "Демонстрация экрана" : isAudio ? "Аудиозвонок" : "Видеозвонок")
-    : isIncoming ? "Входящий звонок" : isOutgoing ? "Исходящий звонок" : "Звонок завершён";
+    ? (screenRemote ? __t("Экран собеседника") : screenLocal ? __t("Демонстрация экрана") : isAudio ? __t("Аудиозвонок") : __t("Видеозвонок"))
+    : isIncoming ? __t("Входящий звонок") : isOutgoing ? __t("Исходящий звонок") : __t("Звонок завершён");
 
   return (
     <ModalPortal>
@@ -152,7 +154,7 @@ export function CallUI() {
       onClick={(e) => { if (isEnded && e.target === e.currentTarget) closeEnded(); }}
       role="dialog"
       aria-modal="true"
-      aria-label="Звонок"
+      aria-label={__t("Звонок")}
     >
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
       <div className="call-backdrop absolute inset-0" aria-hidden="true" />
@@ -185,7 +187,7 @@ export function CallUI() {
                 </div>
               )}
               <div className="absolute left-3 top-3 call-pill rounded-full px-3 py-1 text-[11px] font-bold text-white/85">
-                {screenRemote ? "Экран собеседника" : "Ваш экран"}
+                {screenRemote ? __t("Экран собеседника") : __t("Ваш экран")}
               </div>
             </div>
             {/* Полоса камер под экраном: не перекрывает демонстрацию и кнопки */}
@@ -196,22 +198,22 @@ export function CallUI() {
                     <video ref={remoteRef} autoPlay playsInline muted className="w-full h-full object-cover" />
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center gap-1">
-                      <Avatar name={peerName || "А"} size={40} />
-                      <span className="text-[10px] font-bold text-white/65">Камера выкл.</span>
+                      <Avatar name={peerName || __t("А")} size={40} />
+                      <span className="text-[10px] font-bold text-white/65">{__t("Камера выкл.")}</span>
                     </div>
                   )}
-                  <span className="absolute left-2 bottom-1.5 call-pill rounded-full px-2 py-0.5 text-[10px] font-bold text-white/90 truncate max-w-[85%]">{peerName || "Собеседник"}</span>
+                  <span className="absolute left-2 bottom-1.5 call-pill rounded-full px-2 py-0.5 text-[10px] font-bold text-white/90 truncate max-w-[85%]">{peerName || __t("Собеседник")}</span>
                 </div>
                 <div className="relative h-[92px] sm:h-[118px] aspect-video rounded-xl overflow-hidden bg-[#060c14] border border-[rgba(255,255,255,0.16)]">
                   {localCameraOn ? (
                     <video ref={localRef} autoPlay playsInline muted className="w-full h-full object-cover" style={{ transform: "scaleX(-1)" }} />
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center gap-1">
-                      <Avatar name={user?.name ?? "Я"} size={40} />
-                      <span className="text-[10px] font-bold text-white/65">Камера выкл.</span>
+                      <Avatar name={user?.name ?? __t("Я")} size={40} />
+                      <span className="text-[10px] font-bold text-white/65">{__t("Камера выкл.")}</span>
                     </div>
                   )}
-                  <span className="absolute left-2 bottom-1.5 call-pill rounded-full px-2 py-0.5 text-[10px] font-bold text-white/90 truncate max-w-[85%]">Вы</span>
+                  <span className="absolute left-2 bottom-1.5 call-pill rounded-full px-2 py-0.5 text-[10px] font-bold text-white/90 truncate max-w-[85%]">{__t("Вы")}</span>
                 </div>
               </div>
             )}
@@ -224,14 +226,14 @@ export function CallUI() {
                 <video ref={remoteRef} autoPlay playsInline muted className="absolute inset-0 w-full h-full object-cover" />
               ) : (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
-                  <Avatar name={peerName || "А"} size={96} />
-                  <span className="text-[13px] font-bold text-white/70">Камера собеседника выключена</span>
+                  <Avatar name={peerName || __t("А")} size={96} />
+                  <span className="text-[13px] font-bold text-white/70">{__t("Камера собеседника выключена")}</span>
                 </div>
               )}
               <div className="absolute left-4 bottom-4 z-10 max-w-[65%]">
                 <div className="call-pill rounded-2xl px-3.5 py-2">
-                  <div className="font-bold text-[15px] text-white truncate">{peerName || "Собеседник"}</div>
-                  <div className="text-[12px] text-white/70">{fmtTime(elapsed)} · видео {videoOff ? "выключено" : "включено"}</div>
+                  <div className="font-bold text-[15px] text-white truncate">{peerName || __t("Собеседник")}</div>
+                  <div className="text-[12px] text-white/70">{fmtTime(elapsed)} {`${__t("· видео")} `}{videoOff ? __t("выключено") : __t("включено")}</div>
                 </div>
               </div>
               <div className="call-pip absolute right-3 bottom-3 z-20 w-[104px] h-[148px] sm:w-[138px] sm:h-[194px] rounded-[20px] overflow-hidden">
@@ -239,8 +241,8 @@ export function CallUI() {
                   <video ref={localRef} autoPlay playsInline muted className="w-full h-full object-cover" style={{ transform: "scaleX(-1)" }} />
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[rgba(8,16,26,0.9)]">
-                    <Avatar name={user?.name ?? "Я"} size={42} />
-                    <span className="text-[10.5px] font-bold text-white/65">Камера выкл.</span>
+                    <Avatar name={user?.name ?? __t("Я")} size={42} />
+                    <span className="text-[10.5px] font-bold text-white/65">{__t("Камера выкл.")}</span>
                   </div>
                 )}
               </div>
@@ -252,15 +254,15 @@ export function CallUI() {
               <div className={`call-avatar-wrap ${isOutgoing || isIncoming ? "is-ringing" : ""}`}>
                 <span className="call-ring" aria-hidden="true" />
                 <span className="call-ring call-ring--lg" aria-hidden="true" />
-                <Avatar name={peerName || "А"} size={104} />
+                <Avatar name={peerName || __t("А")} size={104} />
               </div>
-              <div className="font-display font-bold text-[26px] text-white mt-6 max-w-[86vw] truncate">{peerName || "Собеседник"}</div>
+              <div className="font-display font-bold text-[26px] text-white mt-6 max-w-[86vw] truncate">{peerName || __t("Собеседник")}</div>
               <div className="text-[14px] text-white/70 mt-1.5 font-semibold">
-                {isIncoming ? (isAudio ? "Входящий аудиозвонок" : "Входящий видеозвонок") : isOutgoing ? "Вызов…" : isConnected ? "На связи" : "Звонок завершён"}
+                {isIncoming ? (isAudio ? __t("Входящий аудиозвонок") : __t("Входящий видеозвонок")) : isOutgoing ? __t("Вызов…") : isConnected ? __t("На связи") : __t("Звонок завершён")}
                 {isConnected ? ` · ${fmtTime(elapsed)}` : ""}
               </div>
               {isConnected && (
-                <div className="mt-4 call-pill rounded-full px-4 py-1.5 text-[12px] text-white/70">Микрофон {muted ? "выключен" : "включён"}</div>
+                <div className="mt-4 call-pill rounded-full px-4 py-1.5 text-[12px] text-white/70">{`${__t("Микрофон")} `}{muted ? __t("выключен") : __t("включён")}</div>
               )}
             </div>
           </div>
@@ -273,20 +275,20 @@ export function CallUI() {
           <div className="call-dock mx-auto max-w-[360px] rounded-[28px] px-6 py-4 flex items-center justify-around gap-6">
             <div className="flex flex-col items-center gap-2">
               <GlassButton variant="danger" size="lg" onClick={() => calls.rejectCall()}
-                title="Отклонить звонок" aria-label="Отклонить звонок"
+                title={__t("Отклонить звонок")} aria-label={__t("Отклонить звонок")}
                 className="w-16 h-16 rounded-full flex items-center justify-center">
                 <IconClose size={28} />
               </GlassButton>
-              <span className="text-[11.5px] font-bold text-white/75">Отклонить</span>
+              <span className="text-[11.5px] font-bold text-white/75">{__t("Отклонить")}</span>
             </div>
             <div className="flex flex-col items-center gap-2">
               <GlassButton variant="primary" size="lg" disabled={accepting}
                 onClick={async () => { if (accepting) return; setAccepting(true); try { await calls.acceptCall(); } catch { /* ошибка media уже обработана в calls */ } finally { setAccepting(false); } }}
-                title="Принять звонок" aria-label="Принять звонок"
+                title={__t("Принять звонок")} aria-label={__t("Принять звонок")}
                 className="w-16 h-16 rounded-full flex items-center justify-center">
                 <IconPhone size={28} />
               </GlassButton>
-              <span className="text-[11.5px] font-bold text-white/75">{accepting ? "Принятие…" : "Принять"}</span>
+              <span className="text-[11.5px] font-bold text-white/75">{accepting ? __t("Принятие…") : __t("Принять")}</span>
             </div>
           </div>
         ) : isConnected ? (
@@ -294,25 +296,25 @@ export function CallUI() {
             <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
               <GlassButton variant="soft" size="lg"
                 onClick={() => { const m = calls.toggleMute(); setMuted(m); }}
-                title={muted ? "Включить микрофон" : "Выключить микрофон"}
-                aria-label={muted ? "Включить микрофон" : "Выключить микрофон"}
+                title={muted ? __t("Включить микрофон") : __t("Выключить микрофон")}
+                aria-label={muted ? __t("Включить микрофон") : __t("Выключить микрофон")}
                 aria-pressed={muted}
                 className={`w-14 h-14 rounded-full flex items-center justify-center ${muted ? "bg-[var(--g-hover)] text-[var(--danger)]" : ""}`}>
                 {muted ? <IconMicOff size={23} /> : <IconMic size={23} />}
               </GlassButton>
-              <span className="text-[10.5px] font-bold text-white/70">{muted ? "Вкл. звук" : "Микрофон"}</span>
+              <span className="text-[10.5px] font-bold text-white/70">{muted ? __t("Вкл. звук") : __t("Микрофон")}</span>
             </div>
             {!isAudio && (
               <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
                 <GlassButton variant="soft" size="lg"
                   onClick={() => { const v = calls.toggleVideo(); setVideoOff(v); }}
-                  title={videoOff ? "Включить камеру" : "Выключить камеру"}
-                  aria-label={videoOff ? "Включить камеру" : "Выключить камеру"}
+                  title={videoOff ? __t("Включить камеру") : __t("Выключить камеру")}
+                  aria-label={videoOff ? __t("Включить камеру") : __t("Выключить камеру")}
                   aria-pressed={videoOff}
                   className={`w-14 h-14 rounded-full flex items-center justify-center ${videoOff ? "bg-[var(--g-hover)] text-[var(--danger)]" : ""}`}>
                   {videoOff ? <IconVideoOff size={23} /> : <IconVideo size={23} />}
                 </GlassButton>
-                <span className="text-[10.5px] font-bold text-white/70">{videoOff ? "Вкл. камеру" : "Камера"}</span>
+                <span className="text-[10.5px] font-bold text-white/70">{videoOff ? __t("Вкл. камеру") : __t("Камера")}</span>
               </div>
             )}
             {!isAudio && (
@@ -320,11 +322,11 @@ export function CallUI() {
                 <GlassButton variant="soft" size="lg"
                   onClick={async () => { try { await calls.switchCamera(); } catch { /* камера недоступна */ } }}
                   disabled={screenLocal}
-                  title="Переключить камеру" aria-label="Переключить камеру"
+                  title={__t("Переключить камеру")} aria-label={__t("Переключить камеру")}
                   className="w-14 h-14 rounded-full flex items-center justify-center">
                   <IconRefreshCw size={23} sw={1.8} />
                 </GlassButton>
-                <span className="text-[10.5px] font-bold text-white/70">Сменить</span>
+                <span className="text-[10.5px] font-bold text-white/70">{__t("Сменить")}</span>
               </div>
             )}
             <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
@@ -333,43 +335,42 @@ export function CallUI() {
                   if (screenLocal) { calls.stopScreenShare(); return; }
                   setScreenBusy(true);
                   try { await calls.startScreenShare(); }
-                  catch (e) { pushToast("error", "Не удалось показать экран", e instanceof Error ? e.message : undefined); }
+                  catch (e) { pushToast("error", __t("Не удалось показать экран"), e instanceof Error ? e.message : undefined); }
                   finally { setScreenBusy(false); }
                 }}
                 disabled={screenBusy}
-                title={screenLocal ? "Остановить демонстрацию экрана" : "Демонстрация экрана"}
-                aria-label={screenLocal ? "Остановить демонстрацию экрана" : "Демонстрация экрана"}
+                title={screenLocal ? __t("Остановить демонстрацию экрана") : __t("Демонстрация экрана")}
+                aria-label={screenLocal ? __t("Остановить демонстрацию экрана") : __t("Демонстрация экрана")}
                 aria-pressed={screenLocal}
                 className={`w-14 h-14 rounded-full flex items-center justify-center ${screenLocal ? "!bg-[var(--acc)] !text-[var(--acc-ink)]" : ""}`}>
                 <IconMonitorUp size={23} sw={1.8} />
               </GlassButton>
-              <span className="text-[10.5px] font-bold text-white/70">{screenLocal ? "Стоп экран" : "Экран"}</span>
+              <span className="text-[10.5px] font-bold text-white/70">{screenLocal ? __t("Стоп экран") : __t("Экран")}</span>
             </div>
             <div className="flex flex-col items-center gap-1.5 min-w-[58px]">
               <GlassButton variant="danger" size="lg" onClick={() => calls.endCall()}
                 className="w-14 h-14 rounded-full flex items-center justify-center"
-                title="Завершить звонок" aria-label="Завершить звонок">
+                title={__t("Завершить звонок")} aria-label={__t("Завершить звонок")}>
                 <IconClose size={24} />
               </GlassButton>
-              <span className="text-[10.5px] font-bold text-white/70">Завершить</span>
+              <span className="text-[10.5px] font-bold text-white/70">{__t("Завершить")}</span>
             </div>
           </div>
         ) : isOutgoing ? (
           <div className="call-dock mx-auto max-w-[280px] rounded-[28px] px-6 py-4 flex flex-col items-center gap-2">
             <GlassButton variant="danger" size="lg" onClick={() => calls.endCall()}
               className="w-16 h-16 rounded-full flex items-center justify-center"
-              title="Отменить звонок" aria-label="Отменить звонок">
+              title={__t("Отменить звонок")} aria-label={__t("Отменить звонок")}>
               <IconClose size={28} />
             </GlassButton>
-            <span className="text-[11.5px] font-bold text-white/75">Отменить вызов</span>
+            <span className="text-[11.5px] font-bold text-white/75">{__t("Отменить вызов")}</span>
           </div>
         ) : isEnded ? (
           <div className="call-dock mx-auto max-w-[360px] rounded-[28px] px-6 py-4 flex flex-col items-center gap-2.5">
-            <div className="text-[14px] font-bold text-white/85">Звонок завершён{elapsed > 0 ? ` · ${fmtTime(elapsed)}` : ""}</div>
+            <div className="text-[14px] font-bold text-white/85">{__t("Звонок завершён")}{elapsed > 0 ? ` · ${fmtTime(elapsed)}` : ""}</div>
             <GlassButton variant="soft" size="lg" onClick={closeEnded}
-              className="px-8" autoFocus title="Закрыть" aria-label="Закрыть звонок">
-              Закрыть
-            </GlassButton>
+              className="px-8" autoFocus title={__t("Закрыть")} aria-label={__t("Закрыть звонок")}>
+              {__t("Закрыть")}</GlassButton>
           </div>
         ) : null}
       </div>

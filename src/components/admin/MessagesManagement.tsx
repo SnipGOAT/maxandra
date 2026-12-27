@@ -15,6 +15,8 @@ import {
 } from "./AdminUI";
 import { IconRefreshCw, IconSearch, IconTrash } from "../ui";
 
+import { translate as __t } from "../../lib/i18n";
+
 interface AdminMessage {
   id: string;
   chat_id: string;
@@ -59,7 +61,7 @@ export function AdminMessages() {
       setTotal(data.total || 0);
       setPages(Math.max(1, data.pages || 1));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить сообщения");
+      setError(err instanceof Error ? err.message : __t("Не удалось загрузить сообщения"));
     } finally {
       setLoading(false);
     }
@@ -78,26 +80,25 @@ export function AdminMessages() {
   }, [page]);
 
   const remove = async (m: AdminMessage) => {
-    if (!window.confirm("Удалить это сообщение? Действие попадёт в аудит.")) return;
+    if (!window.confirm(__t("Удалить это сообщение? Действие попадёт в аудит."))) return;
     try {
       await net.adminPost(`/messages/${m.id}/delete`, {});
-      pushToast("success", "Сообщение удалено");
+      pushToast("success", __t("Сообщение удалено"));
       await load();
     } catch (err) {
-      pushToast("error", "Ошибка удаления", err instanceof Error ? err.message : "");
+      pushToast("error", __t("Ошибка удаления"), err instanceof Error ? err.message : "");
     }
   };
 
   return (
     <div className="space-y-4 max-w-[1200px]">
       <AdminPageHeader
-        title="Сообщения"
-        description="Поиск по всему контенту мессенджера и удаление спама, фишинга и мошеннических сообщений."
+        title={__t("Сообщения")}
+        description={__t("Поиск по всему контенту мессенджера и удаление спама, фишинга и мошеннических сообщений.")}
         actions={
           <AdminButton onClick={() => void load()}>
             <IconRefreshCw size={15} />
-            Обновить
-          </AdminButton>
+            {__t("Обновить")}</AdminButton>
         }
       />
 
@@ -107,28 +108,28 @@ export function AdminMessages() {
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]">
               <IconSearch size={16} />
             </span>
-            <input className="field pl-9" placeholder="Текст сообщения" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input className="field pl-9" placeholder={__t("Текст сообщения")} value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <input className="field md:w-[260px]" placeholder="ID чата (необязательно)" value={chatId} onChange={(e) => setChatId(e.target.value)} />
+          <input className="field md:w-[260px]" placeholder={__t("ID чата (необязательно)")} value={chatId} onChange={(e) => setChatId(e.target.value)} />
         </div>
 
         <div className="mt-3 text-[11px] text-[var(--tx-faint)]">
-          Найдено: <span className="font-bold text-[var(--tx-dim)]">{total}</span>
+          {`${__t("Найдено:")} `}<span className="font-bold text-[var(--tx-dim)]">{total}</span>
         </div>
 
         {error && <div className="mt-3"><AdminError text={error} onRetry={() => void load()} /></div>}
         {loading ? (
           <AdminLoading />
         ) : messages.length === 0 ? (
-          <AdminEmpty text="Сообщений не найдено." />
+          <AdminEmpty text={__t("Сообщений не найдено.")} />
         ) : (
           <div className="mt-2">
-            <AdminTable head={["Сообщение", "Отправитель", "Чат", "Тип", "Дата", ""]}>
+            <AdminTable head={[__t("Сообщение"), __t("Отправитель"), __t("Чат"), __t("Тип"), __t("Дата"), ""]}>
               {messages.map((m) => (
                 <tr key={m.id} className="border-b border-[var(--g-border)] last:border-0 hover:bg-[var(--g-hover)]">
                   <td className="px-3 py-2.5 max-w-[340px]">
                     <div className="text-[12px] text-[var(--tx)] break-words line-clamp-2">
-                      {m.kind === "text" ? m.text || "(пусто)" : `[${m.kind}] ${m.text || ""}`}
+                      {m.kind === "text" ? m.text || __t("(пусто)") : `[${m.kind}] ${m.text || ""}`}
                     </div>
 {m.file_ref && <AdminAttachment fileRef={m.file_ref} name={m.file_name} />}
                   </td>
@@ -148,10 +149,10 @@ export function AdminMessages() {
             </AdminTable>
 
             <div className="flex items-center justify-between mt-3">
-              <span className="text-[11px] text-[var(--tx-faint)]">Страница {page} из {pages}</span>
+              <span className="text-[11px] text-[var(--tx-faint)]">{`${__t("Страница")} `}{page} {`${__t("из")} `}{pages}</span>
               <div className="flex gap-2">
-                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Назад</AdminButton>
-                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>Вперёд</AdminButton>
+                <AdminButton disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{__t("Назад")}</AdminButton>
+                <AdminButton disabled={page >= pages} onClick={() => setPage((p) => Math.min(pages, p + 1))}>{__t("Вперёд")}</AdminButton>
               </div>
             </div>
           </div>

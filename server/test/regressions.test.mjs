@@ -144,7 +144,6 @@ before(async () => {
       JWT_SECRET: "a".repeat(64),
       FILE_TOKEN_SECRET: "b".repeat(64),
       FILE_ENCRYPTION_KEY: "c".repeat(64),
-      USER_STORAGE_QUOTA_MB: "1",
       AV_SCAN_ENABLED: "0",
       /* В тестах десятки регистраций с одного 127.0.0.1 — не упираемся в лимит. */
       AUTH_RATE_LIMIT_MAX: "10000",
@@ -217,7 +216,7 @@ test("правка отложенного сообщения без extra не �
   assert.equal(mine.json?.message?.text ?? mine.json?.text, "SECRET-BEFORE-DUE");
 });
 
-test("незавершённая загрузка резервирует квоту хранилища", async () => {
+test("общей квоты на пользователя нет, лимит на один файл остаётся", async () => {
   const a = await register();
   const size = 600 * 1024;
   const first = await api("/api/upload/init", {
@@ -229,8 +228,14 @@ test("незавершённая загрузка резервирует кво�
     token: a.token,
     body: { name: "second.bin", mime: "application/octet-stream", size },
   });
-  assert.equal(second.status, 413, "две незавершённые загрузки не должны превышать квоту");
+  assert.equal(second.status, 200, "вторая загрузка не должна упираться в общую квоту: " + second.text);
+  const huge = await api("/api/upload/init", {
+    token: a.token,
+    body: { name: "huge.bin", mime: "application/octet-stream", size: 10 * 1024 * 1024 * 1024 + 1 },
+  });
+  assert.equal(huge.status, 413, "файл больше 10 ГБ должен отклоняться");
   await api("/api/upload/cleanup", { token: a.token, body: { id: first.json.id } });
+  await api("/api/upload/cleanup", { token: a.token, body: { id: second.json.id } });
 });
 
 test("сбой при удалении сообщения откатывает удаление связанных записей", async () => {
@@ -1693,4 +1698,66 @@ test("friend requests and reactions create respect notification settings", async
   await sleep(150);
   nb = await api("/api/notifications?limit=50", { method: "GET", token: b.token });
   assert.equal((nb.json.notifications || []).filter((n) => n.type === "reaction").length, 0, "disabled notifications must suppress reaction notifications");
+});
+
+test("notification type prefs and per-chat mute suppress only matching notifications", async () => {
+  const [a, b] = await Promise.all([register(), register()]);
+  const chatId = await createDirect(a, b);
+  const setPrefs = async (user, patch) => {
+    const r = await api("/api/sync", {
+      token: user.token,
+      body: { op: { kind: "settings.upsert", row: { user_id: user.id, theme: "midnight", sound: 1, notifications: 1, glass: 1, calls_seen: 0, prefs: JSON.stringify(patch) } } },
+    });
+    assert.equal(r.status, 200, r.text);
+  };
+  const sendMsg = async (id, text) => {
+    const r = await api("/api/sync", {
+      token: a.token,
+      body: { op: { kind: "msg.upsert", row: { id, chat_id: chatId, sender_id: a.id, kind: "text", text, created_at: Date.now() } } },
+    });
+    assert.equal(r.status, 200, r.text);
+  };
+  const hasPayload = (list, id) => (list || []).some((n) => String(n.payload || "").includes(id));
+
+  /* b отключает только реакции: сообщения продолжают приходить, реакция — нет */
+  await setPrefs(b, { notifyReactions: false });
+  const m1 = `msg-${crypto.randomUUID()}`;
+  await sendMsg(m1, "первое");
+  await sleep(120);
+  let nb = await api("/api/notifications?limit=50", { method: "GET", token: b.token });
+  assert.ok(hasPayload(nb.json.notifications, m1), "message notification must arrive when only reactions are off");
+  const mReact = `msg-${crypto.randomUUID()}`;
+  await api("/api/sync", { token: b.token, body: { op: { kind: "msg.upsert", row: { id: mReact, chat_id: chatId, sender_id: b.id, kind: "text", text: "ответ", created_at: Date.now() } } } });
+  await sleep(100);
+  await api("/api/sync", { token: a.token, body: { op: { kind: "react.set", row: { message_id: mReact, user_id: a.id, emoji: "🔥", created_at: Date.now() } } } });
+  await sleep(150);
+  nb = await api("/api/notifications?limit=50", { method: "GET", token: b.token });
+  assert.equal((nb.json.notifications || []).filter((n) => n.type === "reaction").length, 0, "notifyReactions=false must suppress reaction notifications");
+
+  /* b отключает тип «Сообщения»: новая запись не создаётся */
+  await setPrefs(b, { notifyMessages: false });
+  const m2 = `msg-${crypto.randomUUID()}`;
+  await sendMsg(m2, "второе");
+  await sleep(150);
+  nb = await api("/api/notifications?limit=50", { method: "GET", token: b.token });
+  assert.equal(hasPayload(nb.json.notifications, m2), false, "notifyMessages=false must suppress message notifications");
+
+  /* b включает сообщения и глушит чат: уведомлений нет */
+  await setPrefs(b, {});
+  let r = await api("/api/sync", { token: b.token, body: { op: { kind: "mute.set", user_id: b.id, chat_id: chatId } } });
+  assert.equal(r.status, 200, r.text);
+  const m3 = `msg-${crypto.randomUUID()}`;
+  await sendMsg(m3, "третье");
+  await sleep(150);
+  nb = await api("/api/notifications?limit=50", { method: "GET", token: b.token });
+  assert.equal(hasPayload(nb.json.notifications, m3), false, "muted chat must suppress notifications");
+
+  /* снятие мьюта возвращает уведомления */
+  r = await api("/api/sync", { token: b.token, body: { op: { kind: "mute.del", user_id: b.id, chat_id: chatId } } });
+  assert.equal(r.status, 200, r.text);
+  const m4 = `msg-${crypto.randomUUID()}`;
+  await sendMsg(m4, "четвёртое");
+  await sleep(150);
+  nb = await api("/api/notifications?limit=50", { method: "GET", token: b.token });
+  assert.ok(hasPayload(nb.json.notifications, m4), "unmuted chat must deliver notifications again");
 });

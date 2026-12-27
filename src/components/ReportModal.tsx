@@ -3,6 +3,8 @@ import * as net from "../lib/net";
 import { useApp } from "../state/store";
 import { GlassButton, IconClose, IconWarning } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 export type ReportTargetType = "user" | "chat" | "message";
 
 const REASONS: Array<{ id: string; label: string }> = [
@@ -51,11 +53,11 @@ export function ReportModal({
         chat_id: chatId,
         message_id: messageId,
       });
-      pushToast("success", "Жалоба отправлена", "Администраторы проверят её и примут меры");
+      pushToast("success", __t("Жалоба отправлена"), __t("Администраторы проверят её и примут меры"));
       setDetails("");
       onClose();
     } catch (err) {
-      pushToast("error", "Не удалось отправить жалобу", err instanceof Error ? err.message : undefined);
+      pushToast("error", __t("Не удалось отправить жалобу"), err instanceof Error ? err.message : undefined);
     } finally {
       setSending(false);
     }
@@ -67,40 +69,39 @@ export function ReportModal({
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2">
             <span className="text-[var(--warning)]"><IconWarning size={20} /></span>
-            <h2 className="font-display font-bold text-[17px] text-[var(--tx)]">Пожаловаться</h2>
+            <h2 className="font-display font-bold text-[17px] text-[var(--tx)]">{__t("Пожаловаться")}</h2>
           </div>
-          <button onClick={onClose} aria-label="Закрыть" className="text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer">
+          <button onClick={onClose} aria-label={__t("Закрыть")} className="text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer">
             <IconClose size={19} />
           </button>
         </div>
         <p className="text-[12.5px] text-[var(--tx-dim)] mt-2">
-          {targetLabel ? `Жалоба на ${targetLabel}. ` : ""}Расскажите, что не так — это поможет администраторам быстрее отреагировать.
-        </p>
+          {targetLabel ? __t("Жалоба на {0}. ", { 0: targetLabel }) : ""}{__t("Расскажите, что не так — это поможет администраторам быстрее отреагировать.")}</p>
 
         <label className="block mt-4">
-          <span className="block text-[11px] font-bold text-[var(--tx-dim)] mb-1">Причина</span>
+          <span className="block text-[11px] font-bold text-[var(--tx-dim)] mb-1">{__t("Причина")}</span>
           <select className="field" value={reason} onChange={(e) => setReason(e.target.value)}>
             {REASONS.map((r) => (
-              <option key={r.id} value={r.id}>{r.label}</option>
+              <option key={r.id} value={r.id}>{__t(r.label)}</option>
             ))}
           </select>
         </label>
 
         <label className="block mt-3">
-          <span className="block text-[11px] font-bold text-[var(--tx-dim)] mb-1">Подробности (необязательно)</span>
+          <span className="block text-[11px] font-bold text-[var(--tx-dim)] mb-1">{__t("Подробности (необязательно)")}</span>
           <textarea
             className="field min-h-[84px]"
             value={details}
             maxLength={1000}
             onChange={(e) => setDetails(e.target.value)}
-            placeholder="Что произошло? Ссылки, имена, время…"
+            placeholder={__t("Что произошло? Ссылки, имена, время…")}
           />
         </label>
 
         <div className="flex gap-2 mt-4">
-          <GlassButton variant="soft" size="md" className="flex-1" onClick={onClose}>Отмена</GlassButton>
+          <GlassButton variant="soft" size="md" className="flex-1" onClick={onClose}>{__t("Отмена")}</GlassButton>
           <GlassButton variant="primary" size="md" className="flex-1" disabled={sending} onClick={() => void submit()}>
-            {sending ? "Отправляем…" : "Отправить жалобу"}
+            {sending ? __t("Отправляем…") : __t("Отправить жалобу")}
           </GlassButton>
         </div>
       </div>

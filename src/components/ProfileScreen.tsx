@@ -10,10 +10,12 @@ import BirthdayCelebration from "./BirthdayEffects";
 import * as net from "../lib/net";
 import { StoryPublisher, StoryViewer } from "./Stories";
 import ProfileMusic, { PinnedMusicPill } from "./ProfileMusic";
-import { LegalDocumentModal, TERMS_OF_SERVICE, PRIVACY_POLICY } from "./LegalDocuments";
+import { LegalDocumentModal, termsOfServiceText, privacyPolicyText } from "./LegalDocuments";
 import {
   Avatar, GlassButton, IconBookmark, IconCalendar, IconCamera, IconEdit, IconFileText, IconGear, IconImage, IconLogout, IconPhone, IconVideo, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
 } from "./ui";
+
+import { translate as __t } from "../lib/i18n";
 
 /* Цвет и подпись бейджа файла — как в списках «Файлы» у Telegram/мессенджеров. */
 function fileBadge(name?: string | null): { label: string; color: string } {
@@ -60,32 +62,32 @@ export default function ProfileScreen() {
   const birthText = meUser?.birth_date ? formatBirthDate(meUser.birth_date, (meUser.birth_date_display as "full" | "dayMonth" | "age" | "hidden") ?? "full") : null;
 
   const pickAvatar = async (f: File | undefined) => {
-    if (!f || !f.type.startsWith("image/")) { if (f) pushToast("error", "Это не изображение"); return; }
+    if (!f || !f.type.startsWith("image/")) { if (f) pushToast("error", __t("Это не изображение")); return; }
     setSavingAvatar(true);
     try {
       const { compressImage } = await import("../lib/utils");
       await saveProfile({ avatar: await compressImage(f, 320, 0.8) });
-    } catch (e) { pushToast("error", "Ошибка", e instanceof Error ? e.message : undefined); }
+    } catch (e) { pushToast("error", __t("Ошибка"), e instanceof Error ? e.message : undefined); }
     finally { setSavingAvatar(false); }
   };
   const pickVideoAvatar = async (f: File | undefined) => {
     if (!f) return;
-    if (!/^video\/(mp4|webm)$/i.test(f.type)) { pushToast("error", "Нужен короткий видеофайл MP4 или WebM"); return; }
-    if (f.size > 8 * 1024 * 1024) { pushToast("error", "Видеоаватар — до 8 МБ"); return; }
+    if (!/^video\/(mp4|webm)$/i.test(f.type)) { pushToast("error", __t("Нужен короткий видеофайл MP4 или WebM")); return; }
+    if (f.size > 8 * 1024 * 1024) { pushToast("error", __t("Видеоаватар — до 8 МБ")); return; }
     setSavingVideoAvatar(true);
     try {
       const dataUrl = await fileToDataURL(f);
       const id = await net.uploadFile(f.name || "video-avatar.mp4", f.type, dataUrl);
       await saveProfile({ videoAvatar: id });
     } catch (e) {
-      pushToast("error", "Не удалось загрузить видеоаватар", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось загрузить видеоаватар"), e instanceof Error ? e.message : undefined);
     } finally { setSavingVideoAvatar(false); }
   };
   const applyEdit = async () => {
     try {
       await saveProfile({ name, username, status });
       setEditing(false);
-    } catch (e) { pushToast("error", "Не получилось", e instanceof Error ? e.message : undefined); }
+    } catch (e) { pushToast("error", __t("Не получилось"), e instanceof Error ? e.message : undefined); }
   };
   const startEdit = () => {
     setName(user.name); setUsername(user.username); setStatus(user.status);
@@ -113,11 +115,11 @@ export default function ProfileScreen() {
 
             <h2 className="font-display font-bold text-[23px] text-[var(--tx)] mt-3 leading-tight [overflow-wrap:anywhere]">{user.name}</h2>
             <div className="text-[13.5px] text-[var(--acc)] font-semibold mt-0.5 [overflow-wrap:anywhere]">@{user.username}</div>
-            <div className="text-[13.5px] text-[var(--tx-dim)] mt-1 min-h-[20px] [overflow-wrap:anywhere]">{user.status || "Статус не указан"}</div>
+            <div className="text-[13.5px] text-[var(--tx-dim)] mt-1 min-h-[20px] [overflow-wrap:anywhere]">{user.status || __t("Статус не указан")}</div>
             {birthText && (
               <div className="inline-flex items-center gap-1.5 glass-soft rounded-full px-3.5 py-1.5 mt-2 text-[12px] font-semibold text-[var(--tx-dim)]">
                 <span className="text-[var(--acc)] shrink-0"><IconCalendar size={14} /></span>
-                <span>Дата рождения: {birthText}</span>
+                <span>{`${__t("Дата рождения:")} `}{birthText}</span>
               </div>
             )}
 
@@ -130,7 +132,7 @@ export default function ProfileScreen() {
               <button type="button" onClick={startEdit}
                 className={`rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 control-motion cursor-pointer ${editing ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "glass-soft text-[var(--tx)] hover:border-[var(--g-border-hi)]"}`}>
                 <IconEdit size={20} />
-                <span className="text-[11.5px] font-bold">{editing ? "Отмена" : "Изменить"}</span>
+                <span className="text-[11.5px] font-bold">{editing ? __t("Отмена") : __t("Изменить")}</span>
               </button>
               <button type="button" onClick={() => setTab("settings")}
                 className="glass-soft rounded-2xl px-2 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
@@ -140,20 +142,20 @@ export default function ProfileScreen() {
             </div>
             <div className="w-full flex justify-center"><PinnedMusicPill userId={user.id} /></div>
 
-            <input ref={videoAvatarRef} type="file" accept="video/mp4,video/webm" hidden aria-label="Загрузить видеоаватар"
+            <input ref={videoAvatarRef} type="file" accept="video/mp4,video/webm" hidden aria-label={__t("Загрузить видеоаватар")}
               onChange={(e) => { void pickVideoAvatar(e.target.files?.[0]); e.target.value = ""; }} />
             <div className="mt-2 w-full glass-soft rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-2 text-left">
               <span className="text-[var(--acc)] shrink-0"><IconVideo size={18} /></span>
               <span className="min-w-[120px] flex-1">
                 <span className="block text-[13px] font-bold text-[var(--tx)]">{t("Видеоаватар")}</span>
-                <span className="block text-[11.5px] text-[var(--tx-faint)] leading-snug">Короткое видео вместо фото · MP4/WebM до 8 МБ</span>
+                <span className="block text-[11.5px] text-[var(--tx-faint)] leading-snug">{__t("Короткое видео вместо фото · MP4/WebM до 8 МБ")}</span>
               </span>
               <GlassButton variant="soft" size="sm" disabled={savingVideoAvatar}
                 onClick={() => videoAvatarRef.current?.click()}>
-                {savingVideoAvatar ? <Spinner size={14} /> : (user.video_avatar ? "Заменить" : "Загрузить")}
+                {savingVideoAvatar ? <Spinner size={14} /> : (user.video_avatar ? __t("Заменить") : __t("Загрузить"))}
               </GlassButton>
               {user.video_avatar && (
-                <GlassButton variant="ghost" size="sm" onClick={() => { void saveProfile({ videoAvatar: null }).catch((e) => pushToast("error", "Не удалось убрать видеоаватар", e instanceof Error ? e.message : undefined)); }}>Убрать</GlassButton>
+                <GlassButton variant="ghost" size="sm" onClick={() => { void saveProfile({ videoAvatar: null }).catch((e) => pushToast("error", __t("Не удалось убрать видеоаватар"), e instanceof Error ? e.message : undefined)); }}>{__t("Убрать")}</GlassButton>
               )}
             </div>
 
@@ -169,7 +171,7 @@ export default function ProfileScreen() {
                 </div>
                 <div>
                   <label className="block text-[12px] font-bold text-[var(--tx-dim)] mb-1">{t("О себе")}</label>
-                  <input className="field" placeholder="Пара слов о себе" value={status} onChange={(e) => setStatus(e.target.value)} maxLength={70} />
+                  <input className="field" placeholder={__t("Пара слов о себе")} value={status} onChange={(e) => setStatus(e.target.value)} maxLength={70} />
                 </div>
                 <div className="flex gap-2 pt-1">
                   <GlassButton variant="soft" className="flex-1" onClick={() => { setEditing(false); setName(user.name); setUsername(user.username); setStatus(user.status); }}>{t("Отмена")}</GlassButton>
@@ -186,10 +188,10 @@ export default function ProfileScreen() {
             <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconPhone size={18} /></span>
             <span className="min-w-0 flex-1 text-left">
               <span className="block text-[11.5px] font-bold text-[var(--tx-faint)]">{t("Телефон")}</span>
-              <span className="block text-[14px] font-bold text-[var(--tx)] truncate">{user.phone || "Не указан"}</span>
+              <span className="block text-[14px] font-bold text-[var(--tx)] truncate">{user.phone || __t("Не указан")}</span>
             </span>
             <button type="button" onClick={() => setTab("settings")}
-              className="text-[12px] font-bold text-[var(--acc)] hover:underline cursor-pointer shrink-0">Изменить</button>
+              className="text-[12px] font-bold text-[var(--acc)] hover:underline cursor-pointer shrink-0">{__t("Изменить")}</button>
           </div>
           <div className="px-4 py-3.5 flex items-center gap-3">
             <span className="glass-flat rounded-xl p-2.5 text-[var(--acc)] shrink-0"><IconEdit size={18} /></span>
@@ -206,7 +208,7 @@ export default function ProfileScreen() {
         {/* ===== Мой контент ===== */}
         <section className="glass rounded-[var(--radius-panel)] p-3">
           <div className="glass-soft rounded-full p-1.5 flex gap-1.5 overflow-x-auto scroll-slim">
-            {([["stories", `Истории · ${stories.length}`], ["media", `Медиа · ${media.length}`], ["files", `Файлы · ${files.length}`]] as const).map(([t, label]) => (
+            {([["stories", __t("Истории · {0}", { 0: stories.length })], ["media", __t("Медиа · {0}", { 0: media.length })], ["files", __t("Файлы · {0}", { 0: files.length })]] as const).map(([t, label]) => (
               <button key={t} onClick={() => setCtab(t)}
                 className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ctab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                 <span className="relative z-10">{label}</span>
@@ -216,7 +218,7 @@ export default function ProfileScreen() {
           <div className="p-2 pt-3">
             {ctab === "media" && (
               <div>
-                {media.length === 0 ? <EmptyMini icon={<IconImage size={22} />} text="Отправленные фото и видеокружки появятся здесь" /> : (
+                {media.length === 0 ? <EmptyMini icon={<IconImage size={22} />} text={__t("Отправленные фото и видеокружки появятся здесь")} /> : (
                   <div className="grid grid-cols-3 gap-1.5">
                     {media.map((m) => (
                       <button key={m.id} onClick={() => setLightbox(db.attachmentUrl(m))}
@@ -243,7 +245,7 @@ export default function ProfileScreen() {
             )}
             {ctab === "files" && (
               <div>
-                {files.length === 0 ? <EmptyMini icon={<IconFileText size={22} />} text="Отправленные файлы появятся здесь" /> : (
+                {files.length === 0 ? <EmptyMini icon={<IconFileText size={22} />} text={__t("Отправленные файлы появятся здесь")} /> : (
                   <div className="space-y-1.5">
                     {files.map((f) => {
                       const badge = fileBadge(f.file_name);
@@ -275,20 +277,19 @@ export default function ProfileScreen() {
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="min-w-0">
-                      <div className="font-bold text-[14px] text-[var(--tx)]">Мои истории</div>
+                      <div className="font-bold text-[14px] text-[var(--tx)]">{__t("Мои истории")}</div>
                       <div className="text-[11.5px] text-[var(--tx-faint)] mt-0.5">
-                        {stories.length === 0 ? "Пока нет историй" : "Активных: " + activeCount + " · Просмотров: " + viewsTotal + " · Лайков: " + likesTotal}
+                        {stories.length === 0 ? __t("Пока нет историй") : __t("Активных: ") + activeCount + __t(" · Просмотров: ") + viewsTotal + __t(" · Лайков: ") + likesTotal}
                       </div>
                     </div>
                     <GlassButton variant="primary" size="sm" className="shrink-0" onClick={() => setStoryPublishOpen(true)}>
-                      <IconCamera size={15} /> Новая
-                    </GlassButton>
+                      <IconCamera size={15} /> {__t("Новая")}</GlassButton>
                   </div>
                   {stories.length === 0 ? (
                     <button onClick={() => setStoryPublishOpen(true)} className="story-add-btn w-full flex flex-col items-center justify-center gap-2 py-7 text-[var(--tx-dim)] hover:text-[var(--acc)] hover:border-[var(--acc)] control-motion cursor-pointer">
                       <IconCamera size={26} />
-                      <span className="text-[13px] font-bold">Добавить первую историю</span>
-                      <span className="text-[11px] text-[var(--tx-faint)]">Фото исчезнет через 24 или 48 часов</span>
+                      <span className="text-[13px] font-bold">{__t("Добавить первую историю")}</span>
+                      <span className="text-[11px] text-[var(--tx-faint)]">{__t("Фото исчезнет через 24 или 48 часов")}</span>
                     </button>
                   ) : (
                     <div className="grid grid-cols-2 gap-2">
@@ -303,7 +304,7 @@ export default function ProfileScreen() {
                             <span className="story-card-shade" aria-hidden="true" />
                             <span className="absolute top-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-bold"
                               style={active ? { background: "var(--acc)", color: "var(--acc-ink)" } : { background: "rgba(2,6,12,0.72)", color: "#fff" }}>
-                              {active ? "Активна" : "Архив"}
+                              {active ? __t("Активна") : __t("Архив")}
                             </span>
                             {st.saved && (
                               <span className="absolute top-2 right-2 rounded-full p-1.5 text-white" style={{ background: "rgba(2,6,12,0.6)" }}>
@@ -313,7 +314,7 @@ export default function ProfileScreen() {
                             <span className="absolute inset-x-2 bottom-2 flex flex-col gap-1">
                               <span className="text-[11px] font-bold text-white truncate">{formatDayLabel(st.created_at)}</span>
                               <span className="flex items-center gap-2 text-[11px] font-bold text-white/95">
-                                <span>Просмотры: {vCount}</span>
+                                <span>{`${__t("Просмотры:")} `}{vCount}</span>
                                 <span>♥ {lCount}</span>
                               </span>
                             </span>
@@ -333,13 +334,13 @@ export default function ProfileScreen() {
             <IconLogout size={18} /> {t("Выйти из аккаунта")}
           </GlassButton>
           <div className="text-center text-[12px] text-[var(--tx-faint)] mt-4 pb-2 flex flex-col items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full glass-soft px-3 py-1 text-[11px] font-semibold text-[var(--tx-dim)] select-none" title={`Установленная версия: ${appVersion}`} data-app-version={appVersion}>
+            <span className="inline-flex items-center gap-1.5 rounded-full glass-soft px-3 py-1 text-[11px] font-semibold text-[var(--tx-dim)] select-none" title={__t("Установленная версия: {0}", { 0: appVersion })} data-app-version={appVersion}>
               MAXandra <span className="text-[var(--tx-faint)]">·</span> v{appVersion}
             </span>
             <div className="flex items-center gap-2 text-[11px]">
-              <button onClick={() => setShowTerms(true)} className="text-[var(--acc)] hover:underline">Пользовательское соглашение</button>
+              <button onClick={() => setShowTerms(true)} className="text-[var(--acc)] hover:underline">{__t("Пользовательское соглашение")}</button>
               <span>·</span>
-              <button onClick={() => setShowPrivacy(true)} className="text-[var(--acc)] hover:underline">Политика конфиденциальности</button>
+              <button onClick={() => setShowPrivacy(true)} className="text-[var(--acc)] hover:underline">{__t("Политика конфиденциальности")}</button>
             </div>
           </div>
         </div>
@@ -355,8 +356,8 @@ export default function ProfileScreen() {
         </div>
         </ModalPortal>
       )}
-      <LegalDocumentModal title="Пользовательское соглашение" content={TERMS_OF_SERVICE} onClose={() => setShowTerms(false)} open={showTerms} />
-      <LegalDocumentModal title="Политика конфиденциальности" content={PRIVACY_POLICY} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
+      <LegalDocumentModal title={__t("Пользовательское соглашение")} content={termsOfServiceText()} onClose={() => setShowTerms(false)} open={showTerms} />
+      <LegalDocumentModal title={__t("Политика конфиденциальности")} content={privacyPolicyText()} onClose={() => setShowPrivacy(false)} open={showPrivacy} />
       <BirthdayCelebration active={isBirthdayToday(meUser?.birth_date)} userId={user.id} />
     </div>
   );

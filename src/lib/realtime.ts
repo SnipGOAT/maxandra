@@ -1,3 +1,4 @@
+import { translate as __t } from "./i18n";
 /**
  * Мелочи для отображения real-time статусов.
  * Вынесены отдельно, чтобы их можно было покрыть тестами без React и БД.
@@ -119,10 +120,10 @@ export function typingPreviewMany(
 ): string | null {
   const active = activeTypists(typists, now);
   if (!active.length) return null;
-  if (kind === "direct") return "печатает…";
-  if (active.length === 1) return `${active[0].name} печатает…`;
-  if (active.length === 2) return `${active[0].name} и ${active[1].name} печатают…`;
-  return "Несколько человек печатают…";
+  if (kind === "direct") return __t("печатает…");
+  if (active.length === 1) return __t("{0} печатает…", { 0: active[0].name });
+  if (active.length === 2) return __t("{0} и {1} печатают…", { 0: active[0].name, 1: active[1].name });
+  return __t("Несколько человек печатают…");
 }
 
 /**
@@ -136,5 +137,5 @@ export function typingPreview(
   now = Date.now()
 ): string | null {
   if (!isTypingActive(t, now)) return null;
-  return kind === "direct" ? "печатает…" : `${t.name} печатает…`;
+  return kind === "direct" ? __t("печатает…") : __t("{0} печатает…", { 0: t.name });
 }

@@ -19,6 +19,8 @@ import {
 import { isCapacitorPlatform } from "../lib/tauri-adapter";
 import { formatDuration, formatLastSeen, formatListTime } from "../lib/utils";
 
+import { translate as __t } from "../lib/i18n";
+
 interface SearchedPerson {
   id: string; name: string; username: string; avatar: string | null;
   video_avatar?: string | null; status: string; contact_name?: string | null;
@@ -108,20 +110,20 @@ export default function FriendsScreen() {
       const contacts = await listPhoneContacts();
       if (contacts == null) {
         if (!manual) markPhoneSynced(uid);
-        if (manual) pushToast("error", "Не удалось прочитать контакты", "Разрешите доступ к телефонной книге в настройках");
+        if (manual) pushToast("error", __t("Не удалось прочитать контакты"), __t("Разрешите доступ к телефонной книге в настройках"));
         return;
       }
       markPhoneSynced(uid);
       if (contacts.length) {
         const n = await importPhoneContactsToServer(contacts);
         await refreshContactSuggestions(uid);
-        if (manual) pushToast("success", "Контакты синхронизированы", `Записей: ${n}`);
+        if (manual) pushToast("success", __t("Контакты синхронизированы"), __t("Записей: {0}", { 0: n }));
       } else if (manual) {
-        pushToast("info", "Нет доступных контактов", "В телефонной книге нет номеров для поиска");
+        pushToast("info", __t("Нет доступных контактов"), __t("В телефонной книге нет номеров для поиска"));
       }
     } catch {
       if (!manual) markPhoneSynced(uid);
-      if (manual) pushToast("error", "Не удалось прочитать контакты");
+      if (manual) pushToast("error", __t("Не удалось прочитать контакты"));
     } finally {
       contactsSyncingRef.current = false;
       setContactsSyncing(false);
@@ -198,7 +200,7 @@ export default function FriendsScreen() {
      нативное приложение под ОС устройства или зарегистрироваться в веб-версии. */
   const inviteLink = user ? `${publicOrigin}/invite/${encodeURIComponent(user.username)}` : publicOrigin;
   const webInviteLink = user ? `${publicOrigin}/?ref=${encodeURIComponent(user.username)}` : publicOrigin;
-  const inviteText = `Присоединяйся ко мне в MAXandra: чаты, звонки и истории. Скачай приложение для своего устройства или зарегистрируйся: ${inviteLink} (веб-версия: ${webInviteLink})`;
+  const inviteText = __t("Присоединяйся ко мне в MAXandra: чаты, звонки и истории. Скачай приложение для своего устройства или зарегистрируйся: {0} (веб-версия: {1})", { 0: inviteLink, 1: webInviteLink });
   const copyInvite = async () => {
     let ok = false;
     try {
@@ -217,8 +219,8 @@ export default function FriendsScreen() {
       try { ok = document.execCommand("copy"); } catch { ok = false; }
       ta.remove();
     }
-    if (ok) pushToast("success", "Приглашение скопировано", "Отправьте его другу в любом мессенджере или SMS");
-    else pushToast("info", "Не удалось скопировать автоматически", inviteLink);
+    if (ok) pushToast("success", __t("Приглашение скопировано"), __t("Отправьте его другу в любом мессенджере или SMS"));
+    else pushToast("info", __t("Не удалось скопировать автоматически"), inviteLink);
   };
   const shareInvite = async () => {
     const nav = navigator as Navigator & { share?: (d: { title?: string; text?: string; url?: string }) => Promise<void> };
@@ -232,9 +234,9 @@ export default function FriendsScreen() {
   const statusOf = (u: { id: string; last_seen?: number | null; status?: string | null; username?: string | null }) => {
     const hidden = db.getSettings(u.id).prefs.hideLastSeen;
     if (hidden) return { online: false, text: u.status || "" };
-    if (presence[u.id] !== undefined) return { online: true, text: "в сети" };
+    if (presence[u.id] !== undefined) return { online: true, text: __t("в сети") };
     const ts = Math.max(lastSeen[u.id] || 0, Number(u.last_seen) || 0);
-    if (ts > 0) return { online: false, text: `был(а) ${lowerFirst(formatLastSeen(ts))}` };
+    if (ts > 0) return { online: false, text: __t("был(а) {0}", { 0: lowerFirst(formatLastSeen(ts)) }) };
     return { online: false, text: u.status || (u.username ? `@${u.username}` : "") };
   };
 
@@ -273,21 +275,21 @@ export default function FriendsScreen() {
 
   const callContact = (peerId: string, callType: CallType) => {
     void startCall(user.id, peerId, callType).catch((err) => {
-      pushToast("error", "Не удалось позвонить", err instanceof Error ? err.message : undefined);
+      pushToast("error", __t("Не удалось позвонить"), err instanceof Error ? err.message : undefined);
     });
   };
 
   const doAddFriend = (otherId: string, otherName: string, customName?: string) => {
     db.addFriend(user.id, otherId);
     if (customName && customName.trim()) db.setContactName(otherId, customName.trim());
-    pushToast("success", customName?.trim() ? "Добавлено в друзья" : "Заявка отправлена", customName?.trim() || otherName);
+    pushToast("success", customName?.trim() ? __t("Добавлено в друзья") : __t("Заявка отправлена"), customName?.trim() || otherName);
   };
 
   const pickFromContacts = async () => {
     const picked = await pickPhoneContact();
     if (!picked) return;
     if (picked.digits.length < 10) {
-      pushToast("info", "В контакте нет номера телефона", picked.name || undefined);
+      pushToast("info", __t("В контакте нет номера телефона"), picked.name || undefined);
       return;
     }
     if (picked.name) rememberPhoneContactName(picked.phone, picked.name);
@@ -307,9 +309,9 @@ export default function FriendsScreen() {
       }
       if (blocked) db.unblockUser(user.id, f.id);
       else db.blockUser(user.id, f.id);
-      pushToast("success", blocked ? "Пользователь разблокирован" : "Пользователь заблокирован", f.name);
+      pushToast("success", blocked ? __t("Пользователь разблокирован") : __t("Пользователь заблокирован"), f.name);
     } catch (e) {
-      pushToast("error", "Не удалось изменить блокировку", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось изменить блокировку"), e instanceof Error ? e.message : undefined);
     }
   };
 
@@ -400,7 +402,7 @@ export default function FriendsScreen() {
                         <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{cname ?? p.name}</span>
                         <span className="block text-[12.5px] text-[var(--tx-faint)] truncate">
                           {cname && cname !== p.name ? `${p.name} · ` : ""}@{p.username}
-                          {st.online ? " · в сети" : ""}
+                          {st.online ? __t(" · в сети") : ""}
                         </span>
                       </button>
                       {added ? (
@@ -507,9 +509,9 @@ export default function FriendsScreen() {
                         </button>
                         <button onClick={() => openUserProfile(f.id)} className="flex-1 min-w-0 text-left cursor-pointer">
                           <span className="block font-bold text-[14.5px] text-[var(--tx)] truncate">{cname ?? f.name}</span>
-                          <span className="block text-[12.5px] text-[var(--tx-faint)] truncate">@{f.username} · добавил вас в друзья</span>
+                          <span className="block text-[12.5px] text-[var(--tx-faint)] truncate">@{f.username} {__t("· добавил вас в друзья")}</span>
                         </button>
-                        <GlassButton variant="soft" size="sm" onClick={() => { db.addFriend(user.id, f.id); pushToast("success", "Добавлен в друзья", cname ?? f.name); }}>
+                        <GlassButton variant="soft" size="sm" onClick={() => { db.addFriend(user.id, f.id); pushToast("success", __t("Добавлен в друзья"), cname ?? f.name); }}>
                           <IconCheck size={14} /> {t("Принять")}
                         </GlassButton>
                       </div>
@@ -543,7 +545,7 @@ export default function FriendsScreen() {
                       return (
                         <button key={`${entry.id}-${entry.startedAt}`} type="button"
                           onClick={() => callContact(entry.peerId, entry.callType)}
-                          title={`Перезвонить: ${name}`}
+                          title={__t("Перезвонить: {0}", { 0: name })}
                           className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                           <Avatar name={name} avatar={peerUser?.avatar ?? null} video={peerUser?.video_avatar} size={42} />
                           <span className="flex-1 min-w-0">
@@ -626,10 +628,10 @@ export default function FriendsScreen() {
       {/* Подтверждение удаления из друзей */}
       <AnimatePresence>
         {removeFor && (
-          <ConfirmModal title="Удалить из друзей?"
-            text={`${removeFor.name} больше не будет видеть ваши истории «для друзей».`}
-            confirmLabel="Удалить" onCancel={() => setRemoveFor(null)}
-            onConfirm={() => { db.removeFriend(user.id, removeFor.id); pushToast("info", "Удалено из друзей", removeFor.name); setRemoveFor(null); }} />
+          <ConfirmModal title={__t("Удалить из друзей?")}
+            text={__t("{0} больше не будет видеть ваши истории «для друзей».", { 0: removeFor.name })}
+            confirmLabel={__t("Удалить")} onCancel={() => setRemoveFor(null)}
+            onConfirm={() => { db.removeFriend(user.id, removeFor.id); pushToast("info", __t("Удалено из друзей"), removeFor.name); setRemoveFor(null); }} />
         )}
       </AnimatePresence>
 
@@ -643,18 +645,17 @@ export default function FriendsScreen() {
               <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                 className="glass-panel rounded-t-[var(--radius-panel)] sm:rounded-[var(--radius-panel)] w-full sm:max-w-[360px] p-4"
                 onClick={(e) => e.stopPropagation()}>
-                <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-2 px-1">Сортировка контактов</div>
+                <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-2 px-1">{__t("Сортировка контактов")}</div>
                 {(["online", "name", "new"] as SortKey[]).map((key) => (
                   <button key={key} type="button" onClick={() => changeSort(key)}
                     className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14px] text-[var(--tx)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
-                    <span className="flex-1">{SORT_LABEL[key]}</span>
+                    <span className="flex-1">{__t(SORT_LABEL[key])}</span>
                     {sort === key && <IconCheck size={17} className="text-[var(--acc)]" />}
                   </button>
                 ))}
                 <button type="button" onClick={() => setSortOpen(false)}
                   className="w-full mt-2 rounded-xl px-3 py-2.5 text-[13.5px] font-bold text-[var(--tx-dim)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
-                  Отмена
-                </button>
+                  {__t("Отмена")}</button>
               </motion.div>
             </motion.div>
           </ModalPortal>
@@ -672,16 +673,16 @@ export default function FriendsScreen() {
                 className="glass-panel rounded-t-[var(--radius-panel)] sm:rounded-[var(--radius-panel)] w-full sm:max-w-[380px] p-4"
                 onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-center justify-between px-1 mb-2">
-                  <div className="font-display font-bold text-[16px] text-[var(--tx)]">Добавить контакт</div>
-                  <button type="button" onClick={() => setAddOpen(false)} aria-label="Закрыть" title="Закрыть"
+                  <div className="font-display font-bold text-[16px] text-[var(--tx)]">{__t("Добавить контакт")}</div>
+                  <button type="button" onClick={() => setAddOpen(false)} aria-label={__t("Закрыть")} title={__t("Закрыть")}
                     className="p-1.5 rounded-full text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={17} /></button>
                 </div>
                 <button type="button" onClick={focusSearch}
                   className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                   <span className="w-10 h-10 rounded-full glass-soft flex items-center justify-center text-[var(--acc)] shrink-0"><IconSearch size={18} /></span>
                   <span className="min-w-0">
-                    <span className="block font-bold text-[14px] text-[var(--tx)]">Найти контакт</span>
-                    <span className="block text-[12px] text-[var(--tx-faint)]">По имени, логину или номеру телефона</span>
+                    <span className="block font-bold text-[14px] text-[var(--tx)]">{__t("Найти контакт")}</span>
+                    <span className="block text-[12px] text-[var(--tx-faint)]">{__t("По имени, логину или номеру телефона")}</span>
                   </span>
                 </button>
                 {contactPickerSupported && (
@@ -690,16 +691,16 @@ export default function FriendsScreen() {
                       className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                       <span className="w-10 h-10 rounded-full glass-soft flex items-center justify-center text-[var(--acc)] shrink-0"><IconUsers size={18} /></span>
                       <span className="min-w-0">
-                        <span className="block font-bold text-[14px] text-[var(--tx)]">Из телефонной книги</span>
-                        <span className="block text-[12px] text-[var(--tx-faint)]">Выбрать контакт и найти его в MAXandra</span>
+                        <span className="block font-bold text-[14px] text-[var(--tx)]">{__t("Из телефонной книги")}</span>
+                        <span className="block text-[12px] text-[var(--tx-faint)]">{__t("Выбрать контакт и найти его в MAXandra")}</span>
                       </span>
                     </button>
                     <button type="button" onClick={() => { setAddOpen(false); void syncPhoneBook(user.id, true); }}
                       className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                       <span className="w-10 h-10 rounded-full glass-soft flex items-center justify-center text-[var(--acc)] shrink-0"><IconUsers size={18} /></span>
                       <span className="min-w-0">
-                        <span className="block font-bold text-[14px] text-[var(--tx)]">Синхронизировать все контакты</span>
-                        <span className="block text-[12px] text-[var(--tx-faint)]">Найти всех друзей из телефонной книги сразу</span>
+                        <span className="block font-bold text-[14px] text-[var(--tx)]">{__t("Синхронизировать все контакты")}</span>
+                        <span className="block text-[12px] text-[var(--tx-faint)]">{__t("Найти всех друзей из телефонной книги сразу")}</span>
                       </span>
                     </button>
                   </>
@@ -708,8 +709,8 @@ export default function FriendsScreen() {
                   className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                   <span className="w-10 h-10 rounded-full glass-soft flex items-center justify-center text-[var(--acc)] shrink-0"><IconUserPlus size={18} /></span>
                   <span className="min-w-0">
-                    <span className="block font-bold text-[14px] text-[var(--tx)]">Пригласить друзей</span>
-                    <span className="block text-[12px] text-[var(--tx-faint)]">Отправить ссылку на регистрацию в MAXandra</span>
+                    <span className="block font-bold text-[14px] text-[var(--tx)]">{__t("Пригласить друзей")}</span>
+                    <span className="block text-[12px] text-[var(--tx-faint)]">{__t("Отправить ссылку на регистрацию в MAXandra")}</span>
                   </span>
                 </button>
               </motion.div>
@@ -734,19 +735,19 @@ export default function FriendsScreen() {
                     <div className="font-bold text-[15px] text-[var(--tx)] truncate">{actionsFor.name}</div>
                     <div className="text-[12px] text-[var(--tx-faint)] truncate">@{actionsFor.username}</div>
                   </div>
-                  <button type="button" onClick={() => setActionsFor(null)} aria-label="Закрыть" title="Закрыть"
+                  <button type="button" onClick={() => setActionsFor(null)} aria-label={__t("Закрыть")} title={__t("Закрыть")}
                     className="p-1.5 rounded-full text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={17} /></button>
                 </div>
                 <div className="flex flex-col">
-                  <ContactAction icon={<IconUsers size={17} />} label="Профиль" onClick={() => { const id = actionsFor.id; setActionsFor(null); openUserProfile(id); }} />
-                  <ContactAction icon={<IconChats size={17} />} label="Написать" onClick={() => { const id = actionsFor.id; setActionsFor(null); write(id); }} />
-                  <ContactAction icon={<IconPhone size={17} />} label="Аудиозвонок" onClick={() => { const id = actionsFor.id; setActionsFor(null); callContact(id, "audio"); }} />
-                  <ContactAction icon={<IconVideo size={17} />} label="Видеозвонок" onClick={() => { const id = actionsFor.id; setActionsFor(null); callContact(id, "video"); }} />
-                  <ContactAction icon={<IconEdit size={17} />} label="Переименовать" onClick={() => { const a = actionsFor; setActionsFor(null); setRenameFor({ id: a.id, name: a.name }); }} />
+                  <ContactAction icon={<IconUsers size={17} />} label={__t("Профиль")} onClick={() => { const id = actionsFor.id; setActionsFor(null); openUserProfile(id); }} />
+                  <ContactAction icon={<IconChats size={17} />} label={__t("Написать")} onClick={() => { const id = actionsFor.id; setActionsFor(null); write(id); }} />
+                  <ContactAction icon={<IconPhone size={17} />} label={__t("Аудиозвонок")} onClick={() => { const id = actionsFor.id; setActionsFor(null); callContact(id, "audio"); }} />
+                  <ContactAction icon={<IconVideo size={17} />} label={__t("Видеозвонок")} onClick={() => { const id = actionsFor.id; setActionsFor(null); callContact(id, "video"); }} />
+                  <ContactAction icon={<IconEdit size={17} />} label={__t("Переименовать")} onClick={() => { const a = actionsFor; setActionsFor(null); setRenameFor({ id: a.id, name: a.name }); }} />
                   <ContactAction icon={<IconBan size={17} />}
-                    label={db.isBlocked(user.id, actionsFor.id) ? "Разблокировать" : "Заблокировать"}
+                    label={db.isBlocked(user.id, actionsFor.id) ? __t("Разблокировать") : __t("Заблокировать")}
                     onClick={() => { const a = actionsFor; setActionsFor(null); void toggleBlock(a); }} />
-                  <ContactAction danger icon={<IconTrash size={17} />} label="Удалить из друзей"
+                  <ContactAction danger icon={<IconTrash size={17} />} label={__t("Удалить из друзей")}
                     onClick={() => { const a = actionsFor; setActionsFor(null); setRemoveFor({ id: a.id, name: a.name }); }} />
                 </div>
               </motion.div>
@@ -757,14 +758,14 @@ export default function FriendsScreen() {
 
       <RenameModal
         open={!!renameFor}
-        title="Переименовать контакт"
+        title={__t("Переименовать контакт")}
         currentName={renameFor?.name ?? ""}
         realName={renameFor ? db.getUser(renameFor.id)?.name ?? "" : ""}
         onCancel={() => setRenameFor(null)}
         onSave={(name) => {
           if (renameFor) {
             db.setContactName(renameFor.id, name);
-            pushToast("success", name ? "Имя обновлено" : "Имя сброшено", name || undefined);
+            pushToast("success", name ? __t("Имя обновлено") : __t("Имя сброшено"), name || undefined);
           }
           setRenameFor(null);
         }}
@@ -772,11 +773,11 @@ export default function FriendsScreen() {
 
       <RenameModal
         open={!!addWithRename}
-        title="Добавить в друзья"
+        title={__t("Добавить в друзья")}
         currentName={addWithRename?.name ?? ""}
         realName={addWithRename?.name ?? ""}
-        placeholder="Оставьте пустым, чтобы использовать реальное имя"
-        confirmLabel="Добавить"
+        placeholder={__t("Оставьте пустым, чтобы использовать реальное имя")}
+        confirmLabel={__t("Добавить")}
         onCancel={() => setAddWithRename(null)}
         onSave={(name) => {
           if (addWithRename) doAddFriend(addWithRename.id, addWithRename.name, name);
@@ -798,7 +799,7 @@ function ContactAction({ icon, label, onClick, danger = false }: { icon: ReactNo
 }
 
 /* ---------- модалка переименования ---------- */
-function RenameModal({ open, title, currentName, realName, placeholder, confirmLabel = "Сохранить", onCancel, onSave }: {
+function RenameModal({ open, title, currentName, realName, placeholder, confirmLabel = __t("Сохранить"), onCancel, onSave }: {
   open: boolean; title: string; currentName: string; realName?: string; placeholder?: string;
   confirmLabel?: string; onCancel: () => void; onSave: (name: string) => void;
 }) {
@@ -817,11 +818,11 @@ function RenameModal({ open, title, currentName, realName, placeholder, confirmL
           className="glass-panel rounded-[var(--radius-panel)] p-6 w-full max-w-[380px]" onClick={(e) => e.stopPropagation()}>
           <h3 className="font-display font-bold text-[17px] text-[var(--tx)] mb-1">{title}</h3>
           {realName && realName !== currentName && (
-            <p className="text-[12px] text-[var(--tx-faint)] mb-3">Реальное имя: {realName}</p>
+            <p className="text-[12px] text-[var(--tx-faint)] mb-3">{`${__t("Реальное имя:")} `}{realName}</p>
           )}
           <input
             className="field mb-4"
-            placeholder={placeholder ?? "Введите имя"}
+            placeholder={placeholder ?? __t("Введите имя")}
             value={value}
             maxLength={40}
             autoFocus
@@ -829,7 +830,7 @@ function RenameModal({ open, title, currentName, realName, placeholder, confirmL
             onKeyDown={(e) => { if (e.key === "Enter") onSave(value.trim()); if (e.key === "Escape") onCancel(); }}
           />
           <div className="flex gap-2">
-            <GlassButton variant="soft" className="flex-1" onClick={onCancel}>Отмена</GlassButton>
+            <GlassButton variant="soft" className="flex-1" onClick={onCancel}>{__t("Отмена")}</GlassButton>
             <GlassButton variant="primary" className="flex-1" onClick={() => onSave(value.trim())}>{confirmLabel}</GlassButton>
           </div>
         </motion.div>

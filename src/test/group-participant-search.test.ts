@@ -7,7 +7,7 @@ describe("group participant search", () => {
     const groupStart = src.indexOf("Название группы");
     expect(groupStart).toBeGreaterThan(0);
     const block = src.slice(groupStart, groupStart + 1800);
-    expect(block).toContain('placeholder="Поиск участников по имени или логину"');
+    expect(block).toContain('placeholder={__t("Поиск участников по имени или логину")}');
     expect(block).toContain("value={query}");
   });
 });

@@ -1,5 +1,7 @@
 import { globalPlayer } from "./globalPlayer";
 
+import { translate as __t } from "./i18n";
+
 /**
  * Глобальный плавающий видеоплеер: одно окно на всё приложение.
  * Состояние живёт вне React-дерева, поэтому видео продолжает играть при навигации.
@@ -15,7 +17,7 @@ export interface FloatingVideoState {
 
 type Listener = () => void;
 
-const INITIAL: FloatingVideoState = { visible: false, src: null, title: "Видео", poster: null, startTime: 0, shape: "video" };
+const INITIAL: FloatingVideoState = { visible: false, src: null, title: "", poster: null, startTime: 0, shape: "video" };
 
 /* data:-URL превращаем в собственный blob-URL: он не зависит от жизни компонента-источника
    (VideoCircle отзывает свои blob-URL при размонтировании) и легче для <video>. */
@@ -67,7 +69,7 @@ class GlobalVideoPlayer {
     this.emit({
       visible: true,
       src: next.url,
-      title: opts.title || "Видео",
+      title: opts.title || __t("Видео"),
       poster: opts.poster ?? null,
       startTime: Math.max(0, Number(opts.startTime) || 0),
       shape: opts.shape === "circle" ? "circle" : "video",

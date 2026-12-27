@@ -16,6 +16,8 @@ import { shouldDowngradeGlass } from "../lib/perfTier";
 import { applyEnergySavingDom, normalizeEnergySaving } from "../lib/energySaving";
 import { CallUI } from "../components/CallUI";
 
+import { translate as __t } from "../lib/i18n";
+
 const SESSION_KEY = "maxandra.session";
 
 /* Одноразовая проверка фактического темпа кадров: при устойчиво низком FPS
@@ -210,13 +212,13 @@ const ActionsCtx = createContext<AppActions | null>(null);
 
 export function useAppState(): AppState {
   const v = useContext(StateCtx);
-  if (!v) throw new Error("useAppState вне провайдера");
+  if (!v) throw new Error(__t("useAppState вне провайдера"));
   return v;
 }
 
 export function useAppActions(): AppActions {
   const v = useContext(ActionsCtx);
-  if (!v) throw new Error("useAppActions вне провайдера");
+  if (!v) throw new Error(__t("useAppActions вне провайдера"));
   return v;
 }
 
@@ -229,7 +231,7 @@ export function useApp(): AppCtx {
     () => (state && actions ? { ...state, ...actions } : null),
     [state, actions],
   );
-  if (!merged) throw new Error("useApp вне провайдера");
+  if (!merged) throw new Error(__t("useApp вне провайдера"));
   return merged;
 }
 
@@ -313,26 +315,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onStorageError = (ev: Event) => {
       const detail = (ev as CustomEvent<{ title?: string; text?: string }>).detail;
-      pushToast("error", detail?.title || "Ошибка сохранения данных", detail?.text);
+      pushToast("error", detail?.title || __t("Ошибка сохранения данных"), detail?.text);
     };
     window.addEventListener("maxandra:storage-error", onStorageError);
     return () => window.removeEventListener("maxandra:storage-error", onStorageError);
   }, [pushToast]);
 
   /* ---------- входящие события ---------- */
-  const handleInfo = useCallback((info: { chatId: string; senderId: string; senderName: string; preview: string }) => {
+  const handleInfo = useCallback((info: { chatId: string; senderId: string; senderName: string; preview: string; kind?: string }) => {
     const me = userRef.current;
     if (!me || info.senderId === me.id) return;
     const s = settingsRef.current;
     if (db.isMuted(info.chatId, me.id)) return;
     if (!s.notifications) return;
+    if (!db.notifTypeEnabled(s.prefs, info.kind === "live" ? "live" : "message")) return;
     const chatOpen = chatIdRef.current === info.chatId;
     const chatVisible = chatOpen && typeof document !== "undefined" && !document.hidden && document.hasFocus();
     /* В открытом чате звук приходит из onSoundEvent (работает независимо от
        переключателя уведомлений); здесь озвучиваем только сообщения других чатов. */
     if (s.sound && !chatOpen) dingNotification();
     if (!chatVisible)
-      pushToast("info", db.getContactName(info.senderId) ?? info.senderName, s.prefs.notifPreview ? info.preview : "Новое сообщение");
+      pushToast("info", db.getContactName(info.senderId) ?? info.senderName, s.prefs.notifPreview ? info.preview : __t("Новое сообщение"));
     /* На Tauri desktop в фоне/свёрнутом окне показываем системное уведомление:
        встроенный Web Push в WebView недоступен, а локальные уведомления работают.
        WebView2 на Windows не меняет document.hidden/hasFocus при сворачивании,
@@ -346,7 +349,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!background) return;
         await m.showLocalNotification({
           title: info.senderName,
-          body: s.prefs.notifPreview ? info.preview : "Новое сообщение",
+          body: s.prefs.notifPreview ? info.preview : __t("Новое сообщение"),
           notification_id: 70000 + Math.floor(Math.random() * 9999),
           channel_id: s.sound ? "messages" : "silent",
           sound: s.sound ? "notification_sound" : undefined,
@@ -407,6 +410,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // In-app notifications via WebSocket
     if (t === "notification" && raw.notification) {
       const n = raw.notification as Notification;
+      if (!db.notifTypeEnabled(settingsRef.current.prefs, n.type)) return;
       const seen = seenNotificationIdsRef.current;
       if (seen.has(n.id)) return;
       seen.add(n.id);
@@ -424,7 +428,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const soundHandledByMessage = n.type === "message" || n.type === "mention";
       if (s.sound && s.notifications && !muted && !soundHandledByMessage) dingNotification();
       if (s.notifications && !muted && (document.hidden || !document.hasFocus())) {
-        pushToast("info", n.title, s.prefs.notifPreview ? (n.body || "") : "Новое уведомление");
+        pushToast("info", n.title, s.prefs.notifPreview ? (n.body || "") : __t("Новое уведомление"));
       }
       return;
     }
@@ -464,7 +468,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (async () => {
       await db.initDatabase({
         onInfo: handleInfo, onPresence: handlePresenceAll, onRt: handleRt,
-        onPushFail: (m) => pushToast("error", "Не удалось отправить", m),
+        onPushFail: (m) => pushToast("error", __t("Не удалось отправить"), m),
         onSoundEvent: handleSoundEvent,
       });
       net.setSessionExpiredHandler(() => {
@@ -480,7 +484,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setNotificationsLoaded(false);
         setNotificationsHasMore(false);
         notificationsOffsetRef.current = 0;
-        pushToast("error", "Сессия истекла", "Войдите в аккаунт заново");
+        pushToast("error", __t("Сессия истекла"), __t("Войдите в аккаунт заново"));
       });
       if (cancelled) return;
       // Инициализация модуля видеозвонков
@@ -816,18 +820,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     db.ensureSavedChat(u.id);
     initPushNotifications(u.id).catch(console.error);
     loadNotifications();
-    pushToast("success", `Добро пожаловать, ${u.name}!`);
+    pushToast("success", __t("Добро пожаловать, {0}!", { 0: u.name }));
   }, [pushToast, loadNotifications]);
 
   const loginWithToken = useCallback(async (tokenValue: string, userHint?: Record<string, unknown> | null) => {
     const jwt = String(tokenValue || "");
-    if (!jwt) throw new Error("Нет токена для входа");
+    if (!jwt) throw new Error(__t("Нет токена для входа"));
     net.setTokenPersistLocal(true);
     net.setToken(jwt);
     let row: Record<string, unknown> | null = userHint ?? null;
     if (!row?.id) row = await net.authMe();
     const uid = String(row.id || "");
-    if (!uid) throw new Error("Не удалось получить профиль");
+    if (!uid) throw new Error(__t("Не удалось получить профиль"));
     try {
       sessionStorage.removeItem(SESSION_KEY);
       localStorage.setItem(SESSION_KEY, uid);
@@ -867,7 +871,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const verifyTotp = useCallback(async (code: string) => {
     const u = pendingTotpUser;
-    if (!u) throw new Error("Нет пользователя для подтверждения 2FA");
+    if (!u) throw new Error(__t("Нет пользователя для подтверждения 2FA"));
     const remember = totpRememberRef.current;
     net.setTokenPersistLocal(remember);
     const r = await net.authVerifyTOTP(u.id, code, pendingTotpToken ?? undefined);
@@ -899,7 +903,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     db.ensureSavedChat(u.id);
     initPushNotifications(u.id).catch(console.error);
     loadNotifications();
-    pushToast("success", `Добро пожаловать, ${u.name}!`);
+    pushToast("success", __t("Добро пожаловать, {0}!", { 0: u.name }));
   }, [pendingTotpUser, pendingTotpToken, pushToast, loadNotifications]);
 
   /* Отмена окна 2FA: возврат к форме входа (раньше окно нельзя было закрыть). */
@@ -915,8 +919,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const me = userRef.current;
     if (me) db.updateLocalPhone(me.id, r.phone ?? null);
     setUser((prev) => (prev ? { ...prev, phone: r.phone ?? null, phone_verified: 0 } : prev));
-    if (r.phone) pushToast("success", `Номер ${r.phone} сохранён`);
-    else pushToast("success", "Номер телефона удалён");
+    if (r.phone) pushToast("success", __t("Номер {0} сохранён", { 0: r.phone }));
+    else pushToast("success", __t("Номер телефона удалён"));
   }, [pushToast]);
 
   const register = useCallback(async (name: string, username: string, password: string, email: string, remember: boolean, termsAccepted?: boolean, privacyAccepted?: boolean, phone?: string) => {
@@ -938,7 +942,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setChatId(null);
     initPushNotifications(u.id).catch(console.error);
     loadNotifications();
-    pushToast("success", `Аккаунт создан. Добро пожаловать, ${u.name}!`);
+    pushToast("success", __t("Аккаунт создан. Добро пожаловать, {0}!", { 0: u.name }));
   }, [pushToast, loadNotifications]);
 
   const logout = useCallback(() => {
@@ -974,9 +978,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const saveProfile = useCallback(async (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string; profileStoriesAudience?: string; profileSavedStories?: boolean | number }) => {
     const me = userRef.current;
     if (!me) return;
-    if (patch.name !== undefined && patch.name.trim().length < 2) throw new Error("Имя: минимум 2 символа");
+    if (patch.name !== undefined && patch.name.trim().length < 2) throw new Error(__t("Имя: минимум 2 символа"));
     if (patch.username !== undefined && !/^[a-z0-9_.-]{4,24}$/.test(patch.username.trim().toLowerCase()))
-      throw new Error("Логин: 4–24 символа, латиница, цифры, «_», «.» и «-»");
+      throw new Error(__t("Логин: 4–24 символа, латиница, цифры, «_», «.» и «-»"));
     /* Локально применяем сразу (оптимистично), но ждём ответа сервера: при
        отказе (4xx) откатываем профиль и показываем ошибку, иначе UI врал бы
        «сохранено», а после перезагрузки всё откатывалось. */
@@ -989,14 +993,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const pending = db.updateUserProfile(me.id, patch);
     const fresh = db.getUser(me.id);
     if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, video_avatar: fresh.video_avatar ?? null, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
-    if (!net.isServer()) { pushToast("success", "Профиль обновлён"); return; }
+    if (!net.isServer()) { pushToast("success", __t("Профиль обновлён")); return; }
     const ok = await pending;
-    if (ok) { pushToast("success", "Профиль обновлён"); return; }
+    if (ok) { pushToast("success", __t("Профиль обновлён")); return; }
     /* Сервер отклонил (или не достучались) — откатываем локальное изменение. */
     await db.updateUserProfile(me.id, { ...before, ...(patch.birthDate !== undefined ? { birthDate: beforeBirth } : {}), ...(patch.birthDateDisplay !== undefined ? { birthDateDisplay: beforeBirthDisplay } : {}), ...(patch.profileStoriesAudience !== undefined ? { profileStoriesAudience: beforeAudience } : {}), ...(patch.profileSavedStories !== undefined ? { profileSavedStories: beforeSaved } : {}) });
     const back = db.getUser(me.id);
     if (back) setUser({ id: back.id, name: back.name, username: back.username, avatar: back.avatar, video_avatar: back.video_avatar ?? null, status: back.status, is_admin: back.is_admin, phone: back.phone ?? null, phone_verified: back.phone_verified ?? 0 });
-    pushToast("error", "Профиль не сохранён", "Проверьте данные или соединение");
+    pushToast("error", __t("Профиль не сохранён"), __t("Проверьте данные или соединение"));
   }, [pushToast]);
 
   const updateSettings = useCallback((patch: Partial<Omit<Settings, "prefs">> & { prefs?: db.Prefs }) => {
@@ -1127,7 +1131,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (local && matchesKind(local)) {
         const meta = db.getChatMeta(local.id, me.id);
         info = {
-          code: norm, chatId: local.id, title: local.title || "Без названия",
+          code: norm, chatId: local.id, title: local.title || __t("Без названия"),
           description: meta?.description ?? "", avatar: meta?.avatar ?? null,
           members: meta?.members.length ?? 0, type: local.type, privacy: local.privacy === "private" ? "private" : "public",
         };
@@ -1136,7 +1140,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const r = await net.apiChannelByLink(norm);
         if (r && matchesKind(r)) {
           info = {
-            code: norm, chatId: r.id, title: r.title || "Без названия", description: r.description,
+            code: norm, chatId: r.id, title: r.title || __t("Без названия"), description: r.description,
             avatar: r.avatar, members: r.members, type: r.type, privacy: r.privacy,
           };
           isMember = r.joined === 1;
@@ -1144,8 +1148,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       if (!info) {
-        console.warn("[router] канал/группа по ссылке не найдены:", norm);
-        pushToast("error", "Ссылка недействительна", "Канал или группа не найдены — возможно, ссылка устарела");
+        console.warn(__t("[router] канал/группа по ссылке не найдены:"), norm);
+        pushToast("error", __t("Ссылка недействительна"), __t("Канал или группа не найдены — возможно, ссылка устарела"));
         router.navigate("/", true);
         return;
       }
@@ -1174,7 +1178,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (db.isServer()) {
         const r = await net.apiJoinChannel(p.code);
         if (!r?.chatId) {
-          pushToast("error", "Не удалось вступить", "Попробуйте позже");
+          pushToast("error", __t("Не удалось вступить"), __t("Попробуйте позже"));
           return;
         }
         chatId = r.chatId;
@@ -1187,9 +1191,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setTab("chats");
         setChatId(chatId);
         setProfileUserId(null);
-        pushToast("success", p.type === "channel" ? "Вы подписались на канал" : "Вы вступили в группу", p.title);
+        pushToast("success", p.type === "channel" ? __t("Вы подписались на канал") : __t("Вы вступили в группу"), p.title);
       } else {
-        pushToast("error", "Не удалось вступить", "Попробуйте ещё раз");
+        pushToast("error", __t("Не удалось вступить"), __t("Попробуйте ещё раз"));
       }
     } finally {
       setJoiningInvite(false);
@@ -1291,7 +1295,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (userRef.current?.is_admin === 1) {
             setTab("admin"); setChatId(null); setProfileUserId(null);
           } else {
-            pushToast("error", "Доступ запрещён", "Эти страницы доступны только администраторам");
+            pushToast("error", __t("Доступ запрещён"), __t("Эти страницы доступны только администраторам"));
             setTab("chats"); setChatId(null); setProfileUserId(null);
             router.navigate("/", true);
           }

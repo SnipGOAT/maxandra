@@ -1,3 +1,4 @@
+import { translate as __t } from "./i18n";
 /* Встроенные наборы стикеров (эмодзи). Раньше экран/пикер читали пустые таблицы
    sticker_packs/stickers (сервер их не сидировал) — наборы всегда доступны локально. */
 export interface StickerPackBuiltin {
@@ -107,8 +108,8 @@ export function stickerLottieSrc(value: string | null | undefined): string | nul
   return value && LOTTIE_STICKERS.has(value) ? value : null;
 }
 export function stickerPreviewText(value: string | null | undefined): string {
-  if (!value) return "Стикер";
-  return stickerImageSrc(value) || stickerLottieSrc(value) ? "Стикер" : value;
+  if (!value) return __t("Стикер");
+  return stickerImageSrc(value) || stickerLottieSrc(value) ? __t("Стикер") : value;
 }
 
 const STICKER_ANIM_CLASSES = {

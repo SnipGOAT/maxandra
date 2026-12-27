@@ -17,6 +17,8 @@ import { isBirthdayToday, calculateAge } from "./birthDate";
 import { DEFAULT_ENERGY_SAVING, normalizeEnergySaving } from "./energySaving";
 import type { EnergySavingPrefs } from "./energySaving";
 
+import { translate as __t } from "./i18n";
+
 const DB_KEY = "maxandra.db.v1";
 const SETTINGS_CACHE = "maxandra.settings.cache";
 
@@ -70,6 +72,12 @@ export interface Prefs {
   language: "ru" | "en";
   /** Куда сохранять скачанные файлы в нативном приложении. */
   downloadLocation: "ask" | "downloads" | "documents";
+  /** Типы уведомлений: false выключает конкретный тип, остальные продолжают приходить. */
+  notifyMessages: boolean;
+  notifyReactions: boolean;
+  notifyCalls: boolean;
+  notifyLive: boolean;
+  notifyFriends: boolean;
 }
 export const DEFAULT_PREFS: Prefs = {
   themeMode: "midnight", wallpaper: "none", enterSend: true,
@@ -78,7 +86,18 @@ export const DEFAULT_PREFS: Prefs = {
   hotkeysEnabled: true, hotkeys: { ...DEFAULT_HOTKEYS },
   energySaving: { ...DEFAULT_ENERGY_SAVING },
   language: "ru", downloadLocation: "ask",
+  notifyMessages: true, notifyReactions: true, notifyCalls: true, notifyLive: true, notifyFriends: true,
 };
+const NOTIF_TYPE_PREF: Record<string, keyof Prefs> = {
+  message: "notifyMessages", mention: "notifyMessages",
+  reaction: "notifyReactions", friend: "notifyFriends",
+  call: "notifyCalls", live: "notifyLive",
+};
+/** Включён ли этот тип уведомлений в настройках (неизвестные типы не блокируются). */
+export function notifTypeEnabled(prefs: Partial<Prefs> | null | undefined, type: string): boolean {
+  const key = NOTIF_TYPE_PREF[type];
+  return !key || !prefs || prefs[key] !== false;
+}
 /** Мягкое слияние prefs из БД/кэша: вложенные объекты не теряют дефолтные ключи. */
 export function mergePrefs(base: Prefs, patch?: Partial<Prefs> | null): Prefs {
   const p = patch ?? {};
@@ -256,7 +275,7 @@ function reportStorageError(title: string, detail?: unknown): void {
 }
 const localPersistence = createLocalDbPersistence(
   (bytes) => localKvPut(DB_KEY, bytes),
-  (err) => reportStorageError("Локальные данные не сохранены", err)
+  (err) => reportStorageError(__t("Локальные данные не сохранены"), err)
 );
 /* Экспорт всей базы — дорогая операция (сериализация всего sql.js); очередь
    коалесит частые мутации в последнее состояние. В серверном режиме не нужен. */
@@ -264,7 +283,7 @@ let persistTimer: number | null = null;
 function persistNow(): Promise<void> {
   if (!db || serverMode) return Promise.resolve();
   let bytes: Uint8Array;
-  try { bytes = db.export(); } catch (e) { reportStorageError("Не удалось экспортировать локальную базу", e); return Promise.resolve(); }
+  try { bytes = db.export(); } catch (e) { reportStorageError(__t("Не удалось экспортировать локальную базу"), e); return Promise.resolve(); }
   return localPersistence.schedule(bytes);
 }
 function flushPersist() {
@@ -419,7 +438,7 @@ async function loadLocalDbBytes(): Promise<Uint8Array | null> {
       await idbLocalPut(DB_KEY, bytes);
       try { localStorage.removeItem(DB_KEY); } catch { /* noop */ }
     } catch (e) {
-      reportStorageError("Не удалось перенести локальную базу в IndexedDB", e);
+      reportStorageError(__t("Не удалось перенести локальную базу в IndexedDB"), e);
     }
     return bytes;
   }
@@ -427,12 +446,12 @@ async function loadLocalDbBytes(): Promise<Uint8Array | null> {
   return raw ? b64decode(raw) : null;
 }
 async function openLocal(): Promise<Database> {
-  if (!SQL) throw new Error("SQLite ещё не инициализирован");
+  if (!SQL) throw new Error(__t("SQLite ещё не инициализирован"));
   let saved: Uint8Array | null = null;
   try {
     saved = await loadLocalDbBytes();
   } catch (e) {
-    reportStorageError("Не удалось прочитать локальную базу", e);
+    reportStorageError(__t("Не удалось прочитать локальную базу"), e);
     throw e;
   }
   if (saved) {
@@ -444,10 +463,10 @@ async function openLocal(): Promise<Database> {
       let backedUp = false;
       try { await localKvPut(backupKey, saved); backedUp = true; } catch { /* best effort */ }
       reportStorageError(
-        "Локальная база повреждена",
+        __t("Локальная база повреждена"),
         backedUp
-          ? `Повреждённая копия сохранена (${backupKey}), создана новая база.`
-          : "Не удалось сохранить копию повреждённой базы; создана новая база."
+          ? __t("Повреждённая копия сохранена ({0}), создана новая база.", { 0: backupKey })
+          : __t("Не удалось сохранить копию повреждённой базы; создана новая база.")
       );
       const fresh = new SQL.Database();
       schema(fresh);
@@ -570,11 +589,11 @@ export function reloadRemote(): void {
     db?.close();
     db = fresh;
     emit();
-  }).catch((e) => reportStorageError("Не удалось перечитать локальную базу", e));
+  }).catch((e) => reportStorageError(__t("Не удалось перечитать локальную базу"), e));
 }
 
 export function mutate<T>(fn: (d: Database) => T, info?: MsgInfo): T {
-  if (!db) throw new Error("База данных недоступна");
+  if (!db) throw new Error(__t("База данных недоступна"));
   /* Локальный режим: НЕ перечитываем localStorage перед мутацией (отложенный
      persist ещё не записал наши изменения — reload затирал их). После мутации
      пишем сразу и только потом уведомляем другие вкладки. */
@@ -737,25 +756,25 @@ export async function registerUser(name: string, username: string, password: str
   const n = sanitizeDisplayName(name);
   const u = username.trim().toLowerCase();
   const mail = String(email || "").trim().toLowerCase();
-  if (n.length < 2) throw new Error("Введите имя (минимум 2 символа)");
-  if (!/^[a-z0-9_.-]{4,24}$/.test(u)) throw new Error("Логин: 4–24 символа, латиница, цифры, «_», «.» и «-»");
-  if (password.length < 8) throw new Error("Пароль: минимум 8 символов");
-  if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) throw new Error("Некорректный email");
+  if (n.length < 2) throw new Error(__t("Введите имя (минимум 2 символа)"));
+  if (!/^[a-z0-9_.-]{4,24}$/.test(u)) throw new Error(__t("Логин: 4–24 символа, латиница, цифры, «_», «.» и «-»"));
+  if (password.length < 8) throw new Error(__t("Пароль: минимум 8 символов"));
+  if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) throw new Error(__t("Некорректный email"));
   /* Телефон при регистрации обязателен (без SMS-подтверждения — только для
      поиска контактов; подтверждение аккаунта идёт через email). */
   const phoneDigits = String(phone || "").replace(/\D/g, "");
-  if (phoneDigits.length < 10 || phoneDigits.length > 15) throw new Error("Укажите номер телефона (10–15 цифр)");
+  if (phoneDigits.length < 10 || phoneDigits.length > 15) throw new Error(__t("Укажите номер телефона (10–15 цифр)"));
   // При регистрации через сервер согласия передаются отдельно, здесь — только локальный режим
   if (serverMode) {
     const r = await net.authRegister(n, u, password, mail || undefined, termsAccepted, privacyAccepted, phone);
     if ((r as { email_verification_required?: boolean }).email_verification_required || !r.token) {
-      throw new Error("Аккаунт создан. Подтвердите email по ссылке из письма, затем войдите.");
+      throw new Error(__t("Аккаунт создан. Подтвердите email по ссылке из письма, затем войдите."));
     }
     net.setToken(r.token);
     const user = r.user as unknown as RawUser;
     return toUser(user);
   }
-  if (get("SELECT id FROM users WHERE username=?", [u])) throw new Error("Этот логин уже занят");
+  if (get("SELECT id FROM users WHERE username=?", [u])) throw new Error(__t("Этот логин уже занят"));
   const salt = randomSaltHex();
   const passHash = await hashPassword(password, salt);
   const id = uid();
@@ -782,9 +801,9 @@ export async function loginUser(username: string, password: string): Promise<{ u
     return { user: toUser(r.user as unknown as RawUser), totp_required: false };
   }
   const row = get<RawUser & { pass_hash: string; salt: string }>("SELECT * FROM users WHERE username=?", [u]);
-  if (!row) throw new Error("Пользователь с таким логином не найден");
+  if (!row) throw new Error(__t("Пользователь с таким логином не найден"));
   const hash = await hashPassword(password, row.salt);
-  if (hash !== row.pass_hash) throw new Error("Неверный пароль");
+  if (hash !== row.pass_hash) throw new Error(__t("Неверный пароль"));
   mutate((d) => d.run("UPDATE users SET last_seen=? WHERE id=?", [Date.now(), row.id]));
   return { user: toUser(row), totp_required: false };
 }
@@ -805,15 +824,15 @@ export function logoutLocal(): void {
 
 /** Запрос ссылки на сброс пароля по email (сервер шлёт письмо со сбросным токеном). */
 export async function resetPasswordRequest(username: string): Promise<void> {
-  if (!serverMode) throw new Error("Восстановление пароля доступно только при подключении к серверу");
+  if (!serverMode) throw new Error(__t("Восстановление пароля доступно только при подключении к серверу"));
   await net.authForgotPassword(username);
 }
 
 /** Подтверждение сброса пароля по сбросному токену из письма. */
 export async function resetPasswordConfirm(token: string, newPassword: string): Promise<void> {
-  if (!serverMode) throw new Error("Восстановление пароля доступно только при подключении к серверу");
-  if (newPassword.length < 8) throw new Error("Пароль: минимум 8 символов");
-  if (newPassword.length > 256) throw new Error("Пароль слишком длинный");
+  if (!serverMode) throw new Error(__t("Восстановление пароля доступно только при подключении к серверу"));
+  if (newPassword.length < 8) throw new Error(__t("Пароль: минимум 8 символов"));
+  if (newPassword.length > 256) throw new Error(__t("Пароль слишком длинный"));
   await net.authResetPasswordToken(token, newPassword);
 }
 
@@ -1292,6 +1311,8 @@ function listChatsUncached(meId: string): ChatListItem[] {
     const memberCount = c.type === "direct" ? (memberCounts.get(c.id) ?? 0) : 0;
     const draft = draftMap.get(c.id) ?? "";
 
+    const saved = c.type === "direct" && memberCount <= 1;
+
     let lastRead = false;
     let lastDelivered = false;
     if (last && String(last.sender_id) === meId) {
@@ -1314,14 +1335,15 @@ function listChatsUncached(meId: string): ChatListItem[] {
       } else {
         lastRead = lastReadSet.has(String(last.id));
       }
+      /* «Избранное»: собеседников нет — свои сообщения считаются прочитанными. */
+      if (saved) { lastRead = true; lastDelivered = true; }
     }
 
-    const saved = c.type === "direct" && memberCount <= 1;
     const unresolvedDirect = c.type === "direct" && !saved && !other;
 
     items.push({
       id: c.id, type: c.type,
-      title: saved ? "Избранное" : unresolvedDirect ? "Чат" : (typeof c.title === "string" ? c.title : ""),
+      title: saved ? __t("Избранное") : unresolvedDirect ? __t("Чат") : (typeof c.title === "string" ? c.title : ""),
       avatar: typeof c.avatar === "string" ? c.avatar : null,
       videoAvatar: typeof c.video_avatar === "string" ? c.video_avatar : null,
       created_at: c.created_at,
@@ -1356,7 +1378,7 @@ export function getChatMeta(chatId: string, meId: string): ChatMeta | null {
   const my = members.find((m) => m.id === meId);
   return {
     id: c.id, type: c.type,
-    title: c.type === "direct" && !other ? "Избранное" : (typeof c.title === "string" ? c.title : ""),
+    title: c.type === "direct" && !other ? __t("Избранное") : (typeof c.title === "string" ? c.title : ""),
     avatar: typeof c.avatar === "string" ? c.avatar : null,
     videoAvatar: typeof c.video_avatar === "string" ? c.video_avatar : null,
     wallpaper: typeof c.wallpaper === "string" ? c.wallpaper : null,
@@ -1437,8 +1459,8 @@ export function openDirectChat(meId: string, otherId: string): string {
  *  (создаётся автоматически, владелец может перевыпустить её в любой момент). */
 export function createGroup(meId: string, title: string, memberIds: string[], privacy: "public" | "private" = "private"): string {
   const t = title.trim();
-  if (t.length < 2) throw new Error("Название группы: минимум 2 символа");
-  if (memberIds.length === 0) throw new Error("Добавьте хотя бы одного участника");
+  if (t.length < 2) throw new Error(__t("Название группы: минимум 2 символа"));
+  if (memberIds.length === 0) throw new Error(__t("Добавьте хотя бы одного участника"));
   const id = uid();
   const nowTs = Date.now();
   const slug = genSlugFromTitle(t);
@@ -1493,7 +1515,7 @@ export function genSlugFromTitle(title: string): string {
 
 export function createChannel(meId: string, title: string): string {
   const t = title.trim();
-  if (t.length < 2) throw new Error("Название канала: минимум 2 символа");
+  if (t.length < 2) throw new Error(__t("Название канала: минимум 2 символа"));
   const id = uid();
   const nowTs = Date.now();
   const slug = genSlugFromTitle(t);
@@ -2017,13 +2039,13 @@ export function sendMessage(args: {
     send_at: Date.now(), ttl: 0, thread_post_id: args.threadPostId ?? null,
   };
   const preview =
-    args.kind === "sticker" ? "Стикер" :
-    args.kind === "image" ? "Фотография" + (row.text ? ` · ${row.text}` : "") :
-    args.kind === "voice" ? "Голосовое сообщение" :
-    args.kind === "video" ? "Видеосообщение" :
-    args.kind === "poll" ? "Опрос" :
-    args.kind === "audio" ? `Аудио · ${row.file_name || "Трек"}` :
-    args.kind === "file" ? `Файл · ${row.file_name}` : row.text;
+    args.kind === "sticker" ? __t("Стикер") :
+    args.kind === "image" ? __t("Фотография") + (row.text ? ` · ${row.text}` : "") :
+    args.kind === "voice" ? __t("Голосовое сообщение") :
+    args.kind === "video" ? __t("Видеосообщение") :
+    args.kind === "poll" ? __t("Опрос") :
+    args.kind === "audio" ? __t("Аудио · {0}", { 0: row.file_name || __t("Трек") }) :
+    args.kind === "file" ? __t("Файл · {0}", { 0: row.file_name }) : row.text;
   mutate((d) => {
     d.run(
       "INSERT INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl,thread_post_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -2144,6 +2166,18 @@ function readReceiptsOffLocal(): Set<string> {
 }
 export function readsByOthers(chatId: string, meId: string): Set<string> {
   const chat = get<{ type: string }>("SELECT type FROM chats WHERE id=?", [chatId]);
+  if (chat?.type === "direct") {
+    const otherCount = get<{ n: number }>(
+      "SELECT COUNT(*) n FROM chat_members WHERE chat_id=? AND user_id<>?", [chatId, meId]
+    )?.n ?? 0;
+    /* «Избранное»: собеседников нет, поэтому свои сообщения считаются прочитанными
+       (раньше там навсегда оставалась одна галочка «Отправлено»). */
+    if (otherCount === 0) {
+      return new Set(
+        all<{ id: string }>("SELECT id FROM messages WHERE chat_id=? AND sender_id=?", [chatId, meId]).map((r) => r.id)
+      );
+    }
+  }
   if (chat?.type === "group") {
     /* Группа: «прочитано» = прочли ВСЕ участники с включёнными отчётами.
        Частичное прочтение падает в «доставлено» (бледные галочки). */
@@ -2561,7 +2595,7 @@ export function storyViews(storyId: string): StoryViewDetail[] {
     [storyId]
   ).map((r) => ({
     ...r,
-    name: typeof r.name === "string" && r.name ? r.name : "Пользователь",
+    name: typeof r.name === "string" && r.name ? r.name : __t("Пользователь"),
     avatar: typeof r.avatar === "string" ? r.avatar : null,
   }));
 }
@@ -2621,8 +2655,8 @@ export function deliverScheduledDue(): void {
     const next: MessageRow = { ...m, created_at: ex.scheduledAt, extra: JSON.stringify({ ...ex, delivered: t }) };
     const sender = getUser(m.sender_id);
     mutate((d) => d.run("UPDATE messages SET extra=?, created_at=? WHERE id=?", [next.extra, next.created_at, m.id]),
-      { chatId: m.chat_id, senderId: m.sender_id, senderName: sender?.name ?? "", preview: m.text || "Сообщение", kind: m.kind });
-    net.push({ kind: "msg.upsert", row: next }, { chatId: m.chat_id, senderId: m.sender_id, senderName: sender?.name ?? "", preview: m.text || "Сообщение", kind: m.kind });
+      { chatId: m.chat_id, senderId: m.sender_id, senderName: sender?.name ?? "", preview: m.text || __t("Сообщение"), kind: m.kind });
+    net.push({ kind: "msg.upsert", row: next }, { chatId: m.chat_id, senderId: m.sender_id, senderName: sender?.name ?? "", preview: m.text || __t("Сообщение"), kind: m.kind });
   }
   emit();
 }

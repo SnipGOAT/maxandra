@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { Spinner } from "../ui";
 import * as net from "../../lib/net";
 
+import { getLanguage, translate as __t } from "../../lib/i18n";
+
 export function AdminAttachment({ fileRef, image, name }: { fileRef: string; image?: boolean; name?: string | null }) {
   const [url, setUrl] = useState("");
   useEffect(() => {
@@ -10,15 +12,15 @@ export function AdminAttachment({ fileRef, image, name }: { fileRef: string; ima
     void net.fileUrl(fileRef).then((u) => { if (alive && u) setUrl(u); });
     return () => { alive = false; };
   }, [fileRef]);
-  if (!url) return <span className="text-[11px] text-[var(--tx-faint)]">Загрузка вложения…</span>;
+  if (!url) return <span className="text-[11px] text-[var(--tx-faint)]">{__t("Загрузка вложения…")}</span>;
   if (image) {
     return (
       <a href={url} target="_blank" rel="noreferrer" className="block mt-1">
-        <img src={url} alt={name || "Вложение"} className="max-h-28 rounded-lg border border-[var(--g-border)]" loading="lazy" />
+        <img src={url} alt={name || __t("Вложение")} className="max-h-28 rounded-lg border border-[var(--g-border)]" loading="lazy" />
       </a>
     );
   }
-  return <a href={url} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--acc)] underline break-all">Вложение: {name || fileRef}</a>;
+  return <a href={url} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--acc)] underline break-all">{`${__t("Вложение:")} `}{name || fileRef}</a>;
 }
 
 export function AdminPageHeader({
@@ -150,7 +152,7 @@ export function AdminEmpty({ text, action }: { text: string; action?: ReactNode 
   );
 }
 
-export function AdminLoading({ text = "Загружаем данные…" }: { text?: string }) {
+export function AdminLoading({ text = __t("Загружаем данные…") }: { text?: string }) {
   return (
     <div className="py-10 flex items-center justify-center gap-2.5 text-[13px] text-[var(--tx-dim)]">
       <Spinner size={18} />
@@ -165,8 +167,7 @@ export function AdminError({ text, onRetry }: { text: string; onRetry?: () => vo
       <span>{text}</span>
       {onRetry && (
         <AdminButton variant="ghost" onClick={onRetry}>
-          Повторить
-        </AdminButton>
+          {__t("Повторить")}</AdminButton>
       )}
     </div>
   );
@@ -175,7 +176,7 @@ export function AdminError({ text, onRetry }: { text: string; onRetry?: () => vo
 export function adminDate(ts?: number | null): string {
   if (!ts) return "—";
   try {
-    return new Date(ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+    return new Date(ts).toLocaleString(getLanguage() === "en" ? "en-US" : "ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
   } catch {
     return "—";
   }
@@ -184,7 +185,7 @@ export function adminDate(ts?: number | null): string {
 export function adminShortDate(ts?: number | null): string {
   if (!ts) return "—";
   try {
-    return new Date(ts).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" });
+    return new Date(ts).toLocaleDateString(getLanguage() === "en" ? "en-US" : "ru-RU", { day: "2-digit", month: "2-digit" });
   } catch {
     return "—";
   }
@@ -192,7 +193,7 @@ export function adminShortDate(ts?: number | null): string {
 
 export function adminNum(value?: number | null): string {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
-  return Number(value).toLocaleString("ru-RU");
+  return Number(value).toLocaleString(getLanguage() === "en" ? "en-US" : "ru-RU");
 }
 
 export const SEVERITY_TONE: Record<string, BadgeTone> = {

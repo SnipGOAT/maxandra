@@ -3,6 +3,8 @@ import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { GlassButton, IconAtSign, IconBell, IconCheck, IconClose, IconFileText, IconMessageCircle, IconPhone, IconUsers, IconSmile, IconShield, IconTrash, useEscapeClose } from "./ui";
 import { useI18n } from "../lib/i18n";
 
+import { translate as __t } from "../lib/i18n";
+
 interface Notification {
   id: string;
   type: string;
@@ -38,9 +40,9 @@ function getNotificationIcon(type: string) {
 
 function formatTime(ts: number) {
   const diff = Date.now() - ts;
-  if (diff < 60000) return 'только что';
-  if (diff < 3600000) return `${Math.floor(diff / 60000)} мин назад`;
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)} ч назад`;
+  if (diff < 60000) return __t("только что");
+  if (diff < 3600000) return __t("{0} мин назад", { 0: Math.floor(diff / 60000) });
+  if (diff < 86400000) return __t("{0} ч назад", { 0: Math.floor(diff / 3600000) });
   const d = new Date(ts);
   return `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`;
 }

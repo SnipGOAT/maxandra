@@ -3,6 +3,9 @@ import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { IconBack, IconClock, IconTrash, Spinner } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+import { uiLocale } from "../lib/utils";
+
 /* Экран запланированных сообщений для конкретного чата.
    Реальная схема — extra.scheduledAt в таблице messages (табличная
    scheduled_messages никем не заполняется и здесь не используется). */
@@ -32,29 +35,29 @@ export default function ScheduledScreen({
     setScheduled((prev) => prev.filter((s) => s.id !== id));
   };
 
-  const formatTime = (ts: number) => new Date(ts).toLocaleString("ru-RU", {
+  const formatTime = (ts: number) => new Date(ts).toLocaleString(uiLocale(), {
     day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
   });
 
   return (
     <div className="flex-1 flex flex-col bg-[var(--g-bg)]">
       <header className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] glass-soft">
-        <button onClick={onClose} aria-label="Назад в настройки" title="Назад в настройки" className="glass p-2 rounded-lg hover:bg-[var(--g-hover)] cursor-pointer">
+        <button onClick={onClose} aria-label={__t("Назад в настройки")} title={__t("Назад в настройки")} className="glass p-2 rounded-lg hover:bg-[var(--g-hover)] cursor-pointer">
           <IconBack size={20} />
         </button>
-        <div className="flex-1"><div className="font-medium text-[var(--tx)]">Отложенные сообщения</div></div>
+        <div className="flex-1"><div className="font-medium text-[var(--tx)]">{__t("Отложенные сообщения")}</div></div>
       </header>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
         {loading ? (
           <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
             <Spinner size={24} className="text-[var(--acc)] mb-2" />
-            <div>Загрузка…</div>
+            <div>{__t("Загрузка…")}</div>
           </div>
         ) : scheduled.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-[var(--tx-dim)]">
-            <div className="text-[13px] mb-2">Нет запланированных сообщений</div>
-            <div className="text-[11px] text-[var(--tx-dim)]">Сообщения, запланированные на будущее, появятся здесь</div>
+            <div className="text-[13px] mb-2">{__t("Нет запланированных сообщений")}</div>
+            <div className="text-[11px] text-[var(--tx-dim)]">{__t("Сообщения, запланированные на будущее, появятся здесь")}</div>
           </div>
         ) : (
           <div className="space-y-2">

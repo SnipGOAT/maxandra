@@ -9,6 +9,8 @@ import { globalPlayer } from "../lib/globalPlayer";
 import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import { GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconRefreshCw, IconSend, IconUsers, IconVideo, IconVideoOff, IconVolume, IconVolumeOff, Spinner, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 /* Прямая трансляция в канале/группе: ведущий (владелец/админ) раздаёт видео
    и демонстрацию экрана каждому зрителю напрямую по WebRTC (P2P), сигналинг —
    через WS-ретранслятор сервера (канал чата), комментарии и реакции — REST + WS-события. */
@@ -39,7 +41,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
   const [live, setLive] = useState<net.LiveInfo | null>(initialLive);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [starting, setStarting] = useState(false);
-  const [title, setTitle] = useState("Прямой эфир");
+  const [title, setTitle] = useState(__t("Прямой эфир"));
   const [ended, setEnded] = useState(false);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
@@ -185,9 +187,9 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
       if (!stream) {
         try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { /* нет доступа */ }
       }
-      if (!stream) { pushToast("error", "Нет доступа к камере и микрофону", "Разрешите доступ, чтобы начать эфир"); return; }
+      if (!stream) { pushToast("error", __t("Нет доступа к камере и микрофону"), __t("Разрешите доступ, чтобы начать эфир")); return; }
       if (!mountedRef.current) { stream.getTracks().forEach((t) => t.stop()); return; }
-      const res = await net.apiStartLive(chatId, title.trim().slice(0, 120) || "Прямой эфир");
+      const res = await net.apiStartLive(chatId, title.trim().slice(0, 120) || __t("Прямой эфир"));
       if (!mountedRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         void net.apiEndLive(res.live.id).catch(() => undefined);
@@ -197,7 +199,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
       setLocalStream(stream);
     } catch (e) {
       if (stream) stream.getTracks().forEach((t) => t.stop());
-      if (mountedRef.current) pushToast("error", "Не удалось начать эфир", e instanceof Error ? e.message : undefined);
+      if (mountedRef.current) pushToast("error", __t("Не удалось начать эфир"), e instanceof Error ? e.message : undefined);
     } finally {
       if (mountedRef.current) setStarting(false);
     }
@@ -290,7 +292,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
       } else {
         stream = await startNativeScreenShare();
       }
-      if (!stream) throw new Error("Демонстрация экрана недоступна на этом устройстве");
+      if (!stream) throw new Error(__t("Демонстрация экрана недоступна на этом устройстве"));
       /* ???? ????? ????? ?????? ? ??????? ?????????, ?????????? ??????????? ??? ??? ??????? ??????. */
       if (!mountedRef.current || gen !== screenGenRef.current || liveRef.current?.id !== info.id || screenRef.current) {
         stream.getTracks().forEach((t) => { try { t.stop(); } catch { /* noop */ } });
@@ -298,7 +300,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
         return;
       }
       const track = stream.getVideoTracks()[0];
-      if (!track) throw new Error("Не удалось захватить экран");
+      if (!track) throw new Error(__t("Не удалось захватить экран"));
       screenRef.current = stream;
       setScreenStream(stream);
       for (const [viewerId, entry] of hostPcsRef.current) {
@@ -312,7 +314,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
     } catch (e) {
       const msg = e instanceof Error ? e.message : "";
       if (!/отмен|cancel|permission denied|notallowed/i.test(msg)) {
-        pushToast("error", "Не удалось показать экран", msg || "Разрешите захват экрана");
+        pushToast("error", __t("Не удалось показать экран"), msg || __t("Разрешите захват экрана"));
       }
     } finally {
       setScreenBusy(false);
@@ -463,7 +465,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
       await net.apiLiveComment(info.id, t);
       setText("");
     } catch (e) {
-      pushToast("error", "Не удалось отправить комментарий", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось отправить комментарий"), e instanceof Error ? e.message : undefined);
     } finally { setSending(false); }
   };
   const sendReaction = (emoji: string) => {
@@ -500,9 +502,9 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
       }
       setLocalStream(new MediaStream(stream.getTracks()));
       setFacing(nextFacing);
-      pushToast("info", nextFacing === "user" ? "Фронтальная камера" : "Задняя камера");
+      pushToast("info", nextFacing === "user" ? __t("Фронтальная камера") : __t("Задняя камера"));
     } catch {
-      pushToast("error", "Не удалось переключить камеру");
+      pushToast("error", __t("Не удалось переключить камеру"));
     }
   };
 
@@ -681,7 +683,7 @@ export default function LiveModal({ chatId, chatTitle, hostMode = false, live: i
           <div className="shrink-0 px-3 pt-2 pb-3 border-t border-white/10 flex flex-col gap-2">
             <div className="flex flex-wrap items-center gap-1">
               {["❤️", "🔥", "👍", "😮", "😂", "👏", "🎉", "😍", "🥰", "🤩", "😱", "💯"].map((e) => (
-                <button key={e} type="button" onClick={() => sendReaction(e)} aria-label={`Реакция ${e}`}
+                <button key={e} type="button" onClick={() => sendReaction(e)} aria-label={__t("Реакция {0}", { 0: e })}
                   className="text-[19px] rounded-full px-1.5 py-0.5 hover:bg-white/10 control-motion cursor-pointer disabled:opacity-40" disabled={ended || !live}>
                   {e}
                 </button>

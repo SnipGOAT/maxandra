@@ -1,6 +1,8 @@
 import { registerPlugin } from "@capacitor/core";
 import { isCapacitorPlatform } from "./tauri-adapter";
 
+import { translate as __t } from "./i18n";
+
 export type CacheCategoryKey = "images" | "stickers" | "gifs" | "other";
 
 export interface CacheCategoryStat {
@@ -70,7 +72,7 @@ export function isNativeCacheManagementAvailable(): boolean {
 /** Очищает скачанные на устройство файлы (HTTP-кэш WebView и кэш приложения):
  *  переписка, аккаунт и настройки сохраняются, медиа скачивается заново при открытии. */
 export async function clearNativeMediaCache(): Promise<void> {
-  if (!isNativeCacheManagementAvailable()) throw new Error("Доступно только в приложении");
+  if (!isNativeCacheManagementAvailable()) throw new Error(__t("Доступно только в приложении"));
   await NativeCache.clearCache();
 }
 
@@ -83,7 +85,7 @@ export async function getNativeCacheStats(): Promise<NativeCacheStats> {
 export async function clearNativeCacheCategories(
   categories: CacheCategoryKey[],
 ): Promise<{ freedBytes: number; stats: NativeCacheStats }> {
-  if (!isNativeCacheManagementAvailable()) throw new Error("Доступно только в приложении");
+  if (!isNativeCacheManagementAvailable()) throw new Error(__t("Доступно только в приложении"));
   const res = await NativeCache.clearCategories({ categories });
   const stats = res?.stats ? normalizeStats(res.stats) : await getNativeCacheStats();
   return { freedBytes: nonNegativeNumber(res?.freedBytes), stats };
@@ -91,11 +93,11 @@ export async function clearNativeCacheCategories(
 
 export function formatStorageSize(bytes: number): string {
   const b = nonNegativeNumber(bytes);
-  if (b === 0) return "0 МБ";
-  if (b < 1048576) return `${Math.max(1, Math.round(b / 1024))} КБ`;
+  if (b === 0) return __t("0 МБ");
+  if (b < 1048576) return __t("{0} КБ", { 0: Math.max(1, Math.round(b / 1024)) });
   const mb = b / 1048576;
   const text = (mb >= 100 ? mb.toFixed(0) : mb.toFixed(1).replace(/\.0$/, "")).replace(".", ",");
-  return `${text} МБ`;
+  return __t("{0} МБ", { 0: text });
 }
 
 export function cacheCategoryPercent(bytes: number, totalBytes: number): number {

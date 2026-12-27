@@ -10,12 +10,14 @@ import type { PlayerTrack } from "../lib/globalPlayer";
 import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import { stickerImageSrc, stickerLottieSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
 import { LottieSticker } from "./LottieSticker";
-import { formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
+import { dataUrlBytes, formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
 import { translate } from "../lib/i18n";
 import {
   Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
   IconMicOff, IconPin, IconPictureInPicture, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, IconVolumeOff, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
 } from "./ui";
+
+import { translate as __t } from "../lib/i18n";
 
 const REACTION_EMOJIS = ["❤️", "👍", "🔥", "😂", "😮", "😢", "😍", "🥰", "😁", "🤔", "🤯", "😡", "🥳", "🤩", "👏", "🙏", "💯", "🎉"];
 export { REACTION_EMOJIS };
@@ -206,7 +208,7 @@ export function VoicePlayer({ src, dur, title }: { src: string; dur: number; tit
   const prog = isCurrent && pstate.duration ? pstate.currentTime / pstate.duration : 0;
   const buffered = isCurrent ? pstate.buffered : 0;
   const error = isCurrent && pstate.error;
-  const trackTitle = title || "Голосовое сообщение";
+  const trackTitle = title || __t("Голосовое сообщение");
   const toggle = () => {
     if (isCurrent) globalPlayer.toggle();
     else globalPlayer.playTrack({ src: url, title: trackTitle, kind: "voice" });
@@ -223,14 +225,14 @@ export function VoicePlayer({ src, dur, title }: { src: string; dur: number; tit
   const bars = 26;
   return (
     <div className="relative flex items-center gap-2.5 py-1 min-w-0 w-full max-w-[300px]">
-      <button onClick={toggle} aria-label={playing ? "Пауза" : "Слушать"}
+      <button onClick={toggle} aria-label={playing ? __t("Пауза") : __t("Слушать")}
         className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer control-motion"
         style={{ background: "var(--acc)" }}>
         {playing ? <span className="flex gap-[3px]"><span className="w-[3px] h-3.5 bg-current rounded-sm" /><span className="w-[3px] h-3.5 bg-current rounded-sm" /></span> : <IconMic size={16} sw={2.2} />}
       </button>
       <div
         ref={waveRef}
-        title="Перемотать"
+        title={__t("Перемотать")}
         className="flex items-center gap-[2.5px] h-8 flex-1 cursor-pointer touch-pan-y select-none relative"
         onPointerDown={(e) => {
           dragRef.current = true;
@@ -266,11 +268,11 @@ export function VoicePlayer({ src, dur, title }: { src: string; dur: number; tit
         </div>
       </div>
       <span className="text-[11px] font-bold text-[var(--tx-faint)] w-8 text-right">{formatDuration(Math.round(dur))}</span>
-      {error && <span className="text-[11px] font-bold text-[var(--danger)] shrink-0">Не&nbsp;воспроизводится</span>}
+      {error && <span className="text-[11px] font-bold text-[var(--danger)] shrink-0">{__t("Не&nbsp;воспроизводится")}</span>}
       {/* кнопка скачивания голосового */}
       <a href={url} download="voice.webm" onClick={(e) => e.stopPropagation()}
         className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion opacity-90"
-        style={{ background: "var(--acc)" }} aria-label="Скачать" title="Скачать голосовое">
+        style={{ background: "var(--acc)" }} aria-label={__t("Скачать")} title={__t("Скачать голосовое")}>
         <IconDownload size={14} sw={2.2} />
       </a>
     </div>
@@ -332,7 +334,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
     if (!info?.src) return;
     globalVideoPlayer.open({
       src: info.src,
-      title: "Видеосообщение",
+      title: __t("Видеосообщение"),
       poster: info.poster || undefined,
       startTime: timeRef.current,
       shape: "circle",
@@ -419,7 +421,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
 
   return (
     <div className="relative w-[128px] h-[128px] my-0.5" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
-      <button onClick={toggle} className="relative w-full h-full rounded-xl overflow-hidden cursor-pointer block border-2 border-[color-mix(in_srgb,var(--acc)_45%,transparent)]" aria-label="Видеосообщение">
+      <button onClick={toggle} className="relative w-full h-full rounded-xl overflow-hidden cursor-pointer block border-2 border-[color-mix(in_srgb,var(--acc)_45%,transparent)]" aria-label={__t("Видеосообщение")}>
         {safePoster && <img src={safePoster} alt="" className={`absolute inset-0 w-full h-full object-cover ${playing ? "opacity-0" : "opacity-100"} transition-opacity`} />}
         <video ref={ref} src={url} playsInline preload="metadata" muted={muted}
           className="w-full h-full object-cover"
@@ -489,12 +491,12 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
           endedRef.current = true;
           setPlaying(false);
           /* исходный src для data:, а не локальный blob-url: VideoCircle отзывает url при размонтировании */
-          globalVideoPlayer.open({ src: src.startsWith("data:") ? src : url, title: "Видеосообщение", poster: safePoster || undefined, startTime: at, shape: "circle" });
+          globalVideoPlayer.open({ src: src.startsWith("data:") ? src : url, title: __t("Видеосообщение"), poster: safePoster || undefined, startTime: at, shape: "circle" });
         }}
         className="absolute top-1.5 left-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer control-motion z-10"
         style={{ background: "rgba(2,6,12,0.74)", border: "1px solid rgba(255,255,255,0.2)" }}
-        aria-label="В плавающем плеере"
-        title="Открыть в плавающем плеере"
+        aria-label={__t("В плавающем плеере")}
+        title={__t("Открыть в плавающем плеере")}
       >
         <IconPictureInPicture size={15} />
       </button>
@@ -504,7 +506,7 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
       {/* кнопка звука — сверху справа; скачивание снизу справа, они не перекрываются */}
       {(hovered || !muted || playing) && (
         <button onClick={toggleMute} className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center text-white cursor-pointer control-motion z-10"
-          style={{ background: "rgba(2,6,12,0.74)", border: "1px solid rgba(255,255,255,0.2)" }} aria-label={muted ? "Включить звук" : "Выключить звук"}>
+          style={{ background: "rgba(2,6,12,0.74)", border: "1px solid rgba(255,255,255,0.2)" }} aria-label={muted ? __t("Включить звук") : __t("Выключить звук")}>
           {muted ? (
             <IconVolumeOff size={18} />
           ) : (
@@ -514,13 +516,12 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
       )}
       <a href={url} download="videomessage.mp4" onClick={(e) => e.stopPropagation()}
         className="absolute -bottom-2 -right-2 w-8 h-8 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion z-20"
-        style={{ background: "var(--acc)" }} aria-label="Скачать" title="Скачать видео">
+        style={{ background: "var(--acc)" }} aria-label={__t("Скачать")} title={__t("Скачать видео")}>
         <IconDownload size={15} sw={2.2} />
       </a>
       {failed && (
         <span className="absolute inset-0 rounded-xl flex items-center justify-center text-[11px] font-bold text-white text-center px-4 pointer-events-none" style={{ background: "rgba(2,6,12,0.7)" }}>
-          Не воспроизводится здесь — скачайте
-        </span>
+          {__t("Не воспроизводится здесь — скачайте")}</span>
       )}
     </div>
   );
@@ -553,7 +554,7 @@ export function PollBubble({ m, meId, votes, onVote }: { m: db.MessageRow; meId:
           );
         })}
       </div>
-      <div className="text-[11.5px] text-[var(--tx-faint)] mt-2 font-medium">{total} {total === 1 ? "голос" : total < 5 ? "голоса" : "голосов"}</div>
+      <div className="text-[11.5px] text-[var(--tx-faint)] mt-2 font-medium">{total} {total === 1 ? __t("голос") : total < 5 ? __t("голоса") : __t("голосов")}</div>
     </div>
   );
 }
@@ -596,7 +597,7 @@ function isPlayableAudioFile(m: db.MessageRow): boolean {
   return AUDIO_PLAYABLE_EXT.includes(extOf(m.file_name));
 }
 function fileAttSize(m: db.MessageRow): number {
-  return Number(db.parseExtra(m).size) || (m.file_data ? Math.round(((m.file_data.length - m.file_data.indexOf(",") - 1) * 3) / 4) : 0);
+  return Number(db.parseExtra(m).size) || (m.file_data ? dataUrlBytes(m.file_data) : 0);
 }
 /* ---------- превью видеофайла (клик → модалка) ---------- */
 function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; onOpenModal: (src: string, name: string, poster: string | null) => void }) {
@@ -619,8 +620,8 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
           <IconVideo size={19} sw={2.1} />
         </span>
         <span className="min-w-0">
-          <span className="block font-bold text-[14px] text-[var(--tx)] truncate max-w-[200px]">{m.file_name ?? "Видео"}</span>
-          <span className="block text-[12px] text-[var(--tx-dim)]">Нажмите, чтобы открыть в плеере</span>
+          <span className="block font-bold text-[14px] text-[var(--tx)] truncate max-w-[200px]">{m.file_name ?? __t("Видео")}</span>
+          <span className="block text-[12px] text-[var(--tx-dim)]">{__t("Нажмите, чтобы открыть в плеере")}</span>
         </span>
       </div>
     );
@@ -646,16 +647,16 @@ function InlineVideo({ m, src, onOpenModal }: { m: db.MessageRow; src: string; o
         </div>
       </div>
       <div className="flex items-center gap-2 mt-1.5 px-1">
-        <span className="text-[11.5px] text-[var(--tx-dim)] truncate flex-1 min-w-0">{m.file_name ?? "видео"}{size ? ` · ${formatBytes(size)}` : ""}</span>
+        <span className="text-[11.5px] text-[var(--tx-dim)] truncate flex-1 min-w-0">{m.file_name ?? __t("видео")}{size ? ` · ${formatBytes(size)}` : ""}</span>
         <button type="button"
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => { e.stopPropagation(); e.preventDefault(); globalPlayer.pause(); globalVideoPlayer.open({ src, title: m.file_name || "Видео", poster: poster || undefined }); }}
-          aria-label="В плавающем плеере" title="Открыть в плавающем плеере"
+          onClick={(e) => { e.stopPropagation(); e.preventDefault(); globalPlayer.pause(); globalVideoPlayer.open({ src, title: m.file_name || __t("Видео"), poster: poster || undefined }); }}
+          aria-label={__t("В плавающем плеере")} title={__t("Открыть в плавающем плеере")}
           className="p-1.5 rounded-lg glass-soft text-[var(--acc)] cursor-pointer shrink-0">
           <IconPictureInPicture size={15} />
         </button>
         <a href={src} download={m.file_name ?? "video.mp4"} onClick={(e) => e.stopPropagation()} className="p-1.5 rounded-lg text-[var(--acc-ink)] cursor-pointer shrink-0"
-          style={{ background: "var(--acc)" }} aria-label="Скачать" title="Скачать">
+          style={{ background: "var(--acc)" }} aria-label={__t("Скачать")} title={__t("Скачать")}>
           <IconDownload size={14} sw={2.2} />
         </a>
       </div>
@@ -679,7 +680,7 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
   const prog = isCurrent && pstate.duration ? pstate.currentTime / pstate.duration : 0;
   const buffered = isCurrent ? pstate.buffered : 0;
   const error = isCurrent && pstate.error;
-  const title = (m.file_name || m.text || "Аудио").replace(/\.[^.]+$/, "") || "Аудио";
+  const title = (m.file_name || m.text || __t("Аудио")).replace(/\.[^.]+$/, "") || __t("Аудио");
   /* Очередь музыки чата: дожидаемся file-token для треков, у которых src ещё не
      готов (раньше такие треки молча выпадали из очереди до прогрева кэша). */
   const buildChatQueue = async (): Promise<{ queue: PlayerTrack[]; idx: number } | null> => {
@@ -695,7 +696,7 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
       const u = db.getUser(item.sender_id);
       const track: PlayerTrack = {
         src: itemSrc,
-        title: (item.file_name || item.text || "Аудио").replace(/\.[^.]+$/,"") || "Аудио",
+        title: (item.file_name || item.text || __t("Аудио")).replace(/\.[^.]+$/,"") || __t("Аудио"),
         subtitle: mine ? subtitle : (u ? db.displayName(u) : undefined),
         kind: "audio",
         fileRef: item.file_ref || undefined,
@@ -735,7 +736,7 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
   for (const ch of title) seed = (seed * 31 + ch.charCodeAt(0)) % 9973;
   return (
     <div className="relative flex items-center gap-2.5 py-1 min-w-0 w-full max-w-[300px]">
-      <button onClick={toggle} aria-label={playing ? "Пауза" : "Слушать"}
+      <button onClick={toggle} aria-label={playing ? __t("Пауза") : __t("Слушать")}
         className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer control-motion"
         style={{ background: "var(--acc)" }}>
         {playing ? <span className="flex gap-[3px]"><span className="w-[3px] h-3.5 bg-current rounded-sm" /><span className="w-[3px] h-3.5 bg-current rounded-sm" /></span> : <IconPlay size={16} sw={2.2} />}
@@ -743,7 +744,7 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
       <div className="flex-1 min-w-0">
         <div
           ref={waveRef}
-          title="Перемотать"
+          title={__t("Перемотать")}
           className="flex items-center gap-[2.5px] h-8 cursor-pointer touch-pan-y select-none relative"
           onPointerDown={(e) => { dragRef.current = true; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); seekTo(e.clientX); }}
           onPointerMove={(e) => { if (dragRef.current) seekTo(e.clientX); }}
@@ -771,10 +772,10 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
             })}
           </div>
         </div>
-        <div className="text-[11.5px] text-[var(--tx-dim)] truncate max-w-full">{title}{error ? " · не воспроизводится" : ""}</div>
+        <div className="text-[11.5px] text-[var(--tx-dim)] truncate max-w-full">{title}{error ? __t(" · не воспроизводится") : ""}</div>
       </div>
       <span className="text-[11px] font-bold text-[var(--tx-faint)] w-8 text-right shrink-0">{isCurrent && pstate.duration ? formatDuration(Math.round(pstate.duration)) : ""}</span>
-      <a href={url} download={title} onClick={(e) => e.stopPropagation()} aria-label="Скачать"
+      <a href={url} download={title} onClick={(e) => e.stopPropagation()} aria-label={__t("Скачать")}
         className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[var(--acc-ink)] cursor-pointer control-motion opacity-90"
         style={{ background: "var(--acc)" }}>
         <IconDownload size={14} sw={2.2} />
@@ -815,21 +816,52 @@ function BubbleInner(p: BubbleProps) {
      а не бесконечное «Загрузка фото…». */
   const previewSrc = thumbFailed ? attUrl : (thumbUrl ?? legacyThumb ?? attUrl);
   const hasAtt = !!(m.file_data || m.file_ref);
-  const fileBytes = m.file_data ? Math.round(((m.file_data.length - m.file_data.indexOf(",") - 1) * 3) / 4) : 0;
-  const fileSize = Number(db.parseExtra(m).size) || fileBytes;
+  const fileBytes = m.file_data ? dataUrlBytes(m.file_data) : 0;
+  const storedFileSize = Number(db.parseExtra(m).size) || fileBytes;
+  /* Старые сообщения без extra.size: реальный размер добираем с сервера по file_ref. */
+  const [remoteFileSize, setRemoteFileSize] = useState(0);
+  useEffect(() => {
+    if (storedFileSize > 0 || !m.file_ref) return;
+    let alive = true;
+    void net.apiFileSize(m.file_ref).then((n) => { if (alive && n > 0) setRemoteFileSize(n); });
+    return () => { alive = false; };
+  }, [storedFileSize, m.file_ref]);
+  const fileSize = storedFileSize || remoteFileSize;
   const longPress = useRef<number | null>(null);
   const pressStart = useRef({ x: 0, y: 0 });
 
   /* --- свайп влево для ответа (только тач) ---
      Захват указателя начинается только после горизонтального смещения >10px:
      вертикальный скролл ленты при этом работает свободно (touch-pan-y). */
-  const [swipeX, setSwipeX] = useState(0);
   const swipeRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLDivElement>(null);
   const isDragging = useRef(false);
   const startX = useRef(0);
   const startY = useRef(0);
   const maxSwipe = 120; // макс. смещение
   const threshold = 60; // порог для ответа
+
+  /* Свайп двигает пузырь напрямую через style без setState на каждый pointermove:
+     раньше перерисовка всего пузыря (вложения/стикеры) на каждый кадр давала лаги. */
+  const applySwipeVisual = (dx: number) => {
+    const el = swipeRef.current;
+    if (el) el.style.transform = `translate3d(${-dx}px, 0, 0)`;
+    const hint = hintRef.current;
+    if (hint) {
+      hint.style.opacity = String(Math.min(1, dx / threshold));
+      hint.style.transform = `translate3d(${Math.max(0, dx - 40)}px, -50%, 0)`;
+    }
+  };
+
+  const resetSwipeVisual = () => {
+    const el = swipeRef.current;
+    if (el) {
+      el.style.transition = "transform 0.18s cubic-bezier(0.25, 0.46, 0.45, 0.94)";
+      el.style.transform = "translate3d(0, 0, 0)";
+    }
+    const hint = hintRef.current;
+    if (hint) hint.style.opacity = "0";
+  };
 
   const handlePointerDown = (e: React.PointerEvent) => {
     // Только для тач-устройств (мобильные/нативные приложения)
@@ -852,11 +884,10 @@ function BubbleInner(p: BubbleProps) {
         isDragging.current = true;
         if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
         try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* noop */ }
+        if (swipeRef.current) swipeRef.current.style.transition = "none";
       } else return;
     }
-    if (dx > 0) {
-      setSwipeX(Math.min(dx, maxSwipe));
-    }
+    if (dx > 0) applySwipeVisual(Math.min(dx, maxSwipe));
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
@@ -864,13 +895,10 @@ function BubbleInner(p: BubbleProps) {
     if (!isDragging.current) return;
     isDragging.current = false;
     const dx = startX.current - e.clientX;
+    resetSwipeVisual();
     if (dx >= threshold) {
       // Свайп достаточно длинный — отвечаем на ЭТО сообщение
-      setSwipeX(0);
       (onSwipeReply ?? onReplyClick)?.();
-    } else {
-      // Недостаточно — анимируем обратно
-      setSwipeX(0);
     }
     try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* noop */ }
   };
@@ -878,19 +906,11 @@ function BubbleInner(p: BubbleProps) {
   const handlePointerCancel = (e: React.PointerEvent) => {
     if (e.pointerType !== "touch") return;
     isDragging.current = false;
-    setSwipeX(0);
+    resetSwipeVisual();
     if (longPress.current) { window.clearTimeout(longPress.current); longPress.current = null; }
   };
 
-  const swipeStyle = {
-    transform: `translateX(${-swipeX}px)`,
-    transition: isDragging.current ? "none" : "transform 0.2s cubic-bezier(0.25, 0.46, 0.45, 0.94)",
-  } as React.CSSProperties;
-
-  const replyHintStyle = {
-    opacity: swipeX / threshold,
-    transform: `translateX(${Math.max(0, swipeX - 40)}px)`,
-  } as React.CSSProperties;
+  const swipeStyle = { willChange: "transform" } as React.CSSProperties;
   /* --- конец свайп --- */
 
   return (
@@ -935,18 +955,16 @@ function BubbleInner(p: BubbleProps) {
         handlePointerCancel(e);
       }}
     >
-      <div className={`relative flex flex-col min-w-0 max-w-[82%] sm:max-w-[68%] ${mine ? "items-end" : "items-start"}`} style={swipeStyle}>
-        {/* Подсказка «Ответить» при свайпе */}
-        {swipeX > 0 && (
-          <div className="absolute left-1 top-1/2 -translate-y-1/2 flex items-center gap-1.5 text-[var(--acc-ink)] text-[11px] font-bold whitespace-nowrap pointer-events-none glass-deep rounded-full px-2 py-1"
-            style={replyHintStyle}>
-            <IconReply size={14} /> Ответить
-          </div>
-        )}
+      <div ref={swipeRef} className={`relative flex flex-col min-w-0 max-w-[82%] sm:max-w-[68%] ${mine ? "items-end" : "items-start"}`} style={swipeStyle}>
+        {/* Подсказка «Ответить» при свайпе (показ/сдвиг — напрямую через style, без ререндеров) */}
+        <div ref={hintRef} aria-hidden="true"
+          className="absolute left-1 flex items-center gap-1.5 text-[var(--acc-ink)] text-[11px] font-bold whitespace-nowrap pointer-events-none glass-deep rounded-full px-2 py-1"
+          style={{ top: "50%", opacity: 0, transform: "translate3d(0, -50%, 0)" }}>
+          <IconReply size={14} /> {__t("Ответить")}</div>
         <div className={`min-w-0 max-w-full ${m.kind === "sticker" ? "px-1 py-0.5" : `px-4 py-2 ${mine ? "bubble-me rounded-[20px] rounded-br-[8px]" : "bubble-other rounded-[20px] rounded-bl-[8px]"}`} ${highlighted ? "message-highlight" : ""}`}>
           {m.forwarded_from && (
             <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--acc-2)] mb-1 min-w-0 max-w-full">
-              <span className="shrink-0"><IconForward size={12} /></span> <span className="truncate min-w-0">Переслано от {m.forwarded_from}</span>
+              <span className="shrink-0"><IconForward size={12} /></span> <span className="truncate min-w-0">{`${__t("Переслано от")} `}{m.forwarded_from}</span>
             </div>
           )}
           {showSender && !m.forwarded_from && (
@@ -968,7 +986,7 @@ function BubbleInner(p: BubbleProps) {
               className="block w-full text-left rounded-lg border-l-2 pl-2.5 pr-2 py-1 mb-1.5 cursor-pointer hover:opacity-80 transition-opacity"
               style={{ borderColor: "var(--acc)", background: "color-mix(in srgb, var(--acc) 10%, transparent)" }}>
               <span className="block max-w-full truncate text-[11.5px] font-bold" style={{ color: c1 }}>{replyToSender}</span>
-              <span className="block max-w-full text-[12px] text-[var(--tx-dim)] truncate">{replyToMsg.kind === "sticker" ? stickerPreviewText(replyToMsg.text) : (replyToMsg.text || "[вложение]")}</span>
+              <span className="block max-w-full text-[12px] text-[var(--tx-dim)] truncate">{replyToMsg.kind === "sticker" ? stickerPreviewText(replyToMsg.text) : (replyToMsg.text || __t("[вложение]"))}</span>
             </button>
           )}
           {/* Вложения рендерятся всегда — карточка не может «исчезнуть», даже если
@@ -976,11 +994,11 @@ function BubbleInner(p: BubbleProps) {
           {m.kind === "image" && (
             (attUrl || thumbUrl || legacyThumb || m.file_ref) && (autoLoadMedia || mediaUnlocked || mine) ? (
               previewSrc ? (
-                <img src={previewSrc} alt={m.text || "Фото"} loading="lazy" decoding="async" onError={() => { if (!thumbFailed && previewSrc !== attUrl && (thumbFileId || legacyThumb)) setThumbFailed(true); }} onClick={(e) => { e.stopPropagation(); onImage(); }}
+                <img src={previewSrc} alt={m.text || __t("Фото")} loading="lazy" decoding="async" onError={() => { if (!thumbFailed && previewSrc !== attUrl && (thumbFileId || legacyThumb)) setThumbFailed(true); }} onClick={(e) => { e.stopPropagation(); onImage(); }}
                   className="rounded-xl max-h-[280px] w-auto max-w-full object-contain cursor-zoom-in mb-1 border border-[rgba(255,255,255,0.14)]" />
               ) : (
                 <div className="rounded-xl w-full max-w-[180px] min-w-0 h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex items-center justify-center text-[11px] text-[var(--tx-faint)]"
-                  style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}>Загрузка фото…</div>
+                  style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}>{__t("Загрузка фото…")}</div>
               )
             ) : attUrl ? (
               /* Автоскачивание выключено настройкой или сеть «дорогая» (мобильная/экономия):
@@ -989,16 +1007,16 @@ function BubbleInner(p: BubbleProps) {
                 onClick={(e) => { e.stopPropagation(); setMediaUnlocked(true); }}
                 className="rounded-xl w-full max-w-[180px] min-w-0 h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1.5 text-[var(--tx-faint)] cursor-pointer hover:text-[var(--tx-dim)]"
                 style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}
-                aria-label="Загрузить фото">
+                aria-label={__t("Загрузить фото")}>
                 <IconImage size={22} />
-                <span className="text-[11px] font-bold">Фото{fileSize > 0 ? ` · ${formatBytes(fileSize)}` : ""}</span>
-                <span className="text-[11px]">Нажмите, чтобы загрузить</span>
+                <span className="text-[11px] font-bold">{__t("Фото")}{fileSize > 0 ? ` · ${formatBytes(fileSize)}` : ""}</span>
+                <span className="text-[11px]">{__t("Нажмите, чтобы загрузить")}</span>
               </button>
             ) : (
               <div className="rounded-xl w-full max-w-[180px] min-w-0 h-[120px] mb-1 border border-[rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1.5 text-[var(--tx-faint)]"
                 style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}>
                 <IconImage size={22} />
-                <span className="text-[11px] font-bold">Фото недоступно</span>
+                <span className="text-[11px] font-bold">{__t("Фото недоступно")}</span>
               </div>
             )
           )}
@@ -1013,7 +1031,7 @@ function BubbleInner(p: BubbleProps) {
                 </span>
                 <span className="min-w-0">
                   <span className="block font-bold text-[14px] text-[var(--tx)] truncate max-w-[200px]">{m.file_name}</span>
-                  <span className="block text-[12px] text-[var(--tx-dim)]">{formatBytes(fileSize)} · {translate("скачать")}</span>
+                  <span className="block text-[12px] text-[var(--tx-dim)]">{fileSize > 0 ? `${formatBytes(fileSize)} · ` : ""}{translate("скачать")}</span>
                 </span>
               </a>
               )
@@ -1024,17 +1042,17 @@ function BubbleInner(p: BubbleProps) {
                 </span>
                 <span className="min-w-0">
                   <span className="block font-bold text-[14px] text-[var(--tx)] truncate max-w-[200px]">{m.file_name}</span>
-                  <span className="block text-[12px] text-[var(--tx-dim)]">{fileSize > 0 ? formatBytes(fileSize) + " · " : ""}{sendState === "sending" ? "загрузка…" : sendState === "failed" ? "не отправлено" : "файл недоступен"}</span>
+                  <span className="block text-[12px] text-[var(--tx-dim)]">{fileSize > 0 ? formatBytes(fileSize) + " · " : ""}{sendState === "sending" ? __t("загрузка…") : sendState === "failed" ? __t("не отправлено") : __t("файл недоступен")}</span>
                 </span>
               </div>
             )
           )}
           {m.kind === "voice" && (attUrl
-            ? <VoicePlayer src={attUrl} dur={db.parseExtra(m).dur ?? 0} title={mine ? "Голосовое · Вы" : `Голосовое · ${senderName}`} />
-            : <div className="text-[12px] text-[var(--tx-dim)] flex items-center gap-2 py-1"><IconMic size={16} /> Голосовое недоступно</div>)}
+            ? <VoicePlayer src={attUrl} dur={db.parseExtra(m).dur ?? 0} title={mine ? __t("Голосовое · Вы") : __t("Голосовое · {0}", { 0: senderName })} />
+            : <div className="text-[12px] text-[var(--tx-dim)] flex items-center gap-2 py-1"><IconMic size={16} /> {__t("Голосовое недоступно")}</div>)}
           {m.kind === "video" && (attUrl
             ? <VideoCircle src={attUrl} dur={db.parseExtra(m).dur ?? 0} poster={db.parseExtra(m).poster ?? null} />
-            : <div className="text-[12px] text-[var(--tx-dim)] flex items-center gap-2 py-1"><IconVideo size={16} /> Видеосообщение недоступно</div>)}
+            : <div className="text-[12px] text-[var(--tx-dim)] flex items-center gap-2 py-1"><IconVideo size={16} /> {__t("Видеосообщение недоступно")}</div>)}
           {m.kind === "poll" && <PollBubble m={m} meId={meId} votes={votes} onVote={onVote} />}
           {m.kind === "sticker" && (() => {
             const src = stickerImageSrc(m.text);
@@ -1042,8 +1060,8 @@ function BubbleInner(p: BubbleProps) {
             const anim = stickerAnimationClass(m.text);
             if (lottie) return <LottieSticker src={lottie} size={112} energyKey="stickersChat" className="select-none pointer-events-none" />;
             return src
-              ? <img src={src} alt="Стикер" draggable={false} className={`sticker-anim energy-sticker-chat ${anim} w-[112px] h-[112px] object-contain select-none pointer-events-none`} />
-              : <div className={`sticker-anim energy-emoji-message ${anim} text-[64px] leading-none py-1 select-none origin-bottom`} aria-label={m.text || "Стикер"}>{m.text || "✨"}</div>;
+              ? <img src={src} alt={__t("Стикер")} draggable={false} className={`sticker-anim energy-sticker-chat ${anim} w-[112px] h-[112px] object-contain select-none pointer-events-none`} />
+              : <div className={`sticker-anim energy-emoji-message ${anim} text-[64px] leading-none py-1 select-none origin-bottom`} aria-label={m.text || __t("Стикер")}>{m.text || "✨"}</div>;
           })()}
           {m.kind !== "sticker" && m.text && (
             <div className="min-w-0 max-w-full leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
@@ -1056,23 +1074,23 @@ function BubbleInner(p: BubbleProps) {
           )}
           <div className="flex items-center gap-1 justify-end mt-1">
             {pinned && <span className="text-[var(--acc)]"><IconPin size={11} sw={2.4} /></span>}
-            {m.edited === 1 && <span className="text-[10.5px] text-[var(--tx-faint)]">изменено</span>}
+            {m.edited === 1 && <span className="text-[10.5px] text-[var(--tx-faint)]">{__t("изменено")}</span>}
             <span className="text-[10.5px] text-[var(--tx-faint)] font-medium">{formatTime(m.created_at)}</span>
             {mine && (
               sendState === "failed" ? (
-                <button onClick={(e) => { e.stopPropagation(); onRetry(); }} title="Не отправлено — нажмите, чтобы повторить"
-                  className="text-[var(--danger)] cursor-pointer control-motion" aria-label="Повторить отправку">
+                <button onClick={(e) => { e.stopPropagation(); onRetry(); }} title={__t("Не отправлено — нажмите, чтобы повторить")}
+                  className="text-[var(--danger)] cursor-pointer control-motion" aria-label={__t("Повторить отправку")}>
                   <IconAlert size={14} sw={2.4} />
                 </button>
               ) : sendState === "sending" ? (
-                <span className="text-[var(--tx-faint)] flex items-center gap-1" title="Отправляется…">
+                <span className="text-[var(--tx-faint)] flex items-center gap-1" title={__t("Отправляется…")}>
                   {(() => { const pr = db.getUploadProgress(m.id); return pr != null && pr > 0 && pr < 1 ? <span className="text-[10px] font-bold">{Math.round(pr * 100)}%</span> : null; })()}
                   <IconClock size={13} sw={2.2} />
                 </span>
               ) : (
                 <span
                   className={read ? "text-[var(--acc)]" : "text-[var(--tx-faint)]"}
-                  title={read ? "Прочитано" : delivered ? "Доставлено" : "Отправлено"}
+                  title={read ? __t("Прочитано") : delivered ? __t("Доставлено") : __t("Отправлено")}
                 >
                   {read || delivered ? <IconChecks size={14} sw={2.2} /> : <IconCheck size={14} sw={2.2} />}
                 </span>
@@ -1096,7 +1114,7 @@ function BubbleInner(p: BubbleProps) {
         {/* кнопка удаления — для своих сообщений; показывается при наведении/фокусе, на тач доступна через долгое нажатие */}
         {mine && (
           <button onClick={(e) => { e.stopPropagation(); onDelete(); }}
-            aria-label="Удалить сообщение" title="Удалить"
+            aria-label={__t("Удалить сообщение")} title={__t("Удалить")}
             className={`absolute top-1.5 ${mine ? "-left-8" : "-right-8"} p-1.5 rounded-full control-motion cursor-pointer opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto text-[var(--tx-faint)] hover:text-[var(--danger)]`}>
             <IconTrash size={16} />
           </button>
@@ -1170,7 +1188,7 @@ export function VoicePreviewPanel({ src, dur, onSend, onCancel, onRerecord }: {
         onTimeUpdate={(e) => setProg(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)}
         onEnded={() => { setPlaying(false); setProg(0); }}
         onError={() => setError(true)} />
-      <button onClick={toggle} aria-label={playing ? "Пауза" : "Прослушать"}
+      <button onClick={toggle} aria-label={playing ? __t("Пауза") : __t("Прослушать")}
         className="w-11 h-11 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer control-motion"
         style={{ background: "var(--acc)" }}>
         {playing ? <span className="flex gap-[3.5px]"><span className="w-[4px] h-4 bg-current rounded-sm" /><span className="w-[4px] h-4 bg-current rounded-sm" /></span> : <IconVolume size={19} sw={2.1} />}
@@ -1182,17 +1200,17 @@ export function VoicePreviewPanel({ src, dur, onSend, onCancel, onRerecord }: {
             return <span key={i} className="w-[3px] rounded-full control-motion" style={{ height: h, background: i / 30 <= prog ? "var(--acc)" : "color-mix(in srgb, var(--tx-faint) 45%, transparent)" }} />;
           })}
         </div>
-        <div className={`text-[11px] font-bold mt-0.5 ${error ? "text-[var(--danger)]" : "text-[var(--tx-faint)]"}`}>{error ? "Не удалось воспроизвести запись — перезапишите" : `${formatDuration(Math.round(dur))} · переслушайте перед отправкой`}</div>
+        <div className={`text-[11px] font-bold mt-0.5 ${error ? "text-[var(--danger)]" : "text-[var(--tx-faint)]"}`}>{error ? __t("Не удалось воспроизвести запись — перезапишите") : __t("{0} · переслушайте перед отправкой", { 0: formatDuration(Math.round(dur)) })}</div>
       </div>
-      <button onClick={onRerecord} aria-label="Перезаписать" title="Перезаписать"
+      <button onClick={onRerecord} aria-label={__t("Перезаписать")} title={__t("Перезаписать")}
         className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
         <IconMic size={19} />
       </button>
-      <button onClick={onCancel} aria-label="Удалить запись" title="Удалить"
+      <button onClick={onCancel} aria-label={__t("Удалить запись")} title={__t("Удалить")}
         className="p-2.5 rounded-xl text-[var(--tx-dim)] hover:text-[var(--danger)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
         <IconTrash size={19} />
       </button>
-      <GlassButton variant="primary" size="sm" onClick={onSend} disabled={error}>Отправить</GlassButton>
+      <GlassButton variant="primary" size="sm" onClick={onSend} disabled={error}>{__t("Отправить")}</GlassButton>
     </motion.div>
   );
 }
@@ -1215,18 +1233,17 @@ export function ForwardModal({ meId, onClose, onPick }: { meId: string; onClose:
   return (
     <ModalShell onClose={onClose} width={360}>
       <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-3 flex items-center gap-2">
-        <IconForward size={18} /> Переслать в…
-      </div>
+        <IconForward size={18} /> {__t("Переслать в…")}</div>
       <div className="space-y-1">
         {ordered.map((c) => {
           const savedRow = c.type === "direct" && !c.other;
-          const name = savedRow ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "Диалог") : c.title;
+          const name = savedRow ? __t("Избранное") : c.type === "direct" ? (c.other ? db.displayName(c.other) : __t("Диалог")) : c.title;
           return (
             <button key={c.id} onClick={() => onPick(c.id)}
               className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 hover:bg-[var(--g-hover)] control-motion text-left cursor-pointer">
               <ChatMiniAvatar saved={savedRow} type={c.type} name={name} avatar={c.type === "direct" ? c.other?.avatar : c.avatar} />
               <span className="font-bold text-[14px] text-[var(--tx)] truncate flex-1 min-w-0">{name}</span>
-              {savedRow && <span className="text-[11px] font-bold text-[var(--acc)]">сохранить</span>}
+              {savedRow && <span className="text-[11px] font-bold text-[var(--acc)]">{__t("сохранить")}</span>}
             </button>
           );
         })}
@@ -1262,7 +1279,7 @@ export function DangerConfirm({ open, title, text, confirmLabel, onCancel, onCon
             <div className="font-display font-bold text-[17px] text-[var(--tx)]">{title}</div>
             <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">{text}</p>
             <div className="flex gap-2 mt-5">
-              <GlassButton variant="soft" className="flex-1" onClick={onCancel}>Отмена</GlassButton>
+              <GlassButton variant="soft" className="flex-1" onClick={onCancel}>{__t("Отмена")}</GlassButton>
               <GlassButton variant="danger" className="flex-1" onClick={onConfirm}>{confirmLabel}</GlassButton>
             </div>
           </motion.div>

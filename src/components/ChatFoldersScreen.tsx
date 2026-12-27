@@ -3,6 +3,8 @@ import * as db from "../lib/db";
 import * as net from "../lib/net";
 import { IconBack, IconFolder, IconPlus, IconTrash } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 interface FolderWithChats extends db.ChatFolderRow { chat_ids?: string[] }
 
 /* Экран папок чатов: создание, удаление, добавление/удаление чатов. */
@@ -32,7 +34,7 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
   const chatTitle = (id: string) => {
     const c = myChats.find((x) => x.id === id);
     if (!c) return id;
-    return c.type === "direct" ? (c.other ? db.displayName(c.other) : "Избранное") : (c.title || "Чат");
+    return c.type === "direct" ? (c.other ? db.displayName(c.other) : __t("Избранное")) : (c.title || __t("Чат"));
   };
 
   const createFolder = async () => {
@@ -79,10 +81,10 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
   return (
     <div className="flex-1 flex flex-col bg-[var(--g-bg)]">
       <header className="flex items-center gap-3 px-5 py-4 border-b border-[var(--g-border)] glass-soft">
-        <button onClick={onClose} aria-label="Назад в настройки" title="Назад в настройки" className="glass p-2 rounded-lg hover:bg-[var(--g-hover)] cursor-pointer">
+        <button onClick={onClose} aria-label={__t("Назад в настройки")} title={__t("Назад в настройки")} className="glass p-2 rounded-lg hover:bg-[var(--g-hover)] cursor-pointer">
           <IconBack size={20} />
         </button>
-        <div className="flex-1"><div className="font-medium text-[var(--tx)]">Папки чатов</div></div>
+        <div className="flex-1"><div className="font-medium text-[var(--tx)]">{__t("Папки чатов")}</div></div>
       </header>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -93,24 +95,22 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
               value={newFolderTitle}
               onChange={(e) => setNewFolderTitle(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") void createFolder(); }}
-              placeholder="Название папки…"
+              placeholder={__t("Название папки…")}
               className="flex-1 bg-[var(--g-panel)] border border-[var(--g-border)] rounded-lg px-3 py-2 text-[13px] text-[var(--tx)] focus:outline-none focus:border-[var(--acc)]"
             />
             <button onClick={() => void createFolder()} className="glass px-3 py-2 rounded-lg text-[13px] font-medium hover:bg-[var(--g-hover)]">
-              Создать
-            </button>
+              {__t("Создать")}</button>
           </div>
           <div className="text-[11px] text-[var(--tx-dim)] mt-1">
-            Организуйте чаты по папкам — в списке чатов появятся вкладки папок.
-          </div>
+            {__t("Организуйте чаты по папкам — в списке чатов появятся вкладки папок.")}</div>
         </div>
 
         {/* Существующие папки */}
         <div className="space-y-3">
           {loading ? (
-            <div className="text-[12px] text-[var(--tx-dim)]">Загрузка…</div>
+            <div className="text-[12px] text-[var(--tx-dim)]">{__t("Загрузка…")}</div>
           ) : folders.length === 0 ? (
-            <div className="text-[12px] text-[var(--tx-dim)]">Нет папок</div>
+            <div className="text-[12px] text-[var(--tx-dim)]">{__t("Нет папок")}</div>
           ) : (
             folders.map((folder) => {
               const inFolder = folder.chat_ids || [];
@@ -124,12 +124,12 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="text-[13px] font-medium text-[var(--tx)] truncate">{folder.title}</div>
-                        <div className="text-[11px] text-[var(--tx-dim)]">Чатов в папке: {inFolder.length}</div>
+                        <div className="text-[11px] text-[var(--tx-dim)]">{`${__t("Чатов в папке:")} `}{inFolder.length}</div>
                       </div>
                     </div>
                     <button
                       onClick={() => void deleteFolder(folder.id)}
-                      aria-label="Удалить папку"
+                      aria-label={__t("Удалить папку")}
                       className="glass p-1.5 rounded hover:bg-[var(--g-hover)] text-[var(--tx-dim)] shrink-0"
                     >
                       <IconTrash size={16} />
@@ -140,7 +140,7 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
                       {inFolder.map((cid) => (
                         <span key={cid} className="glass-flat rounded-full pl-2.5 pr-1 py-1 text-[12px] text-[var(--tx)] inline-flex items-center gap-1 max-w-full">
                           <span className="truncate">{chatTitle(cid)}</span>
-                          <button onClick={() => void removeChat(folder.id, cid)} aria-label="Убрать чат из папки"
+                          <button onClick={() => void removeChat(folder.id, cid)} aria-label={__t("Убрать чат из папки")}
                             className="w-4 h-4 rounded-full hover:bg-[var(--g-hover)] text-[11px] leading-none shrink-0">✕</button>
                         </span>
                       ))}
@@ -152,10 +152,10 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
                       onChange={(e) => setAddPick({ ...addPick, [folder.id]: e.target.value })}
                       className="flex-1 min-w-0 bg-[var(--g-panel)] border border-[var(--g-border)] rounded-lg px-2 py-1.5 text-[12.5px] text-[var(--tx)]"
                     >
-                      <option value="">Добавить чат…</option>
+                      <option value="">{__t("Добавить чат…")}</option>
                       {available.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.type === "direct" ? (c.other ? db.displayName(c.other) : "Избранное") : (c.title || "Чат")}
+                          {c.type === "direct" ? (c.other ? db.displayName(c.other) : __t("Избранное")) : (c.title || __t("Чат"))}
                         </option>
                       ))}
                     </select>
@@ -164,8 +164,7 @@ export default function ChatFoldersScreen({ onClose, userId }: { onClose: () => 
                       disabled={!addPick[folder.id]}
                       className="glass px-3 py-1.5 rounded-lg text-[12.5px] font-medium hover:bg-[var(--g-hover)] disabled:opacity-40 inline-flex items-center gap-1"
                     >
-                      <IconPlus size={14} /> Добавить
-                    </button>
+                      <IconPlus size={14} /> {__t("Добавить")}</button>
                   </div>
                 </div>
               );

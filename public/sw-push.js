@@ -59,8 +59,9 @@ self.addEventListener('push', (event) => {
   } = data;
 
   // Формируем опции уведомления
+  const isEn = data.lang === 'en';
   const options = {
-    body: body || 'У вас новое сообщение',
+    body: body || (isEn ? 'You have a new message' : 'У вас новое сообщение'),
     icon,
     badge,
     tag,

@@ -1,3 +1,4 @@
+import { translate as __t } from "./i18n";
 /**
  * Сетевой слой MAXandra.
  * При запуске приложение проверяет сервер (/api/health):
@@ -203,16 +204,16 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
     /* Сессия истекла или недействительна — сбрасываем токен */
     setToken(null);
     onSessionExpired?.();
-    throw errWithStatus("Сессия истекла. Войдите заново.", 401);
+    throw errWithStatus(__t("Сессия истекла. Войдите заново."), 401);
   }
   if (res.status === 401) {
-    throw errWithStatus((body as { error?: string } | null)?.error ?? "Неверный логин или пароль", 401);
+    throw errWithStatus((body as { error?: string } | null)?.error ?? __t("Неверный логин или пароль"), 401);
   }
   const localizeServerError = (raw: string | undefined, fallback: string) => {
     const key = String(raw || "").trim();
     const map: Record<string, string> = {
-      blocked: "Пользователь ограничил переписку",
-      "not a member": "Нет доступа к этому чату",
+      blocked: __t("Пользователь ограничил переписку"),
+      "not a member": __t("Нет доступа к этому чату"),
     };
     return map[key] ?? (raw || fallback);
   };
@@ -231,28 +232,28 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
         let retryBody: Record<string, unknown> | null = null;
         try { retryBody = retryText ? JSON.parse(retryText) : null; } catch { retryBody = null; }
         if (retryRes.ok) return retryBody as T;
-        throw errWithStatus((retryBody as { error?: string } | null)?.error ?? `Ошибка сервера (${retryRes.status})`, retryRes.status);
+        throw errWithStatus((retryBody as { error?: string } | null)?.error ?? __t("Ошибка сервера ({0})", { 0: retryRes.status }), retryRes.status);
       }
     }
     /* Для админ-эндпоинтов показываем понятное «нужны права админа», для
        остальных — текст сервера (например, «Email не подтверждён»). */
-    throw errWithStatus(localizeServerError(forbiddenMessage ?? serverError, "Доступ запрещён: требуются права администратора"), 403);
+    throw errWithStatus(localizeServerError(forbiddenMessage ?? serverError, __t("Доступ запрещён: требуются права администратора")), 403);
   }
-  if (!res.ok) throw errWithStatus(localizeServerError((body as { error?: string } | null)?.error, `Ошибка сервера (${res.status})`), res.status);
+  if (!res.ok) throw errWithStatus(localizeServerError((body as { error?: string } | null)?.error, __t("Ошибка сервера ({0})", { 0: res.status })), res.status);
   return body as T;
 }
 
 /** Admin API helpers — автоматически добавляют авторизацию и ведут на /api/admin/* */
 export async function adminGet<T>(path: string): Promise<T> {
-  return apiJson<T>(`/api/admin${path}`, { method: "GET" }, "Доступ запрещён: требуются права администратора");
+  return apiJson<T>(`/api/admin${path}`, { method: "GET" }, __t("Доступ запрещён: требуются права администратора"));
 }
 
 export async function adminPost<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  return apiJson<T>(`/api/admin${path}`, { method: "POST", body: JSON.stringify(body) }, "Доступ запрещён: требуются права администратора");
+  return apiJson<T>(`/api/admin${path}`, { method: "POST", body: JSON.stringify(body) }, __t("Доступ запрещён: требуются права администратора"));
 }
 
 export async function adminDelete<T>(path: string): Promise<T> {
-  return apiJson<T>(`/api/admin${path}`, { method: "DELETE" }, "Доступ запрещён: требуются права администратора");
+  return apiJson<T>(`/api/admin${path}`, { method: "DELETE" }, __t("Доступ запрещён: требуются права администратора"));
 }
 
 // Mutex для предотвращения одновременных попыток переподключения
@@ -660,7 +661,7 @@ async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, fiel
   const name = field === "update" ? String((op as unknown as { fileName?: unknown }).fileName ?? "file") : String(row?.file_name ?? "file");
   const mime = field === "update" ? String((op as unknown as { fileMime?: unknown }).fileMime ?? "application/octet-stream") : String(row?.file_mime ?? "application/octet-stream");
   const sz = data.kind === "b64" ? dataUrlByteLength(data.data) : data.size;
-  nlog("вложение", name, sz, "байт");
+  nlog(__t("вложение"), name, sz, __t("байт"));
 
   // Retry entire upload up to 3 times with exponential backoff
   let fileId: string;
@@ -672,7 +673,7 @@ async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, fiel
       break; // success
     } catch (e) {
       if (attempt === 2) throw e; // last attempt failed
-      nlog(`вложение загрузка не удалась (попытка ${attempt + 1}/3), повтор через ${1000 * Math.pow(2, attempt)}мс`, name);
+      nlog(__t("вложение загрузка не удалась (попытка {0}/3), повтор через {1}мс", { 0: attempt + 1, 1: 1000 * Math.pow(2, attempt) }), name);
       await new Promise((r) => window.setTimeout(r, 1000 * Math.pow(2, attempt)));
     }
   }
@@ -694,7 +695,7 @@ async function pushHeavy(op: SyncOp, info: MsgInfo | null, data: HeavyData, fiel
   /* file_ref уже ушёл в самом op (row/fileRef): отдельный msg.update не нужен
      и раньше ошибочно помечал вложения как «изменено». */
   if (msgId) onHeavyDone?.(msgId, finalFileId);
-  nlog("вложение отправлено", name, "→", finalFileId);
+  nlog(__t("вложение отправлено"), name, "→", finalFileId);
 }
 
 /* ---------- persistent outbox ----------
@@ -813,7 +814,7 @@ export function push(op: SyncOp, info?: MsgInfo | null, file?: { blob: Blob; siz
         /* Не потеряем операцию: в persistent outbox (лёгкие ops), уйдёт при реконнекте.
            Постоянные 4xx-отказы сервера (кроме 401/429) в очередь не кладём. */
         if (!heavy && !permanent) outboxEnqueue(op, info ?? null);
-        onPushFail?.(e instanceof Error ? e.message : "Не удалось отправить");
+        onPushFail?.(e instanceof Error ? e.message : __t("Не удалось отправить"));
         return false;
       });
   };
@@ -912,6 +913,12 @@ export function apiChatExport(chatId: string): Promise<{ messages: Array<Record<
   if (mode !== "server" || !token) return Promise.resolve({ messages: [] });
   return apiJson<{ messages: Array<Record<string, unknown>>; truncated?: boolean }>(`/api/chats/${encodeURIComponent(chatId)}/messages/export`);
 }
+/** Реальный размер серверного вложения (для старых сообщений без extra.size). */
+export function apiFileSize(fileRef: string): Promise<number> {
+  if (mode !== "server" || !token || !fileRef) return Promise.resolve(0);
+  return apiJson<{ size?: number }>(`/api/file-info/${encodeURIComponent(fileRef)}`)
+    .then((r) => Number(r.size) || 0).catch(() => 0);
+}
 
 export interface ChatHistoryResponse {
   messages: Array<Record<string, unknown>>;
@@ -979,7 +986,7 @@ export interface ReportPayload {
 }
 export function apiReport(payload: ReportPayload): Promise<{ success: boolean; id?: string }> {
   if (mode !== "server" || !token) {
-    return Promise.reject(new Error("Жалобы доступны только при подключении к серверу"));
+    return Promise.reject(new Error(__t("Жалобы доступны только при подключении к серверу")));
   }
   return apiJson<{ success: boolean; id?: string }>("/api/reports", {
     method: "POST",
@@ -1119,7 +1126,7 @@ export function authVerifyEmail(token: string): Promise<VerifyEmailResult> {
     .catch((e: unknown) => {
       const msg = e instanceof Error ? e.message : "invalid";
       const code = (e as { code?: string; status?: number })?.code;
-      return { ok: false, code: code || (msg.includes("истекла") ? "expired" : "invalid"), error: msg };
+      return { ok: false, code: code || (msg.includes(__t("истекла")) ? "expired" : "invalid"), error: msg };
     });
 }
 export function authAutoLogin(code: string): Promise<{ user: Record<string, unknown>; token: string }> {
@@ -1359,7 +1366,7 @@ function mapMusicTrack(r: Record<string, unknown>): MusicTrack | null {
   if (!id || !fileRef) return null;
   return {
     id, fileRef,
-    title: String(r.title || "Трек"),
+    title: String(r.title || __t("Трек")),
     artist: String(r.artist || ""),
     pinned: Number(r.pinned) === 1 || r.pinned === true,
     createdAt: Number(r.createdAt ?? r.created_at) || 0,
@@ -1375,7 +1382,7 @@ export function apiAddMusic(fileRef: string, title: string, artist: string, opts
   return apiJson<{ track: Record<string, unknown> }>("/api/music", { method: "POST", body: JSON.stringify({ fileRef, title, artist, pin: !!opts?.pin }) })
     .then((r) => {
       const t = mapMusicTrack(r.track || {});
-      if (!t) throw new Error("Некорректный ответ сервера");
+      if (!t) throw new Error(__t("Некорректный ответ сервера"));
       return t;
     });
 }
@@ -1383,7 +1390,7 @@ export function apiAddMusicFromUserTrack(sourceTrackId: string, opts?: { pin?: b
   return apiJson<{ track: Record<string, unknown> }>("/api/music", { method: "POST", body: JSON.stringify({ fromUserTrackId: sourceTrackId, ...opts }) })
     .then((r) => {
       const t = mapMusicTrack(r.track || {});
-      if (!t) throw new Error("Некорректный ответ сервера");
+      if (!t) throw new Error(__t("Некорректный ответ сервера"));
       return t;
     });
 }

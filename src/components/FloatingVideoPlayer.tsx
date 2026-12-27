@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import { IconClose, IconGripVertical, ModalPortal } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 function getWinW(): number {
   if (typeof window === "undefined") return 280;
   return Math.min(280, Math.max(120, window.innerWidth - 24));
@@ -74,7 +76,7 @@ export default function FloatingVideoPlayer() {
     <ModalPortal>
       <div
         role="region"
-        aria-label="Плавающий видеоплеер"
+        aria-label={__t("Плавающий видеоплеер")}
         className="floating-video-win fixed z-[76] rounded-[20px] overflow-hidden glass-deep bg-[var(--bg-1)] select-none"
         style={{ left: pos.x, top: pos.y, width: winW }}
       >
@@ -87,14 +89,14 @@ export default function FloatingVideoPlayer() {
         >
           <IconGripVertical size={14} className="text-[var(--tx-faint)] shrink-0" aria-hidden="true" />
           <span className="truncate flex-1 min-w-0 text-[12px] font-semibold text-[var(--tx)]" title={st.title}>
-            {st.title || "Видео"}
+            {st.title || __t("Видео")}
           </span>
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => { e.stopPropagation(); globalVideoPlayer.close(); }}
-            aria-label="Закрыть плавающий плеер"
-            title="Закрыть плавающий плеер"
+            aria-label={__t("Закрыть плавающий плеер")}
+            title={__t("Закрыть плавающий плеер")}
             className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer control-motion shrink-0"
           >
             <IconClose size={15} />

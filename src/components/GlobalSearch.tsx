@@ -8,6 +8,8 @@ import { Avatar, IconBack, IconChats, IconCheck, IconClose, IconMegaphone, IconM
 import HighlightText from "./HighlightText";
 import { formatListTime } from "../lib/utils";
 
+import { translate as __t } from "../lib/i18n";
+
 type SearchTab = "all" | "people" | "chats" | "groups" | "channels" | "messages";
 
 const TABS: Array<{ id: SearchTab; label: string }> = [
@@ -127,7 +129,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
     const all = db.listChats(user.id);
     if (!debounced) return all.slice(0, 8);
     return all.filter((c) => {
-      const name = c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "") : c.title;
+      const name = c.type === "direct" && !c.other ? __t("Избранное") : c.type === "direct" ? (c.other ? db.displayName(c.other) : "") : c.title;
       const uname = c.type === "direct" ? (c.other?.username ?? "") : "";
       const title = c.title ?? "";
       const lastText = c.last?.text ?? "";
@@ -180,7 +182,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
       return;
     }
     if (!item.invite_link) {
-      pushToast("error", "Не удалось открыть", "У этого чата нет ссылки-приглашения");
+      pushToast("error", __t("Не удалось открыть"), __t("У этого чата нет ссылки-приглашения"));
       return;
     }
     setJoiningId(item.id);
@@ -190,7 +192,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
         await db.resyncNow();
         openChat(r.chatId);
       } else {
-        pushToast("error", "Не удалось вступить", "Проверьте ссылку или попробуйте позже");
+        pushToast("error", __t("Не удалось вступить"), __t("Проверьте ссылку или попробуйте позже"));
       }
     } finally {
       setJoiningId(null);
@@ -220,24 +222,24 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
     <div className="flex-1 min-w-0 h-full min-h-0 flex flex-col screen-enter">
       <div className="shrink-0 w-full max-w-[820px] mx-auto px-3 sm:px-5 pt-2 pb-3">
         <div className="flex items-center gap-2 mb-3">
-          <button type="button" onClick={closePage} aria-label="Назад" title="Назад"
+          <button type="button" onClick={closePage} aria-label={__t("Назад")} title={__t("Назад")}
             className="p-2 rounded-xl text-[var(--tx-dim)] hover:text-[var(--tx)] hover:bg-[var(--g-hover)] control-motion cursor-pointer">
             <IconBack size={22} />
           </button>
-          <h2 className="font-display font-bold text-[19px] text-[var(--tx)]">Поиск</h2>
+          <h2 className="font-display font-bold text-[19px] text-[var(--tx)]">{__t("Поиск")}</h2>
         </div>
         <div className="relative">
           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={18} /></span>
           <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)}
-            aria-label="Глобальный поиск"
+            aria-label={__t("Глобальный поиск")}
             onKeyDown={(e) => {
               if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (query) setQuery(""); else closePage(); }
             }}
             className="field pl-10 pr-10"
-            placeholder="Люди, чаты, группы, каналы и сообщения…" autoComplete="off" />
+            placeholder={__t("Люди, чаты, группы, каналы и сообщения…")} autoComplete="off" />
           {query && (
             <button type="button" onClick={() => { setQuery(""); inputRef.current?.focus(); }}
-              aria-label="Очистить поиск" title="Очистить"
+              aria-label={__t("Очистить поиск")} title={__t("Очистить")}
               className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer">
               <IconClose size={16} />
             </button>
@@ -251,7 +253,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
                   ? "text-[var(--acc-ink)] border-transparent"
                   : "glass-flat text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}
               style={tab === t.id ? { background: "var(--acc)" } : undefined}>
-              {t.label}
+              {__t(t.label)}
             </button>
           ))}
         </div>
@@ -260,16 +262,16 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
       <div className="flex-1 min-h-0 overflow-y-auto scroll-slim w-full max-w-[820px] mx-auto px-2 pb-[calc(20px+env(safe-area-inset-bottom))]">
         {!debounced ? (
           <div className="px-3 py-4">
-            <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-1.5 px-1">Недавние чаты</div>
+            <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-1.5 px-1">{__t("Недавние чаты")}</div>
             {myChats.slice(0, 8).map((c) => (
               <SearchChatRow key={c.id} c={c} query="" onOpen={() => openChat(c.id)} />
             ))}
             {myChats.length === 0 && (
-              <p className="text-[13px] text-[var(--tx-dim)] px-1 py-2">Введите имя, логин, телефон или текст сообщения, чтобы искать по всем чатам.</p>
+              <p className="text-[13px] text-[var(--tx-dim)] px-1 py-2">{__t("Введите имя, логин, телефон или текст сообщения, чтобы искать по всем чатам.")}</p>
             )}
             {publicGroups.length > 0 && (
               <div className="mt-3">
-                <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-1.5 px-1">Публичные группы</div>
+                <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-1.5 px-1">{__t("Публичные группы")}</div>
                 {publicGroups.slice(0, 20).map((g) => (
                   <button key={g.id} onClick={() => void joinAndOpen(g)} data-public-group={g.id}
                     className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
@@ -277,17 +279,17 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
                     <span className="flex-1 min-w-0">
                       <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{g.title}</span>
                       <span className="block text-[12px] text-[var(--tx-dim)] truncate">
-                        {g.joined ? "Вы участник · " : ""}{g.members} участников{g.description ? ` · ${g.description}` : ""}
+                        {g.joined ? __t("Вы участник · ") : ""}{g.members} {__t("участников")}{g.description ? ` · ${g.description}` : ""}
                       </span>
                     </span>
-                    <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">{joiningId === g.id ? "Вход…" : g.joined ? "Открыть" : "Вступить"}</span>
+                    <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">{joiningId === g.id ? __t("Вход…") : g.joined ? __t("Открыть") : __t("Вступить")}</span>
                   </button>
                 ))}
               </div>
             )}
             {publicChannels.length > 0 && (
               <div className="mt-3">
-                <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-1.5 px-1">Публичные каналы</div>
+                <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-1.5 px-1">{__t("Публичные каналы")}</div>
                 {publicChannels.slice(0, 20).map((ch) => (
                   <button key={ch.id} onClick={() => void joinAndOpen(ch)} data-public-channel={ch.id}
                     className="w-full flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
@@ -295,32 +297,32 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
                     <span className="flex-1 min-w-0">
                       <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{ch.title}</span>
                       <span className="block text-[12px] text-[var(--tx-dim)] truncate">
-                        {ch.joined ? "Вы подписаны · " : ""}{ch.members} подписчиков{ch.description ? ` · ${ch.description}` : ""}
+                        {ch.joined ? __t("Вы подписаны · ") : ""}{ch.members} {__t("подписчиков")}{ch.description ? ` · ${ch.description}` : ""}
                       </span>
                     </span>
-                    <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">{joiningId === ch.id ? "Вход…" : ch.joined ? "Открыть" : "Подписаться"}</span>
+                    <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">{joiningId === ch.id ? __t("Вход…") : ch.joined ? __t("Открыть") : __t("Подписаться")}</span>
                   </button>
                 ))}
               </div>
             )}
             {myChats.length > 0 && (
-              <p className="text-[12px] text-[var(--tx-faint)] px-1 pt-3">Начните вводить запрос — поиск идёт по людям, чатам, группам, каналам и сообщениям.</p>
+              <p className="text-[12px] text-[var(--tx-faint)] px-1 pt-3">{__t("Начните вводить запрос — поиск идёт по людям, чатам, группам, каналам и сообщениям.")}</p>
             )}
           </div>
         ) : !hasTabAny ? (
           <div className="px-3 py-10 text-center">
             <div className="text-[var(--tx-faint)] flex justify-center mb-2"><IconSearch size={30} /></div>
-            <div className="text-[14px] font-bold text-[var(--tx)]">{tabLoading ? "Поиск…" : "Ничего не найдено"}</div>
+            <div className="text-[14px] font-bold text-[var(--tx)]">{tabLoading ? __t("Поиск…") : __t("Ничего не найдено")}</div>
             {!tabLoading && (
               <p className="text-[12.5px] text-[var(--tx-dim)] mt-1 [overflow-wrap:anywhere]">
-                По запросу «{debounced}» ничего нет{tab === "all" ? " — попробуйте другую вкладку или проверьте раскладку." : " на этой вкладке."}
+                {__t("По запросу «")}{debounced}{__t("» ничего нет")}{tab === "all" ? __t(" — попробуйте другую вкладку или проверьте раскладку.") : __t(" на этой вкладке.")}
               </p>
             )}
           </div>
         ) : (
           <>
             {showPeople && (people.length > 0 || (tab === "people" && peopleLoading)) && (
-              <Section title={`Люди${people.length ? ` · ${people.length}` : ""}`}>
+              <Section title={__t("Люди{0}", { 0: people.length ? ` · ${people.length}` : "" })}>
                 {people.map((u) => {
                   const cname = db.getContactName(u.id);
                   const display = cname ?? u.name;
@@ -342,13 +344,13 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
                   );
                 })}
                 {tab === "people" && peopleLoading && people.length === 0 && (
-                  <div className="px-3 py-3 text-[12.5px] text-[var(--tx-faint)]">Поиск…</div>
+                  <div className="px-3 py-3 text-[12.5px] text-[var(--tx-faint)]">{__t("Поиск…")}</div>
                 )}
               </Section>
             )}
 
             {showChats && (myDirects.length > 0 || (tab === "chats" && myChats.length > 0)) && (
-              <Section title="Мои чаты">
+              <Section title={__t("Мои чаты")}>
                 {(tab === "chats" ? myChats : myDirects).map((c) => (
                   <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChat(c.id)} />
                 ))}
@@ -356,7 +358,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
             )}
 
             {showGroups && (myGroups.length > 0 || publicGroups.length > 0) && (
-              <Section title="Группы">
+              <Section title={__t("Группы")}>
                 {myGroups.map((c) => (
                   <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChat(c.id)} />
                 ))}
@@ -369,21 +371,21 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
                         <HighlightText text={g.title} query={debounced} />
                       </span>
                       <span className="block text-[12px] text-[var(--tx-dim)] truncate">
-                        {g.joined ? "Вы уже участник · " : ""}{g.members} участников{g.description ? ` · ${g.description}` : ""}
+                        {g.joined ? __t("Вы уже участник · ") : ""}{g.members} {__t("участников")}{g.description ? ` · ${g.description}` : ""}
                       </span>
                     </span>
                     {joiningId === g.id
-                      ? <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">Вход…</span>
+                      ? <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">{__t("Вход…")}</span>
                       : g.joined
                         ? <IconCheck size={17} className="text-[var(--acc)] shrink-0" />
-                        : <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">Вступить</span>}
+                        : <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">{__t("Вступить")}</span>}
                   </button>
                 ))}
               </Section>
             )}
 
             {showChannels && (myChannels.length > 0 || publicChannels.length > 0) && (
-              <Section title="Каналы">
+              <Section title={__t("Каналы")}>
                 {myChannels.map((c) => (
                   <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChat(c.id)} />
                 ))}
@@ -396,21 +398,21 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
                         <HighlightText text={ch.title} query={debounced} />
                       </span>
                       <span className="block text-[12px] text-[var(--tx-dim)] truncate">
-                        {ch.joined ? "Вы подписаны · " : ""}{ch.members} подписчиков{ch.description ? ` · ${ch.description}` : ""}
+                        {ch.joined ? __t("Вы подписаны · ") : ""}{ch.members} {__t("подписчиков")}{ch.description ? ` · ${ch.description}` : ""}
                       </span>
                     </span>
                     {joiningId === ch.id
-                      ? <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">Вход…</span>
+                      ? <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">{__t("Вход…")}</span>
                       : ch.joined
                         ? <IconCheck size={17} className="text-[var(--acc)] shrink-0" />
-                        : <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">Подписаться</span>}
+                        : <span className="text-[12px] font-bold text-[var(--acc)] shrink-0">{__t("Подписаться")}</span>}
                   </button>
                 ))}
               </Section>
             )}
 
             {showMessages && (messages.length > 0 || (tab === "messages" && messagesLoading)) && (
-              <Section title={`Сообщения${messages.length ? ` · ${messages.length}` : ""}`}>
+              <Section title={__t("Сообщения{0}", { 0: messages.length ? ` · ${messages.length}` : "" })}>
                 {messages.map((m) => (
                   <button key={m.id} onClick={() => openChat(m.chat_id, { highlight: m.id })}
                     className="w-full flex items-start gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
@@ -420,7 +422,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
                     <span className="flex-1 min-w-0">
                       <span className="flex items-center gap-2">
                         <span className="font-bold text-[13.5px] text-[var(--tx)] truncate min-w-0">
-                          <HighlightText text={m.chat_title || "Чат"} query={debounced} />
+                          <HighlightText text={m.chat_title || __t("Чат")} query={debounced} />
                         </span>
                         <span className="text-[11px] text-[var(--tx-faint)] shrink-0">{formatListTime(m.created_at)}</span>
                       </span>
@@ -431,12 +433,12 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
                   </button>
                 ))}
                 {tab === "messages" && messagesLoading && messages.length === 0 && (
-                  <div className="px-3 py-3 text-[12.5px] text-[var(--tx-faint)]">Поиск по истории…</div>
+                  <div className="px-3 py-3 text-[12.5px] text-[var(--tx-faint)]">{__t("Поиск по истории…")}</div>
                 )}
               </Section>
             )}
             {tab === "all" && messagesLoading && messages.length === 0 && (
-              <div className="px-3 py-3 text-[12.5px] text-[var(--tx-faint)]">Поиск по истории…</div>
+              <div className="px-3 py-3 text-[12.5px] text-[var(--tx-faint)]">{__t("Поиск по истории…")}</div>
             )}
           </>
         )}
@@ -455,7 +457,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 function SearchChatRow({ c, query, onOpen }: { c: db.ChatListItem; query: string; onOpen: () => void }) {
-  const title = c.type === "direct" && !c.other ? "Избранное" : c.type === "direct" ? (c.other ? db.displayName(c.other) : "Диалог") : c.title;
+  const title = c.type === "direct" && !c.other ? __t("Избранное") : c.type === "direct" ? (c.other ? db.displayName(c.other) : __t("Диалог")) : c.title;
   const icon = c.type === "channel" ? <IconMegaphone size={20} /> : c.type === "group" ? <IconUsers size={20} /> : <IconChats size={20} />;
   return (
     <button onClick={onOpen}
@@ -478,9 +480,9 @@ function SearchChatRow({ c, query, onOpen }: { c: db.ChatListItem; query: string
           )}
         </span>
         <span className="block text-[12px] text-[var(--tx-dim)] truncate mt-0.5">
-          {c.type === "direct" ? (c.other ? <HighlightText text={`@${c.other.username}`} query={query} /> : "ваши заметки")
-            : c.type === "channel" ? "канал" : "группа"}
-          {c.last ? ` · ${c.last.text || (c.last.kind === "image" ? "Фотография" : c.last.kind)}` : ""}
+          {c.type === "direct" ? (c.other ? <HighlightText text={`@${c.other.username}`} query={query} /> : __t("ваши заметки"))
+            : c.type === "channel" ? __t("канал") : __t("группа")}
+          {c.last ? ` · ${c.last.text || (c.last.kind === "image" ? __t("Фотография") : c.last.kind)}` : ""}
         </span>
       </span>
       {c.last && <span className="text-[11px] text-[var(--tx-faint)] shrink-0">{formatListTime(c.last.created_at)}</span>}

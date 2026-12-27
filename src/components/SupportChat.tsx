@@ -5,6 +5,8 @@ import { useApp } from "../state/store";
 import { GlassButton, IconClose, IconSend, IconShield } from "./ui";
 import { ModalShell } from "./ChatParts";
 
+import { translate as __t } from "../lib/i18n";
+
 type SupportMessage = { id: string; message: string; created_at: number; sender_id: string };
 const sameSupportMessages = (a: SupportMessage[], b: SupportMessage[]) =>
   a.length === b.length && a.every((m, i) => m.id === b[i].id && m.message === b[i].message && m.sender_id === b[i].sender_id);
@@ -67,11 +69,11 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
         setMessages((prev) => [...prev.filter((m) => m.id !== res.id), { id: res.id, message: text, created_at: res.created_at, sender_id: user?.id ?? "" }]);
         scrollBottom();
       } else {
-        pushToast("error", "Ошибка", "Не удалось отправить сообщение");
+        pushToast("error", __t("Ошибка"), __t("Не удалось отправить сообщение"));
       }
     } catch {
       /* Черновик не стираем: пользователь сможет повторить отправку. */
-      pushToast("error", "Ошибка", "Не удалось отправить сообщение");
+      pushToast("error", __t("Ошибка"), __t("Не удалось отправить сообщение"));
     } finally {
       setSending(false);
     }
@@ -84,11 +86,10 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col gap-2 h-[min(72dvh,560px)] min-h-0">
         <div className="flex items-center gap-2">
           <IconShield size={20} />
-          <h3 className="font-bold text-[var(--tx)]">Поддержка</h3>
+          <h3 className="font-bold text-[var(--tx)]">{__t("Поддержка")}</h3>
         </div>
         <p className="text-[12.5px] text-[var(--tx-dim)]">
-          Напишите ваше сообщение в поддержку. Администратор ответит в этом чате.
-        </p>
+          {__t("Напишите ваше сообщение в поддержку. Администратор ответит в этом чате.")}</p>
 
         <div
           className="flex-1 min-h-0 overflow-y-auto pr-2 scroll-slim"
@@ -99,9 +100,9 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
           }}
         >
           {loading ? (
-            <div className="py-4 text-center text-[var(--tx-faint)]">Загрузка…</div>
+            <div className="py-4 text-center text-[var(--tx-faint)]">{__t("Загрузка…")}</div>
           ) : messages.length === 0 ? (
-            <div className="py-4 text-center text-[var(--tx-faint)]">Сообщений ещё нет. Напишите первое.</div>
+            <div className="py-4 text-center text-[var(--tx-faint)]">{__t("Сообщений ещё нет. Напишите первое.")}</div>
           ) : (
             <div className="flex flex-col gap-2.5 px-2">
               {messages.map((m) => (
@@ -123,16 +124,16 @@ export default function SupportChat({ onClose }: { onClose: () => void }) {
           <textarea
             rows={1}
             className="flex-1 field bg-transparent text-[var(--tx)] placeholder-[var(--tx-faint)] resize-none"
-            placeholder="Ваше сообщение…"
+            placeholder={__t("Ваше сообщение…")}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
             disabled={sending || !user}
           />
-          <GlassButton variant="primary" size="sm" onClick={send} disabled={sending || !input.trim() || !user} aria-label="Отправить сообщение" title="Отправить">
+          <GlassButton variant="primary" size="sm" onClick={send} disabled={sending || !input.trim() || !user} aria-label={__t("Отправить сообщение")} title={__t("Отправить")}>
             <IconSend size={18} />
           </GlassButton>
-          <GlassButton variant="soft" size="sm" onClick={onClose} aria-label="Закрыть поддержку" title="Закрыть">
+          <GlassButton variant="soft" size="sm" onClick={onClose} aria-label={__t("Закрыть поддержку")} title={__t("Закрыть")}>
             <IconClose size={18} />
           </GlassButton>
         </div>

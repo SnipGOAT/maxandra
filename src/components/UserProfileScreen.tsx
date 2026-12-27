@@ -11,6 +11,8 @@ import * as net from "../lib/net";
 import { Avatar, GlassButton, IconBan, IconChats, IconClose, IconEdit, IconFileText, IconImage, IconPhone, IconShield, IconUsers, IconVideo, IconWarning, MODAL_BACKDROP, useEscapeClose } from "./ui";
 import { ReportModal } from "./ReportModal";
 
+import { translate as __t } from "../lib/i18n";
+
 type PTab = "media" | "files" | "stories";
 
 function fileBadge(name?: string | null): { label: string; color: string } {
@@ -75,12 +77,12 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
   const online = userId === user.id || (presence[userId] !== undefined && !personSettings.prefs.hideLastSeen);
   const seenTs = Math.max(person.last_seen ?? 0, lastSeen[userId] ?? 0);
   const subtitle = online
-    ? "в сети"
+    ? __t("в сети")
     : personSettings.prefs.hideLastSeen
-      ? "был(а) недавно"
+      ? __t("был(а) недавно")
       : seenTs > 0
-        ? `был(а) ${formatLastSeen(seenTs)}`
-        : "не в сети";
+        ? __t("был(а) {0}", { 0: formatLastSeen(seenTs) })
+        : __t("не в сети");
   const canCall = isFriend || !!sharedChatId;
   const contactName = db.getContactName(person.id);
 
@@ -91,32 +93,32 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
     openChat(id);
   };
   const toggleFriend = () => {
-    if (isFriend) { db.removeFriend(user.id, userId); pushToast("info", "Удалено из друзей", person.name); }
-    else { db.addFriend(user.id, userId); pushToast("success", mutual ? "Добавлено в друзья" : "Заявка отправлена", person.name); }
+    if (isFriend) { db.removeFriend(user.id, userId); pushToast("info", __t("Удалено из друзей"), person.name); }
+    else { db.addFriend(user.id, userId); pushToast("success", mutual ? __t("Добавлено в друзья") : __t("Заявка отправлена"), person.name); }
   };
   const startAudio = () => {
     if (!user || calling) return;
     setCalling(true);
     import("../lib/calls").then((calls) => {
       void calls.startAudioCall(user.id, userId).catch((e) => {
-        pushToast("error", "Не удалось начать звонок", e instanceof Error ? e.message : undefined);
+        pushToast("error", __t("Не удалось начать звонок"), e instanceof Error ? e.message : undefined);
       }).finally(() => setTimeout(() => setCalling(false), 1000));
-    }).catch(() => { setCalling(false); pushToast("error", "Не удалось начать звонок", "Проверьте соединение"); });
+    }).catch(() => { setCalling(false); pushToast("error", __t("Не удалось начать звонок"), __t("Проверьте соединение")); });
   };
   const startVideo = () => {
     if (!user || calling) return;
     setCalling(true);
     import("../lib/calls").then((calls) => {
       void calls.startCall(user.id, userId).catch((e) => {
-        pushToast("error", "Не удалось начать видеозвонок", e instanceof Error ? e.message : undefined);
+        pushToast("error", __t("Не удалось начать видеозвонок"), e instanceof Error ? e.message : undefined);
       }).finally(() => setTimeout(() => setCalling(false), 1000));
-    }).catch(() => { setCalling(false); pushToast("error", "Не удалось начать видеозвонок", "Проверьте соединение"); });
+    }).catch(() => { setCalling(false); pushToast("error", __t("Не удалось начать видеозвонок"), __t("Проверьте соединение")); });
   };
   const renameContact = () => {
-    const newName = window.prompt("Контактное имя (пусто — сбросить):", contactName ?? person.name);
+    const newName = window.prompt(__t("Контактное имя (пусто — сбросить):"), contactName ?? person.name);
     if (newName !== null) {
       db.setContactName(person.id, newName.trim() || null);
-      pushToast("success", newName.trim() ? "Контактное имя обновлено" : "Контактное имя сброшено");
+      pushToast("success", newName.trim() ? __t("Контактное имя обновлено") : __t("Контактное имя сброшено"));
     }
   };
   const toggleBlock = async () => {
@@ -124,14 +126,14 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
       if (isBlockedByMe) {
         await net.apiUnblockUser(person.id);
         db.unblockUser(user.id, person.id);
-        pushToast("success", "Пользователь разблокирован");
+        pushToast("success", __t("Пользователь разблокирован"));
       } else {
         await net.apiBlockUser(person.id);
         db.blockUser(user.id, person.id);
-        pushToast("success", "Пользователь заблокирован");
+        pushToast("success", __t("Пользователь заблокирован"));
       }
     } catch (e) {
-      pushToast("error", "Не удалось выполнить действие", e instanceof Error ? e.message : undefined);
+      pushToast("error", __t("Не удалось выполнить действие"), e instanceof Error ? e.message : undefined);
     }
   };
 
@@ -146,10 +148,10 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
         <div className="flex-1 min-h-0 overflow-y-auto scroll-slim">
           {/* Верхняя панель */}
           <div className="sticky top-0 z-20 flex items-center justify-between gap-2 px-4 pt-[calc(10px+env(safe-area-inset-top))] pb-2 bg-[var(--bg-1)]/70">
-            <button onClick={onClose} aria-label="Закрыть" className="glass-soft rounded-full p-2.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
+            <button onClick={onClose} aria-label={__t("Закрыть")} className="glass-soft rounded-full p-2.5 text-[var(--tx)] hover:border-[var(--g-border-hi)] control-motion cursor-pointer">
               <IconClose size={18} />
             </button>
-            <span className="text-[13px] font-bold text-[var(--tx-dim)]">Профиль</span>
+            <span className="text-[13px] font-bold text-[var(--tx-dim)]">{__t("Профиль")}</span>
             <span className="w-[38px]" />
           </div>
 
@@ -161,7 +163,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
             </span>
             <h2 className="font-display font-bold text-[22px] text-[var(--tx)] mt-3 leading-tight [overflow-wrap:anywhere]">{db.displayName(person)}</h2>
             {contactName && contactName !== person.name && (
-              <div className="text-[11.5px] text-[var(--tx-faint)] mt-0.5 [overflow-wrap:anywhere]">Имя в MAXandra: {person.name}</div>
+              <div className="text-[11.5px] text-[var(--tx-faint)] mt-0.5 [overflow-wrap:anywhere]">{`${__t("Имя в MAXandra:")} `}{person.name}</div>
             )}
             <div className={`text-[12.5px] mt-1 font-semibold ${online ? "text-[var(--success)]" : "text-[var(--tx-faint)]"}`}>{subtitle}</div>
             {person.status && (
@@ -172,22 +174,22 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
               <button type="button" onClick={writeMessage}
                 className="rounded-2xl px-1.5 py-3 flex flex-col items-center gap-1.5 bg-[var(--acc)] text-[var(--acc-ink)] control-motion cursor-pointer">
                 <IconChats size={20} />
-                <span className="text-[11px] font-bold">Написать</span>
+                <span className="text-[11px] font-bold">{__t("Написать")}</span>
               </button>
               <button type="button" onClick={toggleFriend}
                 className={`glass-soft rounded-2xl px-1.5 py-3 flex flex-col items-center gap-1.5 control-motion cursor-pointer ${isFriend ? "text-[var(--acc)]" : "text-[var(--tx)]"} hover:border-[var(--g-border-hi)]`}>
                 <IconUsers size={20} />
-                <span className="text-[11px] font-bold">{isFriend ? (mutual ? "В друзьях" : "Заявка") : "В друзья"}</span>
+                <span className="text-[11px] font-bold">{isFriend ? (mutual ? __t("В друзьях") : __t("Заявка")) : __t("В друзья")}</span>
               </button>
               <button type="button" onClick={startAudio} disabled={!canCall || calling}
                 className="glass-soft rounded-2xl px-1.5 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] control-motion cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:border-[var(--g-border-hi)]">
                 <IconPhone size={20} />
-                <span className="text-[11px] font-bold">Звонок</span>
+                <span className="text-[11px] font-bold">{__t("Звонок")}</span>
               </button>
               <button type="button" onClick={startVideo} disabled={!canCall || calling}
                 className="glass-soft rounded-2xl px-1.5 py-3 flex flex-col items-center gap-1.5 text-[var(--tx)] control-motion cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:border-[var(--g-border-hi)]">
                 <IconVideo size={20} />
-                <span className="text-[11px] font-bold">Видео</span>
+                <span className="text-[11px] font-bold">{__t("Видео")}</span>
               </button>
             </div>
             <div className="w-full flex justify-center"><PinnedMusicPill userId={userId} /></div>
@@ -199,21 +201,21 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
               <div className="px-3.5 py-3 flex items-center gap-3 border-b border-[var(--g-border)]">
                 <span className="min-w-0 flex-1 text-left">
                   <span className="block font-bold text-[14px] text-[var(--tx)] truncate">@{person.username}</span>
-                  <span className="block text-[11.5px] text-[var(--tx-faint)]">Имя пользователя</span>
+                  <span className="block text-[11.5px] text-[var(--tx-faint)]">{__t("Имя пользователя")}</span>
                 </span>
               </div>
               {birthText && (
                 <div className="px-3.5 py-3 flex items-center gap-3 border-b border-[var(--g-border)]">
                   <span className="min-w-0 flex-1 text-left">
                     <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{birthText}</span>
-                    <span className="block text-[11.5px] text-[var(--tx-faint)]">Дата рождения</span>
+                    <span className="block text-[11.5px] text-[var(--tx-faint)]">{__t("Дата рождения")}</span>
                   </span>
                 </div>
               )}
               <div className="px-3.5 py-3 flex items-center gap-3">
                 <span className="min-w-0 flex-1 text-left">
-                  <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{person.status || "Статус не указан"}</span>
-                  <span className="block text-[11.5px] text-[var(--tx-faint)]">О себе</span>
+                  <span className="block font-bold text-[14px] text-[var(--tx)] truncate">{person.status || __t("Статус не указан")}</span>
+                  <span className="block text-[11.5px] text-[var(--tx-faint)]">{__t("О себе")}</span>
                 </span>
               </div>
             </div>
@@ -227,7 +229,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
           {/* Вкладки-пилюли */}
           <div className="px-4 pb-2">
             <div className="glass-soft rounded-full p-1.5 flex gap-1.5 overflow-x-auto scroll-slim">
-              {([["media", `Медиа · ${media.length}`], ["files", `Файлы · ${files.length}`], ["stories", `Истории · ${stories.length}`]] as const).map(([t, label]) => (
+              {([["media", __t("Медиа · {0}", { 0: media.length })], ["files", __t("Файлы · {0}", { 0: files.length })], ["stories", __t("Истории · {0}", { 0: stories.length })]] as const).map(([t, label]) => (
                 <button key={t} onClick={() => { setPtab(t); if (t === "stories") setStoriesReload((n) => n + 1); }}
                   className={`shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold control-motion cursor-pointer ${ptab === t ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] hover:text-[var(--tx)]"}`}>
                   <span className="relative z-10">{label}</span>
@@ -241,8 +243,8 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
             {ptab === "media" && (
               <div>
                 {media.length === 0 ? (
-                  <EmptyTab icon={<IconImage size={26} />} title="Общих медиа пока нет"
-                    text={sharedChatId ? "Фото и видеосообщения из вашего чата появятся здесь." : "Начните переписку — медиа из чата появятся здесь."} />
+                  <EmptyTab icon={<IconImage size={26} />} title={__t("Общих медиа пока нет")}
+                    text={sharedChatId ? __t("Фото и видеосообщения из вашего чата появятся здесь.") : __t("Начните переписку — медиа из чата появятся здесь.")} />
                 ) : (
                   <div className="grid grid-cols-3 gap-1.5">
                     {media.map((m) => (
@@ -261,7 +263,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                             </span>
                           </>
                         ) : (
-                          <img src={db.attachmentUrl(m) ?? ""} alt={m.text || "Фото"} loading="lazy" className="w-full h-full object-cover" />
+                          <img src={db.attachmentUrl(m) ?? ""} alt={m.text || __t("Фото")} loading="lazy" className="w-full h-full object-cover" />
                         )}
                       </button>
                     ))}
@@ -272,7 +274,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
             {ptab === "files" && (
               <div>
                 {files.length === 0 ? (
-                  <EmptyTab icon={<IconFileText size={26} />} title="Файлов пока нет" text="Документы и файлы из вашего чата появятся здесь." />
+                  <EmptyTab icon={<IconFileText size={26} />} title={__t("Файлов пока нет")} text={__t("Документы и файлы из вашего чата появятся здесь.")} />
                 ) : (
                   <div className="space-y-1.5">
                     {files.map((f) => {
@@ -300,10 +302,10 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
             {ptab === "stories" && (
               <div>
                 {stories.length === 0 ? (
-                  <EmptyTab icon={<IconImage size={26} />} title="Историй нет" text="Истории скрыты настройками профиля или пока отсутствуют" />
+                  <EmptyTab icon={<IconImage size={26} />} title={__t("Историй нет")} text={__t("Истории скрыты настройками профиля или пока отсутствуют")} />
                 ) : (
                   <div className="space-y-3">
-                    <p className="text-[12px] text-[var(--tx-faint)] font-medium">Активные и сохранённые истории @{person.username}</p>
+                    <p className="text-[12px] text-[var(--tx-faint)] font-medium">{__t("Активные и сохранённые истории @")}{person.username}</p>
                     <div className="grid grid-cols-2 gap-2">
                       {stories.map((s) => {
                         const expired = s.created_at + s.duration_h * 3600000 <= Date.now();
@@ -320,8 +322,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
                             </div>
                             {expired && (
                               <span className="absolute top-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-bold text-white bg-[rgba(4,10,19,0.72)] border border-[rgba(255,255,255,0.25)]">
-                                В профиле
-                              </span>
+                                {__t("В профиле")}</span>
                             )}
                           </button>
                         );
@@ -338,32 +339,32 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
             <div className="glass-soft rounded-2xl overflow-hidden">
               <button type="button" onClick={renameContact} className="w-full flex items-center gap-3 px-3.5 py-3 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer">
                 <span className="text-[var(--acc)]"><IconEdit size={17} /></span>
-                <span className="text-[13.5px] font-bold text-[var(--tx)]">{contactName ? "Переименовать контакт" : "Задать контактное имя"}</span>
+                <span className="text-[13.5px] font-bold text-[var(--tx)]">{contactName ? __t("Переименовать контакт") : __t("Задать контактное имя")}</span>
               </button>
               {user.id !== person.id && (
                 <button type="button" onClick={() => {
                   try {
                     const cid = db.openDirectChat(user.id, person.id);
                     db.updateChatMeta(cid, { autoDeleteTimer: 3600 });
-                    pushToast("success", "Чат с автоудалением создан", "Сообщения будут удаляться через час. Список — Настройки → Управление → Чаты с автоудалением");
+                    pushToast("success", __t("Чат с автоудалением создан"), __t("Сообщения будут удаляться через час. Список — Настройки → Управление → Чаты с автоудалением"));
                   } catch (e) {
-                    pushToast("error", "Не удалось создать чат с автоудалением", e instanceof Error ? e.message : undefined);
+                    pushToast("error", __t("Не удалось создать чат с автоудалением"), e instanceof Error ? e.message : undefined);
                   }
                 }} className="w-full flex items-center gap-3 px-3.5 py-3 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer border-t border-[var(--g-border)]">
                   <span className="text-[var(--acc)]"><IconShield size={17} /></span>
-                  <span className="text-[13.5px] font-bold text-[var(--tx)]">Чат с автоудалением</span>
+                  <span className="text-[13.5px] font-bold text-[var(--tx)]">{__t("Чат с автоудалением")}</span>
                 </button>
               )}
               {user.id !== person.id && (
                 <button type="button" onClick={() => void toggleBlock()} className="w-full flex items-center gap-3 px-3.5 py-3 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer border-t border-[var(--g-border)]">
                   <span className="text-[var(--danger)]"><IconBan size={17} /></span>
-                  <span className="text-[13.5px] font-bold text-[var(--danger)]">{isBlockedByMe ? "Разблокировать" : "Заблокировать"}</span>
+                  <span className="text-[13.5px] font-bold text-[var(--danger)]">{isBlockedByMe ? __t("Разблокировать") : __t("Заблокировать")}</span>
                 </button>
               )}
               {user.id !== person.id && (
                 <button type="button" onClick={() => setReportOpen(true)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left hover:bg-[var(--g-hover)] control-motion cursor-pointer border-t border-[var(--g-border)]">
                   <span className="text-[var(--warning)]"><IconWarning size={17} /></span>
-                  <span className="text-[13.5px] font-bold text-[var(--tx)]">Пожаловаться на пользователя</span>
+                  <span className="text-[13.5px] font-bold text-[var(--tx)]">{__t("Пожаловаться на пользователя")}</span>
                 </button>
               )}
             </div>
@@ -377,7 +378,7 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
         open={reportOpen}
         targetType="user"
         targetId={person.id}
-        targetLabel={`пользователя ${person.name}`}
+        targetLabel={__t("пользователя {0}", { 0: person.name })}
         onClose={() => setReportOpen(false)}
       />
       <AnimatePresence>

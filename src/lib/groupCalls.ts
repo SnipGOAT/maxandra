@@ -11,6 +11,8 @@ import { startNativeScreenShare, stopNativeScreenShare, supportsNativeScreenShar
 import { globalPlayer } from "./globalPlayer";
 import { globalVideoPlayer } from "./globalVideoPlayer";
 
+import { translate as __t } from "./i18n";
+
 export type GroupCallType = "audio" | "video";
 export type GroupCallStatus = "idle" | "incoming" | "connected";
 
@@ -81,7 +83,7 @@ function emit(): void {
     const prev = snapshot.participants[id];
     next[id] = {
       userId: id,
-      name: info?.name || prev?.name || "Участник",
+      name: info?.name || prev?.name || __t("Участник"),
       avatar: info?.avatar ?? prev?.avatar ?? null,
       videoAvatar: info?.video_avatar ?? prev?.videoAvatar ?? null,
       stream: peer.stream,
@@ -326,10 +328,10 @@ function handleSignal(msg: Record<string, unknown>): void {
       ...INITIAL,
       status: "incoming",
       chatId,
-      chatTitle: meta?.title || "Группа",
+      chatTitle: meta?.title || __t("Группа"),
       callId: String(data.callId || callId),
       incomingFrom: from,
-      incomingName: inviter?.name || "Участник",
+      incomingName: inviter?.name || __t("Участник"),
       incomingCallType: (data.callType === "audio" ? "audio" : "video"),
     };
     emit();
@@ -417,7 +419,7 @@ async function acquireMedia(callType: GroupCallType): Promise<MediaStream> {
     if (callType === "video") {
       try { return await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { /* fallthrough */ }
     }
-    throw e instanceof Error ? e : new Error("Нет доступа к камере и микрофону");
+    throw e instanceof Error ? e : new Error(__t("Нет доступа к камере и микрофону"));
   }
 }
 
@@ -426,25 +428,25 @@ export async function startGroupCall(chatId: string, callType: GroupCallType): P
   initGroupCalls();
   globalPlayer.pause();
   globalVideoPlayer.close();
-  if (mediaPending || snapshot.status !== "idle") throw new Error("Уже идёт звонок");
-  if (!net.isServer()) throw new Error("Групповые звонки доступны при подключении к серверу");
+  if (mediaPending || snapshot.status !== "idle") throw new Error(__t("Уже идёт звонок"));
+  if (!net.isServer()) throw new Error(__t("Групповые звонки доступны при подключении к серверу"));
   const me = meId();
   const meta = db.getChatMeta(chatId, me);
-  if (!meta || meta.type !== "group") throw new Error("Групповой звонок доступен только в группах");
+  if (!meta || meta.type !== "group") throw new Error(__t("Групповой звонок доступен только в группах"));
   mediaPending = true;
   let localStream: MediaStream;
   try {
     localStream = await acquireMedia(callType);
     if (snapshot.status !== "idle") {
       localStream.getTracks().forEach((t) => t.stop());
-      throw new Error("Уже идёт звонок");
+      throw new Error(__t("Уже идёт звонок"));
     }
   } finally {
     mediaPending = false;
   }
   const callId = `${me}-${Date.now()}`;
   snapshot = {
-    ...INITIAL, status: "connected", chatId, chatTitle: meta.title || "Группа",
+    ...INITIAL, status: "connected", chatId, chatTitle: meta.title || __t("Группа"),
     callId, callType, localStream, videoOff: !localStream.getVideoTracks().length,
   };
   emit();
@@ -537,10 +539,10 @@ export async function startGroupScreenShare(): Promise<void> {
     stream = await md.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: false });
   } else if (supportsNativeScreenShare()) {
     const native = await startNativeScreenShare();
-    if (!native) throw new Error("Демонстрация экрана не поддерживается на этом устройстве");
+    if (!native) throw new Error(__t("Демонстрация экрана не поддерживается на этом устройстве"));
     stream = native;
   } else {
-    throw new Error("Демонстрация экрана не поддерживается на этом устройстве");
+    throw new Error(__t("Демонстрация экрана не поддерживается на этом устройстве"));
   }
   /* Пока висел системный выбор экрана, звонок могли завершить или сменить. */
   if (snapshot.status !== "connected" || snapshot.callId !== callIdAtStart || snapshot.chatId !== chatIdAtStart || snapshot.screenSharing) {
@@ -549,7 +551,7 @@ export async function startGroupScreenShare(): Promise<void> {
     return;
   }
   const track = stream.getVideoTracks()[0];
-  if (!track) { stream.getTracks().forEach((t) => t.stop()); throw new Error("Не удалось захватить экран"); }
+  if (!track) { stream.getTracks().forEach((t) => t.stop()); throw new Error(__t("Не удалось захватить экран")); }
   track.addEventListener("ended", () => { stopGroupScreenShare(); });
   snapshot = { ...snapshot, localScreenStream: stream, screenSharing: true };
   emit();

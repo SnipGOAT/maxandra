@@ -4,6 +4,8 @@ import { navigate } from "../lib/router";
 import { useApp } from "../state/store";
 import { GlassButton, IconAlert, IconCheck, LogoMark, Spinner } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 type VerifyState =
   | { kind: "loading"; label?: string }
   | { kind: "success"; token?: string; code?: string; user?: Record<string, unknown> | null; totpRequired?: boolean }
@@ -33,11 +35,11 @@ export default function VerifyEmailScreen() {
     if (auto) {
       if (autoStartedRef.current) return;
       autoStartedRef.current = true;
-      setState({ kind: "loading", label: "Входим в аккаунт…" });
+      setState({ kind: "loading", label: __t("Входим в аккаунт…") });
       void net.authAutoLogin(auto)
         .then(async (r) => { await loginWithToken(r.token, r.user); })
         .catch((e: unknown) => {
-          setState({ kind: "error", message: e instanceof Error ? e.message : "Не удалось выполнить автовход" });
+          setState({ kind: "error", message: e instanceof Error ? e.message : __t("Не удалось выполнить автовход") });
         });
       return;
     }
@@ -100,7 +102,7 @@ export default function VerifyEmailScreen() {
       if (code) { const r = await net.authAutoLogin(code); await loginWithToken(r.token, r.user); return; }
     } catch (e) {
       setBusy(false);
-      setAutoError(e instanceof Error ? e.message : "Не удалось войти автоматически");
+      setAutoError(e instanceof Error ? e.message : __t("Не удалось войти автоматически"));
     }
   };
 
@@ -111,9 +113,9 @@ export default function VerifyEmailScreen() {
         {state.kind === "loading" && (
           <>
             <div className="mt-5 mb-3"><Spinner size={34} /></div>
-            <h1 className="font-display font-bold text-[19px] text-[var(--tx)]">{state.label || "Проверяем ссылку…"}</h1>
+            <h1 className="font-display font-bold text-[19px] text-[var(--tx)]">{state.label || __t("Проверяем ссылку…")}</h1>
             <p className="text-[13px] text-[var(--tx-dim)] leading-relaxed mt-2">
-              {state.label ? "Подключаемся к вашему аккаунту." : "Подтверждаем адрес электронной почты на сервере."}
+              {state.label ? __t("Подключаемся к вашему аккаунту.") : __t("Подтверждаем адрес электронной почты на сервере.")}
             </p>
           </>
         )}
@@ -122,26 +124,23 @@ export default function VerifyEmailScreen() {
             <span className="mt-5 w-16 h-16 rounded-full flex items-center justify-center text-[var(--acc-ink)]" style={{ background: "var(--acc)" }}>
               <IconCheck size={30} sw={2.6} />
             </span>
-            <h1 className="font-display font-bold text-[20px] text-[var(--tx)] mt-4">Email подтверждён</h1>
+            <h1 className="font-display font-bold text-[20px] text-[var(--tx)] mt-4">{__t("Email подтверждён")}</h1>
             <p className="text-[13.5px] text-[var(--tx-dim)] leading-relaxed mt-2">
               {state.totpRequired
-                ? "Аккаунт активирован. Для этого аккаунта включена двухфакторная аутентификация — войдите с паролем и кодом 2FA."
-                : "Аккаунт активирован. Нажмите кнопку — приложение откроется автоматически, если установлено, иначе вы войдёте в веб-версию и попадёте в чаты."}
+                ? __t("Аккаунт активирован. Для этого аккаунта включена двухфакторная аутентификация — войдите с паролем и кодом 2FA.")
+                : __t("Аккаунт активирован. Нажмите кнопку — приложение откроется автоматически, если установлено, иначе вы войдёте в веб-версию и попадёте в чаты.")}
             </p>
             {state.token || state.code ? (
               <GlassButton variant="primary" className="w-full mt-6" onClick={() => void autoEnter()} disabled={busy}>
-                {busy ? <Spinner size={17} /> : <IconCheck size={17} />} Войти и открыть MAXandra
-              </GlassButton>
+                {busy ? <Spinner size={17} /> : <IconCheck size={17} />} {__t("Войти и открыть MAXandra")}</GlassButton>
             ) : (
-              <GlassButton variant="primary" className="w-full mt-6" onClick={() => goToAuth("login")}>Перейти ко входу</GlassButton>
+              <GlassButton variant="primary" className="w-full mt-6" onClick={() => goToAuth("login")}>{__t("Перейти ко входу")}</GlassButton>
             )}
             {autoError && <div className="w-full mt-3 rounded-xl px-3.5 py-2.5 text-[12.5px] font-semibold notice-error">{autoError}</div>}
             <button type="button" onClick={() => goToAuth("login")} className="mt-3 text-[13px] font-semibold text-[var(--acc)] hover:underline cursor-pointer">
-              Войти вручную
-            </button>
+              {__t("Войти вручную")}</button>
             <button type="button" onClick={() => goToAuth("register")} className="mt-2 text-[12.5px] font-semibold text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer">
-              Нет аккаунта? Зарегистрироваться
-            </button>
+              {__t("Нет аккаунта? Зарегистрироваться")}</button>
           </>
         )}
         {(state.kind === "invalid" || state.kind === "expired" || state.kind === "error") && (
@@ -150,19 +149,18 @@ export default function VerifyEmailScreen() {
               <IconAlert size={30} sw={2.2} />
             </span>
             <h1 className="font-display font-bold text-[20px] text-[var(--tx)] mt-4">
-              {state.kind === "expired" ? "Ссылка истекла" : state.kind === "error" ? "Не удалось войти" : "Ссылка недействительна"}
+              {state.kind === "expired" ? __t("Ссылка истекла") : state.kind === "error" ? __t("Не удалось войти") : __t("Ссылка недействительна")}
             </h1>
             <p className="text-[13.5px] text-[var(--tx-dim)] leading-relaxed mt-2">
               {state.kind === "expired"
-                ? "Ссылка подтверждения действует 24 часа. Войдите в аккаунт — приложение предложит отправить письмо повторно."
+                ? __t("Ссылка подтверждения действует 24 часа. Войдите в аккаунт — приложение предложит отправить письмо повторно.")
                 : state.kind === "error"
                   ? state.message
-                  : "Возможно, ссылка уже была использована или повреждена. Войдите в аккаунт — при необходимости письмо можно отправить заново."}
+                  : __t("Возможно, ссылка уже была использована или повреждена. Войдите в аккаунт — при необходимости письмо можно отправить заново.")}
             </p>
-            <GlassButton variant="primary" className="w-full mt-6" onClick={() => goToAuth("login")}>Ко входу</GlassButton>
+            <GlassButton variant="primary" className="w-full mt-6" onClick={() => goToAuth("login")}>{__t("Ко входу")}</GlassButton>
             <button type="button" onClick={() => goToAuth("register")} className="mt-3 text-[13px] font-semibold text-[var(--acc)] hover:underline cursor-pointer">
-              Создать аккаунт
-            </button>
+              {__t("Создать аккаунт")}</button>
           </>
         )}
       </div>

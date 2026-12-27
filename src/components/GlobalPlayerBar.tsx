@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import { globalPlayer } from "../lib/globalPlayer";
 import { IconClose, IconListMusic, IconPause, IconPlay } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 /** Компактная полоска плеера, закреплённая сверху поверх интерфейса (z-72 — над шторкой
  *  чужого профиля z-70, но ниже шторки плейлиста z-80 и под шапкой «Профиль» с крестиком).
  *  Основной Shell сдвигается вниз на --player-bar-h, поэтому шапки чатов не перекрываются. */
@@ -17,9 +19,9 @@ export default function GlobalPlayerBar() {
   const openList = () => globalPlayer.openPlaylist(st.playlistSource || { type: "queue" });
 
   return (
-    <div className="fixed left-0 right-0 z-[72] h-[46px] border-b border-[var(--g-border)] bg-[var(--bg-1)] px-3 flex items-center gap-2" style={{ top: "calc(var(--garland-zone, 0px) + env(safe-area-inset-top))" }} role="region" aria-label="Аудиоплеер">
+    <div className="fixed left-0 right-0 z-[72] h-[46px] border-b border-[var(--g-border)] bg-[var(--bg-1)] px-3 flex items-center gap-2" style={{ top: "calc(var(--garland-zone, 0px) + env(safe-area-inset-top))" }} role="region" aria-label={__t("Аудиоплеер")}>
       <button type="button" onClick={(e) => { e.stopPropagation(); globalPlayer.toggle(); }}
-        aria-label={playing ? "Пауза" : "Играть"} title={playing ? "Пауза" : "Играть"}
+        aria-label={playing ? __t("Пауза") : __t("Играть")} title={playing ? __t("Пауза") : __t("Играть")}
         className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--acc-ink)] shrink-0 cursor-pointer control-motion"
         style={{ background: "var(--acc)" }}>
         {playing ? <IconPause size={15} /> : <IconPlay size={15} sw={2.2} />}
@@ -30,12 +32,12 @@ export default function GlobalPlayerBar() {
         {track.subtitle ? `${track.subtitle} - ` : ""}{track.title}
       </button>
       <button type="button" onClick={(e) => { e.stopPropagation(); openList(); }}
-        aria-label="Плейлист" title="Плейлист"
+        aria-label={__t("Плейлист")} title={__t("Плейлист")}
         className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--tx-dim)] hover:text-[var(--acc)] cursor-pointer control-motion">
         <IconListMusic size={18} />
       </button>
       <button type="button" onClick={(e) => { e.stopPropagation(); globalPlayer.close(); }}
-        aria-label="Закрыть плеер" title="Закрыть плеер"
+        aria-label={__t("Закрыть плеер")} title={__t("Закрыть плеер")}
         className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer control-motion">
         <IconClose size={16} />
       </button>

@@ -1,3 +1,4 @@
+import { translate as __t } from "./i18n";
 /**
  * Автообновление НАТИВНЫХ приложений (веб-версия не затрагивается вообще):
  *  - Tauri (Windows/macOS/Linux): официальный tauri-plugin-updater —
@@ -152,12 +153,12 @@ export async function checkForAppUpdate(options: { throwOnError?: boolean } = {}
       headers: { Accept: "application/vnd.github+json" },
     });
     if (!res.ok) {
-      if (options.throwOnError) throw new Error(`Сервер обновлений ответил ${res.status}`);
+      if (options.throwOnError) throw new Error(__t("Сервер обновлений ответил {0}", { 0: res.status }));
       return null;
     }
     const parsed = parseGitHubRelease(await res.json());
     if (!parsed) {
-      if (options.throwOnError) throw new Error("Некорректный ответ сервера обновлений");
+      if (options.throwOnError) throw new Error(__t("Некорректный ответ сервера обновлений"));
       return null;
     }
     if (compareVersions(parsed.version, current) <= 0) return null;
@@ -180,8 +181,8 @@ export async function notifyUpdateAvailable(info: AppUpdateInfo): Promise<void> 
   try {
     const { showLocalNotification } = await import("./tauri-adapter");
     await showLocalNotification({
-      title: "Доступно обновление MAXandra",
-      body: `Новая версия ${info.latestVersion}. Нажмите «Установить» в приложении.`,
+      title: __t("Доступно обновление MAXandra"),
+      body: __t("Новая версия {0}. Нажмите «Установить» в приложении.", { 0: info.latestVersion }),
       notification_id: UPDATE_NOTIFICATION_ID,
       channel_id: "messages",
       extra: { type: "app-update", version: info.latestVersion },
@@ -204,7 +205,7 @@ let updateCancelled = false;
 const UPDATE_CANCELLED_CODE = "DOWNLOAD_CANCELLED";
 
 function cancelledError(): Error & { code: string } {
-  const e = new Error("Загрузка обновления отменена") as Error & { code: string };
+  const e = new Error(__t("Загрузка обновления отменена")) as Error & { code: string };
   e.code = UPDATE_CANCELLED_CODE;
   return e;
 }
@@ -246,7 +247,7 @@ export async function downloadAppUpdate(
     if (!pendingTauriUpdate || pendingTauriUpdate.version !== info.latestVersion) {
       await checkForAppUpdate();
     }
-    if (!pendingTauriUpdate) throw new Error("Не удалось подготовить обновление. Попробуйте позже.");
+    if (!pendingTauriUpdate) throw new Error(__t("Не удалось подготовить обновление. Попробуйте позже."));
     const upd = pendingTauriUpdate as typeof pendingTauriUpdate & {
       download: (onEvent?: (event: unknown) => void) => Promise<void>;
     };
@@ -286,7 +287,7 @@ export async function downloadAppUpdate(
     return;
   }
   if (info.platform === "android") {
-    if (!info.downloadUrl) throw new Error("В релизе нет установочного APK. Загрузите приложение со страницы релиза на GitHub.");
+    if (!info.downloadUrl) throw new Error(__t("В релизе нет установочного APK. Загрузите приложение со страницы релиза на GitHub."));
     if (downloadedApkFor === info.downloadUrl) { onProgress?.(1); return; }
     const { plugin } = await getAndroidPlugin();
     let handle: { remove: () => Promise<void> } | null = null;
@@ -318,7 +319,7 @@ export async function installAppUpdate(info: AppUpdateInfo): Promise<boolean> {
     if (!pendingTauriUpdate || pendingTauriUpdate.version !== info.latestVersion) {
       await checkForAppUpdate();
     }
-    if (!pendingTauriUpdate) throw new Error("Не удалось подготовить обновление. Попробуйте позже.");
+    if (!pendingTauriUpdate) throw new Error(__t("Не удалось подготовить обновление. Попробуйте позже."));
     const upd = pendingTauriUpdate as typeof pendingTauriUpdate & { install?: () => Promise<void> };
     if (typeof upd.install === "function") await upd.install();
     else await pendingTauriUpdate.downloadAndInstall();
@@ -330,14 +331,14 @@ export async function installAppUpdate(info: AppUpdateInfo): Promise<boolean> {
     return true;
   }
   if (info.platform === "android") {
-    if (!info.downloadUrl) throw new Error("В релизе нет установочного APK. Загрузите приложение со страницы релиза на GitHub.");
+    if (!info.downloadUrl) throw new Error(__t("В релизе нет установочного APK. Загрузите приложение со страницы релиза на GitHub."));
     const { plugin } = await getAndroidPlugin();
     try {
       await plugin.installApk();
     } catch (e) {
       const err = e as { code?: string; message?: string };
       if (err?.code === "INSTALL_PERMISSION") {
-        const ex = new Error("Разрешите установку из неизвестных источников для MAXandra в настройках Android — установка продолжится автоматически.") as Error & { code: string };
+        const ex = new Error(__t("Разрешите установку из неизвестных источников для MAXandra в настройках Android — установка продолжится автоматически.")) as Error & { code: string };
         ex.code = "INSTALL_PERMISSION";
         throw ex;
       }

@@ -8,6 +8,8 @@ import {
 } from "../lib/energySaving";
 import { IconCheck, IconChevronDown, IconCirclePlay, IconClose, IconMessageCircle, IconPhone, IconSmile, IconSticker, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 function EnergySwitch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <button
@@ -126,24 +128,24 @@ export default function EnergySavingModal({ initial, onSave, onClose }: {
         >
           <div className="flex-1 min-h-0 overflow-y-auto scroll-slim px-3.5 pt-4 pb-2">
             <div className="flex items-center justify-between gap-3 px-1.5">
-              <h2 id="energy-saving-title" className="font-display font-bold text-[19px] text-[var(--tx)]">Энергосбережение</h2>
+              <h2 id="energy-saving-title" className="font-display font-bold text-[19px] text-[var(--tx)]">{__t("Энергосбережение")}</h2>
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Закрыть настройку энергосбережения"
+                aria-label={__t("Закрыть настройку энергосбережения")}
                 className="sm:hidden p-2 -mr-1 rounded-full text-[var(--tx-dim)] hover:text-[var(--tx)] control-motion cursor-pointer"
               >
                 <IconClose size={18} />
               </button>
             </div>
             <div className="px-1.5 mt-3 flex items-center justify-between gap-3">
-              <span className="text-[13px] font-bold text-[var(--acc)]">Параметры энергосбережения</span>
+              <span className="text-[13px] font-bold text-[var(--acc)]">{__t("Параметры энергосбережения")}</span>
               <button
                 type="button"
                 onClick={toggleAll}
                 className="text-[11.5px] font-bold text-[var(--tx-dim)] hover:text-[var(--acc)] px-2 py-1 rounded-lg hover:bg-[var(--g-hover)] control-motion cursor-pointer"
               >
-                {allOff ? "Включить все" : "Выключить все"}
+                {allOff ? __t("Включить все") : __t("Выключить все")}
               </button>
             </div>
 
@@ -159,18 +161,18 @@ export default function EnergySavingModal({ initial, onSave, onClose }: {
                         type="button"
                         onClick={() => setExpanded((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}
                         aria-expanded={isOpen}
-                        aria-label={`${group.title}: включено ${onCount} из ${group.items.length}. ${isOpen ? "Свернуть" : "Развернуть"}`}
+                        aria-label={__t("{0}: включено {1} из {2}. {3}", { 0: __t(group.title), 1: onCount, 2: group.items.length, 3: isOpen ? __t("Свернуть") : __t("Развернуть") })}
                         className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-2.5 text-left cursor-pointer rounded-xl"
                       >
                         <span className="text-[var(--tx-dim)] shrink-0">{group.icon}</span>
-                        <span className="text-[14px] font-semibold text-[var(--tx)] truncate">{group.title}</span>
+                        <span className="text-[14px] font-semibold text-[var(--tx)] truncate">{__t(group.title)}</span>
                         <span className="text-[12px] font-bold text-[var(--tx-dim)] tabular-nums shrink-0">{onCount}/{group.items.length}</span>
                         <IconChevronDown size={16} className={`shrink-0 text-[var(--tx-dim)] control-motion ${isOpen ? "rotate-180" : ""}`} />
                       </button>
                       <EnergySwitch
                         checked={allOn}
                         onChange={(v) => setGroup(group, v)}
-                        label={`${group.title}: все анимации`}
+                        label={__t("{0}: все анимации", { 0: __t(group.title) })}
                       />
                       <span className="w-1.5 shrink-0" />
                     </div>
@@ -193,7 +195,7 @@ export default function EnergySavingModal({ initial, onSave, onClose }: {
                               >
                                 <IconCheck size={14} sw={2.8} />
                               </span>
-                              <span className={`text-[14px] ${on ? "text-[var(--tx)]" : "text-[var(--tx-dim)]"}`}>{item.label}</span>
+                              <span className={`text-[14px] ${on ? "text-[var(--tx)]" : "text-[var(--tx-dim)]"}`}>{__t(item.label)}</span>
                             </button>
                           );
                         })}
@@ -206,11 +208,11 @@ export default function EnergySavingModal({ initial, onSave, onClose }: {
               {SINGLES.map((row) => (
                 <div key={row.key} className="flex items-center gap-2.5 px-2 py-2">
                   <span className="text-[var(--tx-dim)] shrink-0">{row.icon}</span>
-                  <span className="flex-1 min-w-0 text-[14px] font-semibold text-[var(--tx)]">{row.label}</span>
+                  <span className="flex-1 min-w-0 text-[14px] font-semibold text-[var(--tx)]">{__t(row.label)}</span>
                   <EnergySwitch
                     checked={draft[row.key]}
                     onChange={(v) => setKey(row.key, v)}
-                    label={row.label}
+                    label={__t(row.label)}
                   />
                 </div>
               ))}
@@ -223,15 +225,13 @@ export default function EnergySavingModal({ initial, onSave, onClose }: {
               onClick={onClose}
               className="px-4 py-2 rounded-xl text-[14px] font-bold text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer"
             >
-              Отмена
-            </button>
+              {__t("Отмена")}</button>
             <button
               type="button"
               onClick={() => onSave(normalizeEnergySaving(draft))}
               className="px-4 py-2 rounded-xl text-[14px] font-bold text-[var(--acc)] hover:bg-[var(--g-hover)] control-motion cursor-pointer"
             >
-              Сохранить
-            </button>
+              {__t("Сохранить")}</button>
           </div>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { getLanguage, setLanguage, translate } from "../lib/i18n";
-import { normalizePhoneNumber, phoneTailKey } from "../lib/utils";
+import { dataUrlBytes, normalizePhoneNumber, phoneTailKey } from "../lib/utils";
 import { currentDownloadLocation } from "../lib/fileSave";
 
 describe("i18n RU/EN", () => {
@@ -40,6 +40,15 @@ describe("phone normalization", () => {
     expect(phoneTailKey("+79991234567")).toBe("9991234567");
     expect(phoneTailKey("89991234567")).toBe("9991234567");
     expect(phoneTailKey("123")).toBe("");
+  });
+});
+
+describe("dataUrlBytes", () => {
+  it("counts real decoded bytes without the data URL prefix or base64 padding", () => {
+    expect(dataUrlBytes("data:image/jpeg;base64,TWFu")).toBe(3);
+    expect(dataUrlBytes("data:image/jpeg;base64,TWE=")).toBe(2);
+    expect(dataUrlBytes("data:text/plain;base64,TQ==")).toBe(1);
+    expect(dataUrlBytes("plain")).toBe(0);
   });
 });
 

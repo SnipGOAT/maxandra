@@ -13,6 +13,8 @@ import { AdminSupport } from "./SupportPage";
 import { AdminAudit } from "./AuditLog";
 import { AdminSettings } from "./SettingsPage";
 
+import { translate as __t } from "../../lib/i18n";
+
 function AdminAppInner() {
   const { user, isAdmin } = useApp();
   const route = useRoute();
@@ -26,13 +28,11 @@ function AdminAppInner() {
           <div className="flex justify-center mb-3 text-[var(--danger)]">
             <IconShield size={44} />
           </div>
-          <h1 className="font-display font-bold text-[20px] text-[var(--tx)]">Доступ запрещён</h1>
+          <h1 className="font-display font-bold text-[20px] text-[var(--tx)]">{__t("Доступ запрещён")}</h1>
           <p className="text-[13.5px] text-[var(--tx-dim)] mt-2 leading-relaxed">
-            Эта страница доступна только администраторам. Обратитесь к владельцу мессенджера, если вам нужны права.
-          </p>
+            {__t("Эта страница доступна только администраторам. Обратитесь к владельцу мессенджера, если вам нужны права.")}</p>
           <GlassButton variant="primary" className="mt-5" onClick={() => navigate("/", true)}>
-            Вернуться в чаты
-          </GlassButton>
+            {__t("Вернуться в чаты")}</GlassButton>
         </div>
       </div>
     );
@@ -46,7 +46,7 @@ function AdminAppInner() {
             <IconShield size={22} />
           </span>
           <div className="min-w-0">
-            <div className="font-display font-bold text-[15px] text-[var(--tx)] leading-tight">Админ-центр</div>
+            <div className="font-display font-bold text-[15px] text-[var(--tx)] leading-tight">{__t("Админ-центр")}</div>
             <div className="text-[10.5px] text-[var(--tx-faint)] truncate">@{user.username}</div>
           </div>
         </div>
@@ -59,8 +59,7 @@ function AdminAppInner() {
           onClick={() => navigate("/", true)}
           className="m-2 flex items-center gap-2 rounded-xl px-3 py-2 text-[12px] font-bold text-[var(--tx-dim)] hover:bg-[var(--g-hover)] cursor-pointer">
           <IconBack size={16} />
-          Выйти из админки
-        </button>
+          {__t("Выйти из админки")}</button>
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col min-h-0">
@@ -72,7 +71,7 @@ function AdminAppInner() {
               className={`shrink-0 rounded-[var(--radius-control)] px-3 py-1.5 text-[12px] font-bold control-motion cursor-pointer ${
                 section === item.id ? "bg-[var(--acc)] text-[var(--acc-ink)]" : "text-[var(--tx-dim)] bg-[var(--g-hover)]"
               }`}>
-              {item.label}
+              {__t(item.label)}
             </button>
           ))}
         </div>
@@ -104,8 +103,8 @@ function SidebarItem({
       className={`w-full text-left rounded-xl px-3 py-2 control-motion cursor-pointer ${
         active ? "bg-[var(--g-hover)] text-[var(--tx)]" : "text-[var(--tx-dim)] hover:bg-[var(--g-hover)]"
       }`}>
-      <div className="text-[13px] font-bold leading-tight">{label}</div>
-      <div className="text-[10.5px] text-[var(--tx-faint)] leading-tight mt-0.5">{hint}</div>
+      <div className="text-[13px] font-bold leading-tight">{__t(label)}</div>
+      <div className="text-[10.5px] text-[var(--tx-faint)] leading-tight mt-0.5">{__t(hint)}</div>
     </button>
   );
 }
@@ -143,13 +142,11 @@ export function AdminApp() {
     <ErrorBoundary name="AdminPanel" fallback={
       <div className="flex-1 flex items-center justify-center p-6">
         <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
-          <div className="font-display font-bold text-[20px] text-[var(--tx)]">Ошибка в админ-панели</div>
+          <div className="font-display font-bold text-[20px] text-[var(--tx)]">{__t("Ошибка в админ-панели")}</div>
           <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
-            Не удалось загрузить админ-панель. Попробуйте перезагрузить.
-          </p>
+            {__t("Не удалось загрузить админ-панель. Попробуйте перезагрузить.")}</p>
           <GlassButton variant="primary" className="mt-5" onClick={() => window.location.reload()}>
-            Перезагрузить
-          </GlassButton>
+            {__t("Перезагрузить")}</GlassButton>
         </div>
       </div>
     }>

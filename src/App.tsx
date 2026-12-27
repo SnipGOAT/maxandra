@@ -53,8 +53,10 @@ import { initNativeAppMenu } from "./lib/nativeMenu";
 import { installPullToRefresh, reloadMessenger } from "./lib/reloadApp";
 import { deepLinkAppPath, initDeepLinkListener, parseAutoLoginCode, setDeepLinkHandler } from "./lib/deepLink";
 import { NewYearDecorations } from "./components/NewYearDecorations";
-import { GlassButton, IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck } from "./components/ui";
+import { GlassButton, IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck, MorphPill } from "./components/ui";
 import { setLanguage, translate, useI18n } from "./lib/i18n";
+import { translate as __t } from "./lib/i18n";
+
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
    вкладки навигации, а под-экраны раздела «Настройки» (см. SettingsScreen). */
 
@@ -104,9 +106,9 @@ function Root() {
         try {
           const r = await net.authAutoLogin(code);
           await loginWithToken(r.token, r.user);
-          pushToast("success", "Вход выполнен");
+          pushToast("success", __t("Вход выполнен"));
         } catch (e) {
-          pushToast("error", "Не удалось войти по ссылке", e instanceof Error ? e.message : undefined);
+          pushToast("error", __t("Не удалось войти по ссылке"), e instanceof Error ? e.message : undefined);
         }
         return;
       }
@@ -457,7 +459,7 @@ function Splash() {
       className="splash-screen relative z-10 h-full w-full flex items-center justify-center px-4"
       role="status"
       aria-live="polite"
-      aria-label="Загрузка MAXandra"
+      aria-label={__t("Загрузка MAXandra")}
     >
       <div className="splash-card glass rounded-[var(--radius-panel)] w-full max-w-[340px] px-8 py-9 flex flex-col items-center gap-4 text-center relative overflow-hidden">
         <span className="splash-sheen" aria-hidden="true" />
@@ -632,10 +634,13 @@ function NavBtn({ t, label, children }: { t: Tab; label: string; children: React
   return (
     <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))} title={label} aria-label={label} aria-current={active ? "page" : undefined}
       className={`nav-item relative w-[64px] min-h-[52px] py-1.5 rounded-[var(--radius-card)] flex flex-col items-center justify-center gap-0.5 control-motion cursor-pointer ${active ? "is-active" : ""}`}>
-      {children}
-      <span className="text-[9px] font-bold leading-tight text-center px-0.5">{label}</span>
+      {active && <MorphPill layoutId="morph-nav-desktop" className="inset-0 morph-nav-pill" />}
+      <span className="relative z-10 flex flex-col items-center gap-0.5">
+        {children}
+        <span className="text-[9px] font-bold leading-tight text-center px-0.5">{label}</span>
+      </span>
       {badge > 0 && (
-        <span className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full text-[9.5px] font-bold flex items-center justify-center bg-[var(--danger-solid)] text-[var(--danger-ink)]">
+        <span className="absolute z-10 top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full text-[9.5px] font-bold flex items-center justify-center bg-[var(--danger-solid)] text-[var(--danger-ink)]">
           {badge}
         </span>
       )}
@@ -655,7 +660,8 @@ function MobileTabBtn({ t, label, children }: { t: Tab; label: string; children:
   return (
     <button onClick={() => (t === "admin" ? navigate("/admin") : setTab(t))} aria-current={active ? "page" : undefined}
       className={`mobile-tab relative flex-1 py-2.5 flex flex-col items-center gap-0.5 text-[10.5px] font-bold control-motion cursor-pointer ${active ? "is-active" : ""}`}>
-      <span className="relative inline-flex">
+      {active && <MorphPill layoutId="morph-nav-mobile" className="inset-x-1.5 inset-y-1 morph-tab-pill" />}
+      <span className="relative z-10 inline-flex">
         {children}
         {badge > 0 && (
           <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-bold flex items-center justify-center bg-[var(--danger-solid)] text-[var(--danger-ink)]">
@@ -663,7 +669,7 @@ function MobileTabBtn({ t, label, children }: { t: Tab; label: string; children:
           </span>
         )}
       </span>
-      {label}
+      <span className="relative z-10">{label}</span>
     </button>
   );
 }
@@ -742,13 +748,11 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
       return (
         <div className="relative z-20 h-full flex items-center justify-center p-6">
           <div className="glass-deep rounded-[var(--radius-panel)] p-8 max-w-[400px] text-center">
-            <div className="font-display font-bold text-[20px] text-[var(--tx)]">Что-то пошло не так</div>
+            <div className="font-display font-bold text-[20px] text-[var(--tx)]">{__t("Что-то пошло не так")}</div>
             <p className="text-[14px] text-[var(--tx-dim)] mt-2 leading-relaxed">
-              Не удалось отобразить интерфейс. Ваши данные в безопасности — попробуйте ещё раз.
-            </p>
+              {__t("Не удалось отобразить интерфейс. Ваши данные в безопасности — попробуйте ещё раз.")}</p>
             <GlassButton variant="primary" className="mt-5" onClick={() => window.location.reload()}>
-              Перезапустить
-            </GlassButton>
+              {__t("Перезапустить")}</GlassButton>
           </div>
         </div>
       );

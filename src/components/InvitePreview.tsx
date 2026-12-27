@@ -3,6 +3,8 @@ import { useApp } from "../state/store";
 import { plural } from "../lib/utils";
 import { Avatar, IconClose, IconMegaphone, IconUsers, MODAL_BACKDROP, Spinner } from "./ui";
 
+import { translate as __t } from "../lib/i18n";
+
 /**
  * Превью канала/группы перед вступлением.
  * Появляется при переходе по ссылке-приглашению, если пользователь ещё не участник:
@@ -14,8 +16,8 @@ export default function InvitePreviewModal() {
 
   const isChannel = invitePreview.type === "channel";
   const countLabel = isChannel
-    ? `${invitePreview.members} ${plural(invitePreview.members, "подписчик", "подписчика", "подписчиков")}`
-    : `${invitePreview.members} ${plural(invitePreview.members, "участник", "участника", "участников")}`;
+    ? `${invitePreview.members} ${plural(invitePreview.members, __t("подписчик"), __t("подписчика"), __t("подписчиков"))}`
+    : `${invitePreview.members} ${plural(invitePreview.members, __t("участник"), __t("участника"), __t("участников"))}`;
 
   return (
     <motion.div
@@ -36,7 +38,7 @@ export default function InvitePreviewModal() {
         <div className="relative h-[86px] overflow-hidden bg-[var(--acc)]">
           <button
             onClick={closeInvitePreview}
-            aria-label="Закрыть"
+            aria-label={__t("Закрыть")}
             className="absolute top-3 right-3 w-8 h-8 rounded-full flex items-center justify-center text-[var(--acc-ink)] bg-black/15 cursor-pointer control-motion hover:opacity-90"
           >
             <IconClose size={16} />
@@ -63,13 +65,12 @@ export default function InvitePreviewModal() {
             <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold"
               style={{ background: "color-mix(in srgb, var(--acc) 20%, transparent)", color: "var(--acc)" }}>
               {isChannel ? <IconMegaphone size={12} sw={2.4} /> : <IconUsers size={12} sw={2.4} />}
-              {isChannel ? "Канал" : "Группа"}
+              {isChannel ? __t("Канал") : __t("Группа")}
             </span>
             {invitePreview.privacy === "private" && (
               <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold"
                 style={{ background: "color-mix(in srgb, var(--tx-faint) 22%, transparent)", color: "var(--tx-dim)" }}>
-                приватный
-              </span>
+                {__t("приватный")}</span>
             )}
           </div>
 
@@ -80,8 +81,7 @@ export default function InvitePreviewModal() {
           <div className="text-[13px] font-semibold text-[var(--acc)] mt-2">{countLabel}</div>
 
           <p className="text-[12.5px] text-[var(--tx-faint)] mt-3 leading-relaxed">
-            {isChannel ? "Вы ещё не подписаны на этот канал." : "Вы ещё не участник этой группы."} Вступите, чтобы видеть публикации в своей ленте.
-          </p>
+            {isChannel ? __t("Вы ещё не подписаны на этот канал.") : __t("Вы ещё не участник этой группы.")} {__t("Вступите, чтобы видеть публикации в своей ленте.")}</p>
 
           <button type="button"
             onClick={() => void acceptInvite()}
@@ -90,13 +90,12 @@ export default function InvitePreviewModal() {
             style={{ background: "var(--acc)" }}
           >
             {joiningInvite ? <Spinner size={18} /> : <IconUsers size={18} sw={2.2} />}
-            {joiningInvite ? "Вступаем…" : isChannel ? "Подписаться" : "Вступить"}
+            {joiningInvite ? __t("Вступаем…") : isChannel ? __t("Подписаться") : __t("Вступить")}
           </button>
 
           <button onClick={closeInvitePreview}
             className="mt-2.5 w-full rounded-2xl py-2.5 text-[13.5px] font-bold text-[var(--tx-dim)] hover:text-[var(--tx)] cursor-pointer control-motion">
-            Не сейчас
-          </button>
+            {__t("Не сейчас")}</button>
         </div>
       </motion.div>
     </motion.div>
