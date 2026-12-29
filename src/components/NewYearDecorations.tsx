@@ -3,6 +3,7 @@ import { useApp } from "../state/store";
 import { decorationFrameMode, isInteractiveDecorationTarget } from "../lib/decorationFrameMode";
 import { stepGarland, type GarlandImpulse, type GarlandInteraction, type GarlandPoint } from "../lib/garlandPhysics";
 import { addSpark, sparkOpacity, SPARK_SLOTS, type DecorationSpark } from "../lib/decorationSparkles";
+import { NEW_YEAR_DECORATIONS_ENABLED } from "../lib/features";
 
 interface Snowflake {
   id: number;
@@ -75,6 +76,7 @@ function shadeColor(color: string, percent: number): string {
 }
 
 export function NewYearDecorations({ splashOnly = false, style }: { splashOnly?: boolean; style?: React.CSSProperties }) {
+  if (!NEW_YEAR_DECORATIONS_ENABLED) return null;
   const { settings, effectiveTheme } = useApp();
   const lightTheme = effectiveTheme === "light";
   const [windowSize, setWindowSize] = useState({ width: 0, height: 0 });

@@ -14,7 +14,7 @@ import EnergySavingModal from "./EnergySavingModal";
 import { ModalShell } from "./ChatParts";
 import SupportChat from "./SupportChat";
 import { LegalDocumentModal, CookieSettingsModal, termsOfServiceText, privacyPolicyText } from "./LegalDocuments";
-import { GlassButton, IconBell, IconCheck, IconClose, IconEdit, IconGlass, IconMoon, IconVolume, IconSmile, IconActivity, IconUserPlus, Spinner, Toggle, MorphPill, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, IconPalette, IconType, IconChecks, IconRefreshCw, IconSearch, IconEnter, IconSmartphone, IconGauge, IconKeyboard, IconLock, IconCalendar, IconEye, IconProfile, IconBookmark, IconMusic, IconShieldCheck, IconCookie, IconDownload, IconDatabase, IconMessageCircle, IconMonitor, IconLaptop, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
+import { Avatar, GlassButton, IconBell, IconCheck, IconClose, IconEdit, IconGlass, IconMoon, IconVolume, IconSmile, IconActivity, IconUserPlus, IconUsers, Spinner, Toggle, MorphPill, IconFileText, IconTrash, IconGear, IconMegaphone, ErrorBoundary, IconPhone, IconShield, IconSticker, IconFolder, IconBan, IconClock, IconBack, IconPalette, IconType, IconChecks, IconRefreshCw, IconSearch, IconEnter, IconSmartphone, IconGauge, IconKeyboard, IconLock, IconCalendar, IconEye, IconProfile, IconBookmark, IconMusic, IconShieldCheck, IconCookie, IconDownload, IconDatabase, IconMessageCircle, IconMonitor, IconLaptop, MODAL_BACKDROP, ModalPortal, useEscapeClose } from "./ui";
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import { HotkeysSettingsModal } from "./HotkeysModal";
 import StickersScreen from "./StickersScreen";
@@ -23,6 +23,8 @@ import ChatFoldersScreen from "./ChatFoldersScreen";
 import BlockedUsersScreen from "./BlockedUsersScreen";
 import ScheduledScreen from "./ScheduledScreen";
 
+import { formatPhoneInput, normalizePhoneNumber, parsePhoneNumber } from "../lib/phone";
+import { applyFontScale, getCurrentSystemFontScale } from "../lib/systemFont";
 import { translate as __t } from "../lib/i18n";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -415,6 +417,10 @@ function SettingsScreenInner() {
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [storiesAudience, setStoriesAudience] = useState<string>(() => (user ? (db.getUser(user.id)?.profile_stories_audience ?? "all") : "all"));
   const [savedStoriesVisible, setSavedStoriesVisible] = useState<boolean>(() => (user ? Number(db.getUser(user.id)?.profile_saved_stories ?? 1) !== 0 : true));
+  const [avatarsVisibility, setAvatarsVisibility] = useState<string>(() => (user ? (db.getUser(user.id)?.profile_avatars_visibility ?? "all") : "all"));
+  const [pinnedChannelId, setPinnedChannelId] = useState<string | null>(() => (user ? (db.getUser(user.id)?.pinned_channel_id ?? null) : null));
+  const [pinnedChannelVisibility, setPinnedChannelVisibility] = useState<string>(() => (user ? (db.getUser(user.id)?.pinned_channel_visibility ?? "all") : "all"));
+  const [pinChannelOpen, setPinChannelOpen] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [myTracks, setMyTracks] = useState<net.MusicTrack[]>([]);
   const [pinBusy, setPinBusy] = useState(false);
@@ -441,8 +447,8 @@ function SettingsScreenInner() {
   const onFontChange = (v: number) => {
     setFontDraft(v);
     fontDraftRef.current = v;
-    /* Предпросмотр: переменная живёт на .app-root (там её CSS-дефолт), не на html */
-    ((document.querySelector(".app-root") as HTMLElement | null) ?? document.documentElement).style.setProperty("--font-scale", String(v));
+    /* Предпросмотр: эффективный масштаб = пользовательский × системный шрифт ОС */
+    applyFontScale(v, getCurrentSystemFontScale());
     if (fontTimerRef.current) window.clearTimeout(fontTimerRef.current);
     fontTimerRef.current = window.setTimeout(() => flushFontDraft(v), 250);
   };
@@ -458,13 +464,52 @@ function SettingsScreenInner() {
   useEscapeClose(phoneModalOpen, () => setPhoneModalOpen(false));
   useEscapeClose(birthOpen, () => setBirthOpen(false));
   useEscapeClose(pinModalOpen, () => { if (!pinBusy) setPinModalOpen(false); });
+  useEscapeClose(!!subView, () => { setSubView(null); setScheduledChatId(null); });
+  useEscapeClose(pinChannelOpen, () => setPinChannelOpen(false));
 
   useEffect(() => {
     if (!user) return;
     const row = db.getUser(user.id);
     setStoriesAudience(row?.profile_stories_audience ?? "all");
     setSavedStoriesVisible(Number(row?.profile_saved_stories ?? 1) !== 0);
+    setAvatarsVisibility(row?.profile_avatars_visibility ?? "all");
+    setPinnedChannelId(row?.pinned_channel_id ?? null);
+    setPinnedChannelVisibility(row?.pinned_channel_visibility ?? "all");
   }, [user, tick]);
+
+  const myPublicChannels = useMemo(() => {
+    if (!user) return [] as Array<{ id: string; title: string; avatar: string | null }>;
+    const out: Array<{ id: string; title: string; avatar: string | null }> = [];
+    for (const c of db.listChats(user.id)) {
+      if (c.type !== "channel") continue;
+      const meta = db.getChatMeta(c.id, user.id);
+      if (meta?.privacy === "public" && meta.myRole === "owner") out.push({ id: c.id, title: meta.title || c.title, avatar: meta.avatar });
+    }
+    return out;
+  }, [user, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const changeAvatarsVisibility = async (v: string) => {
+    if (!user) return;
+    setAvatarsVisibility(v);
+    try { await saveProfile({ profileAvatarsVisibility: v }); } catch { /* saveProfile показывает ошибку */ }
+    const row = db.getUser(user.id);
+    if (row) setAvatarsVisibility(row.profile_avatars_visibility ?? "all");
+  };
+  const changePinnedChannelVisibility = async (v: string) => {
+    if (!user) return;
+    setPinnedChannelVisibility(v);
+    try { await saveProfile({ pinnedChannelVisibility: v }); } catch { /* noop */ }
+    const row = db.getUser(user.id);
+    if (row) setPinnedChannelVisibility(row.pinned_channel_visibility ?? "all");
+  };
+  const selectPinnedChannel = async (id: string | null) => {
+    if (!user) return;
+    setPinChannelOpen(false);
+    setPinnedChannelId(id);
+    try { await saveProfile({ pinnedChannelId: id }); pushToast("success", id ? __t("Канал закреплён в профиле") : __t("Канал откреплён")); } catch { /* noop */ }
+    const row = db.getUser(user.id);
+    if (row) setPinnedChannelId(row.pinned_channel_id ?? null);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -689,6 +734,9 @@ function SettingsScreenInner() {
             {/* Живая превью-строка: масштаб виден сразу, без ухода в чат */}
             <p className="text-[var(--tx-dim)] leading-snug mt-2" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
               {t("Пример текста сообщения")}
+            </p>
+            <p className="text-[11.5px] text-[var(--tx-faint)] mt-1.5 leading-snug">
+              {__t("Учитывается системный размер шрифта устройства — интерфейс подстраивается автоматически.")}
             </p>
           </div>
           <SettingRow
@@ -928,6 +976,53 @@ function SettingsScreenInner() {
             </div>
           </SettingRow>
           <SettingRow
+            icon={<IconUsers size={19} />}
+            title={__t("Аватарки в профиле")}
+            sub={__t("Показывать другим все ваши прошлые аватарки или только основную")}
+            last={false}
+          >
+            <div className="flex flex-wrap items-center gap-1.5 justify-end">
+              {([["all", __t("Все аватарки")], ["main", __t("Только основная")]] as const).map(([v, label]) => (
+                <button key={v} type="button" aria-pressed={avatarsVisibility === v}
+                  onClick={() => void changeAvatarsVisibility(v)}
+                  className={`liquid-segment control-motion ${avatarsVisibility === v ? "is-active" : "glass-soft"}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </SettingRow>
+          <SettingRow
+            icon={<IconMegaphone size={19} />}
+            title={__t("Закреплённый канал")}
+            sub={(() => {
+              const id = pinnedChannelId ?? userConsent?.pinned_channel_id ?? null;
+              if (!id) return __t("Не выбран — можно закрепить свой публичный канал");
+              const ch = myPublicChannels.find((c) => c.id === id);
+              return ch ? ch.title : __t("Канал закреплён");
+            })()}
+            last={false}
+          >
+            <GlassButton variant="ghost" size="sm" onClick={() => setPinChannelOpen(true)}>
+              {pinnedChannelId ? __t("Изменить") : __t("Выбрать")}
+            </GlassButton>
+          </SettingRow>
+          <SettingRow
+            icon={<IconEye size={19} />}
+            title={__t("Видимость закреплённого канала")}
+            sub={__t("Кто увидит закреплённый канал в вашем профиле")}
+            last={false}
+          >
+            <div className="flex flex-wrap items-center gap-1.5 justify-end">
+              {([["all", __t("Все")], ["friends", __t("Друзья")], ["none", __t("Только я")]] as const).map(([v, label]) => (
+                <button key={v} type="button" aria-pressed={pinnedChannelVisibility === v}
+                  onClick={() => void changePinnedChannelVisibility(v)}
+                  className={`liquid-segment control-motion ${pinnedChannelVisibility === v ? "is-active" : "glass-soft"}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </SettingRow>
+          <SettingRow
             icon={<IconMusic size={19} />}
             title={__t("Закреплённый трек")}
             sub={(() => {
@@ -1113,11 +1208,14 @@ function SettingsScreenInner() {
               <p className="text-[12.5px] text-[var(--tx-dim)] mb-4 leading-relaxed">
                 {__t("Номер сохраняется на аккаунте и используется только для того, чтобы вас могли найти в поиске контактов. Подтверждение по SMS не требуется и вход по телефону не даёт.")}</p>
               <input className="field mb-3" placeholder="+7 900 123-45-67" value={phone}
-                onChange={(e) => {
-                  const v = e.target.value.replace(/[^0-9+]/g, "");
-                  setPhone(v.length > 0 && !v.startsWith("+") ? "+" + v : v);
-                }}
-                autoComplete="tel" autoFocus maxLength={20} />
+                onChange={(e) => { setPhone(formatPhoneInput(e.target.value)); setPhoneError(null); }}
+                autoComplete="tel" autoFocus maxLength={24} />
+              {(() => {
+                const parsed = phone.trim() ? parsePhoneNumber(phone) : null;
+                return parsed?.countryName && parsed.valid ? (
+                  <div className="text-[11.5px] text-[var(--tx-faint)] mb-2 -mt-1">{parsed.countryName} · {parsed.formatted}</div>
+                ) : null;
+              })()}
               {phoneError && (
                 <div className="rounded-xl px-3.5 py-2.5 mt-3 mb-3 text-[13px] font-semibold notice-error">
                   {phoneError}
@@ -1135,10 +1233,10 @@ function SettingsScreenInner() {
                     {__t("Удалить")}</GlassButton>
                 )}
                 <GlassButton variant="primary" className="flex-1" onClick={async () => {
-                  if (!/^\+\d{7,15}$/.test(phone)) { setPhoneError(__t("Введите номер в формате +79001234567")); return; }
+                  if (!/^\+\d{7,15}$/.test(normalizePhoneNumber(phone)) || !parsePhoneNumber(phone)?.valid) { setPhoneError(__t("Введите корректный номер с кодом страны")); return; }
                   setPhoneBusy(true); setPhoneError(null);
                   try {
-                    await setPhoneNumber(phone);
+                    await setPhoneNumber(normalizePhoneNumber(phone));
                     setPhoneModalOpen(false);
                   } catch (e) { setPhoneError(e instanceof Error ? e.message : __t("Ошибка сохранения")); }
                   finally { setPhoneBusy(false); }
@@ -1278,6 +1376,34 @@ function SettingsScreenInner() {
           </div>
         </div>
       </ModalPortal>
+    )}
+    {pinChannelOpen && (
+      <ModalShell onClose={() => setPinChannelOpen(false)} width={420}>
+        <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-1 flex items-center gap-2"><IconMegaphone size={18} /> {__t("Закреплённый канал")}</div>
+        <p className="text-[12.5px] text-[var(--tx-dim)] mb-3 leading-relaxed">
+          {__t("Закрепить можно только свой публичный канал. Он появится в вашем профиле отдельной карточкой.")}
+        </p>
+        {myPublicChannels.length === 0 ? (
+          <p className="text-[13px] text-[var(--tx-faint)] py-4 text-center">{__t("У вас пока нет публичных каналов, где вы владелец.")}</p>
+        ) : (
+          <div className="space-y-1.5 max-h-[50dvh] overflow-y-auto scroll-slim">
+            {myPublicChannels.map((c) => (
+              <button key={c.id} type="button" onClick={() => void selectPinnedChannel(c.id)}
+                className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left control-motion cursor-pointer ${pinnedChannelId === c.id ? "glass-soft !border-[var(--acc)]" : "glass-soft hover:border-[var(--g-border-hi)]"}`}>
+                <Avatar name={c.title} avatar={c.avatar} size={36} />
+                <span className="flex-1 min-w-0 font-bold text-[13.5px] text-[var(--tx)] truncate">{c.title}</span>
+                {pinnedChannelId === c.id && <IconCheck size={16} className="text-[var(--acc)] shrink-0" />}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex gap-2 mt-4">
+          {pinnedChannelId && (
+            <GlassButton variant="soft" className="flex-1" onClick={() => void selectPinnedChannel(null)}>{__t("Открепить")}</GlassButton>
+          )}
+          <GlassButton variant="ghost" className="flex-1" onClick={() => setPinChannelOpen(false)}>{__t("Закрыть")}</GlassButton>
+        </div>
+      </ModalShell>
     )}
     </>
   );

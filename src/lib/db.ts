@@ -6,7 +6,7 @@
  */
 import type { Database, SqlJsStatic, SqlValue } from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
-import { b64decode, b64encode, uid, sanitizeDisplayName, normalizePhoneNumber } from "./utils";
+import { b64decode, b64encode, uid, sanitizeDisplayName, normalizePhoneNumber, playUiSound } from "./utils";
 import { onlyVisibleReads, groupAllRead } from "./realtime";
 import { hashPassword, randomSaltHex } from "./crypto";
 import { createLocalDbPersistence } from "./localDbPersistence";
@@ -32,6 +32,9 @@ export interface UserRow {
   birth_date_display?: string | null;
   profile_stories_audience?: string | null;
   profile_saved_stories?: number | null;
+  profile_avatars_visibility?: string | null;
+  pinned_channel_id?: string | null;
+  pinned_channel_visibility?: string | null;
   status: string; created_at: number; last_seen: number;
   phone: string | null; phone_verified: number;
   /** Согласие с Пользовательским соглашением */
@@ -115,7 +118,7 @@ export interface SettingsRow {
 }
 export interface MessageRow {
   id: string; chat_id: string; sender_id: string;
-  kind: "text" | "image" | "file" | "voice" | "video" | "poll" | "audio" | "sticker";
+  kind: "text" | "image" | "album" | "file" | "voice" | "video" | "poll" | "audio" | "sticker" | "gif" | "location";
   text: string; file_name: string | null; file_mime: string | null; file_data: string | null;
   /** Ссылка на вложение, хранящееся файлом на сервере (/data/uploads). Приоритетнее file_data. */
   file_ref: string | null;
@@ -326,7 +329,7 @@ const SCHEMA = `
     notifications INTEGER DEFAULT 1, glass INTEGER DEFAULT 1, calls_seen INTEGER DEFAULT 0, prefs TEXT DEFAULT '{}');
   CREATE TABLE IF NOT EXISTS pinned_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
   CREATE TABLE IF NOT EXISTS drafts(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, text TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
-  CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+  CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id, option_id));
   CREATE TABLE IF NOT EXISTS pinned_messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT, pinned_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS archived_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, archived_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
   CREATE TABLE IF NOT EXISTS muted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(user_id, chat_id));
@@ -409,6 +412,9 @@ function schema(d: Database) {
     "ALTER TABLE users ADD COLUMN birth_date_display TEXT DEFAULT 'full'",
     "ALTER TABLE users ADD COLUMN profile_stories_audience TEXT DEFAULT 'all'",
     "ALTER TABLE users ADD COLUMN profile_saved_stories INTEGER DEFAULT 1",
+    "ALTER TABLE users ADD COLUMN profile_avatars_visibility TEXT DEFAULT 'all'",
+    "ALTER TABLE users ADD COLUMN pinned_channel_id TEXT",
+    "ALTER TABLE users ADD COLUMN pinned_channel_visibility TEXT DEFAULT 'all'",
     "ALTER TABLE chats ADD COLUMN video_avatar TEXT",
     "ALTER TABLE chats ADD COLUMN wallpaper TEXT",
     "ALTER TABLE messages ADD COLUMN send_at INTEGER",
@@ -418,6 +424,22 @@ function schema(d: Database) {
   ]) {
     try { d.run(sql); } catch { /* колонка уже есть */ }
   }
+  /* Миграция poll_votes на составной ключ (множественный выбор в опросах). */
+  try {
+    const infoRes = d.exec("PRAGMA table_info(poll_votes)") as Array<{ columns: string[]; values: unknown[][] }>;
+    const info = infoRes[0];
+    if (info) {
+      const nameIdx = info.columns.indexOf("name");
+      const pkIdx = info.columns.indexOf("pk");
+      const pks = info.values.filter((r) => Number(r[pkIdx]) > 0).map((r) => String(r[nameIdx])).sort();
+      if (pks.length && !(pks.length === 3 && pks.join(",") === "message_id,option_id,user_id")) {
+        d.run("ALTER TABLE poll_votes RENAME TO poll_votes_old");
+        d.run("CREATE TABLE poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id, option_id))");
+        d.run("INSERT OR IGNORE INTO poll_votes(message_id,user_id,option_id,created_at) SELECT message_id,user_id,option_id,created_at FROM poll_votes_old");
+        d.run("DROP TABLE poll_votes_old");
+      }
+    }
+  } catch { /* миграция не критична */ }
   /* Заполняем FTS5 индекс существующими сообщениями (если FTS5 поддерживается). */
   try {
     d.run("INSERT INTO messages_fts(rowid, text) SELECT rowid, text FROM messages WHERE text IS NOT NULL");
@@ -646,7 +668,9 @@ type RawUser = UserRow & { avatar: unknown; status: unknown; last_seen: unknown 
 function toUser(r: RawUser): UserRow {
   const bd = ["full", "dayMonth", "age", "hidden"].includes(String(r.birth_date_display || "")) ? String(r.birth_date_display) : "full";
   const psa = ["all", "friends", "none"].includes(String(r.profile_stories_audience || "")) ? String(r.profile_stories_audience) : "all";
-  return { ...r, avatar: typeof r.avatar === "string" ? r.avatar : null, video_avatar: typeof r.video_avatar === "string" ? r.video_avatar : null, birth_date: typeof r.birth_date === "string" && r.birth_date ? r.birth_date : null, birth_date_display: bd, profile_stories_audience: psa, profile_saved_stories: Number(r.profile_saved_stories ?? 1) ? 1 : 0, status: typeof r.status === "string" ? r.status : "", last_seen: Number(r.last_seen) || 0, phone: typeof r.phone === "string" ? r.phone : null, phone_verified: Number(r.phone_verified) || 0 };
+  const pav = ["all", "main"].includes(String(r.profile_avatars_visibility || "")) ? String(r.profile_avatars_visibility) : "all";
+  const pcv = ["all", "friends", "none"].includes(String(r.pinned_channel_visibility || "")) ? String(r.pinned_channel_visibility) : "all";
+  return { ...r, avatar: typeof r.avatar === "string" ? r.avatar : null, video_avatar: typeof r.video_avatar === "string" ? r.video_avatar : null, birth_date: typeof r.birth_date === "string" && r.birth_date ? r.birth_date : null, birth_date_display: bd, profile_stories_audience: psa, profile_saved_stories: Number(r.profile_saved_stories ?? 1) ? 1 : 0, profile_avatars_visibility: pav, pinned_channel_id: typeof r.pinned_channel_id === "string" && r.pinned_channel_id ? r.pinned_channel_id : null, pinned_channel_visibility: pcv, status: typeof r.status === "string" ? r.status : "", last_seen: Number(r.last_seen) || 0, phone: typeof r.phone === "string" ? r.phone : null, phone_verified: Number(r.phone_verified) || 0 };
 }
 function normMsg(m: Record<string, unknown>): MessageRow {
   return {
@@ -875,6 +899,9 @@ export function cachePublicUsers(rows: Array<Record<string, unknown>>): void {
           str(r.legal_version) ?? "", num(r.legal_accepted_at), num(r.is_admin),
           r.phone != null && String(r.phone).trim() ? normalizePhoneNumber(String(r.phone)) : null, num(r.phone_verified), str(r.email)]
       );
+      if ("profile_avatars_visibility" in r) d.run("UPDATE users SET profile_avatars_visibility=? WHERE id=?", [str(r.profile_avatars_visibility) || "all", id]);
+      if ("pinned_channel_id" in r) d.run("UPDATE users SET pinned_channel_id=? WHERE id=?", [str(r.pinned_channel_id), id]);
+      if ("pinned_channel_visibility" in r) d.run("UPDATE users SET pinned_channel_visibility=? WHERE id=?", [str(r.pinned_channel_visibility) || "all", id]);
     }
   });
 }
@@ -905,7 +932,7 @@ export function searchUsers(q: string, excludeId: string): UserRow[] {
     .filter((u) => u.name.toLowerCase().includes(needle) || u.username.toLowerCase().includes(needle))
     .slice(0, 30);
 }
-export function updateUserProfile(id: string, patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string; profileStoriesAudience?: string; profileSavedStories?: boolean | number }): Promise<boolean> {
+export function updateUserProfile(id: string, patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string; profileStoriesAudience?: string; profileSavedStories?: boolean | number; profileAvatarsVisibility?: string; pinnedChannelId?: string | null; pinnedChannelVisibility?: string }): Promise<boolean> {
   mutate((d) => {
     if (patch.name !== undefined) d.run("UPDATE users SET name=? WHERE id=?", [sanitizeDisplayName(patch.name), id]);
     if (patch.username !== undefined) d.run("UPDATE users SET username=? WHERE id=?", [patch.username.trim().toLowerCase(), id]);
@@ -916,10 +943,13 @@ export function updateUserProfile(id: string, patch: { name?: string; username?:
     if (patch.birthDateDisplay !== undefined) d.run("UPDATE users SET birth_date_display=? WHERE id=?", [patch.birthDateDisplay, id]);
     if (patch.profileStoriesAudience !== undefined) d.run("UPDATE users SET profile_stories_audience=? WHERE id=?", [patch.profileStoriesAudience || "all", id]);
     if (patch.profileSavedStories !== undefined) d.run("UPDATE users SET profile_saved_stories=? WHERE id=?", [patch.profileSavedStories ? 1 : 0, id]);
+    if (patch.profileAvatarsVisibility !== undefined) d.run("UPDATE users SET profile_avatars_visibility=? WHERE id=?", [patch.profileAvatarsVisibility === "main" ? "main" : "all", id]);
+    if (patch.pinnedChannelId !== undefined) d.run("UPDATE users SET pinned_channel_id=? WHERE id=?", [patch.pinnedChannelId, id]);
+    if (patch.pinnedChannelVisibility !== undefined) d.run("UPDATE users SET pinned_channel_visibility=? WHERE id=?", [patch.pinnedChannelVisibility, id]);
   });
   return net.push({
     kind: "user.patch",
-    row: { id, name: patch.name, username: patch.username, status: patch.status, avatar: patch.avatar, ...(patch.videoAvatar !== undefined ? { video_avatar: patch.videoAvatar } : {}), ...(patch.birthDate !== undefined ? { birth_date: patch.birthDate } : {}), ...(patch.birthDateDisplay !== undefined ? { birth_date_display: patch.birthDateDisplay } : {}), ...(patch.profileStoriesAudience !== undefined ? { profile_stories_audience: patch.profileStoriesAudience || "all" } : {}), ...(patch.profileSavedStories !== undefined ? { profile_saved_stories: patch.profileSavedStories ? 1 : 0 } : {}), last_seen: null },
+    row: { id, name: patch.name, username: patch.username, status: patch.status, avatar: patch.avatar, ...(patch.videoAvatar !== undefined ? { video_avatar: patch.videoAvatar } : {}), ...(patch.birthDate !== undefined ? { birth_date: patch.birthDate } : {}), ...(patch.birthDateDisplay !== undefined ? { birth_date_display: patch.birthDateDisplay } : {}), ...(patch.profileStoriesAudience !== undefined ? { profile_stories_audience: patch.profileStoriesAudience || "all" } : {}), ...(patch.profileSavedStories !== undefined ? { profile_saved_stories: patch.profileSavedStories ? 1 : 0 } : {}), ...(patch.profileAvatarsVisibility !== undefined ? { profile_avatars_visibility: patch.profileAvatarsVisibility } : {}), ...(patch.pinnedChannelId !== undefined ? { pinned_channel_id: patch.pinnedChannelId } : {}), ...(patch.pinnedChannelVisibility !== undefined ? { pinned_channel_visibility: patch.pinnedChannelVisibility } : {}), last_seen: null },
   });
 }
 export function touchLastSeen(id: string): void {
@@ -1991,10 +2021,13 @@ export function countMessages(chatId: string): number {
   const row = get<{ n: number }>("SELECT COUNT(*) n FROM messages WHERE chat_id=? AND (thread_post_id IS NULL OR thread_post_id='')", [chatId]);
   return row?.n ?? 0;
 }
-export interface ExtraData { scheduledAt?: number; delivered?: number; dur?: number; poster?: string | null; size?: number; thumb?: string | null; thumbFileId?: string | null; poll?: { question: string; options: Array<{ id: string; text: string }> } }
+export interface ExtraData { scheduledAt?: number; delivered?: number; dur?: number; poster?: string | null; size?: number; thumb?: string | null; thumbFileId?: string | null; poll?: { question: string; options: Array<{ id: string; text: string }>; multiple?: boolean; anonymous?: boolean; allowAddOptions?: boolean }; media?: Array<{ file_ref: string; thumbFileId?: string; mime?: string; name?: string; size?: number; width?: number; height?: number }>; gif?: { url: string; preview?: string; width?: number; height?: number; title?: string }; location?: { lat: number; lng: number; accuracy?: number } }
+export function parseExtraText(raw: string | null | undefined): ExtraData {
+  if (!raw) return {};
+  try { return JSON.parse(raw) as ExtraData; } catch { return {}; }
+}
 export function parseExtra(m: MessageRow): ExtraData {
-  if (!m.extra) return {};
-  try { return JSON.parse(m.extra) as ExtraData; } catch { return {}; }
+  return parseExtraText(m.extra);
 }
 export function isScheduledPending(m: MessageRow): boolean {
   const ex = parseExtra(m);
@@ -2119,7 +2152,7 @@ export function retrySend(id: string): void {
 
 export function sendMessage(args: {
   chatId: string; senderId: string; senderName: string;
-  kind: "text" | "image" | "file" | "voice" | "video" | "poll" | "audio" | "sticker";
+  kind: "text" | "image" | "album" | "file" | "voice" | "video" | "poll" | "audio" | "sticker" | "gif" | "location";
   text?: string; fileName?: string; fileMime?: string; fileData?: string;
   /** Большой файл: уходит потоково по частям (Blob), в локальную БД не кладётся (иначе OOM/переполнение). */
   fileBlob?: Blob;
@@ -2139,6 +2172,9 @@ export function sendMessage(args: {
   const preview =
     args.kind === "sticker" ? __t("Стикер") :
     args.kind === "image" ? __t("Фотография") + (row.text ? ` · ${row.text}` : "") :
+    args.kind === "album" ? (() => { try { const ex = JSON.parse(args.extra || "{}") as { media?: unknown[] }; return __t("Альбом · {0} фото", { 0: Array.isArray(ex.media) ? ex.media.length : 0 }); } catch { return __t("Альбом"); } })() :
+    args.kind === "gif" ? "GIF" + (row.text ? ` · ${row.text}` : "") :
+    args.kind === "location" ? __t("Геолокация") :
     args.kind === "voice" ? __t("Голосовое сообщение") :
     args.kind === "video" ? __t("Видеосообщение") :
     args.kind === "poll" ? __t("Опрос") :
@@ -2163,6 +2199,7 @@ export function sendMessage(args: {
     args.fileBlob ? { blob: args.fileBlob, size: args.fileBlob.size } : null,
     args.fileBlob || (args.fileData && args.fileData.length > 1024 * 1024) ? makeProgressCb(row.id) : undefined)
     .then(async (ok) => { uploadProgress.delete(row.id); if (ok && args.fileBlob) await idbDelBlob(row.id); return ok; });
+  if (args.senderId === currentUser) { try { playUiSound("send"); } catch { /* без звука */ } }
   const chatReady = directChatReady.get(row.chat_id);
   trackPush(row.id, chatReady ? chatReady.then(pushMsg, pushMsg) : pushMsg());
   return row;
@@ -2418,15 +2455,38 @@ export function pollVotesForChat(chatId: string): VoteRow[] {
   return all<VoteRow>("SELECT v.* FROM poll_votes v JOIN messages m ON m.id=v.message_id WHERE m.chat_id=?", [chatId]);
 }
 export function vote(messageId: string, userId: string, optionId: string): void {
-  const existing = get<{ option_id: string }>("SELECT option_id FROM poll_votes WHERE message_id=? AND user_id=?", [messageId, userId]);
-  if (existing && existing.option_id === optionId) {
-    mutate((d) => d.run("DELETE FROM poll_votes WHERE message_id=? AND user_id=?", [messageId, userId]));
-    net.push({ kind: "vote.del", message_id: messageId, user_id: userId });
+  const msg = get<{ extra: string | null }>("SELECT extra FROM messages WHERE id=?", [messageId]);
+  let multiple = false;
+  try { multiple = !!parseExtraText(msg?.extra).poll?.multiple; } catch { /* noop */ }
+  const mine = all<{ option_id: string }>("SELECT option_id FROM poll_votes WHERE message_id=? AND user_id=?", [messageId, userId]);
+  const has = mine.some((v) => v.option_id === optionId);
+  const nowTs = Date.now();
+  if (has) {
+    mutate((d) => d.run("DELETE FROM poll_votes WHERE message_id=? AND user_id=? AND option_id=?", [messageId, userId, optionId]));
+    net.push({ kind: "vote.del", message_id: messageId, user_id: userId, option_id: optionId });
   } else {
-    const nowTs = Date.now();
-    mutate((d) => d.run("INSERT OR REPLACE INTO poll_votes(message_id,user_id,option_id,created_at) VALUES(?,?,?,?)", [messageId, userId, optionId, nowTs]));
+    mutate((d) => {
+      if (!multiple) d.run("DELETE FROM poll_votes WHERE message_id=? AND user_id=?", [messageId, userId]);
+      d.run("INSERT OR REPLACE INTO poll_votes(message_id,user_id,option_id,created_at) VALUES(?,?,?,?)", [messageId, userId, optionId, nowTs]);
+    });
     net.push({ kind: "vote.set", message_id: messageId, user_id: userId, option_id: optionId, created_at: nowTs });
   }
+}
+/** Добавить свой вариант в уже отправленный опрос (если автор не запретил). */
+export function addPollOption(messageId: string, _userId: string, rawText: string): boolean {
+  const text = String(rawText || "").trim().replace(/\s+/g, " ").slice(0, 300);
+  if (!text) return false;
+  const msg = get<{ kind: string; extra: string | null }>("SELECT kind, extra FROM messages WHERE id=?", [messageId]);
+  if (!msg || msg.kind !== "poll") return false;
+  const ex = parseExtraText(msg.extra);
+  const poll = ex.poll;
+  if (!poll || !Array.isArray(poll.options) || poll.allowAddOptions === false || poll.options.length >= 20) return false;
+  if (poll.options.some((o) => o.text.trim().toLowerCase() === text.toLowerCase())) return false;
+  const optionId = "o" + uid().replace(/-/g, "").slice(0, 10);
+  const nextExtra = JSON.stringify({ ...ex, poll: { ...poll, options: [...poll.options, { id: optionId, text }] } });
+  mutate((d) => d.run("UPDATE messages SET extra=? WHERE id=?", [nextExtra, messageId]));
+  net.push({ kind: "poll.addOption", message_id: messageId, option_id: optionId, text });
+  return true;
 }
 
 /* ---------- закреплённые сообщения ---------- */
@@ -2951,12 +3011,33 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
     case "draft.del":
       d.run("DELETE FROM drafts WHERE user_id=? AND chat_id=?", [str(g(o, "user_id")), str(g(o, "chat_id"))]);
       break;
-    case "vote.set":
-      d.run("INSERT OR REPLACE INTO poll_votes(message_id,user_id,option_id,created_at) VALUES(?,?,?,?)", [str(g(o, "message_id")), str(g(o, "user_id")), str(g(o, "option_id")), num(g(o, "created_at"))]);
+    case "vote.set": {
+      const mid = str(g(o, "message_id")), uidVal = str(g(o, "user_id")), oid = str(g(o, "option_id"));
+      let multiple = false;
+      try { const m = get<{ extra: string | null }>("SELECT extra FROM messages WHERE id=?", [mid]); multiple = !!parseExtraText(m?.extra).poll?.multiple; } catch { /* noop */ }
+      if (!multiple) d.run("DELETE FROM poll_votes WHERE message_id=? AND user_id=?", [mid, uidVal]);
+      d.run("INSERT OR REPLACE INTO poll_votes(message_id,user_id,option_id,created_at) VALUES(?,?,?,?)", [mid, uidVal, oid, num(g(o, "created_at"))]);
       break;
-    case "vote.del":
-      d.run("DELETE FROM poll_votes WHERE message_id=? AND user_id=?", [str(g(o, "message_id")), str(g(o, "user_id"))]);
+    }
+    case "vote.del": {
+      const mid = str(g(o, "message_id")), uidVal = str(g(o, "user_id"));
+      const oid = g(o, "option_id");
+      if (oid != null && String(oid)) d.run("DELETE FROM poll_votes WHERE message_id=? AND user_id=? AND option_id=?", [mid, uidVal, String(oid)]);
+      else d.run("DELETE FROM poll_votes WHERE message_id=? AND user_id=?", [mid, uidVal]);
       break;
+    }
+    case "poll.addOption": {
+      const mid = str(g(o, "message_id")), oid = str(g(o, "option_id")), text = String(g(o, "text") ?? "").trim();
+      if (!mid || !oid || !text) break;
+      const m = get<{ kind: string; extra: string | null }>("SELECT kind, extra FROM messages WHERE id=?", [mid]);
+      if (!m || m.kind !== "poll") break;
+      const ex = parseExtraText(m.extra);
+      const poll = ex.poll;
+      if (!poll || !Array.isArray(poll.options) || poll.options.some((x) => x.id === oid) || poll.options.length >= 20) break;
+      const nextExtra = JSON.stringify({ ...ex, poll: { ...poll, options: [...poll.options, { id: oid, text }] } });
+      d.run("UPDATE messages SET extra=? WHERE id=?", [nextExtra, mid]);
+      break;
+    }
     case "pinmsg.add": {
       const r = (o.row ?? o) as Record<string, unknown>;
       /* Если сообщение скрыто у меня (удалено только для меня) — не возвращаем его в закрепы. */
@@ -3044,6 +3125,12 @@ function applyOpLocal(o: SyncOpLike, d: Database): void {
       if ("profileStoriesAudience" in r && r.profileStoriesAudience !== undefined) d.run("UPDATE users SET profile_stories_audience=? WHERE id=?", [str(r.profileStoriesAudience) || "all", str(r.id)]);
       if ("profile_saved_stories" in r && r.profile_saved_stories !== undefined) d.run("UPDATE users SET profile_saved_stories=? WHERE id=?", [num(r.profile_saved_stories) ? 1 : 0, str(r.id)]);
       if ("profileSavedStories" in r && r.profileSavedStories !== undefined) d.run("UPDATE users SET profile_saved_stories=? WHERE id=?", [r.profileSavedStories ? 1 : 0, str(r.id)]);
+      if ("profile_avatars_visibility" in r) d.run("UPDATE users SET profile_avatars_visibility=? WHERE id=?", [str(r.profile_avatars_visibility) === "main" ? "main" : "all", str(r.id)]);
+      if ("profileAvatarsVisibility" in r) d.run("UPDATE users SET profile_avatars_visibility=? WHERE id=?", [str(r.profileAvatarsVisibility) === "main" ? "main" : "all", str(r.id)]);
+      if ("pinned_channel_id" in r) d.run("UPDATE users SET pinned_channel_id=? WHERE id=?", [str(r.pinned_channel_id), str(r.id)]);
+      if ("pinnedChannelId" in r) d.run("UPDATE users SET pinned_channel_id=? WHERE id=?", [str(r.pinnedChannelId), str(r.id)]);
+      if ("pinned_channel_visibility" in r) d.run("UPDATE users SET pinned_channel_visibility=? WHERE id=?", [str(r.pinned_channel_visibility) || "all", str(r.id)]);
+      if ("pinnedChannelVisibility" in r) d.run("UPDATE users SET pinned_channel_visibility=? WHERE id=?", [str(r.pinnedChannelVisibility) || "all", str(r.id)]);
       break;
     }
     case "settings.upsert": {
@@ -3244,7 +3331,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
       }
     }
     const ins = {
-      user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,phone,phone_verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+      user: db.prepare("INSERT OR REPLACE INTO users(id,name,username,pass_hash,salt,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,profile_avatars_visibility,pinned_channel_id,pinned_channel_visibility,status,created_at,last_seen,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,phone,phone_verified) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
       chat: db.prepare("INSERT OR REPLACE INTO chats(id,type,title,avatar,video_avatar,wallpaper,description,privacy,invite_link,created_by,created_at,auto_delete_timer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"),
       member: db.prepare("INSERT OR REPLACE INTO chat_members(chat_id,user_id,role,tag,joined_at) VALUES(?,?,?,?,?)"),
       msg: db.prepare("INSERT OR REPLACE INTO messages(id,chat_id,sender_id,kind,text,file_name,file_mime,file_data,file_ref,created_at,reply_to,edited,forwarded_from,extra,send_at,ttl,thread_post_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
@@ -3276,7 +3363,7 @@ async function importSnapshotInner(s: net.Snapshot): Promise<void> {
     for (let i = 0; i < s.users.length; i += 200) {
       for (let j = i; j < Math.min(i + 200, s.users.length); j++) {
         const u = s.users[j];
-        ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.video_avatar), str(u.birth_date), str(u.birth_date_display) || "full", str(u.profile_stories_audience) || "all", num(u.profile_saved_stories ?? 1) ? 1 : 0, str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin), u.phone != null && String(u.phone).trim() ? normalizePhoneNumber(String(u.phone)) : null, num(u.phone_verified)]);
+        ins.user.run([str(u.id), str(u.name), str(u.username), str(u.pass_hash) ?? "", str(u.salt) ?? "", str(u.avatar), str(u.video_avatar), str(u.birth_date), str(u.birth_date_display) || "full", str(u.profile_stories_audience) || "all", num(u.profile_saved_stories ?? 1) ? 1 : 0, ["all", "main"].includes(String(u.profile_avatars_visibility || "")) ? String(u.profile_avatars_visibility) : "all", str(u.pinned_channel_id), ["all", "friends", "none"].includes(String(u.pinned_channel_visibility || "")) ? String(u.pinned_channel_visibility) : "all", str(u.status) ?? "", num(u.created_at), num(u.last_seen), num(u.terms_accepted), num(u.privacy_accepted), str(u.legal_version) ?? "", num(u.legal_accepted_at), num(u.is_admin), u.phone != null && String(u.phone).trim() ? normalizePhoneNumber(String(u.phone)) : null, num(u.phone_verified)]);
       }
       if (i + 200 < s.users.length) await yieldToMain();
     }

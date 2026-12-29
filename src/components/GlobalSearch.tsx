@@ -7,6 +7,7 @@ import { snippetAroundMatch, textMatches } from "../lib/search";
 import { Avatar, IconBack, IconChats, IconCheck, IconClose, IconMegaphone, IconMessageCircle, IconSearch, IconUsers } from "./ui";
 import HighlightText from "./HighlightText";
 import { formatListTime } from "../lib/utils";
+import { clearSearchHistory, loadSearchHistory, recordSearchQuery, recordSearchVisit, removeSearchQuery, removeSearchVisit, type SearchHistory } from "../lib/searchHistory";
 
 import { translate as __t } from "../lib/i18n";
 
@@ -45,6 +46,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
   const [serverMessageHits, setServerMessageHits] = useState<{ q: string; rows: db.MessageSearchHit[] } | null>(null);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [joiningId, setJoiningId] = useState<string | null>(null);
+  const [history, setHistory] = useState<SearchHistory>(() => (user ? loadSearchHistory(user.id) : { queries: [], visits: [] }));
   const inputRef = useRef<HTMLInputElement>(null);
   const seqRef = useRef(0);
   const peopleSeqRef = useRef(0);
@@ -61,6 +63,19 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
     window.addEventListener("maxandra:focus-search-input", onFocus);
     return () => { window.clearTimeout(t); window.removeEventListener("maxandra:focus-search-input", onFocus); };
   }, []);
+
+  useEffect(() => {
+    if (user) setHistory(loadSearchHistory(user.id));
+  }, [user?.id]);
+
+  const rememberQuery = (value = debounced) => {
+    if (!user || !value.trim()) return;
+    setHistory(recordSearchQuery(user.id, value));
+  };
+  const rememberVisit = (visit: Parameters<typeof recordSearchVisit>[1]) => {
+    if (!user) return;
+    setHistory(recordSearchVisit(user.id, { ...visit, query: visit.query ?? debounced }));
+  };
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebounced(query.trim()), 250);
@@ -172,11 +187,21 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
 
   const openPerson = (otherId: string) => {
     if (!user) return;
+    const person = people.find((p) => p.id === otherId);
     const cid = db.openDirectChat(user.id, otherId);
+    if (person) rememberVisit({ kind: "user", id: otherId, title: db.getContactName(otherId) ?? person.name, subtitle: `@${person.username}` });
     openChat(cid);
   };
 
-  const joinAndOpen = async (item: { id: string; invite_link: string | null; joined: number | null; title: string }) => {
+  const openChatResult = (c: db.ChatListItem, highlight?: string) => {
+    const title = c.type === "direct" && !c.other ? __t("Избранное") : c.type === "direct" ? (c.other ? db.displayName(c.other) : __t("Диалог")) : c.title;
+    const subtitle = c.type === "direct" ? (c.other?.username ? `@${c.other.username}` : undefined) : (c.type === "channel" ? __t("канал") : __t("группа"));
+    rememberVisit({ kind: "chat", id: c.id, title, subtitle });
+    openChat(c.id, highlight ? { highlight } : undefined);
+  };
+
+  const joinAndOpen = async (item: { id: string; invite_link: string | null; joined: number | null; title: string; type?: string }) => {
+    rememberVisit({ kind: "chat", id: item.id, title: item.title, subtitle: item.type === "channel" ? __t("канал") : __t("группа") });
     if (item.joined) {
       openChat(item.id);
       return;
@@ -234,6 +259,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
             aria-label={__t("Глобальный поиск")}
             onKeyDown={(e) => {
               if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (query) setQuery(""); else closePage(); }
+              if (e.key === "Enter" && query.trim()) { rememberQuery(query.trim()); }
             }}
             className="field pl-10 pr-10"
             placeholder={__t("Люди, чаты, группы, каналы и сообщения…")} autoComplete="off" />
@@ -262,11 +288,55 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
       <div className="flex-1 min-h-0 overflow-y-auto scroll-slim w-full max-w-[820px] mx-auto px-2 pb-[calc(20px+env(safe-area-inset-bottom))]">
         {!debounced ? (
           <div className="px-3 py-4">
+            {(history.visits.length > 0 || history.queries.length > 0) && (
+              <div className="mb-4" data-search-history>
+                <div className="flex items-center justify-between gap-2 mb-1.5 px-1">
+                  <span className="text-[12px] font-bold text-[var(--tx-faint)]">{__t("Недавние поиски и переходы")}</span>
+                  <button type="button" onClick={() => { if (user) setHistory(clearSearchHistory(user.id)); }}
+                    className="text-[11.5px] font-bold text-[var(--acc)] hover:underline cursor-pointer">{__t("Очистить")}</button>
+                </div>
+                {history.queries.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 px-1 mb-2">
+                    {history.queries.map((q) => (
+                      <span key={q} className="inline-flex items-center gap-1 rounded-full glass-soft pl-2.5 pr-1 py-1 text-[12px] text-[var(--tx)]">
+                        <button type="button" onClick={() => { setQuery(q); inputRef.current?.focus(); }} className="max-w-[180px] truncate cursor-pointer" title={q}>{q}</button>
+                        <button type="button" aria-label={__t("Убрать из недавних")} title={__t("Убрать")}
+                          onClick={() => { if (user) setHistory(removeSearchQuery(user.id, q)); }}
+                          className="p-0.5 rounded-full text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={12} /></button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {history.visits.length > 0 && (
+                  <div className="space-y-0.5">
+                    {history.visits.map((v) => (
+                      <div key={v.kind + v.id} className="flex items-center gap-1 rounded-2xl hover:bg-[var(--g-hover)]">
+                        <button type="button" onClick={() => {
+                          if (v.kind === "user") openPerson(v.id);
+                          else openChat(v.id);
+                        }} className="flex-1 min-w-0 flex items-center gap-3 px-2 py-2 text-left cursor-pointer">
+                          <span className="shrink-0 w-[34px] h-[34px] rounded-full glass-soft flex items-center justify-center text-[var(--acc)]">
+                            {v.kind === "chat" ? <IconChats size={16} /> : <IconMessageCircle size={16} />}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-bold text-[13px] text-[var(--tx)] truncate">{v.title}</span>
+                            {v.subtitle && <span className="block text-[11.5px] text-[var(--tx-faint)] truncate">{v.subtitle}{v.query ? ` · ${v.query}` : ""}</span>}
+                          </span>
+                        </button>
+                        <button type="button" aria-label={__t("Убрать из недавних")}
+                          onClick={() => { if (user) setHistory(removeSearchVisit(user.id, v.kind, v.id)); }}
+                          className="p-2 mr-1 rounded-full text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={14} /></button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="text-[12px] font-bold text-[var(--tx-faint)] mb-1.5 px-1">{__t("Недавние чаты")}</div>
             {myChats.slice(0, 8).map((c) => (
-              <SearchChatRow key={c.id} c={c} query="" onOpen={() => openChat(c.id)} />
+              <SearchChatRow key={c.id} c={c} query="" onOpen={() => openChatResult(c)} />
             ))}
-            {myChats.length === 0 && (
+            {myChats.length === 0 && !history.visits.length && (
               <p className="text-[13px] text-[var(--tx-dim)] px-1 py-2">{__t("Введите имя, логин, телефон или текст сообщения, чтобы искать по всем чатам.")}</p>
             )}
             {publicGroups.length > 0 && (
@@ -352,7 +422,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
             {showChats && (myDirects.length > 0 || (tab === "chats" && myChats.length > 0)) && (
               <Section title={__t("Мои чаты")}>
                 {(tab === "chats" ? myChats : myDirects).map((c) => (
-                  <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChat(c.id)} />
+                  <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChatResult(c)} />
                 ))}
               </Section>
             )}
@@ -360,7 +430,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
             {showGroups && (myGroups.length > 0 || publicGroups.length > 0) && (
               <Section title={__t("Группы")}>
                 {myGroups.map((c) => (
-                  <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChat(c.id)} />
+                  <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChatResult(c)} />
                 ))}
                 {publicGroups.filter((g) => !myGroups.some((c) => c.id === g.id)).map((g) => (
                   <button key={g.id} onClick={() => void joinAndOpen(g)} data-public-group={g.id}
@@ -387,7 +457,7 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
             {showChannels && (myChannels.length > 0 || publicChannels.length > 0) && (
               <Section title={__t("Каналы")}>
                 {myChannels.map((c) => (
-                  <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChat(c.id)} />
+                  <SearchChatRow key={c.id} c={c} query={debounced} onOpen={() => openChatResult(c)} />
                 ))}
                 {publicChannels.filter((ch) => !myChannels.some((c) => c.id === ch.id)).map((ch) => (
                   <button key={ch.id} onClick={() => void joinAndOpen(ch)} data-public-channel={ch.id}
@@ -414,7 +484,10 @@ export default function GlobalSearch({ onBack }: { onBack?: () => void }) {
             {showMessages && (messages.length > 0 || (tab === "messages" && messagesLoading)) && (
               <Section title={__t("Сообщения{0}", { 0: messages.length ? ` · ${messages.length}` : "" })}>
                 {messages.map((m) => (
-                  <button key={m.id} onClick={() => openChat(m.chat_id, { highlight: m.id })}
+                  <button key={m.id} onClick={() => {
+                    rememberVisit({ kind: "chat", id: m.chat_id, title: m.chat_title || __t("Чат"), subtitle: (m.text || "").slice(0, 80) });
+                    openChat(m.chat_id, { highlight: m.id });
+                  }}
                     className="w-full flex items-start gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-[var(--g-hover)] cursor-pointer">
                     <span className="shrink-0 w-[42px] h-[42px] rounded-full glass-soft flex items-center justify-center text-[var(--acc)]">
                       <IconMessageCircle size={18} />

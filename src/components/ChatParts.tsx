@@ -10,10 +10,11 @@ import type { PlayerTrack } from "../lib/globalPlayer";
 import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import { stickerImageSrc, stickerLottieSrc, stickerPreviewText, stickerAnimationClass } from "../lib/stickers";
 import { LottieSticker } from "./LottieSticker";
-import { dataUrlBytes, formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor } from "../lib/utils";
+import { dataUrlBytes, formatBytes, formatDayLabel, formatDuration, formatTime, gradientFor, playUiSound } from "../lib/utils";
+import { tokenizeRichText, type RichTextNode } from "../lib/richText";
 import { translate } from "../lib/i18n";
 import {
-  Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMic,
+  Avatar, GlassButton, IconAlert, IconCheck, IconChecks, IconClock, IconClose, IconDownload, IconFileText, IconForward, IconImage, IconMapPin, IconMic,
   IconMicOff, IconPin, IconPictureInPicture, IconPlay, IconReply, IconTrash, IconVideo, IconVolume, IconVolumeOff, MenuRow, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
 } from "./ui";
 
@@ -147,6 +148,41 @@ export function renderLinked(text: string): ReactNode {
     // For non-URL parts, highlight @mentions
     return highlightMentions(part);
   });
+}
+
+/** Расширенное форматирование сообщения (жирный/курсив/подчёркнутый/моно/шрифт/ссылки),
+ *  поверх обычных ссылок и @упоминаний. */
+export function renderRichText(text: string): ReactNode {
+  const nodes = tokenizeRichText(text);
+  const renderNodes = (list: RichTextNode[], prefix: string): ReactNode[] =>
+    list.map((n, i) => {
+      const key = `${prefix}-${i}`;
+      if (n.type === "text") return <span key={key}>{renderLinked(n.text || "")}</span>;
+      const children = renderNodes(n.children || [], key);
+      if (n.type === "link") {
+        const href = n.href || "#";
+        const internal = href.startsWith("/");
+        if (internal) {
+          return (
+            <a key={key} href={href} onClick={(e) => { e.preventDefault(); e.stopPropagation(); router.navigate(href); }}
+              className="text-inherit font-semibold underline decoration-current decoration-1 underline-offset-2 break-all hover:opacity-80 cursor-pointer">{children}</a>
+          );
+        }
+        return (
+          <a key={key} href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+            className="text-[var(--acc)] font-semibold underline decoration-current decoration-1 underline-offset-2 break-all hover:opacity-80">{children}</a>
+        );
+      }
+      if (n.type === "bold") return <strong key={key} className="font-bold">{children}</strong>;
+      if (n.type === "italic") return <em key={key} className="italic">{children}</em>;
+      if (n.type === "underline") return <u key={key} className="underline underline-offset-2">{children}</u>;
+      if (n.type === "strike") return <s key={key} className="line-through opacity-80">{children}</s>;
+      if (n.type === "mono") return <code key={key} className="font-mono rounded px-1 py-0.5" style={{ background: "var(--g-hover)", fontSize: "0.92em" }}>{children}</code>;
+      if (n.type === "serif") return <span key={key} style={{ fontFamily: "Georgia, 'Times New Roman', serif" }}>{children}</span>;
+      if (n.type === "large") return <span key={key} style={{ fontSize: "1.22em", fontWeight: 600, lineHeight: 1.3 }}>{children}</span>;
+      return <span key={key}>{children}</span>;
+    });
+  return <>{renderNodes(nodes, "rt")}</>;
 }
 
 function highlightMentions(text: string): ReactNode {
@@ -527,40 +563,170 @@ export function VideoCircle({ src, dur, poster }: { src: string; dur: number; po
   );
 }
 
+/* ---------- альбом (несколько медиа в одном пузыре) ---------- */
+export interface AlbumItem { file_ref: string; thumbFileId?: string; mime?: string; name?: string; size?: number; width?: number; height?: number }
+function useFileRefUrl(ref: string | null | undefined): string | null {
+  const [url, setUrl] = useState<string | null>(() => (ref ? db.attachmentUrl({ file_ref: ref }) : null));
+  useEffect(() => {
+    if (!ref) { setUrl(null); return; }
+    const upd = () => setUrl(db.attachmentUrl({ file_ref: ref }));
+    upd();
+    return db.subscribeFileUrlReady(ref, upd);
+  }, [ref]);
+  return url;
+}
+function AlbumTile({ item, single, more, autoLoad, mine, onOpen }: { item: AlbumItem; single: boolean; more: number; autoLoad: boolean; mine: boolean; onOpen: (src?: string) => void }) {
+  const [unlocked, setUnlocked] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const mainUrl = useFileRefUrl(item.file_ref);
+  const thumbUrl = useFileRefUrl(item.thumbFileId || null);
+  const src = thumbUrl || mainUrl;
+  const allow = autoLoad || mine || unlocked;
+  const hClass = single ? "max-h-[280px] min-h-[120px]" : "aspect-square";
+  if (!allow) {
+    return (
+      <button type="button" onClick={(e) => { e.stopPropagation(); setUnlocked(true); }} aria-label={__t("Загрузить фото")}
+        className={`${hClass} w-full rounded-xl border border-[rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1 text-[11px] text-[var(--tx-faint)] cursor-pointer`}
+        style={{ background: "color-mix(in srgb, var(--tx-faint) 10%, transparent)" }}>
+        <IconImage size={20} /><span>{__t("Фото")}</span><span>{__t("Нажмите, чтобы загрузить")}</span>
+      </button>
+    );
+  }
+  return (
+    <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(mainUrl || thumbUrl || undefined); }}
+      className={`relative ${hClass} w-full rounded-xl overflow-hidden border border-[rgba(255,255,255,0.14)] bg-black/20 cursor-zoom-in block`}
+      aria-label={__t("Открыть фото")}>
+      {src && !failed ? (
+        <img src={src} alt={item.name || __t("Фото")} loading="lazy" decoding="async"
+          onError={() => { if (thumbUrl && src !== mainUrl) setFailed(true); }}
+          className={`w-full h-full ${single ? "object-contain max-h-[280px]" : "object-cover"}`} />
+      ) : (
+        <span className="absolute inset-0 flex items-center justify-center text-[11px] text-[var(--tx-faint)]"><IconImage size={22} /></span>
+      )}
+      {more > 0 && (
+        <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-white text-[22px] font-bold">+{more}</span>
+      )}
+    </button>
+  );
+}
+export function AlbumBubble({ m, mine, autoLoadMedia, onImage }: { m: db.MessageRow; mine: boolean; autoLoadMedia: boolean; onImage: (src?: string) => void }) {
+  const ex = db.parseExtra(m);
+  const raw = Array.isArray(ex.media) ? ex.media : [];
+  const items = raw.filter((x): x is AlbumItem => !!x && typeof x === "object" && typeof (x as AlbumItem).file_ref === "string");
+  if (!items.length) return null;
+  const visible = items.slice(0, 4);
+  const single = items.length === 1;
+  return (
+    <div className={`grid gap-1.5 mb-1 w-full min-w-0 ${single ? "grid-cols-1 max-w-[270px]" : "grid-cols-2 max-w-[280px]"}`} data-album-count={items.length}>
+      {visible.map((item, i) => (
+        <AlbumTile key={item.file_ref + i} item={item} single={single} autoLoad={autoLoadMedia} mine={mine}
+          more={i === visible.length - 1 ? Math.max(0, items.length - visible.length) : 0} onOpen={onImage} />
+      ))}
+    </div>
+  );
+}
+
+/* ---------- GIF ---------- */
+export function GifBubble({ m, onImage }: { m: db.MessageRow; onImage: (src?: string) => void }) {
+  const ex = db.parseExtra(m);
+  const gif = ex.gif;
+  if (!gif || typeof gif.url !== "string" || !/^https:\/\//i.test(gif.url)) return null;
+  return (
+    <div className="mb-1 max-w-[240px]" data-gif-bubble>
+      <button type="button" onClick={(e) => { e.stopPropagation(); onImage(gif.url); }} className="block rounded-xl overflow-hidden border border-[rgba(255,255,255,0.14)] bg-black/20 cursor-zoom-in">
+        <img src={gif.url} alt={gif.title || "GIF"} loading="lazy" decoding="async" className="block max-w-full max-h-[260px] w-auto h-auto" />
+      </button>
+      <div className="text-[10.5px] font-bold text-[var(--tx-faint)] mt-1 px-0.5">GIF{gif.title ? ` · ${gif.title}` : ""}</div>
+    </div>
+  );
+}
+
+/* ---------- геолокация ---------- */
+export function LocationBubble({ m }: { m: db.MessageRow }) {
+  const ex = db.parseExtra(m);
+  const loc = ex.location;
+  if (!loc || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lng))) return null;
+  const lat = Number(loc.lat), lng = Number(loc.lng);
+  const mapUrl = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`;
+  return (
+    <div className="w-full min-w-[220px] max-w-[290px] rounded-xl overflow-hidden border border-[var(--g-border)] bg-[var(--g-hover)]" data-location-bubble>
+      <div className="h-20 relative flex items-center justify-center" style={{ background: "color-mix(in srgb, var(--acc) 22%, var(--bg-1))" }}>
+        <span className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--acc-ink)]" style={{ background: "var(--acc)" }}><IconMapPin size={20} /></span>
+      </div>
+      <div className="px-3 py-2.5">
+        <div className="font-bold text-[13px] text-[var(--tx)]">{__t("Геолокация")}</div>
+        <div className="text-[11.5px] text-[var(--tx-dim)] mt-0.5 font-mono">{lat.toFixed(6)}, {lng.toFixed(6)}</div>
+        {Number(loc.accuracy) > 0 && <div className="text-[10.5px] text-[var(--tx-faint)] mt-0.5">{__t("Точность")}: ±{Math.round(Number(loc.accuracy))} {__t("м")}</div>}
+        <a href={mapUrl} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+          className="inline-flex items-center gap-1 mt-2 text-[12px] font-bold text-[var(--acc)] underline underline-offset-2">{__t("Открыть на карте")}</a>
+      </div>
+    </div>
+  );
+}
+
 /* ---------- опрос ---------- */
-export function PollBubble({ m, meId, votes, onVote }: { m: db.MessageRow; meId: string; votes: db.VoteRow[]; onVote: (optionId: string) => void }) {
+export function PollBubble({ m, meId, votes, onVote, onAddOption }: { m: db.MessageRow; meId: string; votes: db.VoteRow[]; onVote: (optionId: string) => void; onAddOption?: (text: string) => void }) {
   const ex = db.parseExtra(m);
   const rawPoll = ex.poll as unknown;
+  const [newOption, setNewOption] = useState("");
   if (!rawPoll || typeof rawPoll !== "object" || Array.isArray(rawPoll)) return null;
-  const poll = rawPoll as { question?: unknown; options?: unknown };
+  const poll = rawPoll as { question?: unknown; options?: unknown; multiple?: unknown; anonymous?: unknown; allowAddOptions?: unknown };
   const question = typeof poll.question === "string" ? poll.question : "";
   type PollOption = { id: string; text: string };
   const options = Array.isArray(poll.options)
     ? poll.options.filter((o: unknown): o is PollOption => !!o && typeof o === "object" && typeof (o as PollOption).id === "string" && typeof (o as PollOption).text === "string")
     : [];
   if (!options.length) return null;
+  const multiple = !!poll.multiple;
+  const anonymous = !!poll.anonymous;
+  const canAdd = poll.allowAddOptions !== false && !!onAddOption && options.length < 20;
   const total = votes.length;
-  const myVote = votes.find((v) => v.user_id === meId)?.option_id ?? null;
+  const myOptionIds = new Set(votes.filter((v) => v.user_id === meId).map((v) => v.option_id));
+  const submitOption = () => {
+    const text = newOption.trim();
+    if (!text || !onAddOption) return;
+    onAddOption(text);
+    setNewOption("");
+  };
   return (
-    <div className="w-full min-w-0 max-w-[280px]">
-      <div className="font-bold text-[14.5px] text-[var(--tx)] mb-2 [overflow-wrap:anywhere]">{question}</div>
+    <div className="w-full min-w-0 max-w-[290px]">
+      <div className="font-bold text-[14.5px] text-[var(--tx)] mb-1 [overflow-wrap:anywhere]">{question}</div>
+      {(multiple || anonymous) && (
+        <div className="flex flex-wrap gap-1 mb-2">
+          {multiple && <span className="rounded-full glass-soft px-2 py-0.5 text-[10.5px] font-bold text-[var(--acc)]">{__t("Несколько вариантов")}</span>}
+          {anonymous && <span className="rounded-full glass-soft px-2 py-0.5 text-[10.5px] font-bold text-[var(--tx-dim)]">{__t("Анонимный опрос")}</span>}
+          {multiple && <span className="rounded-full glass-soft px-2 py-0.5 text-[10.5px] font-bold text-[var(--tx-dim)]">{__t("Можно выбрать несколько")}</span>}
+        </div>
+      )}
       <div className="space-y-1.5">
         {options.map((o) => {
           const n = votes.filter((v) => v.option_id === o.id).length;
           const pct = total ? Math.round((n / total) * 100) : 0;
-          const mineV = myVote === o.id;
+          const mineV = myOptionIds.has(o.id);
           return (
             <button key={o.id} onClick={() => onVote(o.id)}
               className={`relative w-full rounded-xl overflow-hidden text-left px-3 py-2 control-motion cursor-pointer border ${mineV ? "!border-[color-mix(in_srgb,var(--acc)_60%,transparent)]" : "border-[var(--g-border)] hover:border-[var(--g-border-hi)]"}`}>
               <span className="absolute inset-y-0 left-0 w-full origin-left control-motion" style={{ transform: `scaleX(${pct / 100})`, background: "color-mix(in srgb, var(--acc) 22%, transparent)" }} />
               <span className="relative flex items-center justify-between gap-2 min-w-0">
                 <span className="text-[13.5px] font-semibold text-[var(--tx)] truncate min-w-0">{o.text}</span>
-                <span className="text-[12px] font-bold text-[var(--tx-dim)] shrink-0">{mineV ? "✓ " : ""}{pct}%</span>
+                <span className="text-[12px] font-bold text-[var(--tx-dim)] shrink-0">{mineV ? "✓ " : ""}{multiple ? `${n} · ` : ""}{pct}%</span>
               </span>
             </button>
           );
         })}
       </div>
+      {canAdd && (
+        <div className="flex items-center gap-1.5 mt-2">
+          <input value={newOption} onChange={(e) => setNewOption(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submitOption(); } }}
+            placeholder={__t("Свой вариант…")} maxLength={300} aria-label={__t("Добавить свой вариант")}
+            className="field !py-1.5 !text-[12.5px] min-w-0 flex-1" />
+          <button type="button" onClick={submitOption} disabled={!newOption.trim()}
+            className="shrink-0 rounded-lg px-2.5 py-1.5 text-[12px] font-bold bg-[var(--acc)] text-[var(--acc-ink)] disabled:opacity-40 cursor-pointer">
+            {__t("Добавить")}
+          </button>
+        </div>
+      )}
       <div className="text-[11.5px] text-[var(--tx-faint)] mt-2 font-medium">{total} {total === 1 ? __t("голос") : total < 5 ? __t("голоса") : __t("голосов")}</div>
     </div>
   );
@@ -573,10 +739,10 @@ export interface BubbleProps {
   replyToMsg: db.MessageRow | null; replyToSender: string | null;
   /** Свайп по сообщению = ответить именно на него (не на его родителя). */
   onSwipeReply?: () => void;
-  votes: db.VoteRow[]; onVote: (optionId: string) => void; pinned: boolean;
+  votes: db.VoteRow[]; onVote: (optionId: string) => void; onAddOption?: (text: string) => void; pinned: boolean;
   sendState: db.SendState | null; onRetry: () => void;
   pickerOpen: boolean; onTogglePicker: () => void; onReact: (emoji: string) => void;
-  onImage: () => void; onReplyClick?: () => void; onContextMenu: (e: React.MouseEvent) => void;
+  onImage: (src?: string) => void; onReplyClick?: () => void; onContextMenu: (e: React.MouseEvent) => void;
   onDelete: () => void; onSenderClick?: (userId: string) => void;
   onOpenVideoModal: (src: string, name: string, poster: string | null) => void;
   /** Настройка «Автоскачивание медиа»: разрешено ли грузить фото автоматически */
@@ -792,7 +958,7 @@ function InlineAudio({ m, src, subtitle }: { m: db.MessageRow; src: string; subt
 }
 
 function BubbleInner(p: BubbleProps) {
-  const { m, mine, showSender, senderName, senderTag, read, delivered, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onSwipeReply, onContextMenu, onDelete, onSenderClick, onOpenVideoModal, autoLoadMedia, vibration } = p;
+  const { m, mine, showSender, senderName, senderTag, read, delivered, reactions, meId, highlighted, replyToMsg, replyToSender, votes, onVote, onAddOption, pinned, sendState, onRetry, pickerOpen, onTogglePicker, onReact, onImage, onReplyClick, onSwipeReply, onContextMenu, onDelete, onSenderClick, onOpenVideoModal, autoLoadMedia, vibration } = p;
   /* Ручная загрузка фото по касанию (когда автоскачивание выключено настройкой/сетью) */
   const [mediaUnlocked, setMediaUnlocked] = useState(false);
   /* Миниатюра фото: приоритет — thumbFileId (отдельный файл на сервере),
@@ -905,6 +1071,7 @@ function BubbleInner(p: BubbleProps) {
     resetSwipeVisual();
     if (dx >= threshold) {
       // Свайп достаточно длинный — отвечаем на ЭТО сообщение
+      playUiSound("swipe");
       (onSwipeReply ?? onReplyClick)?.();
     }
     try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* noop */ }
@@ -998,6 +1165,9 @@ function BubbleInner(p: BubbleProps) {
           )}
           {/* Вложения рендерятся всегда — карточка не может «исчезнуть», даже если
               файл временно недоступен (показывается заглушка). */}
+          {m.kind === "album" && <AlbumBubble m={m} mine={mine} autoLoadMedia={autoLoadMedia} onImage={onImage} />}
+          {m.kind === "location" && <LocationBubble m={m} />}
+          {m.kind === "gif" && <GifBubble m={m} onImage={onImage} />}
           {m.kind === "image" && (
             (attUrl || thumbUrl || legacyThumb || m.file_ref) && (autoLoadMedia || mediaUnlocked || mine) ? (
               previewSrc ? (
@@ -1072,7 +1242,7 @@ function BubbleInner(p: BubbleProps) {
                 </button>
               ))
             : <div className="text-[12px] text-[var(--tx-dim)] flex items-center gap-2 py-1"><IconVideo size={16} /> {__t("Видеосообщение недоступно")}</div>)}
-          {m.kind === "poll" && <PollBubble m={m} meId={meId} votes={votes} onVote={onVote} />}
+          {m.kind === "poll" && <PollBubble m={m} meId={meId} votes={votes} onVote={onVote} onAddOption={onAddOption} />}
           {m.kind === "sticker" && (() => {
             const src = stickerImageSrc(m.text);
             const lottie = stickerLottieSrc(m.text);
@@ -1084,7 +1254,7 @@ function BubbleInner(p: BubbleProps) {
           })()}
           {m.kind !== "sticker" && m.text && (
             <div className="min-w-0 max-w-full leading-relaxed text-[var(--tx)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={{ fontSize: "calc(14.5px * var(--font-scale, 1))" }}>
-              {renderLinked(m.text)}
+              {renderRichText(m.text)}
               {m.kind === "text" && (() => {
                 const previewUrl = firstPreviewUrl(m.text);
                 return previewUrl ? <LinkPreview url={previewUrl} /> : null;

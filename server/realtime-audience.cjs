@@ -68,7 +68,8 @@ function opAudience(op, lookup) {
       break;
     case "vote.set":
     case "vote.del":
-      addChats(...chatsOfMessages([op.message_id]));
+    case "poll.addOption":
+      addChats(...chatsOfMessages([op.message_id ?? (op.row && op.row.message_id)]));
       break;
     case "pinmsg.add":
     case "pinmsg.del":

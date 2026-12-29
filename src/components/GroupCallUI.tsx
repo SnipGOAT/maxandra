@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import * as groupCalls from "../lib/groupCalls";
 import * as db from "../lib/db";
+import { startRingtone, stopRingtone } from "../lib/utils";
 import { useApp } from "../state/store";
 import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconPhone, IconUsers, IconVideo, IconVideoOff, ModalPortal, useEscapeClose } from "./ui";
 
@@ -103,6 +104,12 @@ export function GroupCallUI() {
     if (call.status === "incoming") void groupCalls.declineGroupCall();
     else void groupCalls.leaveGroupCall();
   });
+
+  useEffect(() => {
+    if (call.status === "incoming") startRingtone();
+    else stopRingtone();
+    return () => stopRingtone();
+  }, [call.status]);
 
   /* Тап по push группового звонка — принимаем приглашение. */
   useEffect(() => {

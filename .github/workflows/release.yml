@@ -582,3 +582,17 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: release-assets/*
+
+      - name: Notify server about new release (immediate update push)
+        env:
+          RELEASE_WEBHOOK_URL: ${{ secrets.RELEASE_WEBHOOK_URL }}
+          RELEASE_WEBHOOK_SECRET: ${{ secrets.RELEASE_WEBHOOK_SECRET }}
+        run: |
+          if [ -n "$RELEASE_WEBHOOK_URL" ] && [ -n "$RELEASE_WEBHOOK_SECRET" ]; then
+            curl -fsS -X POST "$RELEASE_WEBHOOK_URL" \
+              -H "Content-Type: application/json" \
+              -H "x-release-secret: $RELEASE_WEBHOOK_SECRET" \
+              -d '{}' || echo "Webhook failed; server will pick up release on next poll"
+          else
+            echo "RELEASE_WEBHOOK_URL/SECRET not configured; release monitor on server will poll GitHub."
+          fi

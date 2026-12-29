@@ -518,7 +518,7 @@ function ChatRow({ c, meId, active, online, typists, onOpen, onMenu, dimmed = fa
       ? __t("Черновик: {0}", { 0: c.draft })
       : c.last
         ? previewPrefix +
-          (c.last.kind === "image" ? __t("Фотография") : c.last.kind === "voice" ? __t("Голосовое") : c.last.kind === "video" ? __t("Видеосообщение") : c.last.kind === "poll" ? __t("Опрос") : c.last.kind === "file" ? __t("Файл · {0}", { 0: c.last.file_name }) : c.last.kind === "sticker" ? stickerPreviewText(c.last.text) : c.last.text)
+          (c.last.kind === "image" ? __t("Фотография") : c.last.kind === "album" ? (() => { try { const ex = JSON.parse(c.last.extra || "{}") as { media?: unknown[] }; return __t("Альбом · {0} фото", { 0: Array.isArray(ex.media) ? ex.media.length : 0 }); } catch { return __t("Альбом"); } })() : c.last.kind === "gif" ? "GIF" : c.last.kind === "location" ? __t("Геолокация") : c.last.kind === "audio" ? __t("Аудио") : c.last.kind === "voice" ? __t("Голосовое") : c.last.kind === "video" ? __t("Видеосообщение") : c.last.kind === "poll" ? __t("Опрос") : c.last.kind === "file" ? __t("Файл · {0}", { 0: c.last.file_name }) : c.last.kind === "sticker" ? stickerPreviewText(c.last.text) : c.last.text)
         : __t("Нет сообщений"));
   /* Как в Telegram: «Вы:» / «Черновик:» в превью подсвечиваются акцентом. */
   const previewMatch = !typingActive ? preview.match(/^([^:]{1,24}):\s+([\s\S]*)$/) : null;

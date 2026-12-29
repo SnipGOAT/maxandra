@@ -6,10 +6,13 @@ import { useI18n } from "../lib/i18n";
 import { formatBytes, formatDayLabel, formatTime, fileToDataURL } from "../lib/utils";
 import { formatBirthDate, isBirthdayToday } from "../lib/birthDate";
 import { useAppVersion } from "../lib/appVersion";
+import { PhotoLightbox } from "./PhotoLightbox";
+import { PhotoEditor } from "./PhotoEditor";
 import BirthdayCelebration from "./BirthdayEffects";
 import * as net from "../lib/net";
 import { StoryPublisher, StoryViewer } from "./Stories";
 import ProfileMusic, { PinnedMusicPill } from "./ProfileMusic";
+import { AvatarHistoryStrip, PinnedChannelCard } from "./ProfileExtras";
 import { LegalDocumentModal, termsOfServiceText, privacyPolicyText } from "./LegalDocuments";
 import {
   Avatar, GlassButton, IconBookmark, IconCalendar, IconCamera, IconEdit, IconFileText, IconGear, IconImage, IconLogout, IconPhone, IconVideo, MODAL_BACKDROP, ModalPortal, Spinner, useEscapeClose,
@@ -42,6 +45,9 @@ export default function ProfileScreen() {
   const [status, setStatus] = useState(user?.status ?? "");
   const [savingAvatar, setSavingAvatar] = useState(false);
   const [savingVideoAvatar, setSavingVideoAvatar] = useState(false);
+  const [avatarEditorSrc, setAvatarEditorSrc] = useState<string | null>(null);
+  const [avatarHistoryReload, setAvatarHistoryReload] = useState(0);
+  const [pinnedReload, setPinnedReload] = useState(0);
   const [ctab, setCtab] = useState<"media" | "files" | "stories">("stories");
   const [viewerOpen, setViewerOpen] = useState(false);
   const [storyViewerId, setStoryViewerId] = useState<string | null>(null);
@@ -63,11 +69,27 @@ export default function ProfileScreen() {
 
   const pickAvatar = async (f: File | undefined) => {
     if (!f || !f.type.startsWith("image/")) { if (f) pushToast("error", __t("Это не изображение")); return; }
+    try {
+      /* Сначала открываем редактор: выбор части фото для круглой аватарки (1:1). */
+      setAvatarEditorSrc(await fileToDataURL(f));
+    } catch (e) { pushToast("error", __t("Ошибка"), e instanceof Error ? e.message : undefined); }
+  };
+  const applyAvatarEdit = async (res: { dataUrl: string; name: string; mime: string }) => {
+    setAvatarEditorSrc(null);
     setSavingAvatar(true);
     try {
-      const { compressImage } = await import("../lib/utils");
-      await saveProfile({ avatar: await compressImage(f, 320, 0.8) });
+      await saveProfile({ avatar: res.dataUrl });
+      setAvatarHistoryReload((n) => n + 1);
     } catch (e) { pushToast("error", __t("Ошибка"), e instanceof Error ? e.message : undefined); }
+    finally { setSavingAvatar(false); }
+  };
+  const pickHistoryAvatar = async (avatar: string) => {
+    setSavingAvatar(true);
+    try {
+      await saveProfile({ avatar });
+      setAvatarHistoryReload((n) => n + 1);
+      pushToast("success", __t("Аватар обновлён"));
+    } catch (e) { pushToast("error", __t("Не удалось сменить аватар"), e instanceof Error ? e.message : undefined); }
     finally { setSavingAvatar(false); }
   };
   const pickVideoAvatar = async (f: File | undefined) => {
@@ -141,6 +163,8 @@ export default function ProfileScreen() {
               </button>
             </div>
             <div className="w-full flex justify-center"><PinnedMusicPill userId={user.id} /></div>
+            <AvatarHistoryStrip userId={user.id} own refreshKey={avatarHistoryReload}
+              onPick={(av) => void pickHistoryAvatar(av)} />
 
             <input ref={videoAvatarRef} type="file" accept="video/mp4,video/webm" hidden aria-label={__t("Загрузить видеоаватар")}
               onChange={(e) => { void pickVideoAvatar(e.target.files?.[0]); e.target.value = ""; }} />
@@ -181,6 +205,9 @@ export default function ProfileScreen() {
             )}
           </div>
         </section>
+
+        {/* ===== Закреплённый публичный канал ===== */}
+        <PinnedChannelCard userId={user.id} refreshKey={pinnedReload} />
 
         {/* ===== Информация профиля (карточка-список как в Telegram) ===== */}
         <section className="glass rounded-[var(--radius-panel)] overflow-hidden">
@@ -351,13 +378,10 @@ export default function ProfileScreen() {
 
       {viewerOpen && <StoryViewer userId={user.id} initialStoryId={storyViewerId} onClose={() => { setViewerOpen(false); setStoryViewerId(null); }} />}
       <AnimatePresence>{storyPublishOpen && <StoryPublisher onClose={() => setStoryPublishOpen(false)} />}</AnimatePresence>
-      {lightbox && (
-        <ModalPortal>
-        <div className="screen-fade fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"
-          style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
-          <img src={lightbox} alt="" className="max-w-full max-h-full rounded-2xl" />
-        </div>
-        </ModalPortal>
+      {lightbox && <PhotoLightbox src={lightbox} onClose={() => setLightbox(null)} />}
+      {avatarEditorSrc && (
+        <PhotoEditor src={avatarEditorSrc} fileName="avatar.jpg" mode="avatar"
+          onCancel={() => setAvatarEditorSrc(null)} onApply={(res) => void applyAvatarEdit(res)} />
       )}
       <LegalDocumentModal title={__t("Пользовательское соглашение")} content={termsOfServiceText()} onClose={() => setShowTerms(false)} open={showTerms} />
       <LegalDocumentModal title={__t("Политика конфиденциальности")} content={privacyPolicyText()} onClose={() => setShowPrivacy(false)} open={showPrivacy} />

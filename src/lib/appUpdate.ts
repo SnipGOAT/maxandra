@@ -145,18 +145,27 @@ export async function checkForAppUpdate(options: { throwOnError?: boolean } = {}
         releaseUrl: `https://github.com/${GITHUB_REPO}/releases/tag/v${update.version}`,
       };
     }
-    /* Capacitor: android / ios */
+    /* Capacitor: android / ios. Сначала берём релиз с нашего сервера (синхронизирован
+       с GitHub Releases, доступен при VPN/блокировках), иначе — напрямую GitHub API. */
     const { App } = await import("@capacitor/app");
     const info = await App.getInfo();
     const current = String(info.version || "");
-    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
-      headers: { Accept: "application/vnd.github+json" },
-    });
-    if (!res.ok) {
-      if (options.throwOnError) throw new Error(__t("Сервер обновлений ответил {0}", { 0: res.status }));
-      return null;
+    let releaseJson: unknown = null;
+    try {
+      const netMod = await import("./net");
+      if (netMod.isServer()) releaseJson = await netMod.apiAppLatestRelease();
+    } catch { /* fallback на GitHub */ }
+    if (!releaseJson) {
+      const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+        headers: { Accept: "application/vnd.github+json" },
+      });
+      if (!res.ok) {
+        if (options.throwOnError) throw new Error(__t("Сервер обновлений ответил {0}", { 0: res.status }));
+        return null;
+      }
+      releaseJson = await res.json();
     }
-    const parsed = parseGitHubRelease(await res.json());
+    const parsed = parseGitHubRelease(releaseJson);
     if (!parsed) {
       if (options.throwOnError) throw new Error(__t("Некорректный ответ сервера обновлений"));
       return null;

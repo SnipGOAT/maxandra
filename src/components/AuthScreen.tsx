@@ -8,6 +8,7 @@ import { LegalDocumentModal, termsOfServiceText, privacyPolicyText } from "./Leg
 import { ThemePreview, THEME_OPTIONS } from "./ThemePreview";
 import SupportChat from "./SupportChat";
 import { useI18n } from "../lib/i18n";
+import { formatPhoneInput, normalizePhoneNumber, parsePhoneNumber } from "../lib/phone";
 
 import { translate as __t } from "../lib/i18n";
 
@@ -84,14 +85,14 @@ export default function AuthScreen() {
     if (mode === "register") {
       if (!termsAccepted) { setError(__t("Необходимо согласие с Пользовательским соглашением")); return; }
       if (!privacyAccepted) { setError(__t("Необходимо согласие с Политикой конфиденциальности")); return; }
-      const phoneDigits = phone.replace(/\D/g, "");
-      if (phoneDigits.length < 10 || phoneDigits.length > 15) { setError(__t("Укажите номер телефона (10–15 цифр) — он нужен, чтобы вас находили в контактах")); return; }
+      const parsedPhone = parsePhoneNumber(phone);
+      if (!parsedPhone || !parsedPhone.valid) { setError(__t("Укажите корректный номер телефона с кодом страны — он нужен, чтобы вас находили в контактах")); return; }
     }
     setBusy(true);
     setError(null);
     try {
       if (mode === "login") await login(username, password, remember);
-      else await register(name, username, password, email, remember, termsAccepted, privacyAccepted, phone);
+      else await register(name, username, password, email, remember, termsAccepted, privacyAccepted, normalizePhoneNumber(phone));
       
       // pendingSupportChat и maxandra.inviteRef обрабатывает Root после появления user.
     } catch (e) {
@@ -288,8 +289,8 @@ export default function AuthScreen() {
                           onKeyDown={(e) => e.key === "Enter" && void submit()} />
                         <input className="field" placeholder={t("Email (для восстановления аккаунта)")} value={email} maxLength={254}
                           onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-                        <input className="field" placeholder={t("Номер телефона *")} type="tel" inputMode="tel" value={phone} maxLength={20}
-                          onChange={(e) => setPhone(e.target.value)} autoComplete="tel" />
+                        <input className="field" placeholder={t("Номер телефона *")} type="tel" inputMode="tel" value={phone} maxLength={24}
+                          onChange={(e) => setPhone(formatPhoneInput(e.target.value))} autoComplete="tel" />
                         <p className="text-[11.5px] text-[var(--tx-faint)] leading-relaxed px-0.5">
                           {t("Обязательно: по номеру вас будут находить в контактах. Код по SMS не потребуется — подтверждение аккаунта идёт через email.")}
                         </p>

@@ -591,7 +591,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS pinned_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
   CREATE TABLE IF NOT EXISTS deleted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, deleted_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
   CREATE TABLE IF NOT EXISTS drafts(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, text TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
-  CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+  CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id, option_id));
   CREATE TABLE IF NOT EXISTS pinned_messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT, pinned_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS archived_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, archived_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
   CREATE TABLE IF NOT EXISTS muted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(user_id, chat_id));
@@ -750,6 +750,8 @@ for (const sql of [
 ]) {
   try { db.exec(sql); } catch { /* колонка уже есть */ }
 }
+migratePollVotesMulti(db);
+ensureProfileExtrasSchema(db);
 /* Старые/восстановленные строки настроек без sound/notifications должны
    вести себя как включённые по умолчанию, а не как выключенные (NULL → 0 в JS). */
 try {
@@ -1229,6 +1231,11 @@ const pub = (u, self = false) => {
     birth_date_display: display,
     profile_stories_audience: ["all", "friends", "none"].includes(String(u.profile_stories_audience || "")) ? String(u.profile_stories_audience) : "all",
     profile_saved_stories: Number(u.profile_saved_stories ?? 1) ? 1 : 0,
+    profile_avatars_visibility: normalizeAvatarVisibility(u.profile_avatars_visibility),
+    ...(self ? {
+      pinned_channel_id: u.pinned_channel_id ?? null,
+      pinned_channel_visibility: normalizePinnedChannelVisibility(u.pinned_channel_visibility),
+    } : {}),
     status: u.status ?? "", created_at: u.created_at, last_seen: u.last_seen ?? 0,
     terms_accepted: u.terms_accepted ?? 0, privacy_accepted: u.privacy_accepted ?? 0,
     legal_version: u.legal_version ?? "", legal_accepted_at: u.legal_accepted_at ?? 0,
@@ -1818,6 +1825,13 @@ function messagePreviewFor(row, lang = "ru") {
   if (kind === "file") return en ? `📎 File: ${(row && row.file_name) || "attachment"}` : `📎 Файл: ${(row && row.file_name) || "вложение"}`;
   if (kind === "poll") return en ? "📊 Poll" : "📊 Опрос";
   if (kind === "sticker") return en ? "Sticker" : "Стикер";
+  if (kind === "album") {
+    let n = 0;
+    try { const ex = typeof row.extra === "string" ? JSON.parse(row.extra) : row.extra; n = Array.isArray(ex?.media) ? ex.media.length : 0; } catch { /* noop */ }
+    return en ? `🖼 Album · ${n}` : `🖼 Альбом · ${n}`;
+  }
+  if (kind === "gif") return "GIF";
+  if (kind === "location") return en ? "📍 Location" : "📍 Геолокация";
   return en ? "New message" : "Новое сообщение";
 }
 
@@ -2082,7 +2096,123 @@ function validateProfileFields(r, me) {
     else if (v === false || v === 0 || v === "0") r.profile_saved_stories = 0;
     else return { error: "bad profile_saved_stories" };
   }
+  if (r.profileAvatarsVisibility !== undefined && r.profile_avatars_visibility === undefined) r.profile_avatars_visibility = r.profileAvatarsVisibility;
+  delete r.profileAvatarsVisibility;
+  if (r.profile_avatars_visibility !== undefined) {
+    const v = r.profile_avatars_visibility;
+    if (v === null || v === "") r.profile_avatars_visibility = "all";
+    else if (!["all", "main"].includes(String(v))) return { error: "bad profile_avatars_visibility" };
+    else r.profile_avatars_visibility = String(v);
+  }
+  if (r.pinnedChannelId !== undefined && r.pinned_channel_id === undefined) r.pinned_channel_id = r.pinnedChannelId;
+  delete r.pinnedChannelId;
+  if (r.pinned_channel_id !== undefined) {
+    const v = r.pinned_channel_id;
+    if (v === null || v === "") r.pinned_channel_id = null;
+    else {
+      if (typeof v !== "string" || v.length > 128) return { error: "bad pinned_channel_id" };
+      if (!isOwnPublicChannel(me, v)) return { error: "Можно закрепить только свой публичный канал", status: 403 };
+      r.pinned_channel_id = v;
+    }
+  }
+  if (r.pinnedChannelVisibility !== undefined && r.pinned_channel_visibility === undefined) r.pinned_channel_visibility = r.pinnedChannelVisibility;
+  delete r.pinnedChannelVisibility;
+  if (r.pinned_channel_visibility !== undefined) {
+    const v = r.pinned_channel_visibility;
+    if (v === null || v === "") r.pinned_channel_visibility = "all";
+    else if (!["all", "friends", "none"].includes(String(v))) return { error: "bad pinned_channel_visibility" };
+    else r.pinned_channel_visibility = String(v);
+  }
   return null;
+}
+
+/** Ссылки на файлы внутри extra: миниатюра фото и элементы альбома (extra.media). */
+function collectExtraAssetRefs(extra) {
+  const refs = [];
+  const thumbs = [];
+  let ex = extra;
+  if (typeof extra === "string") { try { ex = JSON.parse(extra); } catch { ex = null; } }
+  if (ex && typeof ex === "object") {
+    if (typeof ex.thumbFileId === "string" && /^[0-9a-f-]{36}$/.test(ex.thumbFileId)) thumbs.push(ex.thumbFileId);
+    if (Array.isArray(ex.media)) {
+      for (const m of ex.media) {
+        if (!m || typeof m !== "object") continue;
+        if (typeof m.file_ref === "string" && /^[0-9a-f-]{36}$/.test(m.file_ref)) refs.push(m.file_ref);
+        if (typeof m.thumbFileId === "string" && /^[0-9a-f-]{36}$/.test(m.thumbFileId)) thumbs.push(m.thumbFileId);
+      }
+    }
+  }
+  return { refs: [...new Set(refs)], thumbs: [...new Set(thumbs)] };
+}
+function extraReferencesFile(extra, fileRef) {
+  const { refs, thumbs } = collectExtraAssetRefs(extra);
+  return refs.includes(fileRef) || thumbs.includes(fileRef);
+}
+/** Доп. поля профиля: история аватаров, закреплённый канал и их приватность. */
+function ensureProfileExtrasSchema(conn = db) {
+  if (!conn) return;
+  for (const sql of [
+    "ALTER TABLE users ADD COLUMN profile_avatars_visibility TEXT DEFAULT 'all'",
+    "ALTER TABLE users ADD COLUMN pinned_channel_id TEXT",
+    "ALTER TABLE users ADD COLUMN pinned_channel_visibility TEXT DEFAULT 'all'",
+  ]) { try { conn.exec(sql); } catch { /* уже есть */ } }
+  try {
+    conn.exec(`CREATE TABLE IF NOT EXISTS user_avatars(
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, avatar TEXT NOT NULL, created_at INTEGER NOT NULL
+    )`);
+    conn.exec("CREATE INDEX IF NOT EXISTS idx_user_avatars_user ON user_avatars(user_id, created_at DESC)");
+    conn.exec("CREATE TABLE IF NOT EXISTS app_release_state(key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  } catch { /* noop */ }
+}
+function saveAvatarHistory(userId, oldAvatar) {
+  if (!userId || typeof oldAvatar !== "string" || !oldAvatar || oldAvatar.length > 300000) return;
+  try {
+    if (!/^data:image\//i.test(oldAvatar)) return;
+    const dup = db.prepare("SELECT 1 FROM user_avatars WHERE user_id=? AND avatar=? LIMIT 1").get(userId, oldAvatar);
+    if (dup) return;
+    db.prepare("INSERT INTO user_avatars(id,user_id,avatar,created_at) VALUES(?,?,?,?)")
+      .run(crypto.randomUUID(), userId, oldAvatar, now());
+    db.prepare(`DELETE FROM user_avatars WHERE user_id=? AND id NOT IN (
+      SELECT id FROM user_avatars WHERE user_id=? ORDER BY created_at DESC LIMIT 12
+    )`).run(userId, userId);
+  } catch (e) { console.warn("saveAvatarHistory:", e?.message || e); }
+}
+function normalizeAvatarVisibility(v) {
+  return String(v || "") === "main" ? "main" : "all";
+}
+function normalizePinnedChannelVisibility(v) {
+  const s = String(v || "");
+  return ["all", "friends", "none"].includes(s) ? s : "all";
+}
+function isOwnPublicChannel(userId, channelId) {
+  if (!userId || !channelId) return false;
+  const ch = db.prepare("SELECT id, type, privacy FROM chats WHERE id=?").get(String(channelId));
+  if (!ch || ch.type !== "channel" || ch.privacy !== "public") return false;
+  const r = db.prepare("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?").get(String(channelId), userId);
+  return !!r && (r.role === "owner" || r.role === "admin");
+}
+/** Миграция poll_votes на составной ключ (message_id,user_id,option_id) для
+ *  множественного выбора в опросах. Идемпотентно; старые голоса сохраняются. */
+function migratePollVotesMulti(conn) {
+  if (!conn) return;
+  try {
+    const info = conn.prepare("PRAGMA table_info(poll_votes)").all();
+    if (!info.length) return;
+    const pks = info.filter((c) => Number(c.pk) > 0).map((c) => String(c.name)).sort();
+    if (pks.length === 3 && pks.join(",") === "message_id,option_id,user_id") return;
+    conn.exec(`
+      BEGIN;
+      ALTER TABLE poll_votes RENAME TO poll_votes_old;
+      CREATE TABLE poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id, option_id));
+      INSERT OR IGNORE INTO poll_votes(message_id,user_id,option_id,created_at)
+        SELECT message_id,user_id,option_id,created_at FROM poll_votes_old;
+      DROP TABLE poll_votes_old;
+      COMMIT;
+    `);
+  } catch (e) {
+    try { conn.exec("ROLLBACK"); } catch { /* noop */ }
+    console.warn("poll_votes migration skipped:", e?.message || e);
+  }
 }
 
 /** Проверяет структуру опроса до записи в БД: битый extra.poll больше не должен
@@ -2097,6 +2227,9 @@ function validatePollExtra(rawExtra) {
   const poll = ex.poll;
   if (!poll || typeof poll !== "object" || Array.isArray(poll)) return "bad poll";
   if (typeof poll.question !== "string" || !poll.question.trim() || poll.question.length > 1000) return "bad poll";
+  if (poll.multiple !== undefined && typeof poll.multiple !== "boolean") return "bad poll";
+  if (poll.anonymous !== undefined && typeof poll.anonymous !== "boolean") return "bad poll";
+  if (poll.allowAddOptions !== undefined && typeof poll.allowAddOptions !== "boolean") return "bad poll";
   if (!Array.isArray(poll.options) || poll.options.length < 2 || poll.options.length > 20) return "bad poll";
   const ids = new Set();
   for (const o of poll.options) {
@@ -2122,11 +2255,23 @@ function applyOp(op) {
     }
     case "user.patch": {
       const r = op.row ?? op;
+      const prevAvatarRow = db.prepare("SELECT avatar FROM users WHERE id=?").get(r.id);
       db.prepare(`UPDATE users SET name=COALESCE(?,name), username=COALESCE(?,username), status=COALESCE(?,status),
         avatar=COALESCE(?,avatar), last_seen=COALESCE(?,last_seen) WHERE id=?`)
         .run(r.name ?? null, r.username ?? null, r.status ?? null, r.avatar ?? null, r.last_seen ?? null, r.id);
-      if (Object.prototype.hasOwnProperty.call(r, "avatar") && r.avatar === null) {
-        db.prepare("UPDATE users SET avatar=NULL WHERE id=?").run(r.id);
+      if (Object.prototype.hasOwnProperty.call(r, "avatar")) {
+        const nextAvatar = r.avatar ?? null;
+        if (prevAvatarRow && prevAvatarRow.avatar && prevAvatarRow.avatar !== nextAvatar) saveAvatarHistory(r.id, prevAvatarRow.avatar);
+        if (r.avatar === null) db.prepare("UPDATE users SET avatar=NULL WHERE id=?").run(r.id);
+      }
+      if (Object.prototype.hasOwnProperty.call(r, "profile_avatars_visibility") && r.profile_avatars_visibility !== undefined) {
+        db.prepare("UPDATE users SET profile_avatars_visibility=? WHERE id=?").run(normalizeAvatarVisibility(r.profile_avatars_visibility), r.id);
+      }
+      if (Object.prototype.hasOwnProperty.call(r, "pinned_channel_id") && r.pinned_channel_id !== undefined) {
+        db.prepare("UPDATE users SET pinned_channel_id=? WHERE id=?").run(r.pinned_channel_id ?? null, r.id);
+      }
+      if (Object.prototype.hasOwnProperty.call(r, "pinned_channel_visibility") && r.pinned_channel_visibility !== undefined) {
+        db.prepare("UPDATE users SET pinned_channel_visibility=? WHERE id=?").run(normalizePinnedChannelVisibility(r.pinned_channel_visibility), r.id);
       }
       if (Object.prototype.hasOwnProperty.call(r, "video_avatar") && r.video_avatar !== undefined) {
         db.prepare("UPDATE users SET video_avatar=? WHERE id=?").run(r.video_avatar ?? null, r.id);
@@ -2382,13 +2527,44 @@ function applyOp(op) {
     case "draft.del":
       db.prepare("DELETE FROM drafts WHERE user_id=? AND chat_id=?").run(g(op, "user_id"), g(op, "chat_id"));
       break;
-    case "vote.set":
+    case "vote.set": {
+      const mid = String(g(op, "message_id") ?? "");
+      const uid = String(g(op, "user_id") ?? "");
+      const oid = String(g(op, "option_id") ?? "");
+      if (!mid || !uid || !oid) break;
+      let multiple = false;
+      try {
+        const msgRow = db.prepare("SELECT extra FROM messages WHERE id=?").get(mid);
+        multiple = !!parseExtraSafe(msgRow && msgRow.extra).poll?.multiple;
+      } catch { /* noop */ }
+      if (!multiple) db.prepare("DELETE FROM poll_votes WHERE message_id=? AND user_id=?").run(mid, uid);
       db.prepare("INSERT OR REPLACE INTO poll_votes(message_id,user_id,option_id,created_at) VALUES(?,?,?,?)")
-        .run(g(op, "message_id"), g(op, "user_id"), g(op, "option_id"), now());
+        .run(mid, uid, oid, now());
       break;
-    case "vote.del":
-      db.prepare("DELETE FROM poll_votes WHERE message_id=? AND user_id=?").run(g(op, "message_id"), g(op, "user_id"));
+    }
+    case "vote.del": {
+      const mid = String(g(op, "message_id") ?? "");
+      const uid = String(g(op, "user_id") ?? "");
+      const oid = op.option_id != null ? String(op.option_id) : (g(op, "option_id") != null ? String(g(op, "option_id")) : "");
+      if (oid) db.prepare("DELETE FROM poll_votes WHERE message_id=? AND user_id=? AND option_id=?").run(mid, uid, oid);
+      else db.prepare("DELETE FROM poll_votes WHERE message_id=? AND user_id=?").run(mid, uid);
       break;
+    }
+    case "poll.addOption": {
+      const mid = String(g(op, "message_id") ?? "");
+      const oid = String(g(op, "option_id") ?? "");
+      const text = String(g(op, "text") ?? "").trim().slice(0, 300);
+      if (!mid || !oid || !text) break;
+      const msgRow = db.prepare("SELECT extra, kind FROM messages WHERE id=?").get(mid);
+      if (!msgRow || msgRow.kind !== "poll") break;
+      const ex = parseExtraSafe(msgRow.extra);
+      const poll = ex.poll;
+      if (!poll || !Array.isArray(poll.options) || poll.options.length >= 20) break;
+      if (poll.options.some((o) => String(o?.id ?? o) === oid)) break;
+      poll.options.push({ id: oid, text });
+      db.prepare("UPDATE messages SET extra=?, updated_at=? WHERE id=?").run(JSON.stringify({ ...ex, poll }), now(), mid);
+      break;
+    }
     case "pinmsg.add": {
       const r = op.row ?? op;
       db.prepare("INSERT OR IGNORE INTO pinned_messages(id,chat_id,message_id,pinned_by,pinned_at) VALUES(?,?,?,?,?)")
@@ -2476,6 +2652,7 @@ function applyOp(op) {
       if (!owner || !target) break;
       if (name) db.prepare("INSERT INTO contact_names(owner_id,target_user_id,name,updated_at) VALUES(?,?,?,?) ON CONFLICT(owner_id,target_user_id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at").run(owner, target, name, Number(g(op, "updated_at") ?? op.updated_at) || now());
       else db.prepare("DELETE FROM contact_names WHERE owner_id=? AND target_user_id=?").run(owner, target);
+      try { invalidatePresenceContacts(); } catch { /* noop */ }
       break;
     }
     case "phonecontact.set": {
@@ -2485,6 +2662,7 @@ function applyOp(op) {
       if (!owner || !key) break;
       if (name) db.prepare("INSERT INTO phone_contacts(owner_id,phone,name,updated_at) VALUES(?,?,?,?) ON CONFLICT(owner_id,phone) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at").run(owner, key, name, Number(g(op, "updated_at") ?? op.updated_at) || now());
       else db.prepare("DELETE FROM phone_contacts WHERE owner_id=? AND phone=?").run(owner, key);
+      try { invalidatePresenceContacts(); } catch { /* noop */ }
       break;
     }
     case "phonecontacts.sync": {
@@ -2500,6 +2678,7 @@ function applyOp(op) {
         if (!key || !name) continue;
         db.prepare("INSERT OR REPLACE INTO phone_contacts(owner_id,phone,name,updated_at) VALUES(?,?,?,?)").run(owner, key, name, ts);
       }
+      try { invalidatePresenceContacts(); } catch { /* noop */ }
       break;
     }
     case "settings.upsert": {
@@ -2646,7 +2825,7 @@ function initializeDatabase() {
       CREATE TABLE IF NOT EXISTS chat_bans(chat_id TEXT NOT NULL, user_id TEXT NOT NULL, banned_by TEXT, banned_at INTEGER NOT NULL, reason TEXT DEFAULT '', PRIMARY KEY(chat_id, user_id));
       CREATE TABLE IF NOT EXISTS chat_lives(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, host_id TEXT NOT NULL, title TEXT DEFAULT '', status TEXT DEFAULT 'live', started_at INTEGER NOT NULL, ended_at INTEGER DEFAULT 0, peak_viewers INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS live_comments(id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+      CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id, option_id));
       CREATE TABLE IF NOT EXISTS pinned_messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT, pinned_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS archived_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, archived_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
       CREATE TABLE IF NOT EXISTS muted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(user_id, chat_id));
@@ -2706,6 +2885,8 @@ function initializeDatabase() {
   searchIndexAvailable = searchIndex.ensureSearchIndex(db);
   cleanupOrphanPinnedMessages();
   ensureChatOwners(db);
+  migratePollVotesMulti(db);
+  ensureProfileExtrasSchema(db);
 }
 
 function forceRecoverDatabase() {
@@ -2925,7 +3106,7 @@ initShardSchemas();
       CREATE TABLE IF NOT EXISTS pinned_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
       CREATE TABLE IF NOT EXISTS deleted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, deleted_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
       CREATE TABLE IF NOT EXISTS drafts(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, text TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
-      CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id));
+      CREATE TABLE IF NOT EXISTS poll_votes(message_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id, user_id, option_id));
       CREATE TABLE IF NOT EXISTS pinned_messages(id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT, pinned_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS archived_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, archived_at INTEGER NOT NULL, PRIMARY KEY(user_id, chat_id));
       CREATE TABLE IF NOT EXISTS muted_chats(user_id TEXT NOT NULL, chat_id TEXT NOT NULL, PRIMARY KEY(user_id, chat_id));
@@ -3023,7 +3204,7 @@ app.use(helmet({
       /* blob: в scriptSrc нужен воркеру ffmpeg.wasm (ядро бандлится локально). */
       scriptSrc: ["'self'", "'unsafe-eval'", "'wasm-eval'", "blob:"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-      imgSrc: ["'self'", "data:", "blob:"],
+      imgSrc: ["'self'", "data:", "blob:", "https://media.tenor.com", "https://media1.tenor.com", "https://media2.tenor.com", "https://media3.tenor.com", "https://media4.tenor.com", "https://c.tenor.com", "https://media.giphy.com", "https://media0.giphy.com", "https://media1.giphy.com", "https://media2.giphy.com", "https://media3.giphy.com", "https://media4.giphy.com", "https://i.giphy.com"],
       connectSrc: ["'self'", "ws:", "wss:", "https://api.github.com"],
       fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
       objectSrc: ["'none'"],
@@ -3206,8 +3387,17 @@ async function createBackupSnapshot() {
   return { file: path.basename(backupFile), timestamp };
 }
 
-/* Создать бэкап БД */
-app.post("/api/admin/backup", requireSupport, async (req, res) => {
+/* Создать бэкап БД (админ или support-доступ) */
+function requireAdminOrSupport(req, res, next) {
+  if (isSupport(req)) return next();
+  const userId = auth(req);
+  if (userId && db.prepare("SELECT is_admin FROM users WHERE id=?").get(userId)?.is_admin === 1) {
+    req.adminId = userId;
+    return next();
+  }
+  return res.status(401).json({ error: "unauthorized" });
+}
+app.post("/api/admin/backup", requireAdminOrSupport, async (req, res) => {
   try {
     const r = await createBackupSnapshot();
     console.log(`💾 Backup created: ${r.file}`);
@@ -3219,7 +3409,7 @@ app.post("/api/admin/backup", requireSupport, async (req, res) => {
 });
 
 /* Список доступных бэкапов */
-app.get("/api/admin/backups", requireSupport, (req, res) => {
+app.get("/api/admin/backups", requireAdminOrSupport, (req, res) => {
   try {
     const backups = fs.readdirSync(BACKUP_DIR)
       .filter(f => f.startsWith("backup-") && f.endsWith(".sqlite3"))
@@ -3230,6 +3420,26 @@ app.get("/api/admin/backups", requireSupport, (req, res) => {
       .sort((a, b) => b.created.localeCompare(a.created));
     res.json({ backups });
   } catch (e) {
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
+/* Скачать резервную копию БД (для хранения вне сервера) */
+app.get("/api/admin/backups/:file/download", requireAdminOrSupport, (req, res) => {
+  const file = String(req.params.file || "");
+  if (!/^backup-[A-Za-z0-9._-]+\.sqlite3$/.test(file) || path.basename(file) !== file) {
+    return res.status(400).json({ error: "Invalid backup file name" });
+  }
+  const backupPath = path.join(BACKUP_DIR, file);
+  if (!fs.existsSync(backupPath)) return res.status(404).json({ error: "Backup file not found" });
+  try {
+    if (fs.statSync(backupPath).size === 0) return res.status(400).json({ error: "Backup file is empty" });
+    res.setHeader("Content-Type", "application/vnd.sqlite3");
+    res.setHeader("Content-Disposition", `attachment; filename="${file}"`);
+    res.setHeader("Cache-Control", "no-store");
+    res.sendFile(backupPath);
+  } catch (e) {
+    console.error("Backup download failed:", e?.message || e);
     res.status(500).json({ error: "internal error" });
   }
 });
@@ -3689,6 +3899,187 @@ async function pushEventNotification(userId, { type, title, body, data = {} }) {
   }
 }
 
+/* ---------- монитор релизов: пуш-уведомления об обновлении нативного приложения ---------- */
+const RELEASE_REPO = String(process.env.GITHUB_REPO || "SnipGOAT/maxandra").trim();
+const RELEASE_CHECK_INTERVAL_MS = Math.max(30000, Number(process.env.UPDATE_CHECK_INTERVAL_MS) || 5 * 60 * 1000);
+let latestReleaseCache = null;
+let releaseCheckPromise = null;
+function compareSemverStrings(a, b) {
+  const parse = (v) => {
+    const clean = String(v || "").trim().replace(/^v/i, "");
+    const [core, pre = ""] = clean.split("-", 2);
+    const nums = core.split(".").map((n) => parseInt(n, 10) || 0);
+    while (nums.length < 3) nums.push(0);
+    return { nums, pre };
+  };
+  const pa = parse(a), pb = parse(b);
+  for (let i = 0; i < Math.max(pa.nums.length, pb.nums.length); i++) {
+    const d = (pa.nums[i] || 0) - (pb.nums[i] || 0);
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  if (pa.pre === pb.pre) return 0;
+  if (!pa.pre) return 1;
+  if (!pb.pre) return -1;
+  return pa.pre < pb.pre ? -1 : 1;
+}
+async function fetchLatestGitHubRelease() {
+  const token = String(process.env.GITHUB_RELEASES_TOKEN || process.env.GITHUB_TOKEN || "").trim();
+  const res = await fetch(`https://api.github.com/repos/${RELEASE_REPO}/releases/latest`, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "MAXandra-Release-Monitor/1.0",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw new Error(`github ${res.status}`);
+  const j = await res.json();
+  const version = String(j.tag_name || "").replace(/^v/i, "").trim();
+  if (!version) throw new Error("release has no tag");
+  const assets = (Array.isArray(j.assets) ? j.assets : []).map((a) => ({
+    name: String(a.name || ""),
+    browser_download_url: String(a.browser_download_url || ""),
+    size: Number(a.size) || 0,
+  }));
+  const apk = assets.find((a) => /\.apk$/i.test(a.name) && /android/i.test(a.name)) || assets.find((a) => /\.apk$/i.test(a.name));
+  return {
+    version,
+    notes: String(j.body || "").slice(0, 8000),
+    releaseUrl: String(j.html_url || `https://github.com/${RELEASE_REPO}/releases/tag/v${version}`),
+    apkUrl: apk?.browser_download_url || "",
+    apkName: apk?.name || "",
+    publishedAt: String(j.published_at || ""),
+    assets,
+  };
+}
+function releaseClientShape(r) {
+  if (!r) return null;
+  return {
+    tag_name: "v" + String(r.version || "").replace(/^v/i, ""),
+    name: "MAXandra v" + String(r.version || "").replace(/^v/i, ""),
+    body: String(r.notes || ""),
+    html_url: String(r.releaseUrl || ""),
+    published_at: String(r.publishedAt || ""),
+    assets: Array.isArray(r.assets) && r.assets.length
+      ? r.assets
+      : (r.apkUrl ? [{ name: r.apkName || "maxandra-android.apk", browser_download_url: r.apkUrl }] : []),
+  };
+}
+async function broadcastReleasePush(release) {
+  if (!admin) { console.warn("[release] Firebase Admin не инициализирован — push об обновлении пропущен"); return 0; }
+  let subs = [];
+  try {
+    subs = db.prepare(
+      `SELECT * FROM push_subscriptions
+       WHERE token IS NOT NULL AND token<>'' AND platform IN ('android','ios','mobile')`
+    ).all();
+  } catch { return 0; }
+  const seen = new Set();
+  const firstLine = String(release.notes || "").split(/\r?\n/).map((s) => s.replace(/^[#*\-\s]+/, "").trim()).find((s) => s.length > 2) || "";
+  let sent = 0;
+  const queue = subs.filter((s) => { if (!s.token || seen.has(s.token)) return false; seen.add(s.token); return true; });
+  for (let i = 0; i < queue.length; i += 20) {
+    await Promise.all(queue.slice(i, i + 20).map(async (sub) => {
+      try {
+        const nset = notifSettingsFor(sub.user_id);
+        if (!nset.notifications) return;
+        const en = notifLangFromPrefs(nset.prefs) === "en";
+        const soundOn = nset.sound;
+        const vibrationOn = nset.prefs.vibration !== false;
+        const title = en ? `MAXandra ${release.version} is available` : `Доступно обновление MAXandra ${release.version}`;
+        const body = firstLine
+          ? firstLine.slice(0, 160)
+          : (en ? "Tap to install the new version." : "Нажмите, чтобы установить новую версию.");
+        await admin.messaging().send({
+          token: sub.token,
+          notification: { title, body },
+          data: {
+            type: "app-update",
+            version: String(release.version || ""),
+            url: String(release.releaseUrl || ""),
+            apkUrl: String(release.apkUrl || ""),
+            releaseUrl: String(release.releaseUrl || ""),
+          },
+          android: {
+            priority: "high",
+            notification: {
+              sound: soundOn ? "notification_sound" : undefined,
+              channelId: soundOn ? (vibrationOn ? "messages" : "messages_no_vib") : "silent",
+              icon: "ic_notification",
+              color: "#45e0c0",
+            },
+          },
+          apns: {
+            payload: {
+              aps: soundOn ? { sound: "notification-sound.mp3" } : {},
+            },
+          },
+        });
+        sent++;
+        try { db.prepare("UPDATE push_subscriptions SET last_used=? WHERE id=?").run(now(), sub.id); } catch { /* noop */ }
+      } catch (e) {
+        console.error(`[release] push error (${sub.platform}):`, e?.message || e);
+        if (isPermanentPushFailure(e)) { try { db.prepare("DELETE FROM push_subscriptions WHERE id=?").run(sub.id); } catch { /* noop */ } }
+      }
+    }));
+  }
+  console.log(`[release] Уведомлено устройств о версии ${release.version}: ${sent}`);
+  return sent;
+}
+async function checkLatestRelease({ notify = true, force = false } = {}) {
+  if (releaseCheckPromise && !force) return releaseCheckPromise;
+  releaseCheckPromise = (async () => {
+    try {
+      const release = await fetchLatestGitHubRelease();
+      releaseCheckPromise = null;
+      latestReleaseCache = release;
+      let prevVersion = "";
+      try { prevVersion = String(db.prepare("SELECT value FROM app_release_state WHERE key='last_notified_version'").get()?.value || ""); } catch { /* noop */ }
+      try {
+        db.prepare("INSERT OR REPLACE INTO app_release_state(key,value) VALUES('latest_release',?)").run(JSON.stringify(release));
+        if (!prevVersion) db.prepare("INSERT OR REPLACE INTO app_release_state(key,value) VALUES('last_notified_version',?)").run(release.version);
+        else if (compareSemverStrings(release.version, prevVersion) > 0) {
+          db.prepare("INSERT OR REPLACE INTO app_release_state(key,value) VALUES('last_notified_version',?)").run(release.version);
+          if (notify) await broadcastReleasePush(release);
+        }
+      } catch (e) { console.warn("[release] state save failed:", e?.message || e); }
+      return release;
+    } catch (e) {
+      releaseCheckPromise = null;
+      if (force) throw e;
+      console.warn("[release] check failed:", e?.message || e);
+      return null;
+    }
+  })();
+  return releaseCheckPromise;
+}
+function ensureReleaseMonitor() {
+  if (process.env.NODE_ENV === "test" || process.env.DISABLE_RELEASE_MONITOR === "1") return;
+  setTimeout(() => { void checkLatestRelease({ notify: true }).catch(() => undefined); }, 4000);
+  const timer = setInterval(() => { void checkLatestRelease({ notify: true }).catch(() => undefined); }, RELEASE_CHECK_INTERVAL_MS);
+  try { timer.unref?.(); } catch { /* noop */ }
+}
+app.get("/api/app/latest-release", async (_req, res) => {
+  try {
+    let release = latestReleaseCache;
+    if (!release) {
+      try { release = JSON.parse(db.prepare("SELECT value FROM app_release_state WHERE key='latest_release'").get()?.value || "null"); } catch { release = null; }
+    }
+    if (!release) {
+      try { release = await checkLatestRelease({ notify: false }); } catch { release = null; }
+    }
+    res.json({ release: releaseClientShape(release) });
+  } catch { res.json({ release: null }); }
+});
+app.post("/api/internal/release-check", async (req, res) => {
+  const secret = String(process.env.RELEASE_WEBHOOK_SECRET || "");
+  if (!secret) return res.status(404).json({ error: "not found" });
+  const given = String(req.headers["x-release-secret"] || "");
+  if (!given || !timingSafeEqualStr(given, secret)) return res.status(403).json({ error: "forbidden" });
+  try { const r = await checkLatestRelease({ notify: true, force: true }); res.json({ ok: true, version: r?.version || null }); }
+  catch (e) { res.status(502).json({ error: "release check failed" }); }
+});
+
 /**
  * Создаёт in-app уведомление и рассылает его через WebSocket.
  * @param {string} userId - ID получателя
@@ -4106,15 +4497,27 @@ app.post("/api/notifications/read", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
   
-  const { ids } = req.body || {};
-  if (!Array.isArray(ids) || !ids.length) {
-    return res.status(400).json({ error: "ids array required" });
+  const { ids, chatId } = req.body || {};
+  let targetIds = Array.isArray(ids) ? ids.filter((x) => typeof x === "string" && x).slice(0, 500) : [];
+  /* Открытие чата: помечаем прочитанными все уведомления этого чата на сервере,
+     даже если клиент не получил WS-кадр (обрыв/переподключение/VPN). */
+  if (!targetIds.length && typeof chatId === "string" && chatId) {
+    try {
+      const rows = db.prepare("SELECT id, payload FROM notifications WHERE user_id=? AND read=0").all(me);
+      for (const r of rows) {
+        try {
+          const pl = JSON.parse(String(r.payload || "{}"));
+          if (pl && String(pl.chatId || "") === chatId) targetIds.push(String(r.id));
+        } catch { /* повреждённый payload — пропускаем */ }
+      }
+      targetIds = targetIds.slice(0, 500);
+    } catch { /* optional */ }
   }
-  const capped = ids.slice(0, 500);
-  const placeholders = capped.map(() => "?").join(",");
-  db.prepare(`UPDATE notifications SET read = 1 WHERE user_id = ? AND id IN (${placeholders})`).run(me, ...capped);
+  if (!targetIds.length) return res.json({ ok: true, marked: 0 });
+  const placeholders = targetIds.map(() => "?").join(",");
+  db.prepare(`UPDATE notifications SET read = 1 WHERE user_id = ? AND id IN (${placeholders})`).run(me, ...targetIds);
   
-  res.json({ ok: true });
+  res.json({ ok: true, marked: targetIds.length });
 });
 
 // Отметить все уведомления как прочитанные
@@ -4215,15 +4618,15 @@ app.get("/api/file-token", (req, res) => {
     try {
       allowed = !!db.prepare(
         `SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-         WHERE (m.file_ref=? OR m.extra LIKE ?) AND cm.user_id=? LIMIT 1`
-      ).get(fileRef, `%"thumbFileId":"${fileRef}"%`, me);
+         WHERE (m.file_ref=? OR m.extra LIKE ? OR m.extra LIKE ?) AND cm.user_id=? LIMIT 1`
+      ).get(fileRef, `%"thumbFileId":"${fileRef}"%`, `%"file_ref":"${fileRef}"%`, me);
     } catch { allowed = false; }
   }
   if (!allowed) allowed = isSharedAssetFile(fileRef, me);
   if (!allowed) {
     try {
       const isAdm = db.prepare("SELECT 1 FROM users WHERE id=? AND is_admin=1").get(me);
-      if (isAdm) allowed = !!db.prepare("SELECT 1 FROM messages WHERE file_ref=? OR extra LIKE ? LIMIT 1").get(fileRef, `%"thumbFileId":"${fileRef}"%`);
+      if (isAdm) allowed = !!db.prepare("SELECT 1 FROM messages WHERE file_ref=? OR extra LIKE ? OR extra LIKE ? LIMIT 1").get(fileRef, `%"thumbFileId":"${fileRef}"%`, `%"file_ref":"${fileRef}"%`);
     } catch { /* noop */ }
   }
   if (!allowed) return res.status(403).json({ error: "forbidden" });
@@ -4405,8 +4808,79 @@ async function encryptFileStreaming(srcPath, destPath) {
   return iv.toString("base64");
 }
 
+/* Поток расшифровки произвольного byte-range из AES-256-GCM файла (CTR-режим).
+   GCM — это AES-CTR с начальным счётчиком IV||2; поэтому можно расшифровать
+   только нужный диапазон, не читая весь файл (нужна лишь проверка тега один раз). */
+function createEncryptedRangeStream(filePath, ivB64, rangeStart, rangeEnd) {
+  const iv = Buffer.from(String(ivB64 || ""), "base64");
+  if (iv.length !== 12) throw new Error("bad iv");
+  const blockIndex = Math.floor(rangeStart / 16);
+  const skip = rangeStart - blockIndex * 16;
+  const want = rangeEnd - rangeStart + 1;
+  const ctr = Buffer.alloc(4);
+  ctr.writeUInt32BE((2 + blockIndex) >>> 0, 0);
+  const decipher = crypto.createDecipheriv("aes-256-ctr", FILE_ENCRYPTION_KEY, Buffer.concat([iv, ctr]));
+  let skipped = 0;
+  let sent = 0;
+  const trim = new Transform({
+    transform(chunk, _enc, cb) {
+      try {
+        let buf = chunk;
+        if (skipped < skip) {
+          const cut = Math.min(skip - skipped, buf.length);
+          skipped += cut;
+          buf = buf.subarray(cut);
+        }
+        if (buf.length && sent < want) {
+          const take = Math.min(want - sent, buf.length);
+          sent += take;
+          this.push(buf.subarray(0, take));
+        }
+        cb();
+      } catch (e) { cb(e); }
+    },
+  });
+  return fs.createReadStream(filePath, { start: 28 + blockIndex * 16, end: 28 + rangeEnd })
+    .pipe(decipher)
+    .pipe(trim);
+}
+/* Поток расшифровки S3-диапазона: байты зашифрованного объекта [start..end] уже
+   без заголовка (первые 28 байт IV+tag запрашиваем/проверяем отдельно). */
+function createS3EncryptedRangeStream(bodyStream, ivB64, rangeStart, rangeEnd) {
+  const iv = Buffer.from(String(ivB64 || ""), "base64");
+  if (iv.length !== 12) throw new Error("bad iv");
+  const blockIndex = Math.floor(rangeStart / 16);
+  const skip = rangeStart - blockIndex * 16;
+  const want = rangeEnd - rangeStart + 1;
+  const ctr = Buffer.alloc(4);
+  ctr.writeUInt32BE((2 + blockIndex) >>> 0, 0);
+  const decipher = crypto.createDecipheriv("aes-256-ctr", FILE_ENCRYPTION_KEY, Buffer.concat([iv, ctr]));
+  let skipped = 0;
+  let sent = 0;
+  const trim = new Transform({
+    transform(chunk, _enc, cb) {
+      try {
+        let buf = chunk;
+        if (skipped < skip) {
+          const cut = Math.min(skip - skipped, buf.length);
+          skipped += cut;
+          buf = buf.subarray(cut);
+        }
+        if (buf.length && sent < want) {
+          const take = Math.min(want - sent, buf.length);
+          sent += take;
+          this.push(buf.subarray(0, take));
+        }
+        cb();
+      } catch (e) { cb(e); }
+    },
+  });
+  return bodyStream.pipe(decipher).pipe(trim);
+}
+
 /* Поток расшифровки для S3: первые 28 байт (IV+tag) отделяются из потока и
    передаются в decipher, остальное идёт через него. */
+const verifiedEncryptedFiles = new Map();
 function createS3DecryptStream() {
   let header = Buffer.alloc(0);
   let decipher = null;
@@ -4977,16 +5451,22 @@ app.post("/api/auth/reset-password", async (req, res) => {
    SMS с вашей SIM и тарифицировался оператором. Номер теперь просто сохраняется
    на аккаунте (phone_verified=0 — самозаявленный) и используется ТОЛЬКО для поиска
    контактов по номеру (см. /api/users/search). Вход/доступ он не даёт. */
-function normalizePhone(phone) {
-  const raw = String(phone || "");
-  const hadPlus = raw.trimStart().startsWith("+");
-  let p = raw.replace(/[^0-9+]/g, "").replace(/\+/g, "");
+export function normalizePhone(phone) {
+  const raw = String(phone || "").trim();
+  if (!raw) return "";
+  const hadPlus = raw.startsWith("+") || raw.startsWith("00");
+  let p = raw.replace(/\D/g, "");
   if (!p) return "";
-  /* Российские локальные форматы (10 цифр / 8XXXXXXXXXX) приводим к +7
-     ТОЛЬКО если явного «+» не было: +84…/+47… — валидные зарубежные номера. */
+  if (raw.startsWith("00")) p = p.slice(2);
   if (!hadPlus) {
-    if (p.length === 10) p = "7" + p;
-    else if (p.length === 11 && p.startsWith("8")) p = "7" + p.slice(1);
+    /* Российские/казахстанские локальные форматы: 10 цифр или 8XXXXXXXXXX → +7.
+       Явный «+» не трогаем — +86/ +1/ +44 и т.д. остаются международными. */
+    if (p.length === 11 && p.startsWith("8")) p = "7" + p.slice(1);
+    else if (p.length === 10) p = "7" + p;
+    else if (p.length === 11 && p.startsWith("7")) { /* уже 7XXXXXXXXXX */ }
+  } else if (p.length === 11 && p.startsWith("89")) {
+    /* +8 (916)... — ошибочный +8, на самом деле российский/казахстанский +7. */
+    p = "7" + p.slice(1);
   }
   return "+" + p;
 }
@@ -5243,12 +5723,16 @@ app.post("/api/auth/logout", (req, res) => {
 app.get("/api/auth/me", (req, res) => {
   const me = auth(req);
   if (!me) return res.status(401).json({ error: "unauthorized" });
-  const row = db.prepare("SELECT id,name,username,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,status,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,banned_until,locked_until,phone,phone_verified FROM users WHERE id=?").get(me);
+  const row = db.prepare("SELECT id,name,username,avatar,video_avatar,birth_date,birth_date_display,profile_stories_audience,profile_saved_stories,profile_avatars_visibility,pinned_channel_id,pinned_channel_visibility,status,email,email_verified,terms_accepted,privacy_accepted,legal_version,legal_accepted_at,is_admin,banned_until,locked_until,phone,phone_verified FROM users WHERE id=?").get(me);
   if (!row) return res.status(404).json({ error: "user not found" });
   res.json({
     id: row.id, name: row.name, username: row.username, avatar: row.avatar, video_avatar: row.video_avatar ?? null, birth_date: row.birth_date ?? null, birth_date_display: row.birth_date_display || "full",
     profile_stories_audience: ["all", "friends", "none"].includes(String(row.profile_stories_audience || "")) ? row.profile_stories_audience : "all",
-    profile_saved_stories: Number(row.profile_saved_stories ?? 1) ? 1 : 0, status: row.status,
+    profile_saved_stories: Number(row.profile_saved_stories ?? 1) ? 1 : 0,
+    profile_avatars_visibility: normalizeAvatarVisibility(row.profile_avatars_visibility),
+    pinned_channel_id: row.pinned_channel_id ?? null,
+    pinned_channel_visibility: normalizePinnedChannelVisibility(row.pinned_channel_visibility),
+    status: row.status,
     email: row.email, email_verified: row.email_verified, terms_accepted: row.terms_accepted,
     privacy_accepted: row.privacy_accepted, legal_version: row.legal_version,
     legal_accepted_at: row.legal_accepted_at, is_admin: row.is_admin,
@@ -5462,7 +5946,7 @@ function isPrivateIp(ip) {
 }
 /* Безопасная загрузка публичного URL: только http/https, DNS-пиннинг с запретом
    приватных адресов (включая IPv6 в скобках), таймаут, лимит байт, ручные редиректы. */
-async function fetchPublicResource(rawUrl, { binary = false, maxBytes = 1024 * 1024, accept = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5" } = {}) {
+async function fetchPublicResource(rawUrl, { binary = false, maxBytes = 1024 * 1024, accept = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5", headers = {} } = {}) {
   let current = rawUrl;
   for (let hop = 0; hop <= 5; hop++) {
     let u;
@@ -5484,13 +5968,19 @@ async function fetchPublicResource(rawUrl, { binary = false, maxBytes = 1024 * 1
         const req = lib.request(u, {
           method: "GET",
           headers: {
-            "User-Agent": "Mozilla/5.0 (compatible; MAXandraBot/1.0; +https://maxandra)",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             Accept: accept,
             "Accept-Language": "ru,en;q=0.8",
             Host: u.host,
+            ...headers,
           },
           servername: host,
-          lookup: (_h, _o, cb) => cb(null, pinnedIp, isIP(pinnedIp) || 4),
+          lookup: (_h, o, cb) => {
+            /* Node 20+ (autoSelectFamily) вызывает lookup с { all: true } и ждёт массив. */
+            const fam = isIP(pinnedIp) || 4;
+            if (o && typeof o === "object" && o.all) cb(null, [{ address: pinnedIp, family: fam }]);
+            else cb(null, pinnedIp, fam);
+          },
           signal: ctrl.signal,
         }, resolve);
         req.on("error", reject);
@@ -5602,6 +6092,33 @@ async function cachePreviewImage(imageUrl) {
     return "/api/link-preview/image/" + hash;
   } catch { return null; }
 }
+function parseJsonLdMeta(html) {
+  try {
+    const out = { title: "", description: "", image: "", video: false };
+    const scripts = String(html || "").match(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi) || [];
+    const visit = (obj) => {
+      if (!obj || out.title && out.description && out.image) return;
+      if (Array.isArray(obj)) { for (const x of obj) visit(x); return; }
+      if (typeof obj !== "object") return;
+      if (!out.title && typeof obj.headline === "string") out.title = obj.headline;
+      if (!out.title && typeof obj.name === "string") out.title = obj.name;
+      if (!out.description && typeof obj.description === "string") out.description = obj.description;
+      const thumb = obj.thumbnailUrl || obj.image;
+      if (!out.image && thumb) {
+        if (typeof thumb === "string") out.image = thumb;
+        else if (Array.isArray(thumb) && typeof thumb[0] === "string") out.image = thumb[0];
+        else if (thumb && typeof thumb.url === "string") out.image = thumb.url;
+      }
+      if (typeof obj["@type"] === "string" && /video|movie|clip/i.test(obj["@type"])) out.video = true;
+      if (obj.video || obj["@graph"]) visit(obj.video || obj["@graph"]);
+    };
+    for (const tag of scripts) {
+      const jsonText = tag.replace(/^[\s\S]*?>/i, "").replace(/<\/script>$/i, "").trim();
+      try { visit(JSON.parse(jsonText)); } catch { /* skip */ }
+    }
+    return out;
+  } catch { return { title: "", description: "", image: "", video: false }; }
+}
 function previewShape(row) {
   if (!row) return null;
   return {
@@ -5654,6 +6171,36 @@ app.post("/api/link-preview", async (req, res) => {
     const ytId = parseYouTubeId(url);
     let html = "";
     let finalUrl = url;
+    const hostLower = parsedUrl.hostname.replace(/^www\./i, "").toLowerCase();
+    /* oEmbed для соцсетей/видео: Instagram Reels, TikTok, Twitter/X, Vimeo — их страницы
+       часто отдают заглушку/логин-стену без OpenGraph, а oEmbed возвращает title/thumbnail. */
+    const oembedAttempts = [];
+    if (/(^|\.)instagram\.com$|(^|\.)instagr\.am$/.test(hostLower)) {
+      oembedAttempts.push({ url: `https://www.instagram.com/api/v1/oembed/?url=${encodeURIComponent(url)}`, headers: { "x-ig-app-id": "936619743392459" } });
+      oembedAttempts.push({ url: `https://api.instagram.com/oembed/?url=${encodeURIComponent(url)}` });
+    }
+    if (/(^|\.)tiktok\.com$/.test(hostLower)) oembedAttempts.push({ url: `https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}` });
+    if (/(^|\.)(twitter\.com|x\.com)$/.test(hostLower)) oembedAttempts.push({ url: `https://publish.twitter.com/oembed?url=${encodeURIComponent(url)}` });
+    if (/(^|\.)vimeo\.com$/.test(hostLower)) oembedAttempts.push({ url: `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(url)}` });
+    for (const attempt of oembedAttempts) {
+      try {
+        const oe = await fetchPublicResource(attempt.url, { maxBytes: 256 * 1024, accept: "application/json,text/plain,*/*", headers: attempt.headers || {} });
+        const j = JSON.parse(oe.buffer.toString("utf8"));
+        const title = cleanPreviewText(j.title || j.author_name || "", 200);
+        const description = cleanPreviewText(j.description || j.author_name || "", 400);
+        let imgUrl = resolveHttpUrl(j.thumbnail_url || j.thumbnail_url_large || j.thumbnail_url_small, oe.finalUrl);
+        const video = /video|rich/i.test(String(j.type || "")) || /instagram|tiktok|twitter|x\.com|vimeo|youtube/i.test(hostLower);
+        let imageProxy = imgUrl ? await cachePreviewImage(imgUrl) : null;
+        if (!imageProxy && imgUrl) imageProxy = null;
+        if (title || description || imageProxy) {
+          const siteName = cleanPreviewText(j.provider_name || j.author_name || hostLower.replace(/^www\./, ""), 100) || "Instagram";
+          const row = { url, title: title || siteName, description, image_url: imageProxy, site_name: siteName, fetched_at: now(), video: video ? 1 : 0 };
+          db.prepare("INSERT OR REPLACE INTO link_previews(url,title,description,image_url,site_name,fetched_at,video) VALUES(?,?,?,?,?,?,?)")
+            .run(row.url, row.title, row.description, row.image_url, row.site_name, row.fetched_at, row.video);
+          return res.json({ preview: previewShape(row) });
+        }
+      } catch { /* пробуем следующий oEmbed/HTML */ }
+    }
     if (ytId) {
       /* oEmbed YouTube отдаёт чистые title/thumbnail без тяжёлой страницы. */
       try {
@@ -5670,17 +6217,35 @@ app.post("/api/link-preview", async (req, res) => {
         return res.json({ preview: previewShape(row) });
       } catch { /* ниже попробуем HTML */ }
     }
-    const fetched = await fetchPublicResource(url, { maxBytes: 1024 * 1024 });
-    html = fetched.buffer.toString("utf8");
-    finalUrl = fetched.finalUrl;
-    const { meta, linkImage, titleTag } = parseHtmlMeta(html);
-    let title = meta.get("og:title") || meta.get("twitter:title") || titleTag || "";
-    let description = meta.get("og:description") || meta.get("twitter:description") || meta.get("description") || "";
+    /* HTML: сначала обычный браузерный UA, для Instagram/TikTok при пустых мета —
+       повтор с краулерным UA (страницы отдают OpenGraph краулерам). */
+    const uaVariants = [null];
+    if (/(^|\.)instagram\.com$|(^|\.)instagr\.am$|(^|\.)tiktok\.com$/i.test(hostLower)) {
+      uaVariants.push("facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)");
+      uaVariants.push("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)");
+    }
+    let parsedMeta = null;
+    let lastErr = null;
+    for (const ua of uaVariants) {
+      try {
+        const fetched = await fetchPublicResource(url, { maxBytes: 1024 * 1024, ...(ua ? { headers: { "User-Agent": ua } } : {}) });
+        html = fetched.buffer.toString("utf8");
+        finalUrl = fetched.finalUrl;
+        const pm = parseHtmlMeta(html);
+        parsedMeta = pm;
+        if (pm.meta.get("og:title") || pm.meta.get("og:image") || pm.meta.get("twitter:title") || pm.meta.get("description")) break;
+      } catch (e) { lastErr = e; }
+    }
+    if (!parsedMeta) throw lastErr || new Error("fetch failed");
+    const { meta, linkImage, titleTag } = parsedMeta;
+    const ld = parseJsonLdMeta(html);
+    let title = meta.get("og:title") || meta.get("twitter:title") || titleTag || ld.title || "";
+    let description = meta.get("og:description") || meta.get("twitter:description") || meta.get("description") || ld.description || "";
     let siteName = meta.get("og:site_name") || parsedUrl.hostname.replace(/^www\./, "");
-    const video = !!(ytId || /video/i.test(meta.get("og:type") || "") || meta.get("og:video") || meta.get("twitter:player"));
+    const video = !!(ytId || /video/i.test(meta.get("og:type") || "") || meta.get("og:video") || meta.get("twitter:player") || ld.video || /instagram|tiktok/i.test(hostLower));
     const imageCandidates = [
       meta.get("og:image:secure_url"), meta.get("og:image"), meta.get("og:image:url"),
-      meta.get("twitter:image"), meta.get("twitter:image:src"), linkImage,
+      meta.get("twitter:image"), meta.get("twitter:image:src"), ld.image, linkImage,
     ].map((x) => resolveHttpUrl(x, finalUrl)).filter((x) => !!x);
     if (ytId) imageCandidates.push(`https://i.ytimg.com/vi/${encodeURIComponent(ytId)}/hqdefault.jpg`);
     let imageProxy = null;
@@ -5708,6 +6273,75 @@ app.post("/api/link-preview", async (req, res) => {
       if (existing) return res.json({ preview: previewShape(existing) });
     } catch { /* noop */ }
     res.json({ preview: null, error: "preview unavailable" });
+  }
+});
+
+/* ---------- GIF-библиотека (Tenor): поиск через публичный веб-ключ Tenor ---------- */
+const gifSearchCache = new Map();
+let tenorWebKeyCache = { key: "", at: 0 };
+async function getTenorWebKey() {
+  const envKey = String(process.env.TENOR_API_KEY || "").trim();
+  if (envKey) return envKey;
+  const nowTs = Date.now();
+  if (tenorWebKeyCache.key && nowTs - tenorWebKeyCache.at < 30 * 60 * 1000) return tenorWebKeyCache.key;
+  try {
+    const r = await fetch("https://tenor.com/search/cat-gifs", {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; MAXandra/1.0)" },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!r.ok) return "";
+    const html = await r.text();
+    const m = html.match(/<script id="data"[^>]*>([^<]+)<\/script>/);
+    if (!m) return "";
+    const j = JSON.parse(Buffer.from(m[1], "base64").toString("utf8"));
+    const key = String(j?.API_V2_KEY || "").trim();
+    if (key) tenorWebKeyCache = { key, at: nowTs };
+    return key;
+  } catch { return ""; }
+}
+async function fetchTenorGifs(query) {
+  const key = await getTenorWebKey();
+  if (!key) return [];
+  const q = String(query || "").trim().slice(0, 80);
+  const url = q
+    ? `https://tenor.googleapis.com/v2/search?q=${encodeURIComponent(q)}&key=${encodeURIComponent(key)}&client_key=tenor_web&limit=24&media_filter=gif,tinygif&contentfilter=high`
+    : `https://tenor.googleapis.com/v2/featured?key=${encodeURIComponent(key)}&client_key=tenor_web&limit=24&media_filter=gif,tinygif&contentfilter=high`;
+  const r = await fetch(url, { signal: AbortSignal.timeout(9000) });
+  if (!r.ok) return [];
+  const j = await r.json();
+  const list = Array.isArray(j?.results) ? j.results : [];
+  return list.map((item) => {
+    const gif = item?.media_formats?.gif;
+    const tiny = item?.media_formats?.tinygif;
+    if (!gif || typeof gif.url !== "string" || !/^https:\/\/media\d*\.tenor\.com\//.test(gif.url)) return null;
+    return {
+      id: String(item.id || gif.url),
+      title: cleanPreviewText(item.content_description || item.h1_title || item.title || "GIF", 120),
+      url: gif.url,
+      preview: typeof tiny?.url === "string" && /^https:\/\/media\d*\.tenor\.com\//.test(tiny.url) ? tiny.url : gif.url,
+      width: Array.isArray(gif.dims) ? Number(gif.dims[0]) || 0 : 0,
+      height: Array.isArray(gif.dims) ? Number(gif.dims[1]) || 0 : 0,
+    };
+  }).filter(Boolean);
+}
+app.get("/api/gifs/search", async (req, res) => {
+  const me = auth(req);
+  if (!me) return res.status(401).json({ error: "unauthorized" });
+  const q = String(req.query.q || "").trim().slice(0, 80);
+  const cacheKey = q.toLowerCase();
+  const hit = gifSearchCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return res.json({ gifs: hit.gifs, cached: true });
+  try {
+    const gifs = await fetchTenorGifs(q);
+    if (gifs.length) gifSearchCache.set(cacheKey, { gifs, at: Date.now() });
+    if (gifSearchCache.size > 100) {
+      const first = gifSearchCache.keys().next().value;
+      if (first !== undefined) gifSearchCache.delete(first);
+    }
+    res.json({ gifs });
+  } catch (e) {
+    console.error("[gifs/search]", e?.message || e);
+    res.json({ gifs: [] });
   }
 });
 
@@ -5928,15 +6562,15 @@ app.get("/api/file-info/:id", (req, res) => {
       try {
         allowed = !!db.prepare(
           `SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-           WHERE (m.file_ref=? OR (m.extra LIKE ? AND m.sender_id=?)) AND cm.user_id=? LIMIT 1`
-        ).get(id, `%"thumbFileId":"${id}"%`, String(meta.owner || ""), me);
+           WHERE (m.file_ref=? OR (m.extra LIKE ? AND m.sender_id=?) OR m.extra LIKE ?) AND cm.user_id=? LIMIT 1`
+        ).get(id, `%"thumbFileId":"${id}"%`, String(meta.owner || ""), `%"file_ref":"${id}"%`, me);
       } catch { allowed = false; }
     }
     if (!allowed) allowed = isSharedAssetFile(id, me);
     if (!allowed) {
       try {
         const isAdm = db.prepare("SELECT 1 FROM users WHERE id=? AND is_admin=1").get(me);
-        if (isAdm) allowed = !!db.prepare("SELECT 1 FROM messages WHERE file_ref=? OR extra LIKE ? LIMIT 1").get(id, `%"thumbFileId":"${id}"%`);
+        if (isAdm) allowed = !!db.prepare("SELECT 1 FROM messages WHERE file_ref=? OR extra LIKE ? OR extra LIKE ? LIMIT 1").get(id, `%"thumbFileId":"${id}"%`, `%"file_ref":"${id}"%`);
       } catch { /* noop */ }
     }
     if (!allowed) return res.status(403).json({ error: "forbidden" });
@@ -5987,50 +6621,70 @@ app.get("/api/file/:id", async (req, res) => {
   let allowed = String(meta.owner || "") === me;
   if (!allowed) {
     try {
-      /* Миниатюра (отдельный файл, id в extra.thumbFileId) — доступ участнику того же чата */
+      /* Миниатюра/элемент альбома (id в extra) — доступ участнику того же чата */
       allowed = !!db.prepare(
         `SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id=m.chat_id
-         WHERE (m.file_ref=? OR (m.extra LIKE ? AND m.sender_id=?)) AND cm.user_id=? LIMIT 1`
-      ).get(id, `%"thumbFileId":"${id}"%`, String(meta.owner || ""), me);
+         WHERE (m.file_ref=? OR (m.extra LIKE ? AND m.sender_id=?) OR m.extra LIKE ?) AND cm.user_id=? LIMIT 1`
+      ).get(id, `%"thumbFileId":"${id}"%`, String(meta.owner || ""), `%"file_ref":"${id}"%`, me);
     } catch { allowed = false; }
   }
   if (!allowed) allowed = isSharedAssetFile(id, me);
   if (!allowed) {
     try {
       const isAdm = db.prepare("SELECT 1 FROM users WHERE id=? AND is_admin=1").get(me);
-      if (isAdm) allowed = !!db.prepare("SELECT 1 FROM messages WHERE file_ref=? OR extra LIKE ? LIMIT 1").get(id, `%"thumbFileId":"${id}"%`);
+      if (isAdm) allowed = !!db.prepare("SELECT 1 FROM messages WHERE file_ref=? OR extra LIKE ? OR extra LIKE ? LIMIT 1").get(id, `%"thumbFileId":"${id}"%`, `%"file_ref":"${id}"%`);
     } catch { /* noop */ }
   }
   if (!allowed) return res.status(403).json({ error: "forbidden" });
   /* AES-GCM проверяет тег только в final(): при потоковой расшифровке открытый
      текст ушёл бы клиенту ДО проверки подлинности. Сначала проверяем тег
-     отдельным проходом (локальный файл или S3-объект), и только затем отдаём. */
+     отдельным проходом (локальный файл или S3-объект), и только затем отдаём.
+     Результат проверки кэшируем по (id, размер, mtime/iv) — иначе каждый
+     Range-запрос при перемотке видео заново читал бы весь файл. */
+  let sourceStat = null;
+  if (meta.encrypted && FILE_ENCRYPTION_ENABLED && meta.iv && !(meta.s3 && S3_ENABLED && s3Client)) {
+    try { sourceStat = fs.statSync(path.join(UPLOADS_DIR, id)); } catch { sourceStat = null; }
+  }
+  const verifiedKey = meta.encrypted && meta.iv
+    ? `${id}:${sourceStat ? `${sourceStat.mtimeMs}:${sourceStat.size}` : `${meta.size || 0}:${meta.s3 ? 1 : 0}`}:${meta.iv}`
+    : "";
   if (meta.encrypted && FILE_ENCRYPTION_ENABLED && meta.iv) {
-    try {
-      if (meta.s3 && S3_ENABLED && s3Client) {
-        const checkObj = await s3Client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: id }));
-        await pipeline(
-          checkObj.Body,
-          createS3DecryptStream(),
-          new Writable({ write(_chunk, _enc, cb) { cb(); } })
-        );
-      } else {
-        const encFile = path.join(UPLOADS_DIR, id);
-        if (!fs.existsSync(encFile)) return res.status(404).json({ error: "not found" });
-        const hdr = Buffer.alloc(28);
-        const fd = fs.openSync(encFile, "r");
-        try { fs.readSync(fd, hdr, 0, 28, 0); } finally { fs.closeSync(fd); }
-        const checkDecipher = crypto.createDecipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, hdr.subarray(0, 12));
-        checkDecipher.setAuthTag(hdr.subarray(12, 28));
-        await pipeline(
-          fs.createReadStream(encFile, { start: 28 }),
-          checkDecipher,
-          new Writable({ write(_chunk, _enc, cb) { cb(); } })
-        );
+    if (verifiedKey && verifiedEncryptedFiles.has(verifiedKey)) {
+      /* уже проверяли целостность этого файла в текущем процессе */
+    } else {
+      try {
+        if (meta.s3 && S3_ENABLED && s3Client) {
+          const checkObj = await s3Client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: id }));
+          await pipeline(
+            checkObj.Body,
+            createS3DecryptStream(),
+            new Writable({ write(_chunk, _enc, cb) { cb(); } })
+          );
+        } else {
+          const encFile = path.join(UPLOADS_DIR, id);
+          if (!fs.existsSync(encFile)) return res.status(404).json({ error: "not found" });
+          const hdr = Buffer.alloc(28);
+          const fd = fs.openSync(encFile, "r");
+          try { fs.readSync(fd, hdr, 0, 28, 0); } finally { fs.closeSync(fd); }
+          const checkDecipher = crypto.createDecipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, hdr.subarray(0, 12));
+          checkDecipher.setAuthTag(hdr.subarray(12, 28));
+          await pipeline(
+            fs.createReadStream(encFile, { start: 28 }),
+            checkDecipher,
+            new Writable({ write(_chunk, _enc, cb) { cb(); } })
+          );
+        }
+        if (verifiedKey) {
+          if (verifiedEncryptedFiles.size > 500) {
+            const first = verifiedEncryptedFiles.keys().next().value;
+            if (first !== undefined) verifiedEncryptedFiles.delete(first);
+          }
+          verifiedEncryptedFiles.set(verifiedKey, Date.now());
+        }
+      } catch {
+        if (!res.headersSent) return res.status(500).json({ error: "Файл повреждён или подменён" });
+        return;
       }
-    } catch {
-      if (!res.headersSent) return res.status(500).json({ error: "Файл повреждён или подменён" });
-      return;
     }
   }
   res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
@@ -6046,19 +6700,20 @@ app.get("/api/file/:id", async (req, res) => {
   }
   const encrypted = !!(meta.encrypted && FILE_ENCRYPTION_ENABLED && meta.iv);
   let sourceStream = null;
-  let plainLength = typeof meta.size === "number" ? meta.size : null;
-  /* Range-запросы (перемотка аудио/видео, iOS-требования): поддерживаем для
-     НЕзашифрованных файлов (локально и S3). Для зашифрованных потоковая
-     AES-GCM расшифровка идёт только последовательно — отдаём целиком (200),
-     как раньше. */
+  let plainLength = typeof meta.size === "number" && meta.size >= 0 ? meta.size : null;
+  /* Range-запросы (перемотка аудио/видео, iOS-требования): поддерживаем и для
+     зашифрованных файлов (AES-CTR-диапазон после однократной проверки тега). */
   if (plainLength == null && !encrypted) {
     try { plainLength = fs.statSync(path.join(UPLOADS_DIR, id)).size; } catch { plainLength = null; }
+  }
+  if (plainLength == null && encrypted && !(meta.s3 && S3_ENABLED && s3Client)) {
+    try { plainLength = Math.max(0, fs.statSync(path.join(UPLOADS_DIR, id)).size - 28); } catch { plainLength = null; }
   }
   let rangeStart = 0;
   let rangeEnd = -1;
   let rangeApplied = false;
   let rangeInvalid = false;
-  if (!encrypted && plainLength != null && plainLength > 0) {
+  if (plainLength != null && plainLength > 0) {
     const rm = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || "").trim());
     if (rm) {
       if (rm[1] === "" && rm[2] !== "") {
@@ -6078,9 +6733,20 @@ app.get("/api/file/:id", async (req, res) => {
   }
   if (meta.s3 && S3_ENABLED && s3Client) {
     try {
-      const response = await s3Client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: id, ...(rangeApplied ? { Range: `bytes=${rangeStart}-${rangeEnd}` } : {}) }));
-      sourceStream = response.Body;
-      if (encrypted) sourceStream = sourceStream.pipe(createS3DecryptStream());
+      if (encrypted && rangeApplied && meta.iv) {
+        const blockStart = Math.floor(rangeStart / 16) * 16;
+        const response = await s3Client.send(new GetObjectCommand({
+          Bucket: S3_BUCKET, Key: id,
+          Range: `bytes=${28 + blockStart}-${28 + rangeEnd}`,
+        }));
+        let bodyStream = response.Body;
+        if (!bodyStream) throw new Error("empty s3 body");
+        sourceStream = createS3EncryptedRangeStream(bodyStream, meta.iv, rangeStart, rangeEnd);
+      } else {
+        const response = await s3Client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: id, ...(rangeApplied ? { Range: `bytes=${rangeStart}-${rangeEnd}` } : {}) }));
+        sourceStream = response.Body;
+        if (encrypted) sourceStream = sourceStream.pipe(createS3DecryptStream());
+      }
     } catch (e) {
       console.error("S3 download error:", e);
       return res.status(502).json({ error: "Не удалось прочитать файл из хранилища" });
@@ -6090,13 +6756,17 @@ app.get("/api/file/:id", async (req, res) => {
     if (!fs.existsSync(file)) return res.status(404).json({ error: "not found" });
     const st = fs.statSync(file);
     if (encrypted) {
-      const hdr = Buffer.alloc(28);
-      const fd = fs.openSync(file, "r");
-      try { fs.readSync(fd, hdr, 0, 28, 0); } finally { fs.closeSync(fd); }
-      const decipher = crypto.createDecipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, hdr.subarray(0, 12));
-      decipher.setAuthTag(hdr.subarray(12, 28));
-      sourceStream = fs.createReadStream(file, { start: 28 }).pipe(decipher);
       if (plainLength == null) plainLength = Math.max(0, st.size - 28);
+      if (rangeApplied) {
+        sourceStream = createEncryptedRangeStream(file, meta.iv, rangeStart, rangeEnd);
+      } else {
+        const hdr = Buffer.alloc(28);
+        const fd = fs.openSync(file, "r");
+        try { fs.readSync(fd, hdr, 0, 28, 0); } finally { fs.closeSync(fd); }
+        const decipher = crypto.createDecipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, hdr.subarray(0, 12));
+        decipher.setAuthTag(hdr.subarray(12, 28));
+        sourceStream = fs.createReadStream(file, { start: 28 }).pipe(decipher);
+      }
     } else {
       sourceStream = rangeApplied
         ? fs.createReadStream(file, { start: rangeStart, end: rangeEnd })
@@ -6113,7 +6783,7 @@ app.get("/api/file/:id", async (req, res) => {
     res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(meta.name)}`);
   }
   res.setHeader("Content-Type", /^[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*$/i.test(String(meta.mime || "")) ? String(meta.mime) : "application/octet-stream");
-  if (!encrypted && plainLength != null) res.setHeader("Accept-Ranges", "bytes");
+  if (plainLength != null) res.setHeader("Accept-Ranges", "bytes");
   if (rangeApplied && plainLength != null) {
     res.status(206);
     res.setHeader("Content-Range", `bytes ${rangeStart}-${rangeEnd}/${plainLength}`);
@@ -6266,10 +6936,12 @@ app.get("/api/users/search", (req, res) => {
   };
   const phoneHit = (u) => {
     if (digits.length < 10 || !u.phone) return false;
-    const pd = String(u.phone).replace(/\D/g, "");
-    if (pd === digits || pd.endsWith(digits) || digits.endsWith(pd)) return true;
-    /* 8XXXXXXXXXX и +7XXXXXXXXXX — один и тот же номер. */
-    return tail(pd).length === 10 && tail(digits) === tail(pd);
+    /* Сравниваем канонические E.164: +86/ +1 / +7 с одинаковыми последними
+       10 цифрами — разные номера; 8XXXXXXXXXX и +7XXXXXXXXXX — один. */
+    if (!/^[+()\d\s.-]+$/.test(needle)) return false;
+    const q = normalizePhone(needle);
+    const p = normalizePhone(u.phone);
+    return !!q && !!p && q === p;
   };
   const aliasMap = buildContactAliases(me);
   const matched = needle
@@ -6705,11 +7377,12 @@ function deleteChatCascade(chatId) {
     try { db.prepare(`DELETE FROM ${t} WHERE chat_id=?`).run(chatId); } catch { /* optional table */ }
   }
   db.prepare("DELETE FROM chats WHERE id=?").run(chatId);
-  for (const ref of refs) {
-    if (!db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(ref)) deleteFileRef(ref);
-  }
-  for (const thumbId of thumbs) {
-    if (!db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) deleteFileRef(thumbId);
+  /* deleteFileRef сам проверяет, используется ли файл ещё где-то (другой чат/альбом/аватар). */
+  for (const ref of refs) deleteFileRef(ref);
+  for (const thumbId of thumbs) deleteFileRef(thumbId);
+  for (const m of msgs) {
+    const assets = collectExtraAssetRefs(m.extra);
+    for (const ref of [...assets.refs, ...assets.thumbs]) deleteFileRef(ref);
   }
   return members;
 }
@@ -6745,16 +7418,11 @@ function deleteMessageCascade(messageId) {
     }
     db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(mid);
     db.prepare("DELETE FROM messages WHERE id=?").run(mid);
-    if (row && row.file_ref && !db.prepare("SELECT 1 FROM messages WHERE file_ref=? LIMIT 1").get(row.file_ref)) {
-      deleteFileRef(row.file_ref);
-    }
-    /* Миниатюра фото (extra.thumbFileId) — отдельный файл на диске/S3; без очистки
-       остаётся навсегда и занимает квоту. */
+    if (row && row.file_ref) deleteFileRef(row.file_ref);
+    /* Миниатюра фото и файлы альбома (extra) — отдельные файлы на диске/S3. */
     try {
-      const thumbId = String(parseExtraSafe(row && row.extra).thumbFileId || "");
-      if (/^[0-9a-f-]{36}$/.test(thumbId) && !db.prepare("SELECT 1 FROM messages WHERE extra LIKE ? LIMIT 1").get(`%"thumbFileId":"${thumbId}"%`)) {
-        deleteFileRef(thumbId);
-      }
+      const assets = collectExtraAssetRefs(row && row.extra);
+      for (const assetRef of [...assets.refs, ...assets.thumbs]) deleteFileRef(assetRef);
     } catch { /* не критично */ }
   }
   db.prepare(`UPDATE spam_reports SET status='resolved', resolved_at=?, resolution='message_deleted'
@@ -6797,8 +7465,13 @@ function purgeUserAccountData(userId) {
       }).filter(Boolean);
     } catch { return []; }
   })();
-  const refs = [...new Set([...allMsgs.map((m) => m.file_ref).filter(Boolean), ...musicRefs, ...ownedRefs])];
-  const thumbs = allMsgs.map((m) => String(parseExtraSafe(m.extra).thumbFileId || "")).filter((x) => /^[0-9a-f-]{36}$/.test(x));
+  const allAssetRefs = new Set([...allMsgs.map((m) => m.file_ref).filter(Boolean), ...musicRefs, ...ownedRefs]);
+  const thumbs = new Set();
+  for (const m of allMsgs) {
+    const a = collectExtraAssetRefs(m.extra);
+    for (const r of a.refs) allAssetRefs.add(r);
+    for (const t of a.thumbs) { allAssetRefs.add(t); thumbs.add(t); }
+  }
   for (const m of allMsgs) {
     for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "message_hides"]) db.prepare(`DELETE FROM ${t} WHERE message_id=?`).run(m.id);
     db.prepare("DELETE FROM pinned_messages WHERE message_id=?").run(m.id);
@@ -6816,6 +7489,7 @@ function purgeUserAccountData(userId) {
   try { db.prepare("DELETE FROM chat_folder_chats WHERE folder_id IN (SELECT id FROM chat_folders WHERE user_id=?)").run(userId); } catch { /* optional */ }
   try { db.prepare("DELETE FROM live_comments WHERE user_id=? OR live_id IN (SELECT id FROM chat_lives WHERE host_id=?)").run(userId, userId); } catch { /* optional */ }
   db.prepare("DELETE FROM messages WHERE sender_id=?").run(userId);
+  try { db.prepare("DELETE FROM user_avatars WHERE user_id=?").run(userId); } catch { /* optional table */ }
   for (const t of ["reactions", "message_reads", "message_deliveries", "poll_votes", "sessions", "ws_tokens", "auto_login_tokens", "settings", "drafts",
     "pinned_chats", "archived_chats", "muted_chats", "deleted_chats", "message_hides", "friends", "stories", "story_views", "story_likes", "push_subscriptions", "notifications",
     "chat_folders", "support_tickets", "user_music"]) {
@@ -6833,8 +7507,7 @@ function purgeUserAccountData(userId) {
   ]) {
     try { db.prepare(sql).run(...args); } catch { /* optional table/column */ }
   }
-  for (const ref of refs) deleteFileRef(ref);
-  for (const thumbId of thumbs) deleteFileRef(thumbId);
+  for (const ref of allAssetRefs) deleteFileRef(ref);
 }
 
 function unlinkFileRef(id, isS3) {
@@ -6864,7 +7537,7 @@ function isFileRefReferenced(fileRef) {
       if (!d || seen.has(d)) continue;
       seen.add(d);
       try {
-        if (d.prepare("SELECT 1 FROM messages WHERE file_ref=? OR extra LIKE ? LIMIT 1").get(ref, `%"thumbFileId":"${ref}"%`)) return true;
+        if (d.prepare("SELECT 1 FROM messages WHERE file_ref=? OR extra LIKE ? OR extra LIKE ? LIMIT 1").get(ref, `%"thumbFileId":"${ref}"%`, `%"file_ref":"${ref}"%`)) return true;
       } catch { /* sql.js/шард без таблицы */ }
     }
   } catch { /* noop */ }
@@ -7694,7 +8367,7 @@ app.get("/api/snapshot", (req, res) => {
   const snapshotHiddenSeen = new Set(hiddenSeen);
   {
     const allowedSeen = new Set([me]);
-    for (const id of [...directPartnersOf(me), ...mutualFriendIds(me)]) {
+    for (const id of [...directPartnersOf(me), ...mutualFriendIds(me), ...contactUserIdsOf(me)]) {
       if (id && id !== me && !isBlockedBetween(me, id)) allowedSeen.add(id);
     }
     for (const id of visibleIds) if (id && id !== me && !allowedSeen.has(id)) snapshotHiddenSeen.add(id);
@@ -7708,8 +8381,8 @@ app.get("/api/snapshot", (req, res) => {
   } catch { /* optional table */ }
 
   /* Приватные переключатели (hideLastSeen/readReceipts) отдаём только собеседникам
-     по личным чатам и взаимным друзьям — как и в полном снапшоте. */
-  const peerIds = [...new Set([...directPartnersOf(me), ...mutualFriendIds(me)])]
+     по личным чатам, взаимным друзьям и контактам — как и в полном снапшоте. */
+  const peerIds = [...new Set([...directPartnersOf(me), ...mutualFriendIds(me), ...contactUserIdsOf(me)])]
     .filter((id) => id && id !== me);
   const ownSettings = db.prepare("SELECT * FROM settings WHERE user_id=?").get(me);
   const peerSettings = peerIds.length
@@ -7787,6 +8460,22 @@ app.get("/api/snapshot", (req, res) => {
   reads = reads.filter((r) => visibleSnapshotMsgIds.has(String(r.message_id)) && (String(r.user_id) === String(me) || !blockedIds.has(String(r.user_id))));
   reactions = reactions.filter((r) => visibleSnapshotMsgIds.has(String(r.message_id)) && (String(r.user_id) === String(me) || !blockedIds.has(String(r.user_id))));
   votes = votes.filter((v) => visibleSnapshotMsgIds.has(String(v.message_id)) && (String(v.user_id) === String(me) || !blockedIds.has(String(v.user_id))));
+  /* Анонимные опросы: в снапшот другим участникам не отдаём реальные user_id
+     (свой голос остаётся узнаваемым, остальные — обезличенные уникальные метки). */
+  try {
+    const anonPollIds = new Set();
+    for (const m of messages) {
+      if (!m || String(m.kind) !== "poll") continue;
+      if (parseExtraSafe(m.extra).poll?.anonymous) anonPollIds.add(String(m.id));
+    }
+    if (anonPollIds.size) {
+      votes = votes.map((v) => {
+        if (!anonPollIds.has(String(v.message_id)) || String(v.user_id) === String(me)) return v;
+        const anon = "anon:" + crypto.createHash("sha1").update(`${v.message_id}:${v.user_id}:${v.option_id}`).digest("hex").slice(0, 16);
+        return { ...v, user_id: anon };
+      });
+    }
+  } catch { /* noop */ }
 
   res.json({
     users: db.prepare(`SELECT u.* FROM users u WHERE u.id IN (${visibleIds.map(() => "?").join(",")})${incUsers}`)
@@ -7884,6 +8573,61 @@ app.get("/api/snapshot", (req, res) => {
     })(),
     ts: now(),
   });
+});
+
+/* ---------- история аватаров и закреплённый канал профиля ---------- */
+app.get("/api/users/:id/avatars", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const targetId = String(req.params.id || "");
+    const u = db.prepare("SELECT id, avatar, profile_avatars_visibility FROM users WHERE id=?").get(targetId);
+    if (!u) return res.status(404).json({ error: "not found" });
+    if (targetId !== me && isBlockedBetween(me, targetId)) return res.json({ current: null, visibility: "main", avatars: [] });
+    const self = targetId === me;
+    const visibility = normalizeAvatarVisibility(u.profile_avatars_visibility);
+    if (!self && visibility !== "all") return res.json({ current: u.avatar ?? null, visibility, avatars: [] });
+    const rows = db.prepare("SELECT id, avatar, created_at FROM user_avatars WHERE user_id=? ORDER BY created_at DESC LIMIT 12").all(targetId)
+      .filter((r) => r.avatar && r.avatar !== u.avatar);
+    res.json({ current: u.avatar ?? null, visibility, avatars: rows.map((r) => ({ id: r.id, avatar: r.avatar, created_at: r.created_at })) });
+  } catch (e) {
+    console.error("[users/avatars]", e?.message || e);
+    res.json({ current: null, visibility: "main", avatars: [] });
+  }
+});
+app.get("/api/users/:id/pinned-channel", (req, res) => {
+  try {
+    const me = auth(req);
+    if (!me) return res.status(401).json({ error: "unauthorized" });
+    const targetId = String(req.params.id || "");
+    const u = db.prepare("SELECT id, pinned_channel_id, pinned_channel_visibility FROM users WHERE id=?").get(targetId);
+    if (!u) return res.status(404).json({ error: "not found" });
+    const self = targetId === me;
+    const visibility = normalizePinnedChannelVisibility(u.pinned_channel_visibility);
+    if (!self && isBlockedBetween(me, targetId)) return res.json({ pinnedChannel: null, visibility: "none" });
+    if (!u.pinned_channel_id) return res.json({ pinnedChannel: null, visibility });
+    if (!self) {
+      if (visibility === "none") return res.json({ pinnedChannel: null, visibility });
+      if (visibility === "friends") {
+        const mutual = db.prepare("SELECT 1 FROM friends f1 JOIN friends f2 ON f2.user_id=f1.friend_id AND f2.friend_id=f1.user_id WHERE f1.user_id=? AND f1.friend_id=?").get(targetId, me);
+        if (!mutual) return res.json({ pinnedChannel: null, visibility });
+      }
+    }
+    if (!isOwnPublicChannel(targetId, u.pinned_channel_id)) return res.json({ pinnedChannel: null, visibility });
+    const ch = db.prepare("SELECT id, title, description, avatar, privacy, invite_link FROM chats WHERE id=?").get(u.pinned_channel_id);
+    if (!ch || ch.privacy !== "public") return res.json({ pinnedChannel: null, visibility });
+    const members = Number(db.prepare("SELECT COUNT(*) AS n FROM chat_members WHERE chat_id=?").get(ch.id)?.n || 0);
+    res.json({
+      pinnedChannel: {
+        id: ch.id, title: ch.title || "", description: ch.description || "", avatar: ch.avatar ?? null,
+        slug: ch.invite_link || null, privacy: ch.privacy, members,
+      },
+      visibility,
+    });
+  } catch (e) {
+    console.error("[users/pinned-channel]", e?.message || e);
+    res.json({ pinnedChannel: null, visibility: "none" });
+  }
 });
 
 /* --- одно сообщение (дозапрос больших вложений) --- */
@@ -8582,7 +9326,7 @@ function canAttachFileRef(fileRef, me) {
     const meta = JSON.parse(fs.readFileSync(path.join(UPLOADS_DIR, `${fileRef}.meta`), "utf8"));
     if (meta && meta.owner === me) return true;
   } catch { /* нет метаданных/файла — проверяем расшаренность ниже */ }
-  const shared = db.prepare("SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id WHERE m.file_ref = ? AND cm.user_id = ? LIMIT 1").get(fileRef, me);
+  const shared = db.prepare("SELECT 1 FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id WHERE cm.user_id = ? AND (m.file_ref = ? OR m.extra LIKE ?) LIMIT 1").get(me, fileRef, `%"file_ref":"${fileRef}"%`);
   return !!shared;
 }
 /* Для публично индексируемых ассетов (видеоаватар, музыка, обои) принимать можно
@@ -8741,13 +9485,43 @@ app.post("/api/sync", async (req, res) => {
             if (!exParsed || typeof exParsed !== "object" || Array.isArray(exParsed)) return res.status(400).json({ error: "bad extra" });
           }
           if (opRow.kind != null) {
-            if (typeof opRow.kind !== "string" || !["text", "image", "video", "voice", "audio", "file", "poll", "sticker"].includes(opRow.kind)) {
+            if (typeof opRow.kind !== "string" || !["text", "image", "video", "voice", "audio", "file", "poll", "sticker", "album", "gif", "location"].includes(opRow.kind)) {
               return res.status(400).json({ error: "bad kind" });
+            }
+          }
+          if (String(opRow.kind ?? "text") === "album") {
+            let aex;
+            try { aex = typeof opRow.extra === "string" ? JSON.parse(opRow.extra) : opRow.extra; } catch { aex = null; }
+            const media = aex && Array.isArray(aex.media) ? aex.media : null;
+            if (!media || media.length < 1 || media.length > 10) return res.status(400).json({ error: "bad album" });
+            for (const item of media) {
+              if (!item || typeof item !== "object" || Array.isArray(item)) return res.status(400).json({ error: "bad album" });
+              if (typeof item.file_ref !== "string" || !/^[0-9a-f-]{36}$/.test(item.file_ref)) return res.status(400).json({ error: "bad album" });
+              if (typeof item.mime !== "string" || !/^(image|video)\//.test(item.mime)) return res.status(400).json({ error: "bad album" });
+              if (item.name != null && (typeof item.name !== "string" || item.name.length > 255)) return res.status(400).json({ error: "bad album" });
+              if (!canAttachFileRef(item.file_ref, me)) return res.status(403).json({ error: "file_ref forbidden" });
             }
           }
           if (String(opRow.kind ?? "text") === "poll") {
             const pollErr = validatePollExtra(opRow.extra);
             if (pollErr) return res.status(400).json({ error: pollErr });
+          }
+          if (String(opRow.kind ?? "text") === "location") {
+            let lex;
+            try { lex = JSON.parse(String(opRow.extra || "")); } catch { lex = null; }
+            const loc = lex && lex.location;
+            if (!loc || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lng)) ||
+                Math.abs(Number(loc.lat)) > 90 || Math.abs(Number(loc.lng)) > 180) {
+              return res.status(400).json({ error: "bad location" });
+            }
+          }
+          if (String(opRow.kind ?? "text") === "gif") {
+            let gex;
+            try { gex = JSON.parse(String(opRow.extra || "")); } catch { gex = null; }
+            const gifUrl = String(gex?.gif?.url || "");
+            if (!/^https:\/\/(?:media\d*\.tenor\.com|media\d*\.giphy\.com|i\.giphy\.com)\//.test(gifUrl) || gifUrl.length > 1000) {
+              return res.status(400).json({ error: "bad gif" });
+            }
           }
           if (opRow.file_data != null && (typeof opRow.file_data !== "string" || opRow.file_data.length > 16000000)) {
             return res.status(413).json({ error: "file_data too large" });
@@ -8881,7 +9655,8 @@ app.post("/api/sync", async (req, res) => {
         const pollMsg = db.prepare("SELECT kind, extra, scheduled_ts FROM messages WHERE id=?").get(opRow.message_id);
         if (!pollMsg || pollMsg.kind !== "poll") return res.status(400).json({ error: "not a poll" });
         if (Number(pollMsg.scheduled_ts || 0) > now()) return res.status(404).json({ error: "message not found" });
-        const pollOpts = Array.isArray(parseExtraSafe(pollMsg.extra).poll?.options) ? parseExtraSafe(pollMsg.extra).poll.options : [];
+        const pollExtra = parseExtraSafe(pollMsg.extra);
+        const pollOpts = Array.isArray(pollExtra.poll?.options) ? pollExtra.poll.options : [];
         if (op.kind === "vote.set") {
           const oid = opRow.option_id;
           if (typeof oid !== "string" || !oid || oid.length > 128) return res.status(400).json({ error: "bad option" });
@@ -8891,6 +9666,29 @@ app.post("/api/sync", async (req, res) => {
           return res.status(400).json({ error: "bad option" });
         }
         opRow.user_id = me; op.user_id = me;
+        break;
+      }
+      case "poll.addOption": {
+        const mid = String(opRow.message_id ?? op.message_id ?? "");
+        if (!mid || !requireMessageAccess(mid)) return res.status(403).json({ error: "not a member" });
+        const voteChat = messageChatOf(mid);
+        if (directBlocked(voteChat)) return res.status(403).json({ error: "blocked" });
+        if (isChatFrozen(voteChat)) return res.status(423).json({ error: "chat is frozen" });
+        if (isChatMuted(voteChat, me)) return res.status(403).json({ error: "Вы заглушены в этом чате" });
+        const pollMsg = db.prepare("SELECT kind, extra, scheduled_ts FROM messages WHERE id=?").get(mid);
+        if (!pollMsg || pollMsg.kind !== "poll") return res.status(400).json({ error: "not a poll" });
+        if (Number(pollMsg.scheduled_ts || 0) > now()) return res.status(404).json({ error: "message not found" });
+        const pollData = parseExtraSafe(pollMsg.extra).poll;
+        if (!pollData || pollData.allowAddOptions === false) return res.status(403).json({ error: "poll options are locked" });
+        const opts = Array.isArray(pollData.options) ? pollData.options : [];
+        if (opts.length >= 20) return res.status(400).json({ error: "too many options" });
+        const oid = String(opRow.option_id ?? op.option_id ?? "");
+        const text = String(opRow.text ?? op.text ?? "").trim();
+        if (!oid || oid.length > 64 || opts.some((o) => String(o?.id ?? o) === oid)) return res.status(400).json({ error: "bad option" });
+        if (!text || text.length > 300) return res.status(400).json({ error: "bad option text" });
+        opRow.message_id = mid; op.message_id = mid;
+        opRow.option_id = oid; op.option_id = oid;
+        opRow.text = text; op.text = text;
         break;
       }
       case "read.add": {
@@ -9399,7 +10197,7 @@ app.post("/api/sync", async (req, res) => {
 
     /* Неизвестный kind отклоняем: раньше такая операция молча применялась
        (no-op) и могла рассылать info-кадры всем клиентам. */
-    const KNOWN_OPS = new Set(["user.upsert", "user.patch", "msg.upsert", "msg.delete", "msg.update", "react.set", "react.del", "read.add", "chat.upsert", "chat.rename", "chat.meta", "chat.auto_delete", "member.role", "member.tag", "chat.delete", "member.add", "member.remove", "chat.mute", "chat.unmute", "chat.ban", "chat.unban", "pin.set", "pin.del", "draft.set", "draft.del", "vote.set", "vote.del", "pinmsg.add", "pinmsg.del", "archive.set", "archive.del", "mute.set", "mute.del", "friend.add", "friend.del", "contact.set", "phonecontact.set", "phonecontacts.sync", "story.add", "story.update", "story.del", "storyview.add", "storylike.set", "msg.hide", "settings.upsert", "delivery.add"]);
+    const KNOWN_OPS = new Set(["user.upsert", "user.patch", "msg.upsert", "msg.delete", "msg.update", "react.set", "react.del", "read.add", "chat.upsert", "chat.rename", "chat.meta", "chat.auto_delete", "member.role", "member.tag", "chat.delete", "member.add", "member.remove", "chat.mute", "chat.unmute", "chat.ban", "chat.unban", "pin.set", "pin.del", "draft.set", "draft.del", "vote.set", "vote.del", "poll.addOption", "pinmsg.add", "pinmsg.del", "archive.set", "archive.del", "mute.set", "mute.del", "friend.add", "friend.del", "contact.set", "phonecontact.set", "phonecontacts.sync", "story.add", "story.update", "story.del", "storyview.add", "storylike.set", "msg.hide", "settings.upsert", "delivery.add"]);
     if (!KNOWN_OPS.has(op.kind)) return res.status(400).json({ error: "unknown op" });
 
     /* Новое ли сообщение и не отложено ли оно на будущее — считаем ДО applyOp:
@@ -9885,15 +10683,43 @@ function directPartnersOf(userId) {
 /** Кого пользователь вправе видеть в списке онлайн: собеседники по личным чатам и друзья.
  *  Кэш 60 с на пользователя: sendPresenceAll каждые 15 с раньше делал 3 запроса
  *  на каждого онлайн-получателя. */
+/** Пользователи из моих контактов (записная книжка + явные контакты), даже если
+ *  мы ещё не в друзьях и личный чат на сервере не создан (ленивый чат). */
+function contactUserIdsOf(ownerId) {
+  const ids = new Set();
+  if (!ownerId) return ids;
+  try {
+    for (const r of db.prepare("SELECT target_user_id FROM contact_names WHERE owner_id=?").all(ownerId)) {
+      if (r?.target_user_id) ids.add(String(r.target_user_id));
+    }
+    const phones = db.prepare("SELECT phone FROM phone_contacts WHERE owner_id=?").all(ownerId);
+    if (phones.length) {
+      const keys = new Set(phones.map((r) => normalizePhoneKey(r.phone)).filter(Boolean));
+      if (keys.size) {
+        for (const u of db.prepare("SELECT id, phone FROM users WHERE phone IS NOT NULL AND phone<>''").all()) {
+          const key = normalizePhoneKey(u.phone);
+          if (key && keys.has(key)) ids.add(String(u.id));
+        }
+      }
+    }
+  } catch { /* optional tables */ }
+  ids.delete(String(ownerId));
+  return ids;
+}
 const presenceContactsCache = new Map();
+function invalidatePresenceContacts() {
+  presenceContactsCache.clear();
+  setTimeout(() => { try { void sendPresenceAll().catch(() => undefined); } catch { /* noop */ } }, 80);
+}
 function presenceContactsOf(userId) {
   const t = Date.now();
   const hit = presenceContactsCache.get(userId);
   if (hit && t - hit.at < 60000) return hit.set;
   const set = new Set([userId]);
-  /* Только собеседники по личным чатам и ВЗАИМНЫЕ друзья; заблокированные
+  /* Только собеседники по личным чатам, взаимные друзья и мои контакты (телефонная
+     книга/контакты — даже без дружбы и до создания личного чата); заблокированные
      (в любую сторону) не видят онлайн-статус друг друга. */
-  for (const id of [...directPartnersOf(userId), ...mutualFriendIds(userId)]) {
+  for (const id of [...directPartnersOf(userId), ...mutualFriendIds(userId), ...contactUserIdsOf(userId)]) {
     if (id && id !== userId && !isBlockedBetween(userId, id)) set.add(id);
   }
   presenceContactsCache.set(userId, { at: t, set });
@@ -10673,6 +11499,7 @@ app.use((err, req, res, next) => {
 });
 
 migratePlaintextTotpSecrets();
+ensureReleaseMonitor();
 server.listen(PORT, () => {
   console.log(`✅ MAXandra Server: http://0.0.0.0:${PORT}`);
 });

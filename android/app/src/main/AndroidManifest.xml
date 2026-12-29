@@ -83,5 +83,7 @@
     <!-- Установка обновлений приложения (APK скачивается плагином AppUpdate);
          сам по себе permission ничего не устанавливает — пользователь подтверждает в системном установщике -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 </manifest>

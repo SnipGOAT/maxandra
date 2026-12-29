@@ -5,7 +5,7 @@ describe("дата рождения: форматирование и валид�
   const now = new Date(2026, 11, 24);
 
   it("форматирует полную дату, день и месяц и возраст по-русски", () => {
-    expect(formatBirthDate("1990-03-15", "full", now)).toBe("15 марта 1990");
+    expect(formatBirthDate("1990-03-15", "full", now)).toBe("15 марта 1990 (36 лет)");
     expect(formatBirthDate("1990-03-15", "dayMonth", now)).toBe("15 марта");
     expect(formatBirthDate("1990-03-15", "age", now)).toBe("36 лет");
     expect(formatBirthDate("1990-03-15", "hidden", now)).toBeNull();

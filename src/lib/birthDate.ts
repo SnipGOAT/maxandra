@@ -71,9 +71,14 @@ export function formatBirthDate(value: string | null | undefined, mode: BirthDat
   if (mode === "dayMonth") return getLanguage() === "en"
     ? `${MONTHS_EN[p.month - 1]} ${p.day}`
     : `${p.day} ${MONTHS_GENITIVE[p.month - 1]}`;
-  return getLanguage() === "en"
+  /* Полная дата с годом: рядом в скобках показываем возраст. Для dayMonth/age/hidden
+     возраст отдельно не добавляется (приватность: без года возраст не раскрываем). */
+  const age = calculateAge(value, now);
+  const full = getLanguage() === "en"
     ? `${MONTHS_EN[p.month - 1]} ${p.day}, ${p.year}`
     : `${p.day} ${MONTHS_GENITIVE[p.month - 1]} ${p.year}`;
+  if (age == null) return full;
+  return getLanguage() === "en" ? `${full} (${age} ${pluralYears(age)} old)` : `${full} (${age} ${pluralYears(age)})`;
 }
 
 /** День рождения сегодня (29 февраля в невисокосный год празднуем 28 февраля). */

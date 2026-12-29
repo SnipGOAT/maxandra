@@ -38,7 +38,7 @@ const SettingsScreen = lazyAny(() => import("./components/SettingsScreen"));
 const GlobalSearch = lazyAny(() => import("./components/GlobalSearch"));
 /* Админка — лениво: тяжёлый раздел не попадает в стартовый бандл обычных пользователей. */
 const AdminApp = lazyAny(() => import("./components/admin/AdminApp").then((m) => ({ default: m.AdminApp })));
-import { navigate, back as goBack, useRoute } from "./lib/router";
+import { navigate, back as goBack, useRoute, currentRoute } from "./lib/router";
 import VerifyEmailScreen from "./components/VerifyEmailScreen";
 import ResetPasswordScreen from "./components/ResetPasswordScreen";
 import SupportChat from "./components/SupportChat";
@@ -53,8 +53,10 @@ import { initNativeAppMenu } from "./lib/nativeMenu";
 import { installPullToRefresh, reloadMessenger } from "./lib/reloadApp";
 import { deepLinkAppPath, initDeepLinkListener, parseAutoLoginCode, setDeepLinkHandler } from "./lib/deepLink";
 import { NewYearDecorations } from "./components/NewYearDecorations";
-import { GlassButton, IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck, MorphPill } from "./components/ui";
+import { GlassButton, IconChats, IconGear, IconProfile, IconUsers, LogoMark, Spinner, IconShieldCheck, MorphPill, closeTopEscapeLayer } from "./components/ui";
+import { initNativeAppState } from "./lib/nativeAppState";
 import { setLanguage, translate, useI18n } from "./lib/i18n";
+import { NEW_YEAR_DECORATIONS_ENABLED } from "./lib/features";
 import { translate as __t } from "./lib/i18n";
 
 /* Стикеры, секретные чаты, папки, отложенные, блокировки и сессии — не отдельные
@@ -91,10 +93,39 @@ function Root() {
   /* Свайп вниз на телефоне и нативное меню desktop-приложения (Tauri). */
   useEffect(() => {
     const cleanupPull = installPullToRefresh();
+    void initNativeAppState();
     void initNativeAppMenu();
     void initDeepLinkListener();
     return cleanupPull;
   }, []);
+
+  /* Системная кнопка/жест «назад» (Android): сначала закрываем верхний оверлей
+     (в т.ч. панель уведомлений — без ухода со страницы и без перезагрузки),
+     затем возвращаемся по истории, на корне — сворачиваем приложение. */
+  useEffect(() => {
+    let disposed = false;
+    let handle: { remove?: () => Promise<void> } | null = null;
+    void import("@capacitor/app").then(async ({ App }) => {
+      if (disposed) return;
+      handle = await App.addListener("backButton", () => {
+        if (closeTopEscapeLayer()) return;
+        if (hotkeysHelpOpen) { setHotkeysHelpOpen(false); return; }
+        if (profileUserId) { closeUserProfile(); return; }
+        if (invitePreview) { closeInvitePreview(); return; }
+        const r = currentRoute();
+        if (r.name !== "chats") {
+          goBack("/");
+          return;
+        }
+        try { void App.minimizeApp().catch(() => App.exitApp()); }
+        catch { try { void App.exitApp(); } catch { /* noop */ } }
+      });
+    }).catch(() => { /* веб/desktop */ });
+    return () => {
+      disposed = true;
+      try { void handle?.remove?.(); } catch { /* noop */ }
+    };
+  }, [hotkeysHelpOpen, profileUserId, invitePreview, closeUserProfile, closeInvitePreview]);
 
   /* Deep link maxandra://auth?code=...: обмен одноразового кода на сессию
      (автовход после подтверждения email в нативном приложении). */
@@ -385,6 +416,7 @@ function Root() {
     <>
       <div
         data-theme={effectiveTheme}
+        data-new-year={NEW_YEAR_DECORATIONS_ENABLED ? "1" : "0"}
         className={`app-root app-h relative overflow-hidden text-[var(--tx)] font-body ${effectiveTheme === "light" ? "theme-light" : ""} ${
           booted && !settings.glass ? "no-glass" : ""
         }`}

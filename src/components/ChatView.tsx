@@ -10,7 +10,7 @@ import { globalPlayer } from "../lib/globalPlayer";
 import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import { WALLPAPER_PRESETS } from "../lib/wallpapers";
 import { useApp } from "../state/store";
-import { compressImage, dataUrlBytes, fileToDataURL, formatDayLabel, formatDuration, formatTime, plural, uiLocale } from "../lib/utils";
+import { compressDataUrl, compressImage, dataUrlBytes, fileToDataURL, formatDayLabel, formatDuration, formatTime, plural, uid, uiLocale } from "../lib/utils";
 import { snippetAroundMatch } from "../lib/search";
 import HighlightText from "./HighlightText";
 import { pickRecorderFormat, processRecordedVideo } from "../lib/video";
@@ -18,15 +18,19 @@ import { saveFileToDevice } from "../lib/fileSave";
 import { useI18n } from "../lib/i18n";
 import {
   Avatar, GlassButton, IconAttach, IconBack, IconBell, IconBellOff, IconCamera, IconChats, IconCheck, IconChevronDown, IconChevronUp, IconClose, IconCopy, IconDots, IconDownload, IconEdit, IconFileText,
-  IconForward, IconGear, IconImage, IconInfo, IconMegaphone, IconMic, IconMusic, IconPhone, IconPin, IconPlus, IconPoll, IconReply, IconSearch,
+  IconForward, IconGear, IconImage, IconInfo, IconMapPin, IconMegaphone, IconMic, IconMusic, IconPhone, IconPin, IconPlus, IconPoll, IconReply, IconSearch,
   IconSend, IconShare, IconSmile, IconStop, IconTrash, IconUsers, IconVideo, IconVolume, IconVolumeOff, IconWarning, IconLogout, MenuRow, Spinner,
-  ErrorBoundary, MODAL_BACKDROP, ModalPortal, useEscapeClose, MorphPill,
+  ErrorBoundary, MODAL_BACKDROP, ModalPortal, useEscapeClose,
 } from "./ui";
 import { Bubble, ForwardModal, ModalShell, REACTION_EMOJIS, VoicePreviewPanel, renderLinked } from "./ChatParts";
+import { applyRichFormat, type FormatKind } from "../lib/richText";
+import { applyMention, mentionCandidates, parseMentionTrigger } from "../lib/mentions";
 import { NotificationBell } from "./NotificationBell";
 import { LottieSticker } from "./LottieSticker";
 import { StoryPublisher, StoryViewer } from "./Stories";
 import LiveModal from "./LiveModal";
+import { PhotoLightbox } from "./PhotoLightbox";
+import { PhotoEditor } from "./PhotoEditor";
 
 import { translate as __t } from "../lib/i18n";
 
@@ -53,36 +57,32 @@ type FeedItem = { type: "day"; label: string; key: string } | { type: "unread"; 
 
 const FEED_CHUNK_SIZE = 30;
 function estimateMsgHeight(m: db.MessageRow): number {
-  if (m.kind === "image" || m.kind === "video" || m.kind === "poll") return 240;
+  if (m.kind === "image" || m.kind === "video" || m.kind === "poll" || m.kind === "album") return 240;
   if (m.kind === "sticker") return (stickers.stickerImageSrc(m.text) || stickers.stickerLottieSrc(m.text)) ? 136 : 110;
   if (m.kind === "voice") return 96;
   if (m.kind === "file") return 84;
   return 48 + Math.min(6, Math.ceil((m.text || "").length / 60)) * 18;
 }
-/* Группируем ленту в чанки по 30 сообщений от конца: при подгрузке старых
-   сообщений ключи существующих чанков не меняются. */
+/* Группируем ленту в чанки по 30 сообщений ОТ НАЧАЛА. Ключ чанка — его позиция
+   в ленте, а не id сообщения: окно последних N сообщений сдвигается при
+   приходе нового (старое выпадает), и ключи по id менялись бы на каждом
+   сообщении — все чанки перемонтировались, история пропадала/мигала
+   заглушками. Позиционные ключи сохраняют состояние near/высоту чанков и при
+   добавлении в конец, и при подгрузке старых сообщений в начало. */
 function buildFeedChunks(items: FeedItem[]): Array<{ key: string; items: FeedItem[]; estimate: number }> {
-  const revChunks: FeedItem[][] = [];
+  const rawChunks: FeedItem[][] = [];
   let cur: FeedItem[] = [];
   let msgs = 0;
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i];
-    if (it.type === "msg" && msgs >= FEED_CHUNK_SIZE) { revChunks.push(cur); cur = []; msgs = 0; }
+  for (const it of items) {
+    if (it.type === "msg" && msgs >= FEED_CHUNK_SIZE) { rawChunks.push(cur); cur = []; msgs = 0; }
     cur.push(it);
     if (it.type === "msg") msgs++;
   }
-  if (cur.length) revChunks.push(cur);
-  const chunks = revChunks.map((rev) => {
-    const anchor = rev.find((x) => x.type === "msg");
-    const first = rev[0];
-    const firstKey = first ? (first.type === "msg" ? first.m.id : first.key) : "";
-    const key = anchor && anchor.type === "msg" ? `c-${anchor.m.id}` : `k-${firstKey || "empty"}`;
-    const forward = rev.slice().reverse();
+  if (cur.length) rawChunks.push(cur);
+  return rawChunks.map((forward, idx) => {
     const estimate = Math.max(48, forward.reduce((s, x) => s + (x.type === "msg" ? estimateMsgHeight(x.m) : 44), 0));
-    return { key, items: forward, estimate };
+    return { key: `chunk-${idx}`, items: forward, estimate };
   });
-  chunks.reverse();
-  return chunks;
 }
 function FeedChunk({
   chunkKey, items, estimate, initialNear, focusId, heightCache, renderItem,
@@ -133,6 +133,7 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
      каждый кадр пересчитывать layout): блоки поиска/закрепа просто появляются (opacity). */
 
   const [text, setText] = useState("");
+  const [textSelection, setTextSelection] = useState<{ start: number; end: number } | null>(null);
   const [replyTo, setReplyTo] = useState<db.MessageRow | null>(null);
   const [editing, setEditing] = useState<db.MessageRow | null>(null);
   const [editReplace, setEditReplace] = useState<{ kind: "image" | "file"; b64: string; file?: File; name: string; mime: string } | null>(null);
@@ -149,13 +150,19 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
   const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
   const hoverTimeoutRef = useRef<number | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
-  const [pickerTab, setPickerTab] = useState<"emoji" | "stickers">("emoji");
+  const [pickerTab, setPickerTab] = useState<"emoji" | "stickers" | "gif">("emoji");
+  const [gifQuery, setGifQuery] = useState("");
+  const [gifResults, setGifResults] = useState<net.GifResult[]>([]);
+  const [gifLoading, setGifLoading] = useState(false);
+  const gifSeqRef = useRef(0);
   const [attachOpen, setAttachOpen] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [videoModal, setVideoModal] = useState<{ src: string; name: string; poster: string | null } | null>(null);
   useEscapeClose(!!lightbox, () => setLightbox(null));
   useEscapeClose(!!videoModal, () => setVideoModal(null));
-  const [pendingImage, setPendingImage] = useState<{ b64: string; name: string; mime?: string; thumbFileId?: string } | null>(null);
+  const [pendingImages, setPendingImages] = useState<Array<{ key: string; b64: string; name: string; mime: string; width?: number; height?: number }>>([]);
+  const [imageEditor, setImageEditor] = useState<{ src: string; index: number } | null>(null);
+  const [locating, setLocating] = useState(false);
   const [caption, setCaption] = useState("");
   const [sendingFile, setSendingFile] = useState(false);
   const [fileProgress, setFileProgress] = useState(0);
@@ -200,6 +207,13 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
   const [liveViewLive, setLiveViewLive] = useState<net.LiveInfo | null>(null);
   const [liveHostOpen, setLiveHostOpen] = useState(false);
   const [liveViewOpen, setLiveViewOpen] = useState(false);
+  /* Системная кнопка «назад»/Escape закрывают открытые слои чата по очереди. */
+  useEscapeClose(attachOpen, () => setAttachOpen(false));
+  useEscapeClose(emojiOpen, () => setEmojiOpen(false));
+  useEscapeClose(!!menu, () => setMenu(null));
+  useEscapeClose(headMenu, () => setHeadMenu(false));
+  useEscapeClose(searchOpen, () => { if (searchQ.trim()) setSearchQ(""); else setSearchOpen(false); });
+  useEscapeClose(!!threadPost, () => setThreadPost(null));
 
   /* ---------- окно ленты: последние N сообщений, догрузка вверх наращивает окно ----------
    * Раньше было «первые 50 за всё время» (ORDER ASC LIMIT 50 OFFSET) — в чатах
@@ -462,7 +476,7 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
             ? __t("был(а) недавно")
             : otherSeenTs > 0
               ? __t("был(а) {0}", { 0: formatLastSeen(otherSeenTs) })
-              : `@${meta.other.username}`
+              : __t("был(а) недавно")
         : ""
       : meta.type === "channel"
         ? `${meta.members.length} ${plural(meta.members.length, __t("подписчик"), __t("подписчика"), __t("подписчиков"))}${meta.description ? " · " + meta.description : ""}`
@@ -680,7 +694,7 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
     }
   }, [dividerId, loadingOlder, loadedCount, totalMsgCount, initialLimit, loadOlderHistory]);
   useEffect(() => {
-    setText(""); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); setPendingImage(null);
+    setText(""); setPickerFor(null); setEmojiOpen(false); setAttachOpen(false); setPendingImages([]); setImageEditor(null);
     setCaption(""); setPendingVoice(null); setPendingFile(null); setEditReplace(null);
     editReplaceRef.current = false; setPinnedIndex(0); setReplyTo(null); setEditing(null);
     cancelScrollNavigation();
@@ -879,6 +893,35 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
     });
   };
   const clearComposer = () => { setReplyTo(null); setEditing(null); setEditReplace(null); editReplaceRef.current = false; };
+  const syncTextSelection = (el: HTMLTextAreaElement) => {
+    const start = el.selectionStart ?? 0, end = el.selectionEnd ?? 0;
+    setTextSelection(end > start ? { start, end } : null);
+  };
+  const applyTextFormat = (kind: FormatKind) => {
+    const sel = textSelection;
+    if (!sel || sel.end <= sel.start) return;
+    let url: string | undefined;
+    if (kind === "link") {
+      const entered = window.prompt(__t("Введите ссылку (https://… или /внутренний/путь)"), "https://");
+      if (!entered) return;
+      url = entered;
+    }
+    const res = applyRichFormat(text, sel.start, sel.end, kind, url);
+    if (res.text === text) return;
+    setText(res.text);
+    setTextSelection(null);
+    if (!pendingChatId) sendTyping(chatId);
+    if (!isThread && res.text) db.setDraft(user.id, ensureWriteChat(), res.text);
+    window.setTimeout(() => {
+      const el = taRef.current;
+      if (!el) return;
+      el.focus();
+      try { el.setSelectionRange(res.selectionStart, res.selectionEnd); } catch { /* noop */ }
+      el.style.height = "auto";
+      el.style.height = Math.min(el.scrollHeight, 130) + "px";
+      syncTextSelection(el);
+    }, 0);
+  };
   const sendLockRef = useRef(false);
   const send = () => {
     /* Защита от дублей при зажатом Enter: состояние text ещё не перерендерилось */
@@ -924,10 +967,39 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, pickerTab, emojiOpen]);
   const sendSticker = (emoji: string) => {
+    stickBottomRef.current = true;
+    scrollIntentRef.current = null;
     db.sendMessage({ chatId: ensureWriteChat(), senderId: user.id, senderName: user.name, kind: "sticker", text: emoji || "✨", replyTo: replyTo?.id ?? null, threadPostId: threadPostId ?? null });
     stickers.addRecentSticker(emoji || "✨");
     setEmojiOpen(false);
     setReplyTo(null);
+    window.setTimeout(() => { const el = scrollRef.current; if (el) el.scrollTo({ top: el.scrollHeight }); }, 30);
+  };
+  /* Онлайн-поиск GIF (Tenor через сервер): при открытии вкладки — подборка/поиск. */
+  useEffect(() => {
+    if (!emojiOpen || pickerTab !== "gif") return;
+    const seq = ++gifSeqRef.current;
+    setGifLoading(true);
+    const t = window.setTimeout(() => {
+      void net.apiSearchGifs(gifQuery.trim()).then((r) => {
+        if (seq !== gifSeqRef.current) return;
+        setGifResults(Array.isArray(r.gifs) ? r.gifs : []);
+      }).catch(() => { if (seq === gifSeqRef.current) setGifResults([]); })
+        .finally(() => { if (seq === gifSeqRef.current) setGifLoading(false); });
+    }, gifQuery.trim() ? 320 : 0);
+    return () => { window.clearTimeout(t); };
+  }, [emojiOpen, pickerTab, gifQuery]);
+  const sendGif = (g: net.GifResult) => {
+    stickBottomRef.current = true;
+    scrollIntentRef.current = null;
+    db.sendMessage({
+      chatId: ensureWriteChat(), senderId: user.id, senderName: user.name, kind: "gif", text: "",
+      replyTo: replyTo?.id ?? null, threadPostId: threadPostId ?? null,
+      extra: JSON.stringify({ gif: { url: g.url, preview: g.preview, width: g.width, height: g.height, title: g.title } }),
+    });
+    setReplyTo(null);
+    setEmojiOpen(false);
+    window.setTimeout(() => { const el = scrollRef.current; if (el) el.scrollTo({ top: el.scrollHeight }); }, 30);
   };
   const startEdit = (m: db.MessageRow) => {
     setEditing(m); setReplyTo(null); setText(m.text); setMenu(null);
@@ -1034,6 +1106,8 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
     let forwardedExtra: string | null = null;
     if (forwardMsg.kind === "poll") {
       forwardedExtra = forwardMsg.extra;
+    } else if (forwardMsg.kind === "album" || forwardMsg.kind === "gif" || forwardMsg.kind === "location") {
+      forwardedExtra = forwardMsg.extra;
     } else if (forwardMsg.kind === "image") {
       const ex = db.parseExtra(forwardMsg);
       const o: { thumbFileId?: string; size?: number } = {};
@@ -1057,7 +1131,7 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
       chatId: targetChatId, senderId: user.id, senderName: user.name, kind: forwardMsg.kind, text: forwardMsg.text,
       fileName: forwardMsg.file_name ?? undefined, fileMime: forwardMsg.file_mime ?? undefined,
       fileData: forwardMsg.file_data ?? undefined, fileRef: forwardMsg.file_ref ?? undefined,
-      forwardedFrom: (hideAuthor || db.isSavedChat(tmeta)) ? null : fromName,
+      forwardedFrom: hideAuthor ? null : fromName,
       extra: forwardedExtra,
       threadPostId: targetChatId === chatId && isThread ? threadPostId : null,
     });
@@ -1282,6 +1356,38 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
   };
 
   /* ---------- файлы / фото ---------- */
+  const imageSizeOf = (dataUrl: string): Promise<{ width?: number; height?: number }> =>
+    new Promise((resolve) => {
+      const im = new Image();
+      im.onload = () => resolve({ width: im.naturalWidth || undefined, height: im.naturalHeight || undefined });
+      im.onerror = () => resolve({});
+      im.src = dataUrl;
+    });
+  const onPickImages = async (files: File[]) => {
+    const images = files.filter((f) => f.type.startsWith("image/")).slice(0, 10);
+    if (!images.length) { pushToast("error", __t("Это не изображение"), __t("Выберите файлы картинок")); return; }
+    if (files.length > images.length) pushToast("info", __t("Можно прикрепить только изображения"), __t("Остальные файлы пропущены"));
+    setSendingFile(true);
+    try {
+      const items: Array<{ key: string; b64: string; name: string; mime: string; width?: number; height?: number }> = [];
+      for (const f of images) {
+        try {
+          const isGif = f.type === "image/gif";
+          const b64 = isGif ? await fileToDataURL(f) : await compressImage(f, 1920, 0.85);
+          const dims = await imageSizeOf(b64);
+          items.push({ key: uid(), b64, name: f.name, mime: isGif ? "image/gif" : "image/jpeg", ...dims });
+        } catch {
+          if (/heic|heif/i.test(f.type) || /heic|heif/i.test(f.name)) {
+            pushToast("info", __t("Формат HEIC отправим файлом"), __t("Браузер не может показать его как картинку"));
+            setPendingFile({ file: f, name: f.name, mime: f.type || "application/octet-stream", size: f.size });
+          } else {
+            pushToast("error", __t("Ошибка"), __t("Не удалось обработать изображение"));
+          }
+        }
+      }
+      if (items.length) setPendingImages((prev) => [...prev, ...items].slice(0, 10));
+    } finally { setSendingFile(false); }
+  };
   const onPickImage = async (f: File | undefined) => {
     if (!f) return;
     if (!f.type.startsWith("image/")) { pushToast("error", __t("Это не изображение"), __t("Выберите файл картинки")); return; }
@@ -1291,28 +1397,12 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
       if (f.type === "image/gif") {
         const gifB64 = await fileToDataURL(f);
         if (editReplaceRef.current) setEditReplace({ kind: "image", b64: gifB64, name: f.name, mime: "image/gif" });
-        else setPendingImage({ b64: gifB64, name: f.name, mime: "image/gif" });
+        else await onPickImages([f]);
         return;
       }
       const imgB64 = await compressImage(f, 1920, 0.85);
-      /* Миниатюра для ленты: пузырь декодирует 480px вместо 1920px
-         (память/трафик в разы меньше; полный файл — по открытию).
-         Грузится отдельным файлом тем же upload-пайплайном, что и основной
-         (net.uploadFile) — в extra сообщения пишется только её id
-         (thumbFileId), dataURL в БД/снапшот больше не возим. Не удалось
-         загрузить (локальный режим/сеть) — просто без миниатюры: dataURL
-         в extra НЕ пишем, пузырь покажет основной файл. Грузим только для
-         нового сообщения, не для замены вложения при редактировании. */
-      const thumb = await compressImage(f, 480, 0.7).catch(() => undefined);
-      let thumbFileId: string | undefined;
-      if (thumb && !editReplaceRef.current && net.isServer()) {
-        try {
-          const thumbName = `${f.name.replace(/\.[^.]+$/, "") || "photo"}-thumb.jpg`;
-          thumbFileId = await net.uploadFile(thumbName, "image/jpeg", thumb);
-        } catch { thumbFileId = undefined; }
-      }
       if (editReplaceRef.current) setEditReplace({ kind: "image", b64: imgB64, name: f.name, mime: "image/jpeg" });
-      else setPendingImage({ b64: imgB64, name: f.name, thumbFileId });
+      else await onPickImages([f]);
     } catch (e) {
       /* HEIC и прочие canvas-неподдерживаемые форматы — отправляем файлом */
       if (/heic|heif/i.test(f.type) || /heic|heif/i.test(f.name)) {
@@ -1350,15 +1440,93 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
     } catch (e) { pushToast("error", __t("Не удалось прочитать файл"), e instanceof Error ? e.message : __t("Файл не поместился в память устройства")); }
     finally { setSendingFile(false); setFileProgress(0); }
   };
-  const sendImage = () => {
-    if (!pendingImage) return;
-    /* В extra — только id миниатюры отдельным файлом (thumbFileId), без base64 */
-    const extraObj: { thumbFileId?: string; size: number } = { size: dataUrlBytes(pendingImage.b64) };
-    if (pendingImage.thumbFileId) extraObj.thumbFileId = pendingImage.thumbFileId;
+  const sendLocation = () => {
+    setAttachOpen(false);
+    if (!navigator.geolocation) { pushToast("error", __t("Геолокация недоступна"), __t("Устройство не поддерживает геолокацию")); return; }
+    if (locating) return;
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        const cid = ensureWriteChat();
+        db.sendMessage({
+          chatId: cid, senderId: user.id, senderName: user.name, kind: "location", text: "",
+          extra: JSON.stringify({ location: {
+            lat: Number(pos.coords.latitude.toFixed(6)),
+            lng: Number(pos.coords.longitude.toFixed(6)),
+            accuracy: Math.round(Number(pos.coords.accuracy) || 0),
+          } }),
+          threadPostId: threadPostId ?? null,
+        });
+        if (!isThread) db.setDraft(user.id, cid, "");
+      },
+      (err) => {
+        setLocating(false);
+        const msg = err.code === 1 ? __t("Разрешите доступ к геолокации в настройках") : err.code === 3 ? __t("Не удалось определить местоположение вовремя") : __t("Не удалось получить геолокацию");
+        pushToast("error", __t("Геолокация недоступна"), msg);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+    );
+  };
+  const sendImages = async () => {
+    const items = pendingImages;
+    if (!items.length) return;
     const cid = ensureWriteChat();
-    db.sendMessage({ chatId: cid, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: pendingImage.name, fileMime: pendingImage.mime || "image/jpeg", fileData: pendingImage.b64, replyTo: replyTo?.id ?? null, extra: JSON.stringify(extraObj), threadPostId: threadPostId ?? null });
-    setPendingImage(null); setCaption(""); clearComposer();
-    if (!isThread) db.setDraft(user.id, cid, "");
+    const extraBase = { replyTo: replyTo?.id ?? null, threadPostId: threadPostId ?? null };
+    if (items.length === 1) {
+      const item = items[0];
+      setSendingFile(true);
+      try {
+        let thumbFileId: string | undefined;
+        if (net.isServer() && item.mime !== "image/gif") {
+          try {
+            const thumb = await compressDataUrl(item.b64, 480, 0.7);
+            const thumbName = `${item.name.replace(/\.[^.]+$/, "") || "photo"}-thumb.jpg`;
+            thumbFileId = await net.uploadFile(thumbName, "image/jpeg", thumb);
+          } catch { thumbFileId = undefined; }
+        }
+        const extraObj: { thumbFileId?: string; size: number } = { size: dataUrlBytes(item.b64) };
+        if (thumbFileId) extraObj.thumbFileId = thumbFileId;
+        db.sendMessage({ chatId: cid, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: item.name, fileMime: item.mime || "image/jpeg", fileData: item.b64, ...extraBase, extra: JSON.stringify(extraObj) });
+        setPendingImages([]); setCaption(""); clearComposer();
+        if (!isThread) db.setDraft(user.id, cid, "");
+      } catch (e) {
+        pushToast("error", __t("Не удалось отправить фото"), e instanceof Error ? e.message : undefined);
+      } finally { setSendingFile(false); }
+      return;
+    }
+    /* Несколько медиа: на сервере — один альбом (общий пузырь), локально — отдельные фото. */
+    if (!net.isServer()) {
+      for (const item of items) {
+        db.sendMessage({ chatId: cid, senderId: user.id, senderName: user.name, kind: "image", text: caption.trim(), fileName: item.name, fileMime: item.mime || "image/jpeg", fileData: item.b64, ...extraBase, extra: JSON.stringify({ size: dataUrlBytes(item.b64) }) });
+      }
+      setPendingImages([]); setCaption(""); clearComposer();
+      if (!isThread) db.setDraft(user.id, cid, "");
+      return;
+    }
+    setSendingFile(true);
+    setFileProgress(0);
+    try {
+      const media: Array<{ file_ref: string; thumbFileId?: string; mime: string; name: string; size: number; width?: number; height?: number; thumbFailed?: boolean }> = [];
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const mainRef = await net.uploadFile(it.name, it.mime || "image/jpeg", it.b64);
+        let thumbFileId: string | undefined;
+        if (it.mime !== "image/gif") {
+          try {
+            const thumb = await compressDataUrl(it.b64, 480, 0.7);
+            thumbFileId = await net.uploadFile(`${it.name.replace(/\.[^.]+$/, "") || "photo"}-thumb.jpg`, "image/jpeg", thumb);
+          } catch { thumbFileId = undefined; }
+        }
+        media.push({ file_ref: mainRef, ...(thumbFileId ? { thumbFileId } : {}), mime: it.mime || "image/jpeg", name: it.name, size: dataUrlBytes(it.b64), ...(it.width ? { width: it.width, height: it.height } : {}) });
+        setFileProgress(Math.round(((i + 1) / items.length) * 100));
+      }
+      db.sendMessage({ chatId: cid, senderId: user.id, senderName: user.name, kind: "album", text: caption.trim(), ...extraBase, extra: JSON.stringify({ media }) });
+      setPendingImages([]); setCaption(""); clearComposer();
+      if (!isThread) db.setDraft(user.id, cid, "");
+    } catch (e) {
+      pushToast("error", __t("Не удалось отправить фото"), e instanceof Error ? e.message : undefined);
+    } finally { setSendingFile(false); setFileProgress(0); }
   };
   const sendFile = () => {
     if (!pendingFile) return;
@@ -1425,13 +1593,17 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
           replyToSender={item.m.reply_to && msgById.get(item.m.reply_to) ? (msgById.get(item.m.reply_to)!.sender_id === user.id ? __t("Вы") : memberLabel(msgById.get(item.m.reply_to)!.sender_id)) : null}
           votes={votesFor(item.m.id)}
           onVote={(optId) => db.vote(item.m.id, user.id, optId)}
+          onAddOption={(text) => { if (!db.addPollOption(item.m.id, user.id, text)) pushToast("error", __t("Не удалось добавить вариант")); }}
           pinned={pinnedIds.has(item.m.id)}
           sendState={db.getSendState(item.m.id)}
           onRetry={() => db.retrySend(item.m.id)}
           pickerOpen={pickerFor === item.m.id || hoveredMsg === item.m.id}
           onTogglePicker={() => setPickerFor((p) => (p === item.m.id ? null : item.m.id))}
           onReact={(e) => db.toggleReaction(item.m.id, user.id, e)}
-          onImage={() => { void db.getAttachmentUrl(item.m).then((u) => { if (u) { globalPlayer.pause(); globalVideoPlayer.close(); setLightbox(u); } }); }}
+          onImage={(src) => {
+            if (src) { globalPlayer.pause(); globalVideoPlayer.close(); setLightbox(src); return; }
+            void db.getAttachmentUrl(item.m).then((u) => { if (u) { globalPlayer.pause(); globalVideoPlayer.close(); setLightbox(u); } });
+          }}
           onReplyClick={item.m.reply_to ? () => scrollToMessage(item.m.reply_to!) : undefined}
           onSwipeReply={() => { setReplyTo(item.m); setEditing(null); window.setTimeout(() => taRef.current?.focus(), 50); }}
           onContextMenu={(e) => {
@@ -1942,16 +2114,47 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
                   <div className="flex gap-1.5 mb-2">
                     <button onClick={() => setPickerTab("emoji")}
                       className={`relative overflow-hidden px-3 py-1 rounded-full text-[12px] font-bold cursor-pointer control-motion ${pickerTab === "emoji" ? "text-[var(--acc-ink)]" : "glass-soft text-[var(--tx-dim)]"}`}>
-                      {pickerTab === "emoji" && <MorphPill layoutId="morph-picker-tab" className="inset-0 morph-seg-pill" />}
+                      {pickerTab === "emoji" && <span aria-hidden="true" className="pointer-events-none absolute inset-0 morph-seg-pill" />}
                       <span className="relative z-10">{t("Эмодзи")}</span>
                     </button>
                     <button onClick={() => setPickerTab("stickers")}
                       className={`relative overflow-hidden px-3 py-1 rounded-full text-[12px] font-bold cursor-pointer control-motion ${pickerTab === "stickers" ? "text-[var(--acc-ink)]" : "glass-soft text-[var(--tx-dim)]"}`}>
-                      {pickerTab === "stickers" && <MorphPill layoutId="morph-picker-tab" className="inset-0 morph-seg-pill" />}
+                      {pickerTab === "stickers" && <span aria-hidden="true" className="pointer-events-none absolute inset-0 morph-seg-pill" />}
                       <span className="relative z-10">{t("Стикеры")}</span>
                     </button>
+                    <button onClick={() => setPickerTab("gif")}
+                      className={`relative overflow-hidden px-3 py-1 rounded-full text-[12px] font-bold cursor-pointer control-motion ${pickerTab === "gif" ? "text-[var(--acc-ink)]" : "glass-soft text-[var(--tx-dim)]"}`}>
+                      {pickerTab === "gif" && <span aria-hidden="true" className="pointer-events-none absolute inset-0 morph-seg-pill" />}
+                      <span className="relative z-10">GIF</span>
+                    </button>
                   </div>
-                  {pickerTab === "emoji" ? (
+                  {pickerTab === "gif" ? (
+                    <div>
+                      <div className="relative mb-2">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--tx-faint)]"><IconSearch size={14} /></span>
+                        <input value={gifQuery} onChange={(e) => setGifQuery(e.target.value)} placeholder={__t("Поиск GIF…")}
+                          aria-label={__t("Поиск GIF")} className="field pl-8 !py-1.5 !text-[13px]" autoComplete="off" />
+                        {gifQuery && (
+                          <button type="button" onClick={() => setGifQuery("")} aria-label={__t("Очистить")}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-[var(--tx-faint)] hover:text-[var(--tx)] cursor-pointer"><IconClose size={13} /></button>
+                        )}
+                      </div>
+                      {gifLoading && gifResults.length === 0 ? (
+                        <div className="py-6 flex justify-center"><Spinner size={20} /></div>
+                      ) : gifResults.length === 0 ? (
+                        <div className="py-5 text-center text-[12.5px] text-[var(--tx-dim)]">{gifLoading ? __t("Загрузка…") : __t("GIF не найдены")}</div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-1.5 max-h-[240px] overflow-y-auto scroll-slim" data-gif-results>
+                          {gifResults.map((g) => (
+                            <button key={g.id} type="button" onClick={() => sendGif(g)} title={g.title}
+                              className="rounded-xl overflow-hidden bg-black/25 border border-[var(--g-border)] hover:border-[var(--acc)] cursor-pointer control-motion aspect-video flex items-center justify-center">
+                              <img src={g.preview} alt={g.title || "GIF"} loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : pickerTab === "emoji" ? (
                     <div className="grid grid-cols-8 gap-1 max-h-[240px] overflow-y-auto scroll-slim">
                       {INPUT_EMOJIS.map((e) => (
                         <button key={e} onClick={() => { setText((txt) => txt + e); taRef.current?.focus(); }}
@@ -2005,7 +2208,30 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
                 <GlassButton variant="primary" size="sm" onClick={() => stopRecorder(true)}><IconCheck size={15} /> {__t("Готово")}</GlassButton>
               </div>
             ) : (
-              <div className="glass-panel chat-composer rounded-[26px] p-1.5 pl-2 flex items-end gap-1">
+              <div className="glass-panel chat-composer relative rounded-[26px] p-1.5 pl-2 flex items-end gap-1">
+                {textSelection && (
+                  <div role="toolbar" aria-label={__t("Форматирование текста")} data-format-toolbar
+                    className="absolute bottom-full left-0 mb-2 z-30 glass-deep rounded-2xl p-1.5 flex flex-wrap items-center gap-1 max-w-[min(420px,calc(100vw-24px))]"
+                    onMouseDown={(e) => e.preventDefault()}>
+                    {([
+                      ["bold", "Ж", "Жирный"],
+                      ["italic", "К", "Курсив"],
+                      ["underline", "Ч", "Подчёркнутый"],
+                      ["strike", "З", "Зачёркнутый"],
+                      ["mono", "Моно", "Моноширинный шрифт"],
+                      ["serif", "С засечками", "Шрифт с засечками"],
+                      ["large", "Крупный", "Крупный шрифт"],
+                      ["link", "Ссылка", "Добавить ссылку"],
+                    ] as Array<[FormatKind, string, string]>).map(([kind, label, title]) => (
+                      <button key={kind} type="button" title={__t(title)} aria-label={__t(title)}
+                        data-format={kind}
+                        onClick={() => applyTextFormat(kind)}
+                        className={`rounded-lg px-2.5 py-1.5 text-[12px] font-bold glass-soft hover:border-[var(--g-border-hi)] text-[var(--tx)] cursor-pointer ${kind === "bold" ? "font-extrabold" : kind === "italic" ? "italic" : kind === "underline" ? "underline" : kind === "strike" ? "line-through" : kind === "mono" ? "font-mono" : ""}`}>
+                        {__t(label)}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="relative">
                   <button onClick={() => { setEmojiOpen(false); setAttachOpen((v) => !v); }} aria-label={t("Вложения")} title={t("Вложения")}
                     className={`p-2.5 rounded-xl control-motion cursor-pointer ${attachOpen ? "text-[var(--acc)] bg-[var(--g-hover)]" : "text-[var(--tx-dim)] hover:text-[var(--acc)] hover:bg-[var(--g-hover)]"}`}>
@@ -2021,6 +2247,7 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
                           <MenuRow icon={<IconImage size={18} />} label={t("Фото")} onClick={() => { setAttachOpen(false); fileImgRef.current?.click(); }} />
                           <MenuRow icon={<IconFileText size={18} />} label={t("Файл")} onClick={() => { setAttachOpen(false); fileDocRef.current?.click(); }} />
                           <MenuRow icon={<IconPoll size={18} />} label={t("Опрос")} onClick={() => { setAttachOpen(false); setPollOpen(true); }} />
+                          <MenuRow icon={<IconMapPin size={18} />} label={locating ? __t("Определяем…") : t("Геолокация")} onClick={sendLocation} />
                         </motion.div>
                       </>
                     )}
@@ -2032,9 +2259,14 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
                 </button>
                 <textarea ref={taRef} rows={1} value={text} placeholder={isThread ? t("Комментарий…") : t("Сообщение…")}
                   className="flex-1 min-w-0 bg-transparent outline-none resize-none text-[15px] text-[var(--tx)] placeholder-[var(--tx-faint)] px-1 py-2.5 max-h-[130px] scroll-slim"
+                  onSelect={(e) => syncTextSelection(e.currentTarget)}
+                  onMouseUp={(e) => syncTextSelection(e.currentTarget)}
+                  onKeyUp={(e) => syncTextSelection(e.currentTarget)}
+                  onTouchEnd={(e) => syncTextSelection(e.currentTarget)}
                   onChange={(e) => {
                     const value = e.target.value;
                     setText(value);
+                    if (value.trim() === "") setTextSelection(null);
                     if (!pendingChatId) sendTyping(chatId);
                     const draftId = !isThread && value ? ensureWriteChat() : chatId;
                     if (!isThread) db.setDraft(user.id, draftId, value);
@@ -2042,20 +2274,15 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
                     el.style.height = "auto";
                     el.style.height = Math.min(el.scrollHeight, 130) + "px";
                     
-                    // Mention autocomplete: detect @username
+                    // Mention autocomplete: только в группах, по логину участника
                     const cursorPos = el.selectionStart;
                     const beforeCursor = value.slice(0, cursorPos);
-                    const atMatch = beforeCursor.match(/@([a-z0-9_.-]{0,24})$/i);
-                    if (atMatch) {
-                      const query = atMatch[1].toLowerCase();
-                      setMentionQuery(query);
-                      mentionTriggerRef.current = cursorPos - query.length - 1;
-                      // Filter chat members by username
-                      const members = meta?.members || [];
-                      const suggestions = members
-                        .filter(m => m.username.toLowerCase().startsWith(query) && m.id !== user.id)
-                        .slice(0, 8);
-                      setMentionSuggestions(suggestions);
+                    const trigger = parseMentionTrigger(beforeCursor, meta?.type === "group");
+                    if (trigger) {
+                      setMentionQuery(trigger.query);
+                      mentionTriggerRef.current = trigger.start;
+                      const suggestions = mentionCandidates(meta?.members || [], trigger.query, user.id);
+                      setMentionSuggestions(suggestions as typeof mentionSuggestions);
                       setShowMentions(suggestions.length > 0);
                     } else {
                       setShowMentions(false);
@@ -2068,14 +2295,12 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
                     if (e.key === "Tab" && showMentions && mentionSuggestions.length > 0) {
                       e.preventDefault();
                       const selected = mentionSuggestions[0];
-                      const beforeCursor = text.slice(0, mentionTriggerRef.current);
-                      const afterCursor = text.slice(mentionTriggerRef.current);
-                      const spaceIdx = afterCursor.indexOf(" ");
-                      const newText = beforeCursor + "@" + selected.username + " " + (spaceIdx !== -1 ? afterCursor.slice(spaceIdx) : "");
-                      setText(newText);
+                      const res = applyMention(text, mentionTriggerRef.current, selected.username);
+                      setText(res.text);
+                      if (!isThread) db.setDraft(user.id, chatId, res.text);
                       setShowMentions(false);
                       setMentionSuggestions([]);
-                      setTimeout(() => taRef.current?.focus(), 0);
+                      setTimeout(() => { const el = taRef.current; if (el) { el.focus(); try { el.setSelectionRange(res.cursor, res.cursor); } catch { /* noop */ } } }, 0);
                     }
                   }} />
                 {sendingFile ? (
@@ -2113,7 +2338,7 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
               </div>
             )}
           </div>
-          <input ref={fileImgRef} type="file" accept="image/*" hidden onChange={(e) => { void onPickImage(e.target.files?.[0]); e.target.value = ""; }} />
+          <input ref={fileImgRef} type="file" accept="image/*" multiple hidden onChange={(e) => { void onPickImages(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           <input ref={fileDocRef} type="file" hidden onChange={(e) => { void onPickDoc(e.target.files?.[0]); e.target.value = ""; }} />
           <input ref={replaceImgRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; editReplaceRef.current = true; void onPickImage(f).finally(() => { editReplaceRef.current = false; }); }} />
           <input ref={replaceDocRef} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (!f) return; editReplaceRef.current = true; void onPickDoc(f).finally(() => { editReplaceRef.current = false; }); }} />
@@ -2131,14 +2356,12 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
                   <button
                     key={m.id}
                     onClick={() => {
-                      const beforeCursor = text.slice(0, mentionTriggerRef.current);
-                      const afterCursor = text.slice(mentionTriggerRef.current);
-                      const spaceIdx = afterCursor.indexOf(" ");
-                      const newText = beforeCursor + "@" + m.username + " " + (spaceIdx !== -1 ? afterCursor.slice(spaceIdx) : "");
-                      setText(newText);
+                      const res = applyMention(text, mentionTriggerRef.current, m.username);
+                      setText(res.text);
+                      if (!isThread) db.setDraft(user.id, chatId, res.text);
                       setShowMentions(false);
                       setMentionSuggestions([]);
-                      setTimeout(() => taRef.current?.focus(), 0);
+                      setTimeout(() => { const el = taRef.current; if (el) { el.focus(); try { el.setSelectionRange(res.cursor, res.cursor); } catch { /* noop */ } } }, 0);
                     }}
                     className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-[var(--g-hover)] cursor-pointer"
                   >
@@ -2267,11 +2490,17 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
       )}
       <AnimatePresence>{wallpaperOpen && <ChatWallpaperModal chatId={chatId} current={meta.wallpaper} onClose={() => setWallpaperOpen(false)} />}</AnimatePresence>
       <AnimatePresence>{infoMsg && <InfoModal m={infoMsg} meId={user.id} members={memberById} onClose={() => setInfoMsg(null)} />}</AnimatePresence>
-      <AnimatePresence>{pollOpen && <PollModal onClose={() => setPollOpen(false)} onSend={(q, opts) => {
+      <AnimatePresence>{pollOpen && <PollModal allowAnonymous={!isDirect} onClose={() => setPollOpen(false)} onSend={(q, opts, pollOpts) => {
         const cid = ensureWriteChat();
         db.sendMessage({
           chatId: cid, senderId: user.id, senderName: user.name, kind: "poll",
-          extra: JSON.stringify({ poll: { question: q, options: opts.map((t, i) => ({ id: "o" + i, text: t })) } }),
+          extra: JSON.stringify({ poll: {
+            question: q,
+            options: opts.map((t, i) => ({ id: "o" + i, text: t })),
+            multiple: !!pollOpts.multiple,
+            anonymous: !isDirect && !!pollOpts.anonymous,
+            allowAddOptions: pollOpts.allowAddOptions !== false,
+          } }),
           threadPostId: threadPostId ?? null,
         });
         setPollOpen(false);
@@ -2288,21 +2517,63 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
         }} />
       )}</AnimatePresence>
 
-      {/* фото перед отправкой */}
+      {/* фото перед отправкой: одно или альбом (несколько медиа в одном пузыре) */}
       <AnimatePresence>
-        {pendingImage && (
-          <ModalShell onClose={() => setPendingImage(null)} width={420}>
-            <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-3 flex items-center gap-2"><IconImage size={19} /> {t("Отправить фото")}</div>
-            <img src={pendingImage.b64} alt="" className="w-full max-h-[300px] object-contain rounded-2xl border border-[var(--g-border)]" />
-            <input className="field mt-3" placeholder={t("Подпись (необязательно)")} value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={200} />
-            <div className="flex gap-2 mt-4">
-              <GlassButton variant="soft" className="flex-1" onClick={() => setPendingImage(null)}>{t("Отмена")}</GlassButton>
-              <GlassButton variant="primary" className="flex-1" onClick={sendImage}><IconSend size={17} /> {t("Отправить")}</GlassButton>
+        {pendingImages.length > 0 && (
+          <ModalShell onClose={() => setPendingImages([])} width={480}>
+            <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-3 flex items-center gap-2">
+              <IconImage size={19} />
+              {pendingImages.length > 1 ? __t("Отправить {0} фото", { 0: pendingImages.length }) : t("Отправить фото")}
+            </div>
+            {pendingImages.length === 1 ? (
+              <img src={pendingImages[0].b64} alt="" className="w-full max-h-[260px] object-contain rounded-2xl border border-[var(--g-border)]" />
+            ) : (
+              <div className="grid grid-cols-3 gap-1.5 max-h-[280px] overflow-y-auto scroll-slim">
+                {pendingImages.map((it, idx) => (
+                  <div key={it.key} className="relative aspect-square rounded-xl overflow-hidden border border-[var(--g-border)] bg-black/20" data-pending-image={idx}>
+                    <img src={it.b64} alt={it.name} className="w-full h-full object-cover" />
+                    <button type="button" onClick={() => setImageEditor({ src: it.b64, index: idx })}
+                      aria-label={__t("Редактировать фото")} title={__t("Редактировать")}
+                      className="absolute left-1 top-1 w-7 h-7 rounded-full glass-deep flex items-center justify-center text-white cursor-pointer">
+                      <IconEdit size={13} />
+                    </button>
+                    <button type="button" onClick={() => setPendingImages((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label={__t("Убрать фото")} title={__t("Убрать")}
+                      className="absolute right-1 top-1 w-7 h-7 rounded-full glass-deep flex items-center justify-center text-white cursor-pointer">
+                      <IconClose size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <input className="field mt-3" placeholder={pendingImages.length > 1 ? t("Подпись к альбому (необязательно)") : t("Подпись (необязательно)")} value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={200} />
+            {pendingImages.length === 1 && (
+              <div className="flex gap-2 mt-3">
+                <GlassButton variant="soft" className="flex-1" onClick={() => setImageEditor({ src: pendingImages[0].b64, index: 0 })}>
+                  <IconEdit size={16} /> {t("Редактировать")}
+                </GlassButton>
+              </div>
+            )}
+            <div className="flex gap-2 mt-3">
+              <GlassButton variant="soft" className="flex-1" onClick={() => { setPendingImages([]); setCaption(""); }}>{t("Отмена")}</GlassButton>
+              <GlassButton variant="primary" className="flex-1" onClick={() => void sendImages()} disabled={sendingFile}>
+                {sendingFile ? <Spinner size={16} /> : <IconSend size={17} />} {pendingImages.length > 1 ? __t("Отправить альбом") : t("Отправить")}
+              </GlassButton>
             </div>
           </ModalShell>
         )}
       </AnimatePresence>
 
+      {/* полноценный редактор фото перед отправкой */}
+      {imageEditor && pendingImages[imageEditor.index] && (
+        <PhotoEditor src={imageEditor.src} fileName={pendingImages[imageEditor.index].name || "photo.jpg"} mode="message"
+          onCancel={() => setImageEditor(null)}
+          onApply={(res) => {
+            const idx = imageEditor.index;
+            setPendingImages((prev) => prev.map((it, i) => (i === idx ? { ...it, b64: res.dataUrl, name: res.name, mime: res.mime, width: res.width, height: res.height } : it)));
+            setImageEditor(null);
+          }} />
+      )}
       {/* файл перед отправкой */}
       <AnimatePresence>
         {pendingFile && (
@@ -2420,18 +2691,8 @@ function ChatViewInner({ chatId, pendingChatId = null, metaOverride = null, thre
         </ModalPortal>
       )}
 
-      {/* лайтбокс */}
-      <AnimatePresence>
-        {lightbox && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-            className="fixed inset-0 z-[60] flex items-center justify-center p-6 cursor-zoom-out"
-            style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
-            <motion.img initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 26 }} src={lightbox} alt="" onClick={(e) => e.stopPropagation()} className="max-w-full max-h-full rounded-2xl" />
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* лайтбокс с зумом (колесо/ pinch / двойной тап) */}
+      {lightbox && <PhotoLightbox src={lightbox} onClose={() => setLightbox(null)} />}
     </div>
   );
 }
@@ -3220,16 +3481,17 @@ function GroupModal({ chatId, meId, type, onClose, onLeave, onStartLive }: { cha
       )}
 
       {/* лайтбокс медиа поверх модалки */}
+      {lightboxSrc && lightboxSrc.kind === "image" && (
+        <PhotoLightbox src={lightboxSrc.src} alt={lightboxSrc.name ?? ""} onClose={() => setLightboxSrc(null)} />
+      )}
       <AnimatePresence>
-        {lightboxSrc && (
+        {lightboxSrc && lightboxSrc.kind !== "image" && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: "none" }}
             transition={{ duration: 0.22, ease: "easeOut" }}
             className="fixed inset-0 z-[80] flex items-center justify-center p-6 cursor-zoom-out"
             style={MODAL_BACKDROP} onClick={() => setLightboxSrc(null)}>
             {lightboxSrc.kind === "video" ? (
               <video src={lightboxSrc.src} controls autoPlay playsInline onClick={(e) => e.stopPropagation()} className="max-w-full max-h-[80dvh] rounded-2xl" />
-            ) : lightboxSrc.kind === "image" ? (
-              <motion.img initial={{ scale: 0.88 }} animate={{ scale: 1 }} exit={{ scale: 0.92 }} src={lightboxSrc.src} alt="" onClick={(e) => e.stopPropagation()} className="max-w-full max-h-[85dvh] rounded-2xl" />
             ) : (
               <div className="glass-panel rounded-[var(--radius-panel)] p-6 max-w-[min(420px,90vw)] text-center" onClick={(e) => e.stopPropagation()}>
                 <div className="font-display font-bold text-[15px] text-[var(--tx)] truncate mb-1">{lightboxSrc.name || t("Файл")}</div>
@@ -3348,13 +3610,32 @@ function MediaGrid({ items, onOpen, emptyText }: {
 }
 
 /* ================= ОПРОС ================= */
-function PollModal({ onClose, onSend }: { onClose: () => void; onSend: (q: string, options: string[]) => void }) {
+function PollModal({ onClose, onSend, allowAnonymous = false }: {
+  onClose: () => void;
+  allowAnonymous?: boolean;
+  onSend: (q: string, options: string[], pollOpts: { multiple: boolean; anonymous: boolean; allowAddOptions: boolean }) => void;
+}) {
   const [q, setQ] = useState("");
   const [opts, setOpts] = useState<string[]>(["", ""]);
+  const [multiple, setMultiple] = useState(false);
+  const [anonymous, setAnonymous] = useState(false);
+  const [allowAddOptions, setAllowAddOptions] = useState(true);
   const filledOpts = opts.map((o) => o.trim()).filter(Boolean);
   const valid = q.trim().length >= 2 && filledOpts.length >= 2 && new Set(filledOpts.map((o) => o.toLowerCase())).size === filledOpts.length;
+  const toggleRow = (active: boolean, onClick: () => void, label: string, hint: string, dataAttr: string) => (
+    <button type="button" role="checkbox" aria-checked={active} data-poll-option={dataAttr}
+      onClick={onClick}
+      className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 glass-soft hover:border-[var(--g-border-hi)] control-motion text-left cursor-pointer">
+      <span className={`w-[18px] h-[18px] rounded-md flex items-center justify-center shrink-0 ${active ? "text-[var(--acc-ink)]" : "glass-flat text-transparent"}`}
+        style={active ? { background: "var(--acc)" } : undefined}><IconCheck size={12} /></span>
+      <span className="min-w-0">
+        <span className="block text-[12.5px] font-bold text-[var(--tx)]">{label}</span>
+        <span className="block text-[11px] text-[var(--tx-faint)]">{hint}</span>
+      </span>
+    </button>
+  );
   return (
-    <ModalShell onClose={onClose} width={400}>
+    <ModalShell onClose={onClose} width={420}>
       <div className="font-display font-bold text-[16px] text-[var(--tx)] mb-4 flex items-center gap-2"><IconPoll size={19} /> {__t("Новый опрос")}</div>
       <input className="field mb-3" placeholder={__t("Вопрос")} value={q} onChange={(e) => setQ(e.target.value)} maxLength={120} autoFocus />
       {opts.map((o, i) => (
@@ -3367,12 +3648,17 @@ function PollModal({ onClose, onSend }: { onClose: () => void; onSend: (q: strin
           )}
         </div>
       ))}
-      {opts.length < 6 && (
-        <button onClick={() => setOpts((arr) => [...arr, ""])} className="text-[13px] font-bold text-[var(--acc)] cursor-pointer mb-4">
+      {opts.length < 20 && (
+        <button onClick={() => setOpts((arr) => [...arr, ""])} className="text-[13px] font-bold text-[var(--acc)] cursor-pointer mb-3">
           {__t("+ Добавить вариант")}</button>
       )}
+      <div className="space-y-1.5 mb-4">
+        {toggleRow(multiple, () => setMultiple((v) => !v), __t("Несколько вариантов"), __t("Можно выбрать несколько ответов"), "multiple")}
+        {allowAnonymous && toggleRow(anonymous, () => setAnonymous((v) => !v), __t("Анонимный опрос"), __t("Другие не увидят, кто как голосовал"), "anonymous")}
+        {toggleRow(allowAddOptions, () => setAllowAddOptions((v) => !v), __t("Разрешить добавлять варианты"), __t("Участники смогут дополнить опрос своими ответами"), "allow-add")}
+      </div>
       <GlassButton variant="primary" size="lg" className="w-full mt-2" disabled={!valid}
-        onClick={() => onSend(q.trim(), opts.map((o) => o.trim()).filter(Boolean))}>
+        onClick={() => onSend(q.trim(), opts.map((o) => o.trim()).filter(Boolean), { multiple, anonymous, allowAddOptions })}>
         <IconPoll size={17} /> {__t("Создать опрос")}</GlassButton>
     </ModalShell>
   );

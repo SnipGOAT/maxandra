@@ -20,18 +20,7 @@ export function b64decode(b64: string): Uint8Array {
   return out;
 }
 
-/** Канонический номер телефона: 8XXXXXXXXXX / 7XXXXXXXXXX / 10 цифр → +7XXXXXXXXXX. */
-export function normalizePhoneNumber(phone: string): string {
-  const raw = String(phone || "");
-  const hadPlus = raw.trimStart().startsWith("+");
-  let p = raw.replace(/[^0-9+]/g, "").replace(/\+/g, "");
-  if (!p) return "";
-  if (!hadPlus) {
-    if (p.length === 10) p = "7" + p;
-    else if (p.length === 11 && p.startsWith("8")) p = "7" + p.slice(1);
-  }
-  return "+" + p;
-}
+export { normalizePhoneNumber, parsePhoneNumber, formatPhoneInput, formatPhoneForCountry, findPhoneCountry, PHONE_COUNTRIES } from "./phone";
 /** Ключ сравнения телефонов по последним 10 цифрам (8 и +7 — один номер). */
 export function phoneTailKey(phone: string): string {
   const d = String(phone || "").replace(/\D/g, "");
@@ -151,6 +140,28 @@ export function compressImage(file: File, maxSide = 1920, quality = 0.85): Promi
   });
 }
 
+/** Сжатие уже готового data URL (например, после редактора фото) для миниатюр/отправки. */
+export function compressDataUrl(dataUrl: string, maxSide = 480, quality = 0.7): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return reject(new Error(__t("Canvas недоступен")));
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      } catch (e) { reject(e); }
+    };
+    img.onerror = () => reject(new Error(__t("Не удалось обработать изображение")));
+    img.src = dataUrl;
+  });
+}
+
 /* ---------- звук ---------- */
 let audioCtx: AudioContext | null = null;
 let notificationAudio: HTMLAudioElement | null = null;
@@ -171,17 +182,18 @@ function playSynthDing(): void {
     const ctx = ensureAudioCtx();
     if (!ctx) return;
     const t = ctx.currentTime;
-    [880, 1174.66].forEach((freq, i) => {
+    /* Громче и заметнее: две ноты с более высокой амплитудой. */
+    [880, 1174.66, 1567.98].forEach((freq, i) => {
       const o = ctx.createOscillator();
       const g = ctx.createGain();
       o.type = "sine";
       o.frequency.value = freq;
-      g.gain.setValueAtTime(0.0001, t + i * 0.12);
-      g.gain.exponentialRampToValueAtTime(0.11, t + i * 0.12 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.12 + 0.28);
+      g.gain.setValueAtTime(0.0001, t + i * 0.11);
+      g.gain.exponentialRampToValueAtTime(0.26, t + i * 0.11 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.11 + 0.34);
       o.connect(g).connect(ctx.destination);
-      o.start(t + i * 0.12);
-      o.stop(t + i * 0.12 + 0.32);
+      o.start(t + i * 0.11);
+      o.stop(t + i * 0.11 + 0.38);
     });
   } catch { /* без звука */ }
 }
@@ -194,8 +206,8 @@ function unlockAudio(): void {
     const a = notificationAudio;
     a.volume = 0;
     const p = a.play();
-    if (p) void p.then(() => { a.pause(); a.currentTime = 0; a.volume = 0.7; }).catch(() => { a.volume = 0.7; });
-    else a.volume = 0.7;
+    if (p) void p.then(() => { a.pause(); a.currentTime = 0; a.volume = 1; }).catch(() => { a.volume = 1; });
+    else a.volume = 1;
   } catch { /* без звука */ }
   ensureAudioCtx();
 }
@@ -214,7 +226,7 @@ export function playNotificationSound(): void {
   const fallbackWav = () => {
     try {
       const wav = new Audio('/notification-sound.wav');
-      wav.volume = 0.7;
+      wav.volume = 1;
       const p = wav.play();
       if (p) void p.catch(synthOnce);
       else synthOnce();
@@ -226,7 +238,7 @@ export function playNotificationSound(): void {
       notificationAudio.preload = 'auto';
     }
     const audio = notificationAudio;
-    audio.volume = 0.7;
+    audio.volume = 1;
     audio.currentTime = 0;
     const p = audio.play();
     if (p) void p.catch(fallbackWav);
@@ -248,7 +260,7 @@ export function playDeleteSound(): void {
       o.frequency.setValueAtTime(freq, t + offset);
       o.frequency.exponentialRampToValueAtTime(Math.max(80, freq * 0.55), t + offset + dur);
       g.gain.setValueAtTime(0.0001, t + offset);
-      g.gain.exponentialRampToValueAtTime(0.09, t + offset + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.18, t + offset + 0.015);
       g.gain.exponentialRampToValueAtTime(0.0001, t + offset + dur);
       o.connect(g).connect(ctx.destination);
       o.start(t + offset);
@@ -300,26 +312,95 @@ export function isVibrationEnabled(): boolean {
   return true;
 }
 
-export function playPing(kind: "msg" | "call" = "msg") {
+/* Пользовательские звуки интерфейса (переключатели, свайп, отправка, входящее в чате).
+   Уважают настройку «Звук уведомлений» из кэша настроек. */
+export function isSoundEnabledInCache(): boolean {
+  try {
+    const raw = localStorage.getItem("maxandra.settings.cache");
+    if (raw) {
+      const s = JSON.parse(raw) as { sound?: boolean };
+      if (s.sound === false) return false;
+    }
+  } catch { /* noop */ }
+  return true;
+}
+function tone(ctx: AudioContext, freq: number, at: number, dur: number, gain: number, type: OscillatorType = "sine") {
+  const o = ctx.createOscillator();
+  const g = ctx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, at);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(gain, at + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  o.connect(g).connect(ctx.destination);
+  o.start(at);
+  o.stop(at + dur + 0.02);
+}
+export type UiSound = "toggle" | "swipe" | "send" | "receive" | "open";
+export function playUiSound(kind: UiSound): void {
+  armAudioUnlockOnFirstGesture();
+  if (!isSoundEnabledInCache()) return;
+  try {
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    if (kind === "toggle") {
+      tone(ctx, 760, t, 0.055, 0.11, "triangle");
+      tone(ctx, 1040, t + 0.03, 0.07, 0.09, "triangle");
+    } else if (kind === "swipe") {
+      const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.type = "sine"; o.frequency.setValueAtTime(520, t); o.frequency.exponentialRampToValueAtTime(880, t + 0.1);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.08, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.14);
+    } else if (kind === "send") {
+      tone(ctx, 620, t, 0.06, 0.07, "sine");
+      tone(ctx, 880, t + 0.055, 0.09, 0.08, "sine");
+    } else if (kind === "receive") {
+      tone(ctx, 784, t, 0.11, 0.16, "sine");
+      tone(ctx, 1046.5, t + 0.1, 0.14, 0.14, "sine");
+    } else if (kind === "open") {
+      tone(ctx, 520, t, 0.05, 0.05, "sine");
+    }
+  } catch { /* без звука */ }
+}
+
+/* Мелодия звонка (входящий/исходящий вызов) — зацикленный синтез WebAudio,
+   чтобы не зависеть от внешнего аудиофайла. */
+let ringTimer: number | null = null;
+let ringPlaying = false;
+function ringPattern(): void {
+  try {
+    const ctx = ensureAudioCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const notes = [659.25, 783.99, 987.77, 783.99, 659.25, 523.25];
+    notes.forEach((f, i) => {
+      tone(ctx, f, t + i * 0.16, 0.2, 0.24, "triangle");
+      tone(ctx, f / 2, t + i * 0.16, 0.2, 0.12, "sine");
+    });
+  } catch { /* без звука */ }
+}
+export function startRingtone(): void {
+  armAudioUnlockOnFirstGesture();
+  if (ringPlaying) return;
+  ringPlaying = true;
+  ringPattern();
+  ringTimer = window.setInterval(() => { if (ringPlaying) ringPattern(); }, 1400);
+}
+export function stopRingtone(): void {
+  ringPlaying = false;
+  if (ringTimer !== null) { window.clearInterval(ringTimer); ringTimer = null; }
+}
+
+export function playPing(kind: "msg" | "call" | "receive" = "msg") {
   armAudioUnlockOnFirstGesture();
   if (kind === "msg") {
     playNotificationSound();
     return;
   }
-  try {
-    audioCtx = audioCtx ?? new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-    const ctx = audioCtx;
-    if (ctx.state === "suspended") void ctx.resume();
-    const t = ctx.currentTime;
-    const notes = [660, 880, 660];
-    notes.forEach((f, i) => {
-      const o = ctx.createOscillator(); const g = ctx.createGain();
-      o.type = "sine"; o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, t + i * 0.11);
-      g.gain.exponentialRampToValueAtTime(0.09, t + i * 0.11 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.11 + 0.22);
-      o.connect(g).connect(ctx.destination);
-      o.start(t + i * 0.11); o.stop(t + i * 0.11 + 0.26);
-    });
-  } catch { /* без звука */ }
+  if (kind === "receive") {
+    playUiSound("receive");
+    return;
+  }
+  startRingtone();
 }

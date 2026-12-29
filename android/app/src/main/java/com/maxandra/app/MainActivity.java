@@ -75,6 +75,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ContactsPickerPlugin.class);
         registerPlugin(ScreenCapturePlugin.class);
         registerPlugin(CacheManagerPlugin.class);
+        registerPlugin(SystemInfoPlugin.class);
         registerPlugin(FileDownloadPlugin.class);
         registerPlugin(LaunchNotificationPlugin.class);
         super.onCreate(savedInstanceState);
@@ -151,6 +152,8 @@ public class MainActivity extends BridgeActivity {
         if (!prefs.getBoolean("perms_asked", false)) {
             perms.add(Manifest.permission.CAMERA);
             perms.add(Manifest.permission.RECORD_AUDIO);
+            perms.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            perms.add(Manifest.permission.ACCESS_COARSE_LOCATION);
             prefs.edit().putBoolean("perms_asked", true).apply();
         }
         if (Build.VERSION.SDK_INT >= 33

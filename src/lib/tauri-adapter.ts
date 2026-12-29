@@ -7,6 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentUser, getSettings } from "./db";
 import { isRealtimeOpen } from "./net";
 
+import { isAppInForeground } from "./nativeAppState";
 import { translate as __t } from "./i18n";
 
 // ============================================================================
@@ -150,8 +151,10 @@ export async function initCapacitorPush(): Promise<boolean> {
       }));
       hs.push(await PushNotifications.addListener("pushNotificationReceived", (n: any) => {
         /* В фоне показываем всегда; на переднем плане — только если WebSocket
-           реалтайма не открыт (иначе сообщение уже показал in-app обработчик). */
-        if (!document.hidden && isRealtimeOpen()) return;
+           реалтайма не открыт (иначе сообщение уже показал in-app обработчик).
+           Проверка через нативное состояние приложения: в Android WebView
+           document.hidden может оставаться false в свёрнутом окне. */
+        if (isAppInForeground() && isRealtimeOpen()) return;
         /* Настройки читаем из локальной БД (свежие после снапшота/другого устройства),
            а не из кэша, который писался только при ручном сохранении в настройках. */
         let soundOn = true, notifOn = true, vibration = true;
@@ -468,8 +471,10 @@ function handleNotificationActionData(raw: any): void {
       },
     }));
   }
-  if (data.type === "app-update") {
-    /* Клик по уведомлению об обновлении: открыть диалог и сразу начать загрузку. */
+  if (data.type === "app-update" || data.type === "update") {
+    /* Тап по уведомлению об обновлении: запоминаем версию на случай, если AppUpdatePrompt
+       ещё не смонтирован (холодный старт), и открываем диалог/загрузку. */
+    try { localStorage.setItem("maxandra.pendingUpdateVersion", data.version ? String(data.version) : "1"); } catch { /* noop */ }
     window.dispatchEvent(new CustomEvent("maxandra:update-open", { detail: { version: data.version ? String(data.version) : "" } }));
     return;
   }

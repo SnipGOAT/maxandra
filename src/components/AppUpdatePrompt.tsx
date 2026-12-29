@@ -136,6 +136,46 @@ export default function AppUpdatePrompt() {
     return () => clearTimeout(timer);
   }, [autoUpdate]);
 
+  /* Периодическая проверка и при возврате в приложение (после выхода нового релиза
+     обновление подхватывается без перезапуска; в закрытом приложении приходит пуш). */
+  useEffect(() => {
+    if (!autoUpdate || !detectNativePlatform()) return;
+    let stopped = false;
+    let lastCheckAt = 0;
+    const checkInBackground = async (force = false) => {
+      if (stopped || busyRef.current !== "idle" || infoRef.current) return;
+      const now = Date.now();
+      if (!force && now - lastCheckAt < 3 * 60 * 1000) return;
+      lastCheckAt = now;
+      const found = await checkForAppUpdate();
+      if (stopped || !found || infoRef.current) return;
+      if (getSkippedUpdateVersion() === found.latestVersion) return;
+      void notifyUpdateAvailable(found);
+      if (getDeclinedUpdateVersion() === found.latestVersion) {
+        showDeclinedBanner(found);
+        return;
+      }
+      setInfo(found);
+      setDeclined(false);
+      setAutoStart(true);
+    };
+    const onAppState = (ev: Event) => {
+      const active = (ev as CustomEvent<{ active?: boolean }>).detail?.active;
+      if (active !== false) void checkInBackground(true);
+    };
+    const onVisibility = () => { if (!document.hidden) void checkInBackground(); };
+    const iv = window.setInterval(() => { void checkInBackground(); }, 15 * 60 * 1000);
+    window.addEventListener("maxandra:app-state", onAppState);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stopped = true;
+      window.clearInterval(iv);
+      window.removeEventListener("maxandra:app-state", onAppState);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoUpdate]);
+
   /* Автоматическая загрузка после короткой паузы (можно успеть отказаться) */
   useEffect(() => {
     if (!autoStart || !info || declined || busy !== "idle" || permissionWait) return;
@@ -182,7 +222,8 @@ export default function AppUpdatePrompt() {
     window.addEventListener("maxandra:check-update", onManual);
 
     /* Клик по системному уведомлению об обновлении: открыть и начать загрузку */
-    const onUpdateOpen = async () => {
+    const openFromNotification = async () => {
+      try { localStorage.removeItem("maxandra.pendingUpdateVersion"); } catch { /* noop */ }
       if (!detectNativePlatform()) return;
       clearSkippedUpdateVersion();
       clearDeclinedUpdateVersion();
@@ -201,7 +242,12 @@ export default function AppUpdatePrompt() {
       setInfo(found);
       setAutoStart(true);
     };
+    const onUpdateOpen = () => { void openFromNotification(); };
     window.addEventListener("maxandra:update-open", onUpdateOpen);
+    /* Холодный старт по тапу на пуш об обновлении: событие могло прийти до монтирования. */
+    try {
+      if (localStorage.getItem("maxandra.pendingUpdateVersion")) void openFromNotification();
+    } catch { /* noop */ }
     return () => {
       window.removeEventListener("maxandra:check-update", onManual);
       window.removeEventListener("maxandra:update-open", onUpdateOpen);

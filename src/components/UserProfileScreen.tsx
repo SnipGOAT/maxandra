@@ -4,6 +4,8 @@ import * as db from "../lib/db";
 import { useApp } from "../state/store";
 import { formatBytes, formatDayLabel, formatLastSeen, formatTime } from "../lib/utils";
 import { formatBirthDate, isBirthdayToday } from "../lib/birthDate";
+import { PhotoLightbox } from "./PhotoLightbox";
+import { AvatarHistoryStrip, PinnedChannelCard } from "./ProfileExtras";
 import BirthdayCelebration from "./BirthdayEffects";
 import { StoryViewer } from "./Stories";
 import ProfileMusic, { PinnedMusicPill } from "./ProfileMusic";
@@ -191,6 +193,12 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
               </button>
             </div>
             <div className="w-full flex justify-center"><PinnedMusicPill userId={userId} /></div>
+            <AvatarHistoryStrip userId={userId} own={false} onView={(src) => setLightbox({ src, kind: "image" })} />
+          </div>
+
+          {/* Закреплённый публичный канал (с учётом приватности) */}
+          <div className="px-4 pb-3">
+            <PinnedChannelCard userId={userId} refreshKey={tick} />
           </div>
 
           {/* Инфо-карточка */}
@@ -379,18 +387,17 @@ export default function UserProfileScreen({ userId, onClose }: { userId: string;
         targetLabel={__t("пользователя {0}", { 0: person.name })}
         onClose={() => setReportOpen(false)}
       />
+      {lightbox && lightbox.kind !== "video" && (
+        <PhotoLightbox src={lightbox.src} onClose={() => setLightbox(null)} />
+      )}
       <AnimatePresence>
-        {lightbox && (
+        {lightbox && lightbox.kind === "video" && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             className="fixed inset-0 z-[80] flex items-center justify-center p-6 cursor-zoom-out"
             style={MODAL_BACKDROP} onClick={() => setLightbox(null)}>
             <motion.div initial={{ scale: 0.88, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.92, opacity: 0 }}
               transition={{ type: "spring", stiffness: 300, damping: 26 }} className="max-w-full max-h-full">
-              {lightbox.kind === "video" ? (
-                <video src={lightbox.src} controls autoPlay playsInline className="max-w-full max-h-[85dvh] rounded-2xl" />
-              ) : (
-                <img src={lightbox.src} alt="" className="max-w-full max-h-[85dvh] rounded-2xl" />
-              )}
+              <video src={lightbox.src} controls autoPlay playsInline className="max-w-full max-h-[85dvh] rounded-2xl" />
             </motion.div>
           </motion.div>
         )}

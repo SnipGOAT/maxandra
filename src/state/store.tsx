@@ -4,11 +4,13 @@ import * as db from "../lib/db";
 import * as net from "../lib/net";
 import * as router from "../lib/router";
 import { uid, playPing, playDeleteSound } from "../lib/utils";
+import { isAppInForeground, initNativeAppState, isCapacitorNative } from "../lib/nativeAppState";
+import { applyFontScale, getCurrentSystemFontScale, readSystemFontScale, syncSystemFontScale } from "../lib/systemFont";
 import { globalPlayer } from "../lib/globalPlayer";
 import { globalVideoPlayer } from "../lib/globalVideoPlayer";
 import type { TypingLike } from "../lib/realtime";
 import { mergeLastSeen, mergePresenceAll, prunePresenceMap } from "../lib/realtime";
-import { resetPushInitialization, unsubscribeFromPush, initPushNotifications } from "../lib/push";
+import { resetPushInitialization, unsubscribeFromPush, initPushNotifications, getPushSubscriptionInfo } from "../lib/push";
 import { initCalls, cancelActiveCall } from "../lib/calls";
 import { initGroupCalls, leaveGroupCall } from "../lib/groupCalls";
 import { GroupCallUI } from "../components/GroupCallUI";
@@ -191,7 +193,7 @@ export interface AppActions {
   cancelTotp: () => void;
   setPhoneNumber: (phone: string) => Promise<void>;
   logout: () => void;
-  saveProfile: (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string; profileStoriesAudience?: string; profileSavedStories?: boolean | number }) => Promise<void>;
+  saveProfile: (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string; profileStoriesAudience?: string; profileSavedStories?: boolean | number; profileAvatarsVisibility?: string; pinnedChannelId?: string | null; pinnedChannelVisibility?: string }) => Promise<void>;
   updateSettings: (patch: Partial<Omit<Settings, "prefs">> & { prefs?: db.Prefs }) => void;
   sendTyping: (chatId: string) => void;
   /** Снимает отметку «печатает…» для пользователя (например, когда пришло его сообщение). */
@@ -200,6 +202,7 @@ export interface AppActions {
   loadNotifications: () => Promise<void>;
   loadMoreNotifications: () => Promise<void>;
   markNotificationRead: (id: string) => Promise<void>;
+  markChatNotificationsRead: (chatId: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   deleteNotification: (id: string) => Promise<void>;
   clearAllNotifications: () => Promise<void>;
@@ -330,7 +333,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!s.notifications) return;
     if (!db.notifTypeEnabled(s.prefs, info.kind === "live" ? "live" : "message")) return;
     const chatOpen = chatIdRef.current === info.chatId;
-    const chatVisible = chatOpen && typeof document !== "undefined" && !document.hidden && document.hasFocus();
+    const chatVisible = chatOpen && isAppInForeground();
     const senderDisplay = db.getContactName(info.senderId) ?? info.senderName;
     /* В открытом чате звук приходит из onSoundEvent (работает независимо от
        переключателя уведомлений); здесь озвучиваем только сообщения других чатов. */
@@ -342,11 +345,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
        WebView2 на Windows не меняет document.hidden/hasFocus при сворачивании,
        поэтому фон определяем нативными isMinimized()/isFocused() Tauri. */
     const inTauri = typeof window !== "undefined" && (("__TAURI__" in window) || ("__TAURI_INTERNALS__" in window));
-    if (inTauri) {
+    const inCapacitor = isCapacitorNative();
+    if (inTauri || inCapacitor) {
       void Promise.all([import("../lib/tauri-adapter"), import("../lib/push")]).then(async ([ta, m]) => {
-        let background = document.hidden || !document.hasFocus();
-        const nativeBg = await ta.isTauriWindowInBackground();
-        if (nativeBg !== null) background = nativeBg;
+        let background = !isAppInForeground();
+        if (inTauri) {
+          const nativeBg = await ta.isTauriWindowInBackground();
+          if (nativeBg !== null) background = nativeBg;
+        } else if (inCapacitor) {
+          /* На Android/iOS в фоне системный пуш (FCM/APNs) уже показывает уведомление;
+             локальный дубль нужен только если push-токен ещё не зарегистрирован. */
+          const token = (getPushSubscriptionInfo() as { token?: string } | null)?.token;
+          if (token) return;
+        }
         if (!background) return;
         await m.showLocalNotification({
           title: senderDisplay,
@@ -355,6 +366,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           channel_id: s.sound ? "messages" : "silent",
           sound: s.sound ? "notification_sound" : undefined,
           vibration: s.prefs.vibration,
+          extra: { chatId: info.chatId, senderId: info.senderId, type: "message" },
         });
       }).catch(() => undefined);
     }
@@ -417,13 +429,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
       seen.add(n.id);
       if (seen.size > 1000) { const first = seen.values().next().value; if (first) seen.delete(first); }
       setNotifications((prev) => [n, ...prev].slice(0, 500));
-      setUnreadNotificationsCount((prev) => prev + 1);
       const s = settingsRef.current;
       let notifChatId = "";
       try {
         const pl = n.payload ? JSON.parse(String(n.payload)) as { chatId?: string; senderId?: string } : null;
         notifChatId = String(pl?.chatId || "");
       } catch { /* noop */ }
+      /* Уведомление пришло по чату, который сейчас открыт и виден: сразу
+         считаем его прочитанным, чтобы счётчик колокольчика не рос. */
+      const inActiveChat = !!notifChatId && notifChatId === chatIdRef.current && isAppInForeground();
+      if (inActiveChat) {
+        setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: 1 } : x)));
+        void net.apiNotificationRead([n.id]).catch(() => undefined);
+      } else {
+        setUnreadNotificationsCount((prev) => prev + 1);
+      }
       const muted = notifChatId && me ? db.isMuted(notifChatId, me.id) : false;
       /* Сообщения/упоминания озвучиваются через handleInfo/onSoundEvent (без дубля). */
       const soundHandledByMessage = n.type === "message" || n.type === "mention";
@@ -456,9 +476,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!ev.chatId || ev.chatId !== chatIdRef.current) return;
     if (db.isMuted(ev.chatId, me.id)) return;
     if (ev.kind === "message" && ev.senderId === me.id) return;
-    if (typeof document !== "undefined" && document.hidden) return;
+    if (!isAppInForeground()) return;
     try {
-      if (ev.kind === "message") playPing("msg");
+      if (ev.kind === "message") playPing("receive");
       else playDeleteSound();
     } catch { /* без звука */ }
   }, []);
@@ -466,6 +486,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   /* ---------- инициализация ---------- */
   useEffect(() => {
     let cancelled = false;
+    void initNativeAppState();
     (async () => {
       await db.initDatabase({
         onInfo: handleInfo, onPresence: handlePresenceAll, onRt: handleRt,
@@ -661,14 +682,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const root = document.documentElement;
     const p = settings.prefs;
+    let disposed = false;
     root.dataset.motion = p.bgMotion ?? "lively";
     root.dataset.reducedMotion = p.reducedMotion ? "1" : "0";
     applyEnergySavingDom(root, normalizeEnergySaving(p.energySaving));
-    /* Масштаб текста сообщений применяется CSS-переменной (без ре-рендера пузырей).
-       Переменная задана в CSS на .app-root — ставить её надо именно туда:
-       значение с documentElement пузыри не увидят (свой cascaded --font-scale: 1
-       на .app-root перекрывает наследование). */
-    ((document.querySelector(".app-root") as HTMLElement | null) ?? root).style.setProperty("--font-scale", String(p.fontScale ?? 1));
+    /* Масштаб текста: пользовательский × системный размер шрифта ОС. */
+    applyFontScale(p.fontScale ?? 1, getCurrentSystemFontScale());
+    void syncSystemFontScale(p.fontScale ?? 1);
+    const onAppStateForFont = (ev: Event) => {
+      const active = (ev as CustomEvent<{ active?: boolean }>).detail?.active;
+      if (active !== false) void syncSystemFontScale(settingsRef.current.prefs.fontScale ?? 1);
+    };
+    window.addEventListener("maxandra:app-state", onAppStateForFont);
     /* Слабому железу — плотные градиентные панели без backdrop-filter:
        на низком FPS blur 14px на больших площадях съедает кадровый бюджет GPU. */
     try {
@@ -688,6 +713,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } else {
       root.dataset.glass = "1";
     }
+    return () => { disposed = true; window.removeEventListener("maxandra:app-state", onAppStateForFont); };
   }, [settings.prefs, settings.glass]);
 
   /* ---------- действия ---------- */
@@ -757,6 +783,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: 1 } : n)));
     if (wasUnread) setUnreadNotificationsCount((prev) => Math.max(0, prev - 1));
   }, [user, notifications]);
+
+  /* Автоматическое прочтение уведомлений открытого чата (в т.ч. при приходе
+     сообщения, пока мы в чате): колокольчик не должен копить непрочитанные. */
+  const markChatNotificationsRead = useCallback(async (chatId: string) => {
+    if (!user || !chatId) return;
+    const ids: string[] = [];
+    for (const n of notifications) {
+      if (n.read) continue;
+      try {
+        const pl = typeof n.payload === "string" ? JSON.parse(n.payload) as { chatId?: string } : (n.payload as { chatId?: string } | null);
+        if (pl && String(pl.chatId || "") === chatId) ids.push(n.id);
+      } catch { /* повреждённый payload — пропускаем */ }
+    }
+    /* Сервер помечает все уведомления чата (включая пропущенные, пока WS был
+       отключён/переподключался), затем синхронизируем локальный счётчик. */
+    const ok = await net.apiNotificationReadChat(chatId);
+    if (!ok || !ids.length) return;
+    const idSet = new Set(ids);
+    setNotifications((prev) => prev.map((n) => (idSet.has(n.id) ? { ...n, read: 1 } : n)));
+    setUnreadNotificationsCount((prev) => Math.max(0, prev - ids.length));
+  }, [user, notifications]);
+
+  /* После возврата сети/приложения обновляем уведомления: WS-кадр мог быть
+     пропущен при обрыве (VPN/фон), и колокольчик не должен врать. */
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) void loadNotifications(); };
+    const onAppState = (ev: Event) => {
+      const active = (ev as CustomEvent<{ active?: boolean }>).detail?.active;
+      if (active !== false) refresh();
+    };
+    window.addEventListener("online", refresh);
+    window.addEventListener("maxandra:app-state", onAppState);
+    return () => { window.removeEventListener("online", refresh); window.removeEventListener("maxandra:app-state", onAppState); };
+  }, [loadNotifications]);
+
+  /* Открытый и видимый чат: уведомления по нему считаются прочитанными. */
+  useEffect(() => {
+    if (!booted || !user || !chatId) return;
+    const run = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void markChatNotificationsRead(chatId);
+    };
+    run();
+    document.addEventListener("visibilitychange", run);
+    return () => document.removeEventListener("visibilitychange", run);
+  }, [booted, user, chatId, notifications, markChatNotificationsRead]);
 
   const markAllNotificationsRead = useCallback(async () => {
     if (!user) return;
@@ -979,7 +1051,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     router.navigate("/", true); // сброс адреса на список чатов
   }, []);
 
-  const saveProfile = useCallback(async (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string; profileStoriesAudience?: string; profileSavedStories?: boolean | number }) => {
+  const saveProfile = useCallback(async (patch: { name?: string; username?: string; status?: string; avatar?: string | null; videoAvatar?: string | null; birthDate?: string | null; birthDateDisplay?: string; profileStoriesAudience?: string; profileSavedStories?: boolean | number; profileAvatarsVisibility?: string; pinnedChannelId?: string | null; pinnedChannelVisibility?: string }) => {
     const me = userRef.current;
     if (!me) return;
     if (patch.name !== undefined && patch.name.trim().length < 2) throw new Error(__t("Имя: минимум 2 символа"));
@@ -994,6 +1066,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const beforeBirthDisplay = db.getUser(me.id)?.birth_date_display ?? "full";
     const beforeAudience = db.getUser(me.id)?.profile_stories_audience ?? "all";
     const beforeSaved = Number(db.getUser(me.id)?.profile_saved_stories ?? 1) ? 1 : 0;
+    const beforeAvatarsVis = db.getUser(me.id)?.profile_avatars_visibility ?? "all";
+    const beforePinnedId = db.getUser(me.id)?.pinned_channel_id ?? null;
+    const beforePinnedVis = db.getUser(me.id)?.pinned_channel_visibility ?? "all";
     const pending = db.updateUserProfile(me.id, patch);
     const fresh = db.getUser(me.id);
     if (fresh) setUser({ id: fresh.id, name: fresh.name, username: fresh.username, avatar: fresh.avatar, video_avatar: fresh.video_avatar ?? null, status: fresh.status, is_admin: fresh.is_admin, phone: fresh.phone ?? null, phone_verified: fresh.phone_verified ?? 0 });
@@ -1001,7 +1076,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const ok = await pending;
     if (ok) { pushToast("success", __t("Профиль обновлён")); return; }
     /* Сервер отклонил (или не достучались) — откатываем локальное изменение. */
-    await db.updateUserProfile(me.id, { ...before, ...(patch.birthDate !== undefined ? { birthDate: beforeBirth } : {}), ...(patch.birthDateDisplay !== undefined ? { birthDateDisplay: beforeBirthDisplay } : {}), ...(patch.profileStoriesAudience !== undefined ? { profileStoriesAudience: beforeAudience } : {}), ...(patch.profileSavedStories !== undefined ? { profileSavedStories: beforeSaved } : {}) });
+    await db.updateUserProfile(me.id, { ...before, ...(patch.birthDate !== undefined ? { birthDate: beforeBirth } : {}), ...(patch.birthDateDisplay !== undefined ? { birthDateDisplay: beforeBirthDisplay } : {}), ...(patch.profileStoriesAudience !== undefined ? { profileStoriesAudience: beforeAudience } : {}), ...(patch.profileSavedStories !== undefined ? { profileSavedStories: beforeSaved } : {}), ...(patch.profileAvatarsVisibility !== undefined ? { profileAvatarsVisibility: beforeAvatarsVis } : {}), ...(patch.pinnedChannelId !== undefined ? { pinnedChannelId: beforePinnedId } : {}), ...(patch.pinnedChannelVisibility !== undefined ? { pinnedChannelVisibility: beforePinnedVis } : {}) });
     const back = db.getUser(me.id);
     if (back) setUser({ id: back.id, name: back.name, username: back.username, avatar: back.avatar, video_avatar: back.video_avatar ?? null, status: back.status, is_admin: back.is_admin, phone: back.phone ?? null, phone_verified: back.phone_verified ?? 0 });
     pushToast("error", __t("Профиль не сохранён"), __t("Проверьте данные или соединение"));
@@ -1386,12 +1461,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       acceptInvite, closeInvitePreview,
       setTab: setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
       login, loginWithToken, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
-      loadNotifications, loadMoreNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
+      loadNotifications, loadMoreNotifications, markNotificationRead, markChatNotificationsRead, markAllNotificationsRead, deleteNotification, clearAllNotifications,
     }),
     [acceptInvite, closeInvitePreview,
       setTabNav, openChat, closeChat, clearHighlight, openUserProfile, closeUserProfile, pushToast, dismissToast,
       login, loginWithToken, register, verifyTotp, cancelTotp, setPhoneNumber, logout, saveProfile, updateSettings, sendTyping, clearTyping,
-      loadNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, clearAllNotifications]
+      loadNotifications, loadMoreNotifications, markNotificationRead, markChatNotificationsRead, markAllNotificationsRead, deleteNotification, clearAllNotifications]
   );
 
   return (

@@ -12,7 +12,7 @@ try {
     const cfg = JSON.parse(fs.readFileSync(capCfgPath, "utf8"));
     const list = Array.isArray(cfg.packageClassList) ? cfg.packageClassList : [];
     let changed = false;
-    for (const cls of ["CacheManagerPlugin", "ContactsPickerPlugin"]) {
+    for (const cls of ["CacheManagerPlugin", "ContactsPickerPlugin", "SystemInfoPlugin"]) {
       if (!list.includes(cls)) {
         list.push(cls);
         changed = true;

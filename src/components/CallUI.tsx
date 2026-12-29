@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { useApp } from "../state/store";
 import * as calls from "../lib/calls";
 import * as db from "../lib/db";
+import { startRingtone, stopRingtone } from "../lib/utils";
 import { Avatar, GlassButton, IconClose, IconMic, IconMicOff, IconMonitorUp, IconPhone, IconRefreshCw, IconVideo, IconVideoOff, ModalPortal, useEscapeClose } from "./ui";
 
 import { translate as __t } from "../lib/i18n";
@@ -88,6 +89,13 @@ export function CallUI() {
     if (state === "ended") closeEnded();
     else calls.endCall();
   });
+
+  /* Мелодия звонка, пока идёт входящий/исходящий вызов; замолкает при соединении/завершении. */
+  useEffect(() => {
+    if (state === "incoming" || state === "outgoing") startRingtone();
+    else stopRingtone();
+    return () => stopRingtone();
+  }, [state]);
 
   /* Таймер длительности разговора */
   useEffect(() => {

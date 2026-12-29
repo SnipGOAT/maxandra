@@ -33,7 +33,15 @@ export function AdminSettings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [backups, setBackups] = useState<Array<{ file: string; size: number; created: string }>>([]);
+  const [backupBusy, setBackupBusy] = useState(false);
 
+  const loadBackups = async () => {
+    try {
+      const b = await net.adminGet<{ backups?: Array<{ file: string; size: number; created: string }> }>("/backups");
+      setBackups(Array.isArray(b.backups) ? b.backups : []);
+    } catch { /* раздел бэкапов недоступен — не ломаем настройки */ }
+  };
   const load = async () => {
     setLoading(true);
     setError("");
@@ -49,7 +57,37 @@ export function AdminSettings() {
 
   useEffect(() => {
     void load();
+    void loadBackups();
   }, []);
+
+  const createBackup = async () => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const r = await net.adminPost<{ ok?: boolean; file?: string }>("/backup", {});
+      pushToast("success", __t("Резервная копия создана"), r.file || "");
+      await loadBackups();
+    } catch (err) {
+      pushToast("error", __t("Не удалось создать бэкап"), err instanceof Error ? err.message : "");
+    } finally { setBackupBusy(false); }
+  };
+  const downloadBackup = async (file: string) => {
+    try {
+      const token = net.getToken() || "";
+      const base = (net.getApiBase() || window.location.origin).replace(/\/$/, "");
+      const res = await fetch(`${base}/api/admin/backups/${encodeURIComponent(file)}/download`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (!res.ok) throw new Error(__t("Ошибка сервера ({0})", { 0: res.status }));
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = file;
+      document.body.appendChild(a); a.click(); a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      pushToast("success", __t("Скачивание началось"), file);
+    } catch (err) {
+      pushToast("error", __t("Не удалось скачать бэкап"), err instanceof Error ? err.message : "");
+    }
+  };
 
   const save = async () => {
     if (!settings) return;
@@ -114,6 +152,31 @@ export function AdminSettings() {
               onChange={(e) => setSettings({ ...settings, phishing_domains: e.target.value })}
               placeholder="example-scam.tk,bit.ly/prize"
             />
+          </AdminCard>
+          <AdminCard title={__t("Резервная копия базы данных")} hint={__t("База данных хранится в постоянном /data; ежедневный бэкап создаётся в 03:00, последние 7 копий хранятся. Копию можно скачать и сохранить вне сервера.")}>
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <AdminButton variant="primary" onClick={() => void createBackup()} disabled={backupBusy}>
+                {backupBusy ? __t("Создаём…") : __t("Создать бэкап")}
+              </AdminButton>
+              <AdminButton onClick={() => void loadBackups()}>{__t("Обновить список")}</AdminButton>
+            </div>
+            {backups.length === 0 ? (
+              <p className="text-[12.5px] text-[var(--tx-dim)]">{__t("Резервных копий пока нет.")}</p>
+            ) : (
+              <div className="space-y-1.5">
+                {backups.map((b) => (
+                  <div key={b.file} className="flex flex-wrap items-center gap-2 rounded-xl glass-soft px-3 py-2">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-bold text-[var(--tx)] truncate">{b.file}</span>
+                      <span className="block text-[11px] text-[var(--tx-faint)]">
+                        {new Date(b.created).toLocaleString()} · {Math.max(0.1, b.size / 1024 / 1024).toFixed(2)} {__t("МБ")}
+                      </span>
+                    </span>
+                    <AdminButton onClick={() => void downloadBackup(b.file)}>{__t("Скачать")}</AdminButton>
+                  </div>
+                ))}
+              </div>
+            )}
           </AdminCard>
         </>
       )}

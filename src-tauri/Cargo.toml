@@ -1,6 +1,6 @@
 [package]
 name = "maxandra"
-version = "1.0.2"
+version = "1.0.3"
 description = "MAXandra Messenger"
 edition = "2021"
 

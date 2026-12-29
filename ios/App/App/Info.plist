@@ -96,5 +96,7 @@
 	<string>Доступ к фото нужен для отправки изображений в чатах</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Доступ к контактам нужен для поиска друзей в MAXandra</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Геолокация нужна, чтобы отправить собеседнику ваше местоположение</string>
 </dict>
 </plist>

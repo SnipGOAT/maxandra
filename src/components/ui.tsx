@@ -2,16 +2,17 @@ import type { ReactNode, SVGProps, ButtonHTMLAttributes } from "react";
 import { Component, useId, useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
-import { gradientFor, initialsOf } from "../lib/utils";
+import { gradientFor, initialsOf, playUiSound } from "../lib/utils";
 import * as net from "../lib/net";
 import { attachmentUrl, subscribeFileUrlReady } from "../lib/db";
 import { useEnergyEnabled } from "../lib/energySaving";
+import { NEW_YEAR_DECORATIONS_ENABLED } from "../lib/features";
 
 import {
   Activity, Archive, ArrowUpDown, AtSign, Ban, BarChart3, Bell, BellOff, Bookmark, Cake, Calendar, Camera, ChartColumn,
   Check, CheckCheck, ChevronDown, ChevronLeft, ChevronUp, CircleAlert, CirclePlay, CircleUserRound, Clock, Cookie, Copy, CornerDownLeft, Database, Download,
   Droplets, Ellipsis, ExternalLink, EllipsisVertical, Eye, FileText, Filter, Folder, Forward, Gauge, GripVertical, Heart, History, Image as ImageIcon,
-  Info, Keyboard, Laptop, Link2, ListMusic, Lock, LockOpen, LogOut, Mail, Megaphone, MessageCircle, MessagesSquare, Mic, MicOff,
+  Info, Keyboard, Laptop, Link2, ListMusic, Lock, LockOpen, LogOut, Mail, MapPin, Megaphone, MessageCircle, MessagesSquare, Mic, MicOff, Minus,
   Moon, Monitor, MonitorUp, Music, Palette, Paperclip, Pause, Pencil, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, PictureInPicture2, Pin, Play, Plus, RefreshCw, Repeat, Reply, Search,
   SendHorizontal, Settings, Share2, Shield, ShieldCheck, Shuffle, SkipBack, SkipForward, Smile, Smartphone, Square, Sticker, Sun, Trash2, TrendingUp,
   TriangleAlert, Type, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, X,
@@ -28,14 +29,16 @@ export function ModalPortal({ children }: { children: ReactNode }) {
   return createPortal(children, target);
 }
 
-/* Единый стек Escape-слоёв: Escape закрывает только верхний оверлей. */
-const escapeStack: symbol[] = [];
+/* Единый стек Escape-слоёв: Escape/системная кнопка «назад» закрывают только верхний оверлей. */
+type EscapeLayer = { token: symbol; onClose: () => void };
+const escapeStack: EscapeLayer[] = [];
 export function registerEscapeLayer(onClose: () => void): () => void {
   const token = Symbol("escape-layer");
-  escapeStack.push(token);
+  escapeStack.push({ token, onClose });
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
-    if (escapeStack[escapeStack.length - 1] !== token) return;
+    const top = escapeStack[escapeStack.length - 1];
+    if (!top || top.token !== token) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     onClose();
@@ -43,10 +46,18 @@ export function registerEscapeLayer(onClose: () => void): () => void {
   window.addEventListener("keydown", onKey, true);
   return () => {
     window.removeEventListener("keydown", onKey, true);
-    const i = escapeStack.indexOf(token);
+    const i = escapeStack.findIndex((l) => l.token === token);
     if (i >= 0) escapeStack.splice(i, 1);
   };
 }
+/** Закрывает верхний зарегистрированный слой (модалка/меню). true — слой был и закрыт. */
+export function closeTopEscapeLayer(): boolean {
+  const top = escapeStack[escapeStack.length - 1];
+  if (!top) return false;
+  top.onClose();
+  return true;
+}
+export function hasEscapeLayer(): boolean { return escapeStack.length > 0; }
 export function useEscapeClose(active: boolean, onClose: () => void) {
   useEffect(() => {
     if (!active) return;
@@ -77,6 +88,8 @@ export const IconArrowUpDown = makeIcon(ArrowUpDown);
 export const IconBack = makeIcon(ChevronLeft);
 export const IconSearch = makeIcon(Search);
 export const IconPlus = makeIcon(Plus);
+export const IconMinus = makeIcon(Minus);
+export const IconMapPin = makeIcon(MapPin);
 export const IconUsers = makeIcon(Users);
 export const IconCheck = makeIcon(Check);
 export const IconChecks = makeIcon(CheckCheck);
@@ -164,7 +177,10 @@ export const IconCake = makeIcon(Cake);
 export const IconMonitor = makeIcon(Monitor);
 export const IconLaptop = makeIcon(Laptop);
 
-export function LogoMark({ size = 40, className = "", festive = true }: { size?: number; className?: string; festive?: boolean }) {
+export function LogoMark({ size = 40, className = "", festive: festiveProp }: { size?: number; className?: string; festive?: boolean }) {
+  /* Новогодняя шапка на логотипе управляется тем же флагом, что и декор:
+     VITE_NEW_YEAR=0 убирает шапку, гирлянду и снежинки, оставляя анимированный фон. */
+  const festive = festiveProp !== false && NEW_YEAR_DECORATIONS_ENABLED;
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const tileId = `max-tile-${uid}`;
   const markId = `max-mark-${uid}`;
@@ -370,7 +386,7 @@ export function GlassButton({ variant = "soft", size = "md", className = "", chi
 export function Toggle({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean }) {
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} aria-disabled={disabled} disabled={disabled}
-      onClick={() => { if (!disabled) onChange(!checked); }}
+      onClick={() => { if (!disabled) { playUiSound("toggle"); onChange(!checked); } }}
       className={`liquid-toggle control-motion relative w-[52px] h-[30px] rounded-full shrink-0 ${disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer"} ${checked ? "is-on" : ""}`}>
       <span className="liquid-toggle-knob toggle-knob" />
     </button>

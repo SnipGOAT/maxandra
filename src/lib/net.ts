@@ -168,16 +168,16 @@ async function tryHealthOnce(base: string, timeoutMs: number): Promise<boolean> 
   try {
     const ctrl = new AbortController();
     const t = window.setTimeout(() => ctrl.abort(), timeoutMs);
-    const res = await fetch(base + "/api/health", { signal: ctrl.signal });
+    const res = await fetch(base + "/api/health", { signal: ctrl.signal, cache: "no-store" });
     window.clearTimeout(t);
     return ((await res.json()) as { ok?: boolean }).ok === true;
   } catch { return false; }
 }
-/** Проба сервера с учётом «холодного старта» контейнера. */
+/** Проба сервера с учётом «холодного старта» контейнера и медленного VPN-канала. */
 async function tryHealth(base: string): Promise<boolean> {
-  if (await tryHealthOnce(base, 3500)) return true;
-  await new Promise((r) => window.setTimeout(r, 700));
-  return tryHealthOnce(base, 5000);
+  if (await tryHealthOnce(base, 6000)) return true;
+  await new Promise((r) => window.setTimeout(r, 800));
+  return tryHealthOnce(base, 10000);
 }
 
 /** Колбueb при истечении сессии (401) — сбрасываем токен и уведомляем UI. */
@@ -195,7 +195,17 @@ async function apiJson<T>(path: string, opts: RequestInit = {}, forbiddenMessage
     if (!csrfToken) await fetchCsrfToken();
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
   }
-  const res = await fetch(apiBase + path, { ...opts, credentials: "include", headers });
+  const url = apiBase + path;
+  const requestOpts: RequestInit = { ...opts, credentials: "include", headers };
+  let res: Response;
+  try {
+    res = await fetch(url, requestOpts);
+  } catch (netErr) {
+    /* Кратковременный обрыв/VPN-переключение: один быстрый повтор запроса. */
+    if (mode !== "server") throw netErr;
+    await new Promise((r) => window.setTimeout(r, 650));
+    res = await fetch(url, requestOpts);
+  }
   const text = await res.text();
   let body: Record<string, unknown> | null = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
@@ -380,6 +390,22 @@ async function connectWs() {
 }
 function wsSend(msg: unknown) {
   try { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); } catch { /* игнорируем */ }
+}
+/* После возврата сети/экрана/переключения VPN не ждём экспоненциальный backoff (до 64с). */
+if (typeof window !== "undefined") {
+  const kickReconnect = () => {
+    if (mode !== "server" || !token) return;
+    wsRetry = 0;
+    if (wsReconnectTimeout) { window.clearTimeout(wsReconnectTimeout); wsReconnectTimeout = null; }
+    void connectWs();
+    void loadSnapshot();
+  };
+  window.addEventListener("online", kickReconnect);
+  window.addEventListener("maxandra:app-state", (ev) => {
+    const active = (ev as CustomEvent<{ active?: boolean }>).detail?.active;
+    if (active !== false) kickReconnect();
+  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) kickReconnect(); });
 }
 
 /* ================= ПУБЛИЧНОЕ API ================= */
@@ -1150,6 +1176,24 @@ export function setPhoneNumber(phone: string): Promise<{ ok: boolean; phone: str
   return apiJson("/api/auth/phone/set", { method: "POST", body: JSON.stringify({ phone }) });
 }
 
+/* ---------- GIF-поиск (онлайн-библиотека Tenor) ---------- */
+export interface GifResult { id: string; title: string; url: string; preview: string; width: number; height: number }
+export function apiSearchGifs(q: string): Promise<{ gifs: GifResult[] }> {
+  if (mode !== "server" || !token) return Promise.resolve({ gifs: [] });
+  return apiJson<{ gifs: GifResult[] }>(`/api/gifs/search?q=${encodeURIComponent(q || "")}`).catch(() => ({ gifs: [] }));
+}
+/** Последний релиз native-приложения с сервера (публичный кэш GitHub Releases). */
+export async function apiAppLatestRelease(): Promise<Record<string, unknown> | null> {
+  try {
+    const base = apiBase || (typeof window !== "undefined" ? window.location.origin : "");
+    if (!base) return null;
+    const res = await fetch(base.replace(/\/$/, "") + "/api/app/latest-release");
+    if (!res.ok) return null;
+    const j = await res.json() as { release?: Record<string, unknown> | null };
+    return j && j.release ? j.release : null;
+  } catch { return null; }
+}
+
 /* ---------- уведомления (Notification Center) ---------- */
 export interface Notification {
   id: string;
@@ -1165,6 +1209,16 @@ export interface NotificationsResponse {
   unreadCount: number;
 }
 
+export interface UserAvatarsResponse { current: string | null; visibility: "all" | "main"; avatars: Array<{ id: string; avatar: string; created_at: number }> }
+export function apiUserAvatars(userId: string): Promise<UserAvatarsResponse> {
+  if (mode !== "server" || !token) return Promise.resolve({ current: null, visibility: "all", avatars: [] });
+  return apiJson<UserAvatarsResponse>(`/api/users/${encodeURIComponent(userId)}/avatars`).catch(() => ({ current: null, visibility: "all", avatars: [] }));
+}
+export interface PinnedChannelInfo { id: string; title: string; description: string; avatar: string | null; slug: string | null; privacy: string; members: number }
+export function apiUserPinnedChannel(userId: string): Promise<{ pinnedChannel: PinnedChannelInfo | null; visibility: string }> {
+  if (mode !== "server" || !token) return Promise.resolve({ pinnedChannel: null, visibility: "all" });
+  return apiJson<{ pinnedChannel: PinnedChannelInfo | null; visibility: string }>(`/api/users/${encodeURIComponent(userId)}/pinned-channel`).catch(() => ({ pinnedChannel: null, visibility: "all" }));
+}
 export function apiNotifications(limit = 50, offset = 0, unreadOnly = false): Promise<NotificationsResponse> {
   if (mode !== "server" || !token) return Promise.resolve({ notifications: [], unreadCount: 0 });
   return apiJson<NotificationsResponse>(`/api/notifications?limit=${limit}&offset=${offset}&unreadOnly=${unreadOnly}`);
@@ -1177,6 +1231,12 @@ export function apiNotificationRead(ids: string[]): Promise<boolean> {
     .catch(() => false);
 }
 
+export function apiNotificationReadChat(chatId: string): Promise<boolean> {
+  if (mode !== "server" || !token) return Promise.resolve(false);
+  return apiJson("/api/notifications/read", { method: "POST", body: JSON.stringify({ chatId }) })
+    .then(() => true)
+    .catch(() => false);
+}
 export function apiNotificationReadAll(): Promise<boolean> {
   if (mode !== "server" || !token) return Promise.resolve(false);
   return apiJson("/api/notifications/read-all", { method: "POST" })

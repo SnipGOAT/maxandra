@@ -1888,3 +1888,95 @@ test("multiple pinned messages in one chat and unpin one keeps the other", async
   assert.equal(pins.length, 1);
   assert.equal(pins[0].message_id, m2);
 });
+
+test("poll: multiple choice, anonymous snapshot and add-option persist", async () => {
+  const a = await register();
+  const b = await register();
+  const chatId = await createDirect(a, b);
+  const pollId = `poll-${crypto.randomUUID()}`;
+  const extra = { poll: { question: "Multi?", options: [{ id: "o0", text: "One" }, { id: "o1", text: "Two" }], multiple: true, anonymous: true, allowAddOptions: true } };
+  let r = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.upsert", row: { id: pollId, chat_id: chatId, sender_id: a.id, kind: "poll", text: "", extra: JSON.stringify(extra), created_at: Date.now() } } } });
+  assert.equal(r.status, 200, r.text);
+  for (const oid of ["o0", "o1"]) {
+    r = await api("/api/sync", { token: b.token, body: { op: { kind: "vote.set", message_id: pollId, user_id: b.id, option_id: oid, created_at: Date.now() } } });
+    assert.equal(r.status, 200, r.text);
+  }
+  r = await api("/api/sync", { token: b.token, body: { op: { kind: "poll.addOption", message_id: pollId, option_id: "o2", text: "Three" } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "vote.set", message_id: pollId, user_id: a.id, option_id: "o2", created_at: Date.now() } } });
+  assert.equal(r.status, 200, r.text);
+  const snapB = await api("/api/snapshot", { method: "GET", token: b.token });
+  const votesB = (snapB.json.votes || []).filter((v) => v.message_id === pollId);
+  assert.equal(votesB.filter((v) => v.user_id === b.id).length, 2, "b votes for both options and still sees own id");
+  const ownA = votesB.filter((v) => v.user_id === a.id);
+  const anonA = votesB.filter((v) => String(v.user_id).startsWith("anon:"));
+  assert.equal(ownA.length, 0, "other user's vote is not exposed by real id in anonymous poll");
+  assert.equal(anonA.length, 1, "other user's vote is anonymized");
+  const pollRow = (snapB.json.messages || []).find((m) => m.id === pollId);
+  const ex = JSON.parse(pollRow.extra).poll;
+  assert.ok(ex.options.some((o) => o.id === "o2" && o.text === "Three"), "added option persisted");
+  // single-choice replaces previous vote
+  const singleId = `poll1-${crypto.randomUUID()}`;
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "msg.upsert", row: { id: singleId, chat_id: chatId, sender_id: a.id, kind: "poll", text: "", extra: JSON.stringify({ poll: { question: "Single", options: [{ id: "a", text: "A" }, { id: "b", text: "B" }] } }), created_at: Date.now() } } } });
+  assert.equal(r.status, 200, r.text);
+  for (const oid of ["a", "b"]) {
+    r = await api("/api/sync", { token: b.token, body: { op: { kind: "vote.set", message_id: singleId, user_id: b.id, option_id: oid, created_at: Date.now() } } });
+    assert.equal(r.status, 200, r.text);
+  }
+  const snapB2 = await api("/api/snapshot", { method: "GET", token: b.token });
+  const sv = (snapB2.json.votes || []).filter((v) => v.message_id === singleId);
+  assert.equal(sv.length, 1);
+  assert.equal(sv[0].option_id, "b");
+});
+
+test("avatar history and pinned public channel respect owner and privacy", async () => {
+  const a = await register();
+  const b = await register();
+  const av1 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const av2 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  let r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, avatar: av1 } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, avatar: av2 } } } });
+  assert.equal(r.status, 200, r.text);
+  let av = await api(`/api/users/${a.id}/avatars`, { method: "GET", token: b.token });
+  assert.equal(av.status, 200, av.text);
+  assert.equal(av.json.avatars.length, 1);
+  assert.equal(av.json.avatars[0].avatar, av1);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, profile_avatars_visibility: "main" } } } });
+  assert.equal(r.status, 200, r.text);
+  av = await api(`/api/users/${a.id}/avatars`, { method: "GET", token: b.token });
+  assert.equal(av.json.avatars.length, 0);
+  av = await api(`/api/users/${a.id}/avatars`, { method: "GET", token: a.token });
+  assert.equal(av.json.avatars.length, 1, "owner still sees own history");
+  const chId = `pubch-${crypto.randomUUID().slice(0, 12)}`;
+  const t = Date.now();
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "chat.upsert", row: { id: chId, type: "channel", title: "Pinned", description: "d", avatar: null, privacy: "public", invite_link: "pub_" + crypto.randomUUID().slice(0, 8), created_by: a.id, created_at: t }, members: [{ chat_id: chId, user_id: a.id, role: "owner", joined_at: t }] } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, pinned_channel_id: chId, pinned_channel_visibility: "all" } } } });
+  assert.equal(r.status, 200, r.text);
+  r = await api("/api/sync", { token: b.token, body: { op: { kind: "user.patch", row: { id: b.id, pinned_channel_id: chId } } } });
+  assert.equal(r.status, 403, "cannot pin someone else's channel");
+  let pc = await api(`/api/users/${a.id}/pinned-channel`, { method: "GET", token: b.token });
+  assert.equal(pc.json.pinnedChannel?.id, chId);
+  assert.equal(pc.json.pinnedChannel?.members, 1);
+  r = await api("/api/sync", { token: a.token, body: { op: { kind: "user.patch", row: { id: a.id, pinned_channel_visibility: "none" } } } });
+  assert.equal(r.status, 200, r.text);
+  pc = await api(`/api/users/${a.id}/pinned-channel`, { method: "GET", token: b.token });
+  assert.equal(pc.json.pinnedChannel, null);
+});
+
+test("notifications read by chatId clears unread even if client missed WS frame", async () => {
+  const a = await register();
+  const b = await register();
+  const chatId = await createDirect(a, b);
+  const r = await api("/api/sync", { token: b.token, body: { op: { kind: "msg.upsert", row: { id: `msg-${crypto.randomUUID()}`, chat_id: chatId, sender_id: b.id, kind: "text", text: "hello", created_at: Date.now() } } } });
+  assert.equal(r.status, 200, r.text);
+  await sleep(250);
+  let n = await api("/api/notifications?unreadOnly=true", { method: "GET", token: a.token });
+  assert.ok(n.json.unreadCount >= 1, "notification created for recipient");
+  const rr = await api("/api/notifications/read", { token: a.token, body: { chatId } });
+  assert.equal(rr.status, 200, rr.text);
+  assert.ok(rr.json.marked >= 1);
+  n = await api("/api/notifications?unreadOnly=true", { method: "GET", token: a.token });
+  assert.equal(n.json.unreadCount, 0, "chat notifications marked read server-side");
+});
