@@ -341,20 +341,20 @@ const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 const UPLOADS_QUARANTINE_DIR = path.join(DATA_DIR, "uploads-quarantine");
 fs.mkdirSync(UPLOADS_QUARANTINE_DIR, { recursive: true });
-/* Закрываем доступ к БД, бэкапам, ключам и вложениям для других пользователей ОС. */
+/* Стандартные права на /data: 0755 для каталогов и 0644 для файлов.
+   Amvera: занижение прав на /data ломает резервное копирование томов. */
 try {
-  for (const dir of [DATA_DIR, UPLOADS_DIR, UPLOADS_QUARANTINE_DIR, path.join(UPLOADS_DIR, "tmp"), BACKUP_DIR]) {
-    try {
-      if (!fs.existsSync(dir)) continue;
-      fs.chmodSync(dir, 0o700);
-      for (const f of fs.readdirSync(dir)) {
-        try { const p = path.join(dir, f); if (fs.lstatSync(p).isFile()) fs.chmodSync(p, 0o600); } catch { /* noop */ }
-      }
-    } catch { /* noop */ }
-  }
-  for (const f of [path.join(DATA_DIR, "vapid-keys.json"), DB_FILE, DB_FILE + "-wal", DB_FILE + "-shm"]) {
-    try { if (fs.existsSync(f)) fs.chmodSync(f, 0o600); } catch { /* noop */ }
-  }
+  const setDataPermissions = (p) => {
+    const st = fs.lstatSync(p);
+    if (st.isSymbolicLink()) return;
+    if (st.isDirectory()) {
+      fs.chmodSync(p, 0o755);
+      for (const name of fs.readdirSync(p)) setDataPermissions(path.join(p, name));
+    } else if (st.isFile()) {
+      fs.chmodSync(p, 0o644);
+    }
+  };
+  setDataPermissions(DATA_DIR);
 } catch { /* noop */ }
 
 /* Антивирусное сканирование вложений.
@@ -424,7 +424,7 @@ if (!vapidPublicKey || !vapidPrivateKey) {
     const keys = webPush.generateVAPIDKeys();
     vapidPublicKey = keys.publicKey;
     vapidPrivateKey = keys.privateKey;
-    fs.writeFileSync(VAPID_KEYS_FILE, JSON.stringify(keys, null, 2), { mode: 0o600 });
+    fs.writeFileSync(VAPID_KEYS_FILE, JSON.stringify(keys, null, 2), { mode: 0o644 });
     console.log(`🔑 VAPID ключи сгенерированы и сохранены в ${VAPID_KEYS_FILE}`);
   }
 }
@@ -528,9 +528,9 @@ db.pragma("foreign_keys = ON");
 db.pragma("busy_timeout = 5000"); // ждёт до 5 секунд если БД занята
 db.pragma("cache_size = -64000"); // 64MB кэш
 db.pragma("temp_store = MEMORY"); // временные таблицы в памяти
-/* Права на файл БД: в ней хеши паролей и токены сессий — только владелец (600). */
+/* Стандартные права на файл БД (0644) — нужны для платформенных бэкапов Amvera. */
 for (const suffix of ["", "-wal", "-shm"]) {
-  try { if (fs.existsSync(DB_FILE + suffix)) fs.chmodSync(DB_FILE + suffix, 0o600); } catch { /* не критично */ }
+  try { if (fs.existsSync(DB_FILE + suffix)) fs.chmodSync(DB_FILE + suffix, 0o644); } catch { /* не критично */ }
 }
 /* Unicode-регистронезависимый поиск (SQLite LOWER не сворачивает кириллицу). */
 try { db.function("ulower", { deterministic: true }, (s) => String(s ?? "").toLowerCase()); } catch { /* noop */ }
@@ -2969,9 +2969,9 @@ function forceRecoverDatabase() {
     db.pragma("busy_timeout = 5000"); // ждёт до 5 секунд если БД занята
     db.pragma("cache_size = -64000"); // 64MB кэш
 db.pragma("temp_store = MEMORY"); // временные таблицы в памяти
-/* Права на файл БД: в ней хеши паролей и токены сессий — только владелец (600). */
+/* Стандартные права на файл БД (0644) — нужны для платформенных бэкапов Amvera. */
 for (const suffix of ["", "-wal", "-shm"]) {
-  try { if (fs.existsSync(DB_FILE + suffix)) fs.chmodSync(DB_FILE + suffix, 0o600); } catch { /* не критично */ }
+  try { if (fs.existsSync(DB_FILE + suffix)) fs.chmodSync(DB_FILE + suffix, 0o644); } catch { /* не критично */ }
 }
 
 /* ================= SHARDING БД ================= */
@@ -3352,10 +3352,10 @@ if (!fs.existsSync(BACKUP_DIR)) {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
 }
 try {
-  fs.chmodSync(BACKUP_DIR, 0o700);
+  fs.chmodSync(BACKUP_DIR, 0o755);
   for (const f of fs.readdirSync(BACKUP_DIR)) {
     const p = path.join(BACKUP_DIR, f);
-    if (fs.lstatSync(p).isFile()) fs.chmodSync(p, 0o600);
+    if (fs.lstatSync(p).isFile()) fs.chmodSync(p, 0o644);
   }
 } catch { /* noop */ }
 
@@ -3369,7 +3369,7 @@ async function createBackupSnapshot() {
   try {
     await db.backup(tmpFile);
     if (!fs.existsSync(tmpFile) || fs.statSync(tmpFile).size === 0) throw new Error("backup file is empty");
-    try { fs.chmodSync(tmpFile, 0o600); } catch { /* noop */ }
+    try { fs.chmodSync(tmpFile, 0o644); } catch { /* noop */ }
     fs.renameSync(tmpFile, backupFile);
   } catch (e) {
     try { fs.rmSync(tmpFile, { force: true }); } catch { /* нет файла */ }
@@ -3479,7 +3479,7 @@ app.post("/api/admin/restore", requireSupport, async (req, res) => {
     }
     // Копируем бэкап поверх текущей БД
     fs.copyFileSync(backupPath, DB_FILE);
-    try { fs.chmodSync(DB_FILE, 0o600); } catch { /* noop */ }
+    try { fs.chmodSync(DB_FILE, 0o644); } catch { /* noop */ }
     
     // Переподключаемся (модульная переменная db, НЕ global.db — иначе хендлеры
     // продолжали бы работать с закрытым соединением)
@@ -4798,7 +4798,7 @@ function decryptFileData(encryptedBuffer) {
 async function encryptFileStreaming(srcPath, destPath) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", FILE_ENCRYPTION_KEY, iv);
-  const ws = fs.createWriteStream(destPath, { mode: 0o600 });
+  const ws = fs.createWriteStream(destPath, { mode: 0o644 });
   ws.write(iv);
   ws.write(Buffer.alloc(16)); /* placeholder под auth tag */
   await pipeline(fs.createReadStream(srcPath), cipher, ws);
@@ -6352,7 +6352,7 @@ app.get("/api/gifs/search", async (req, res) => {
  * один файл в /data/uploads и по finish проверяет итоговый размер (целостность). */
 const UPLOADS_TMP = path.join(UPLOADS_DIR, "tmp");
 fs.mkdirSync(UPLOADS_TMP, { recursive: true });
-try { fs.chmodSync(UPLOADS_TMP, 0o700); } catch { /* noop */ }
+try { fs.chmodSync(UPLOADS_TMP, 0o755); } catch { /* noop */ }
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024; // 10 ГБ
 /* In-memory учёт параллельных загрузок (B4): счётчик по пользователю + карта
    uploadId→owner, чтобы release срабатывал ровно один раз на загрузку (повторные
@@ -6399,7 +6399,7 @@ app.post("/api/upload/init", (req, res) => {
   const id = crypto.randomUUID();
   fs.writeFileSync(path.join(UPLOADS_TMP, id + ".meta"), JSON.stringify({
     name: String(name).slice(0, 255), mime: String(mime).slice(0, 127), size: sz, owner: me,
-  }), { mode: 0o600 });
+  }), { mode: 0o644 });
   trackActiveUpload(id, me);
   res.json({ id });
 });
@@ -6416,7 +6416,7 @@ app.post("/api/upload/chunk", express.raw({ type: "application/octet-stream", li
   if (meta.owner !== me) return res.status(403).json({ error: "forbidden" });
   const part = path.join(UPLOADS_TMP, id + ".part");
   try {
-    await fs.promises.appendFile(part, req.body, { mode: 0o600 }); // B4: асинхронная дописка — файл не грузится в память целиком и не блокирует loop
+    await fs.promises.appendFile(part, req.body, { mode: 0o644 }); // B4: асинхронная дописка — файл не грузится в память целиком и не блокирует loop
     try { const nowDate = new Date(); fs.utimesSync(metaPath, nowDate, nowDate); } catch { /* noop */ }
     const gotNow = fs.statSync(part).size;
     /* Кап против заполнения диска: суммарный размер не должен превышать лимит и заявленный размер. */
@@ -6510,8 +6510,8 @@ app.post("/api/upload/finish", async (req, res) => {
     }
     fs.rmSync(metaPath, { force: true });
     releaseActiveUpload(id, me);
-    fs.writeFileSync(target + ".meta", JSON.stringify({ name: meta.name, mime: meta.mime, owner: me, encrypted: !!ivStored, iv: ivStored, s3: storedInS3, size: got }), { mode: 0o600 });
-    try { fs.chmodSync(target + ".meta", 0o600); } catch { /* noop */ }
+    fs.writeFileSync(target + ".meta", JSON.stringify({ name: meta.name, mime: meta.mime, owner: me, encrypted: !!ivStored, iv: ivStored, s3: storedInS3, size: got }), { mode: 0o644 });
+    try { fs.chmodSync(target + ".meta", 0o644); } catch { /* noop */ }
     res.json({ id, name: meta.name, mime: meta.mime, size: got });
   } catch (e) {
     console.error("Upload finish error:", e);

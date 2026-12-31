@@ -1273,13 +1273,13 @@ test("partial settings.upsert preserves existing theme, sound and notification f
   assert.equal(prefs.notifPreview, false);
 });
 
-test("uploaded temporary metadata is created with owner-only permissions", async () => {
+test("uploaded temporary metadata is created with standard permissions", async () => {
   const a = await register();
   const r = await api("/api/upload/init", { token: a.token, body: { name: "perm.bin", mime: "application/octet-stream", size: 16 } });
   assert.equal(r.status, 200, r.text);
   const meta = path.join(dataDir, "uploads", "tmp", r.json.id + ".meta");
   if (process.platform !== "win32") {
-    assert.equal(fs.statSync(meta).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(meta).mode & 0o777, 0o644);
   }
   await api("/api/upload/cleanup", { token: a.token, body: { id: r.json.id } });
 });
